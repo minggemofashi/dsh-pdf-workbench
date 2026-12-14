@@ -279,7 +279,8 @@ ok('the click queues the act\'s own slot through the shared act entry',
   && /slot: actSlot,/u.test(paneText)
   && /setSlot\(actSlot\)/u.test(paneText))
 ok('the act slot is decided by the act kind at the one queue entry, not by the guard hand-off',
-  /beginExerciseTurn\(text, \{\s*\n\s*address,\s*\n\s*act: armedAct\.current,\s*\n\s*slot: htmlActSlotOf\(act\.action, address\),/u.test(paneText)
+  /beginExerciseTurn\(text, \{ address, act: armedAct\.current, slot, kind, link \}\)/u.test(paneText)
+  && /const slot = htmlActSlotOf\(act\.action, address\)/u.test(paneText)
   && (() => {
     const queueBlock = paneText.slice(
       paneText.indexOf('const act = peekChatAct(chatChapter.bookId, chatChapter.code)'),
@@ -309,11 +310,13 @@ ok('the automatic write only takes the act address and only a settled turn',
   && /if \(running === true \|\| sending === true \|\| view\.streaming === true\) return/u.test(paneText)
   && /lastAnswerKey === target\.baselineKey/u.test(paneText))
 ok('the page a turn came from is carried with the address, not guessed later',
-  /link: typeof act\.link === 'string' \? act\.link : '',/u.test(paneText)
+  /const link = typeof act\.link === 'string' \? act\.link : ''/u.test(paneText)
+  && /beginExerciseTurn\(text, \{ address, act: armedAct\.current, slot, kind, link \}\)/u.test(paneText)
   && /link: pending\.link,/u.test(paneText)
   && /link: typeof opts\.link === 'string' \? opts\.link : '',/u.test(paneText))
 ok('the act family rides the turn instead of being re-derived from the answer',
-  /kind: htmlActKindOf\(act\.action, address\)\.kind,/u.test(paneText)
+  /const kind = htmlActKindOf\(act\.action, address\)\.kind/u.test(paneText)
+  && /beginExerciseTurn\(text, \{ address, act: armedAct\.current, slot, kind, link \}\)/u.test(paneText)
   && /kind: typeof opts\.kind === 'string' \? opts\.kind : '',/u.test(paneText)
   && /kind: pending\.kind,/u.test(paneText))
 ok('a guard hand-off names no page act, so it can never post a scaffold',

@@ -3815,18 +3815,43 @@ import {
           return
         }
         const address = addressIdOf(act.address)
-        armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
-        beginExerciseTurn(text, {
-          address,
-          act: armedAct.current,
-          slot: htmlActSlotOf(act.action, address),
-          // S4: only the 拆解 family owes the page a scaffold write; the kind
-          // travels with the turn instead of being re-derived from the answer.
-          kind: htmlActKindOf(act.action, address).kind,
-          // N2b/N3: the page the act came from (validated by the bridge), kept for
-          // the answer's 「加载习题」 row. An act without one keeps it empty.
-          link: typeof act.link === 'string' ? act.link : '',
-        })
+        const slot = htmlActSlotOf(act.action, address)
+        // S4: only the 拆解 family owes the page a scaffold write; the kind
+        // travels with the turn instead of being re-derived from the answer.
+        const kind = htmlActKindOf(act.action, address).kind
+        // N2b/N3: the page the act came from (validated by the bridge), kept for
+        // the answer's 「加载习题」 row. An act without one keeps it empty.
+        const link = typeof act.link === 'string' ? act.link : ''
+        const startTurn = () => {
+          armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
+          beginExerciseTurn(text, { address, act: armedAct.current, slot, kind, link })
+        }
+        // 2026-12-14 (T-107): the 习题产物 button (「去习题会话生成」) opens a **new**
+        // 习题 conversation. The slot's current session may hold an attachment
+        // problem or an earlier round; answering the book's exercises inside it
+        // made the model re-solve the attachment instead. The dialog is created
+        // first; the request is only queued once it exists, so a refused create
+        // can never fall back into the old conversation. A slot with no session
+        // keeps the normal auto-create path.
+        const exerciseSlot = chatSlotOf('exercise')
+        const exerciseRows = Array.isArray(slotSessions[exerciseSlot]) ? slotSessions[exerciseSlot] : []
+        if (kind === 'exercise-product' && exerciseRows.length > 0 && typeof prefix.create === 'function') {
+          armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
+          void prefix.create('session', exerciseSlot).then(id => {
+            if (id === '') {
+              if (armedAct.current !== null && armedAct.current.id === act.id) armedAct.current = null
+              return
+            }
+            beginExerciseTurn(text, { address, act: { id: act.id, bookId: act.bookId, code: act.code }, slot, kind, link })
+          }).catch(reason => {
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn(`[pdfdesk:exercise-ask] new session failed: ${errorTextOf(reason)}`)
+            }
+            if (armedAct.current !== null && armedAct.current.id === act.id) armedAct.current = null
+          })
+          return
+        }
+        startTurn()
       }, [chatChapter.bookId, chatChapter.code, htmlActionRevision, workspaceReady, prefixAction])
 
       /**
