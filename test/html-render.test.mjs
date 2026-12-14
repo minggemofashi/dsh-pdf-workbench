@@ -3749,9 +3749,38 @@ async function findExerciseSamples() {
     /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-page-act \{ display: none; \}/u.test(pageActionHtml),
     pageActionHtml.slice(pageActionHtml.indexOf('@media print'), pageActionHtml.indexOf('@media print') + 200))
 
+  // 2026-12-14: while the chapter's OCR job runs, the Host renders the button
+  // already disabled — a page rebuilt after switching tabs must not offer a
+  // press that would only join the job in flight.
+  const busyHtml = await renderMarkdownHtml('# 笔记\n\n这一章还不能生成笔记。\n', {
+    title: '笔记', note: true, bridge: true, pageAction: { ...PAGE_ACTION, busy: true },
+  })
+  ok('a busy page action is rendered disabled with the bridge busy attributes',
+    busyHtml.includes('data-pdfdesk-pages="39" data-pdfdesk-text="重新识别第 39 页" disabled data-pdfdesk-busy="true" aria-busy="true">重新识别第 39 页</button>'),
+    busyHtml.slice(busyHtml.indexOf('pdfdesk-page-act'), busyHtml.indexOf('pdfdesk-page-act') + 420))
+  ok('a page action that is not busy stays enabled in the markup',
+    pageActionHtml.includes('data-pdfdesk-text="重新识别第 39 页">')
+      && !pageActionBody.includes('data-pdfdesk-busy'), pageActionBody.slice(-400))
+  const busyButton = fakeElement({
+    tag: 'button',
+    attrs: {
+      'data-pdfdesk-action': 're-ocr',
+      'data-pdfdesk-pages': '39',
+      'data-pdfdesk-text': '重新识别第 39 页',
+      'data-pdfdesk-busy': 'true',
+    },
+    text: '重新识别第 39 页',
+  })
+  busyButton.disabled = true
+  const busyBridge = bridgeHarness(lastScriptOf(busyHtml), {})
+  busyBridge.click(busyButton)
+  ok('a Host-rendered busy button posts nothing',
+    busyBridge.posted.length === 0, busyBridge.posted)
+
   // One press, one bill: the press reports the pages and greys the button until
-  // the pane re-renders the page. The timer is the self-heal for a pane that
-  // never answers, so a reader is never stuck with a dead control.
+  // the pane re-renders the page. 2026-12-14: the old 60 s self-heal made a
+  // long OCR pressable again while it was still running; the Host's job state
+  // (and this pressed state) is what keeps it disabled for the whole job.
   const pageButton = fakeElement({
     tag: 'button',
     attrs: {
@@ -3772,8 +3801,9 @@ async function findExerciseSamples() {
   pageBridge.click(pageButton)
   ok('a greyed page action cannot spend again', pageBridge.posted.length === 1, pageBridge.posted.length)
   pageBridge.flush()
-  ok('the self-heal puts the button back if the pane never answers',
-    pageButton.disabled === false && pageButton.getAttribute('data-pdfdesk-busy') === null, pageButton.attrs)
+  ok('a pressed page action stays disabled — no timer re-enables it while OCR runs',
+    pageButton.disabled === true && pageButton.getAttribute('data-pdfdesk-busy') === 'true'
+      && pageButton.getAttribute('aria-busy') === 'true', pageButton.attrs)
 
   // A 待写 descriptor makes the renderer draw the quiet row and no action at
   // all — no entry pair, no block control — even on a bridged note page.

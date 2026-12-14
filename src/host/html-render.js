@@ -225,13 +225,6 @@ const BRIDGE_EXERCISE_ADDRESS_PREFIX = 'thm-exr'
 /** Longest box text one action message may carry, in characters. */
 const BRIDGE_ACT_TEXT_LIMIT = 4000
 
-/**
- * How long a page action stays greyed out if the pane never re-renders the
- * page (a Host restart, a lost poll): long enough to cover a one-page OCR, short
- * enough that a reader is never stuck with a dead button.
- */
-const BRIDGE_ACT_HEAL_MS = 60000
-
 /** The only addresses the bridge may carry; the P4 rule `isNoteAddress` also uses. */
 const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
 
@@ -382,7 +375,6 @@ const BRIDGE_SCRIPT = `(function () {
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
   var TEXT_LIMIT = ${BRIDGE_ACT_TEXT_LIMIT};
-  var PAGE_ACTION_HEAL_MS = ${BRIDGE_ACT_HEAL_MS};
   function isAddress(value) {
     return typeof value === 'string' && value !== '' && ADDRESS.test(value);
   }
@@ -457,17 +449,13 @@ const BRIDGE_SCRIPT = `(function () {
     window.parent.postMessage(message, '*');
     // A page action spends money (one OCR request per click), so the press
     // greys it out at once: a second click while the pane is working must not
-    // buy the same pages twice. The page is re-rendered when the work settles,
-    // and the timer is only the self-heal for a pane that never answers.
+    // buy the same pages twice. It is the pane that re-reads the page when the
+    // job settles — the Host renders the button disabled while the job runs,
+    // so a rebuilt page stays unclickable and no timer may re-enable it early.
     if (pages !== '' && button.disabled !== true) {
       button.disabled = true;
       button.setAttribute('data-pdfdesk-busy', 'true');
       button.setAttribute('aria-busy', 'true');
-      window.setTimeout(function () {
-        button.disabled = false;
-        button.removeAttribute('data-pdfdesk-busy');
-        button.removeAttribute('aria-busy');
-      }, PAGE_ACTION_HEAL_MS);
     }
   });
   // 2026-12-14 (片 II): the head row of an example run folds the run. One press
@@ -3120,8 +3108,11 @@ function injectSectionActions(body, actions) {
  * bridge carries the page list in the message, so the pane can spend money on
  * precisely those pages. Nothing is guessed: a malformed action name, an empty
  * label or a page list outside `1,2,3` style is dropped, and a page without the
- * bridge never gets a button (a dead control is worse than none).
- * @param {{ action?: string, label?: string, pages?: number[] } | null | undefined} action - the caller's descriptor.
+ * bridge never gets a button (a dead control is worse than none). `busy: true`
+ * renders the press already spent (disabled + the bridge's own busy attributes):
+ * the Host sets it while this chapter's OCR job runs, so a page rebuilt after a
+ * tab switch does not offer a press that would only join the job in flight.
+ * @param {{ action?: string, label?: string, pages?: number[], busy?: boolean } | null | undefined} action - the caller's descriptor.
  * @returns {string} the button block, or ''.
  */
 function pageActionHtml(action) {
@@ -3129,13 +3120,15 @@ function pageActionHtml(action) {
   const name = typeof action.action === 'string' ? action.action.trim() : ''
   const label = typeof action.label === 'string' ? action.label.replace(/\s*\r?\n\s*/gu, ' ').trim() : ''
   const pages = Array.isArray(action.pages) ? action.pages : []
+  const busy = action.busy === true
   const list = [...new Set(pages
     .map(page => Number(page))
     .filter(page => Number.isInteger(page) && page > 0))].sort((left, right) => left - right).join(',')
   if (!/^[a-z][a-z0-9-]{0,63}$/u.test(name) || label === '' || !PAGE_LIST.test(list)) return ''
   return '<div class="pdfdesk-page-act">'
     + `<button type="button" class="pdfdesk-page-act-btn" data-pdfdesk-action="${escapeAttr(name)}"`
-    + ` data-pdfdesk-pages="${escapeAttr(list)}" data-pdfdesk-text="${escapeAttr(label)}">`
+    + ` data-pdfdesk-pages="${escapeAttr(list)}" data-pdfdesk-text="${escapeAttr(label)}"`
+    + (busy ? ' disabled data-pdfdesk-busy="true" aria-busy="true"' : '') + '>'
     + `${escapeHtml(label)}</button></div>`
 }
 

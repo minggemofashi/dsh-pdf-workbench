@@ -16,6 +16,7 @@ import { prepareChapterText } from '../chapter-text.js'
 import { PREFIX } from '../contracts.js'
 import { loadOcr, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES } from '../ocr.js'
 import { chapterPdfPath } from '../pdf-source.js'
+import { ocrQualityUsable } from './chapter.js'
 import { bodyRecord } from './shared.js'
 
 /** Actions the one route accepts. */
@@ -223,13 +224,23 @@ export function createOcrRoutes(context) {
           }
           if (action === 'status') {
             const job = service.status(target.match.book.id, target.match.chapter.code)
-            // The sidecar is the durable truth: a chapter recognised earlier must
-            // answer "done" even when the in-memory job is left in `error` or
-            // `cancelled` from an older attempt (and even after a Host restart).
-            // Only a job that is actually running outranks it.
+            // The sidecar is the durable truth when it is a *usable* recognition:
+            // a chapter recognised earlier must answer "done" even when the
+            // in-memory job is left in `error` or `cancelled` from an older
+            // attempt (and even after a Host restart). Only a job that is
+            // actually running outranks it.
+            //
+            // 2026-12-14: an unusable sidecar (coverage below the gate, or a page
+            // flagged for review) is exactly what an `onlyPages` patch is sent to
+            // fix. That patch's error / cancel must reach the browser instead of
+            // being answered as "done" just because the old sidecar is still
+            // there — otherwise a failed retry looked like a silent refresh. A
+            // job in `done` (or no job at all) keeps the old answer: the sidecar
+            // is then what the job produced.
             if (job.state !== 'running') {
               const existing = await loadOcr(library.libraryDir, target.match.book.id, target.match.chapter.code, identity)
-              if (existing !== null) {
+              const failed = job.state === 'error' || job.state === 'cancelled'
+              if (existing !== null && (!failed || ocrQualityUsable(existing.sidecar.quality))) {
                 sendJson(response, 200, {
                   ok: true,
                   state: 'done',

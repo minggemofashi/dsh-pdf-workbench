@@ -779,6 +779,18 @@ export function createOcrService(deps) {
         // empty chapter: keep the old text layer and say so.
         if (sidecar.pages.length === 0) throw new OcrError('empty-result', 'OCR 没有返回任何页面')
         await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
+        // 2026-12-14: a patch that still leaves a page flagged (`finish: 'length'`
+        // even after the image retry) did not do its job — the note gate keeps
+        // refusing the chapter and the page would look unchanged again. The
+        // merged sidecar is already written; the job is recorded as an error
+        // naming the pages so the browser can say why.
+        if (only !== null) {
+          const stillIncomplete = fresh.filter(page => page.finish !== 'stop').map(page => page.n)
+          if (stillIncomplete.length > 0) {
+            job.cny = sidecar.cost.cny
+            throw new OcrError('still-incomplete', `重新识别后第 ${stillIncomplete.join('、')} 页仍不完整（输出达到上限），这一章暂时还不能用来记笔记`)
+          }
+        }
         job.state = 'done'
         // A patch reports the pages it was asked to redo, not the chapter: the
         // progress a reader watches is this run's, and its bill is this run's.

@@ -972,6 +972,25 @@ async function noteHtml(harness, input = {}) {
     !noText.text.includes('data-pdfdesk-action="re-ocr"'), noText.text?.slice(0, 400))
   ok('explaining a scan writes nothing',
     await readFile(sourceFile(library, 'book1', 'c08'), 'utf8').catch(() => null) === null)
+  // 2026-12-14: while the chapter's OCR job is running, a freshly rendered note
+  // page (switching away and back) must draw the button disabled — the page's
+  // DOM state alone is lost when the iframe is rebuilt.
+  const runningHarness = makeHarness({ options: { ocr: { status: () => ({ state: 'running' }) } } })
+  const running = await noteHtml(runningHarness, { query: '?book=book1&code=c08' })
+  ok('a note page rendered while OCR runs marks its re-ocr button busy and disabled',
+    running.statusCode === 200
+      && running.text.includes('data-pdfdesk-action="re-ocr"')
+      && running.text.includes('data-pdfdesk-pages="3" data-pdfdesk-text="重新识别第 3 页" disabled data-pdfdesk-busy="true" aria-busy="true">重新识别第 3 页</button>'),
+    running.text?.slice(-700))
+  const settledHarness = makeHarness({ options: { ocr: { status: () => ({ state: 'error', error: 'x' }) } } })
+  const settled = await noteHtml(settledHarness, { query: '?book=book1&code=c08' })
+  const settledButton = (settled.text.match(/<button[^>]*data-pdfdesk-action="re-ocr"[^>]*>/) ?? [''])[0]
+  ok('a settled OCR job leaves the re-ocr button enabled',
+    settled.statusCode === 200
+      && settledButton.includes('data-pdfdesk-pages="3"')
+      && settledButton.includes('data-pdfdesk-text="重新识别第 3 页"')
+      && !settledButton.includes('data-pdfdesk-busy')
+      && !settledButton.includes('disabled'), settledButton)
 }
 
 /* ----------------------------------------------------------- bad input -- */

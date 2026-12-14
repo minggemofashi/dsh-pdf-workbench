@@ -56,7 +56,7 @@ function flagsReview(value) {
  * @param {{ text?: unknown, coverage?: unknown, needsReview?: unknown }} quality - the sidecar's `quality` block.
  * @returns {boolean} true when the recognition succeeded and passed the gate.
  */
-function ocrQualityUsable(quality) {
+export function ocrQualityUsable(quality) {
   if (quality === null || typeof quality !== 'object' || quality.text !== 'ocr') return false
   const coverage = Number(quality.coverage)
   if (!Number.isFinite(coverage) || coverage < OCR_MIN_COVERAGE) return false

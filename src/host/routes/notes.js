@@ -1269,12 +1269,25 @@ export function createNoteRoutes(context) {
           // the way out. The button carries the page list; the pane spends the
           // one request (2026-12-13).
           const review = Array.isArray(ocr?.review) ? ocr.review : []
+          // 2026-12-14: while the chapter's OCR job is running the button must
+          // stay unclickable on every render of this page — switching away and
+          // back used to rebuild it enabled. The Host's own job state is the
+          // truth here; the bridge script refuses a busy button.
+          const ocrService = options !== null && options !== undefined
+            && options.ocr !== null && typeof options.ocr === 'object'
+            ? options.ocr
+            : null
+          const ocrJob = ocrService !== null && typeof ocrService.status === 'function'
+            ? ocrService.status(match.book.id, match.chapter.code)
+            : null
+          const ocrRunning = ocrJob !== null && ocrJob !== undefined && ocrJob.state === 'running'
           const pageAction = review.length === 0
             ? undefined
             : {
               action: 're-ocr',
               label: review.length === 1 ? `重新识别第 ${review[0]} 页` : `重新识别这 ${review.length} 页`,
               pages: review,
+              busy: ocrRunning,
             }
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')

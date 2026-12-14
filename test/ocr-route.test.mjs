@@ -290,6 +290,41 @@ await hangRoute.handler({ method: 'POST', headers: {} }, hangResponse)
 ok('a completed sidecar outranks a cancelled job, so the dialog stops asking',
   hangResponse.json.state === 'done' && hangResponse.json.cached === true, hangResponse.json)
 
+// 2026-12-14: the same durable-truth rule used to answer "done" for a sidecar
+// that is NOT usable (needsReview / low coverage) — exactly the sidecar an
+// onlyPages patch was sent to fix. Its cancel / error must reach the browser.
+const flagged = toOcrSidecar({
+  id: 'ocr-hangs-flagged',
+  page_count: 2,
+  pages: [{ index: 0, text: 'a', finish_reason: 'stop' }, { index: 1, text: 'b', finish_reason: 'length' }],
+}, hangIdentity, { mode: 'text_recognition', expectedPages: 2, elapsedMs: 10 })
+await writeOcr(ocrPaths(libraryDir, 'hangs', 'c01'), flagged, formatOcrMarkdown(flagged))
+nextBody = { action: 'status', book: 'hangs', code: 'c01' }
+const flaggedResponse = fakeResponse()
+await hangRoute.handler({ method: 'POST', headers: {} }, flaggedResponse)
+ok('a sidecar that still needs review does not outrank a cancelled patch job',
+  flaggedResponse.json.state === 'cancelled' && flaggedResponse.json.cached !== true, flaggedResponse.json)
+
+const failingRoute = createOcrRoutes({
+  ...context,
+  options: {
+    ocr: {
+      status: () => ({
+        state: 'error', done: 0, total: 1, elapsedMs: 5, cny: 0.003,
+        error: '重新识别后第 2 页仍不完整（输出达到上限），这一章暂时还不能用来记笔记',
+      }),
+    },
+    ocrConfigured: async () => 'api-key',
+  },
+})[0]
+nextBody = { action: 'status', book: 'hangs', code: 'c01' }
+const failingResponse = fakeResponse()
+await failingRoute.handler({ method: 'POST', headers: {} }, failingResponse)
+ok('a patch error over an unusable sidecar is reported as an error, not done',
+  failingResponse.json.ok === true && failingResponse.json.state === 'error'
+    && failingResponse.json.error.includes('仍不完整') && failingResponse.json.cached !== true,
+  failingResponse.json)
+
 const info = await stat(chapterFile)
 ok('the chapter file was never modified by OCR', info.size > 0)
 

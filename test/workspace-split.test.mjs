@@ -924,7 +924,12 @@ ok('re-ocr re-recognises only the named pages and re-reads the note page after',
   && /action: 'status', book: bookId, code/u.test(paneActBody)
   && /forgetNoteHtml\(bookId, code\)/u.test(paneActBody)
   && /setNotePageRevision\(value => value \+ 1\)/u.test(paneActBody)
-  && /poll\(60\)/u.test(paneActBody))
+  && /poll\(750\)/u.test(paneActBody))
+// 2026-12-14: the page cached before the press is dropped at once, so a tab
+// switch away and back asks the Host again — the Host renders the button
+// disabled while the OCR job runs (no 60 s self-heal to press it again).
+ok('re-ocr drops the cached page before starting, so a rebuilt page shows the Host-rendered busy button',
+  /if \(pages\.length === 0\) \{[\s\S]{0,900}\n\s*forgetNoteHtml\(bookId, code\)\n[\s\S]{0,200}const refresh = \(\) =>/u.test(paneActBody))
 // 2026-12-14 (片 B): the note page's two answer buttons (按例子证明 / 检验) start
 // one short Host answer task and the page is re-read when it settles;
 // `answer-again` is the same press on a block that already holds an answer,

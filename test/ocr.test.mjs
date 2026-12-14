@@ -603,6 +603,58 @@ ok('the limit still caps the result', limited.length === 1, limited)
     { cleanUploads, cleanRasters, cost: cleanSidecar?.sidecar.cost })
 }
 
+{
+  // 2026-12-14: a patch that still comes back `length` after the image retry did
+  // not do its job. The sidecar is written, but the job must be an error naming
+  // the page — the browser shows that line instead of a silent refresh.
+  const stuckIdentity = { size: 995, mtimeMs: 996, pages: 3 }
+  const stuckPaths = ocrPaths(libraryDir, 'retry-stuck', 'c01')
+  const original = toOcrSidecar({
+    id: 'ocr-orig-4',
+    page_count: 3,
+    pages: [
+      { index: 0, text: '第一页原文' },
+      { index: 1, text: '第二页原文' },
+      { index: 2, text: '第三页被截断', finish_reason: 'length' },
+    ],
+  }, stuckIdentity, { mode: 'text_recognition', expectedPages: 3, elapsedMs: 100 })
+  await writeOcr(stuckPaths, original, formatOcrMarkdown(original))
+  const stuckService = createOcrService({
+    authorize: async () => ({ authorization: 'Bearer test' }),
+    slice: async (source, from, to, out) => {
+      await writeFile(out, Buffer.from(`%PDF-1.4 slice ${from}-${to}`, 'utf8'))
+    },
+    raster: async (pdf, outDir) => {
+      await mkdir(outDir, { recursive: true })
+      await writeFile(join(outDir, 'p0001.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        id: 'ocr-stuck', page_count: 1,
+        pages: [{ index: 0, text: '第三页还是截断', finish_reason: 'length' }],
+      }),
+    }),
+  })
+  await stuckService.start({
+    libraryDir, book: 'retry-stuck', code: 'c01', source: pdfFile, pdf: stuckIdentity, pages: 3,
+    onlyPages: [3],
+  })
+  await new Promise(resolve => setTimeout(resolve, 120))
+  const stuck = stuckService.status('retry-stuck', 'c01')
+  ok('a patch whose page is still truncated settles as an error naming the page',
+    stuck.state === 'error' && stuck.error.includes('第 3 页') && stuck.error.includes('仍不完整')
+      && stuck.cny === 0.003,
+    stuck)
+  const stuckSidecar = await loadOcr(libraryDir, 'retry-stuck', 'c01', stuckIdentity)
+  ok('the still-incomplete patch still leaves its merged sidecar on disk, still flagged',
+    stuckSidecar !== null && stuckSidecar.sidecar.pages.length === 3
+      && stuckSidecar.sidecar.quality.needsReview.join(',') === '3'
+      && stuckSidecar.sidecar.cost.pages === 2,
+    stuckSidecar?.sidecar.quality)
+}
+
 await rm(libraryDir, { recursive: true, force: true })
 
 console.log(`\n${checks - failures}/${checks} checks passed`)

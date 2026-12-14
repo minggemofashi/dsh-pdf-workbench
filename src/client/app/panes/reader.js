@@ -656,13 +656,22 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             warn('no pages')
             return true
           }
+          // 2026-12-14: the page cached before this press must not be handed
+          // back when the reader switches away and returns while the job is
+          // still running — the Host's freshly rendered note-html draws the
+          // button disabled for exactly that state. Dropping the cache here
+          // makes that next read ask the Host instead of restoring this page.
+          forgetNoteHtml(bookId, code)
           const refresh = () => {
             forgetNoteHtml(bookId, code)
             setNotePageRevision(value => value + 1)
           }
           /**
-           * Poll until the patch settles. A page or two is seconds, but the API's
-           * own timeout is much longer; the cap only bounds a poll nobody stops.
+           * Poll until the patch settles. A page or two is seconds, but one OCR
+           * request may take up to 200 s and a patch may be several batches; the
+           * cap is the same 15 minutes the answer task uses, so a long job is not
+           * left with a page nobody re-reads (the button now stays disabled for
+           * the whole job — there is no early self-heal to press again).
            * @param {number} tries - polls left.
            * @returns {void}
            */
@@ -697,7 +706,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             if (typeof showNotice === 'function') {
               showNotice(format('ocrPagesRunning'))
             }
-            poll(60)
+            poll(750)
           }).catch(reason => {
             const text = errorText(reason)
             if (typeof showNotice === 'function') showNotice(text)
