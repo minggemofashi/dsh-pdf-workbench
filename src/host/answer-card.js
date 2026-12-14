@@ -168,12 +168,13 @@ function referenceNumber(value) {
 /**
  * The theorem entries of one index that print exactly `kind number`.
  *
- * Zero (unknown) and several (numbering restarts per section: two `习题 1`)
- * both mean the address cannot be told, so the caller must not guess.
+ * Several hits mean the chapter prints that number more than once (numbering
+ * restarts per section: two `习题 1`); whether that can be told apart is the
+ * caller's decision, which is why the page travels with every hit.
  * @param {{ byAddress: Map<string, { family: string, title: string, record: object }> }} index - the chapter index.
  * @param {string} kind - the theorem kind.
  * @param {string} number - the printed number.
- * @returns {{ address: string, label: string }[]} the matches.
+ * @returns {{ address: string, label: string, page: number }[]} the matches, in chapter index order.
  */
 function referenceEntries(index, kind, number) {
   const hits = []
@@ -181,13 +182,48 @@ function referenceEntries(index, kind, number) {
     const theorem = entry.family === 'theorem' ? entry.record : null
     if (!isRecord(theorem) || theorem.kind !== kind) continue
     if (referenceNumber(theorem.number) !== number) continue
-    hits.push({ address, label: textOf(entry.title) })
+    hits.push({ address, label: textOf(entry.title), page: entry.page })
   }
   return hits
 }
 
 /** The one kind a run of printed examples carries in the chapter source. */
 const EXAMPLE_KIND = 'ex'
+
+/**
+ * The words an answer uses when it means the examples a chapter opens with
+ * (2026-12-14). They only ever license a 例: 「章首定理 1」 says nothing about
+ * which theorem is meant, so a repeated theorem number stays ambiguous.
+ */
+const OPENING_QUALIFIER = /章首|本章开头|章开头|一开始|最前面|开头/u
+
+/**
+ * The one entry a printed reference resolves to, or null when it cannot be told.
+ *
+ * A number the chapter prints more than once is normally refused: the reader
+ * gets `no-address` and opens the item first. The one exception is an example
+ * whose answer says it means the examples the chapter opens with (章首,
+ * 本章开头, 开头…): a book prints those examples again in a later section, and
+ * that qualifier is what tells the two printings apart, so the earliest page
+ * wins. A tie on one page keeps the entry that comes first in chapter index
+ * order, because the hits arrive in that order and only a strictly earlier page
+ * replaces the current pick. Every other kind, an example without a page, and
+ * an example whose answer names no such opening stay unknown instead of guessed.
+ * @param {{ address: string, label: string, page: number }[]} hits - the matches, in chapter index order.
+ * @param {string} kind - the theorem kind.
+ * @param {boolean} openingExamples - whether the answer text says 章首/开头.
+ * @returns {{ address: string, label: string, page: number } | null} the one hit, or null.
+ */
+function referenceHit(hits, kind, openingExamples) {
+  if (hits.length === 1) return hits[0]
+  if (hits.length === 0 || kind !== EXAMPLE_KIND || openingExamples !== true) return null
+  let first = null
+  for (const hit of hits) {
+    if (!(Number(hit.page) > 0)) return null
+    if (first === null || Number(hit.page) < Number(first.page)) first = hit
+  }
+  return first
+}
 
 /**
  * The numeric components of one printed number (5.1 gives 5 and 1), or an empty
@@ -270,20 +306,24 @@ function consecutiveExampleRun(found, index) {
  * One field's references resolved to one address.
  *
  * `none` means the field names no numbered item, `ok` means every reference
- * lands on the same entry, and `ambiguous` means an unknown or duplicated
- * reference (or two different entries in one field) — the one outcome that
- * must never be turned into an address.
+ * lands on the same entry, and `ambiguous` means an unknown reference or a
+ * number the chapter prints more than once outside the example exception (or
+ * two different entries in one field) — the one outcome that must never be
+ * turned into an address.
  *
  * One narrower outcome is `ok` too: a field that names a whole run of
  * consecutive examples (例 1, 例 2, 例 3, or 例 5.1 与 例 5.2) resolves to the
  * first example of that run, because one answer about the run belongs to the
- * first of the examples it covers. Every other multi-address field stays
- * ambiguous exactly as before.
+ * first of the examples it covers. A repeated example number is first narrowed
+ * to its earliest printing when the answer says it means the chapter's opening
+ * examples ({@link referenceHit}), so the run can be formed from one entry per
+ * number. Every other multi-address field stays ambiguous exactly as before.
  * @param {unknown} value - the text to scan.
  * @param {{ byAddress: Map<string, object> }} index - the chapter index.
+ * @param {boolean} openingExamples - whether the answer says 章首/开头.
  * @returns {{ status: 'none' | 'ok' | 'ambiguous', address: string, label: string }} the result.
  */
-function resolveReferences(value, index) {
+function resolveReferences(value, index, openingExamples) {
   const field = textOf(value)
   if (field === '') return { status: 'none', address: '', label: '' }
   const found = new Map()
@@ -291,9 +331,9 @@ function resolveReferences(value, index) {
     const kind = NOTE_REFERENCE_KINDS.get(match[1])
     if (kind === undefined) continue
     const number = referenceNumber(match[2])
-    const hits = referenceEntries(index, kind, number)
-    if (hits.length !== 1) return { status: 'ambiguous', address: '', label: '' }
-    found.set(hits[0].address, { kind, number, label: hits[0].label })
+    const hit = referenceHit(referenceEntries(index, kind, number), kind, openingExamples)
+    if (hit === null) return { status: 'ambiguous', address: '', label: '' }
+    found.set(hit.address, { kind, number, label: hit.label })
   }
   if (found.size === 0) return { status: 'none', address: '', label: '' }
   if (found.size > 1) {
@@ -336,10 +376,11 @@ function fencePositionOf(source) {
  * already knows the address that print maps to, so the Host can resolve it
  * instead of failing. A reference that is unknown, or that the chapter prints
  * more than once (`习题 1` in §2.1 and again in §2.3), is never guessed: the
- * caller reports `no-address` and the reader opens the item first. The one
- * multi-reference shape that does resolve is a whole run of consecutive
- * examples (「例 1」to「例 5」): one answer about that run hangs on its first
- * example.
+ * caller reports `no-address` and the reader opens the item first. Two cases
+ * still resolve: a whole run of consecutive examples (「例 1」to「例 5」) hangs
+ * on its first example, and an answer that says it means the examples the
+ * chapter opens with (章首, 本章开头, 开头…) reads a repeated 例 as its
+ * earliest printing. A repeated theorem number is never narrowed.
  * @param {{ text?: unknown, position?: unknown, source?: object | null }} input - the answer, an explicit position and the chapter source.
  * @returns {{ address: string, label: string }} the address ('' when none) and its printed label.
  */
@@ -347,8 +388,9 @@ export function resolveNoteAddress(input) {
   const record = isRecord(input) ? input : {}
   const index = buildNoteIndex(record.source)
   const position = textOf(record.position) !== '' ? record.position : fencePositionOf(record.text)
+  const openingExamples = OPENING_QUALIFIER.test(`${textOf(position)}\n${textOf(record.text)}`)
   for (const field of [position, record.text]) {
-    const resolved = resolveReferences(field, index)
+    const resolved = resolveReferences(field, index, openingExamples)
     if (resolved.status === 'ok') return { address: resolved.address, label: resolved.label }
     if (resolved.status === 'ambiguous') return { address: '', label: '' }
   }

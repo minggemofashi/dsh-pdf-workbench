@@ -201,6 +201,26 @@ const OUT_OF_ORDER_SOURCE = {
   tables: [],
 }
 
+/**
+ * A book that prints 例 1–3 twice (once per section) and 定理 2.1.1 twice —
+ * 卓里奇数分二 c19's shape, where only 例 may be narrowed by an opening phrase.
+ */
+const REPEATED_SOURCE = {
+  theorems: [
+    { id: 'thm-ex-1', kind: 'ex', number: '1', title: '第一个例子', page: 1 },
+    { id: 'thm-ex-2', kind: 'ex', number: '2', title: '第二个例子', page: 2 },
+    { id: 'thm-ex-3', kind: 'ex', number: '3', title: '第三个例子', page: 7 },
+    { id: 'thm-thm-2.1.1', kind: 'thm', number: '2.1.1', title: '重复的定理', page: 1 },
+    { id: 'thm-ex-1-s2', kind: 'ex', number: '1', title: '第二节又出现的例一', page: 16 },
+    { id: 'thm-ex-2-s2', kind: 'ex', number: '2', title: '第二节又出现的例二', page: 17 },
+    { id: 'thm-ex-3-s2', kind: 'ex', number: '3', title: '同页又出现的例三', page: 7 },
+    { id: 'thm-thm-2.1.1-s2', kind: 'thm', number: '2.1.1', title: '后一处重复的定理', page: 5 },
+  ],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+
 /** One reference resolved from the position field only. */
 function resolvePosition(position) {
   return resolveNoteAddress({ position, text: '', source: RESOLVE_SOURCE })
@@ -268,6 +288,31 @@ function resolvePosition(position) {
     resolveNoteAddress({
       text: '例 8 与 例 9 都用到了。',
       source: OUT_OF_ORDER_SOURCE,
+    }).address === '')
+  ok('a repeated example number under 章首 resolves to the earlier printing',
+    resolveNoteAddress({
+      text: '章首例 1–5 都在说明同一件事。',
+      source: REPEATED_SOURCE,
+    }).address === 'thm-ex-1')
+  ok('... the same text without the opening phrase stays ambiguous',
+    resolveNoteAddress({
+      text: '例 1–5 都在说明同一件事。',
+      source: REPEATED_SOURCE,
+    }).address === '')
+  ok('... and repeated examples under 章首 still join their run',
+    resolveNoteAddress({
+      text: '章首的例 1、例 2、例 3 都在说明同一件事。',
+      source: REPEATED_SOURCE,
+    }).address === 'thm-ex-1')
+  ok('... the tie on one page keeps the earlier index entry',
+    resolveNoteAddress({
+      text: '章首例 3 也在用。',
+      source: REPEATED_SOURCE,
+    }).address === 'thm-ex-3')
+  ok('a repeated theorem number stays ambiguous even under 章首',
+    resolveNoteAddress({
+      text: '章首的定理 2.1.1 用到了。',
+      source: REPEATED_SOURCE,
     }).address === '')
   ok('the fence position is read when no explicit position is given',
     resolveNoteAddress({
