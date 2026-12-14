@@ -601,54 +601,56 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         enabled: move !== null && items.length > 1,
         onMove: move === null ? null : (from, to) => move(props.index, from, to),
       })
+      const rows = []
+      for (let index = 0; index < props.pane.tabs.length; index += 1) {
+        const tab = props.pane.tabs[index]
+        const active = index === props.pane.active
+        rows.push(h(TabItem, {
+          key: layoutTabId(tab),
+          label: tabLabel(tab, props.title),
+          index,
+          active,
+          dragging: drag.draggingIndex === index,
+          drop: drag.dropAt(index),
+          onActivate: () => {
+            if (drag.consumeClick()) return
+            props.onActivate(index)
+          },
+          onClose: event => {
+            event.stopPropagation()
+            props.onClose(index)
+          },
+        }))
+        // 2026-12-14: the chapter's three note entries sit on the **聊天 block's
+        // own right edge** — not at the far end of the strip. The chat is where
+        // the reader works, and 笔记 is what happens beside it; they left the
+        // top bar because they took the room the 定理/定义 chip needed there.
+        if (props.hasChat === true && tab !== null && typeof tab === 'object' && tab.kind === 'chat') {
+          rows.push(h(NoteTabGroup, {
+            key: 'tab-notes',
+            bookId: props.bookId,
+            code: props.code,
+            onOpenNotebook: props.onOpenNotebook,
+          }))
+        }
+      }
+      rows.push(h('span', { key: 'pane-add', className: 'md-pane-add-wrap' },
+        h('button', {
+          type: 'button',
+          className: 'md-pane-add',
+          title: format('workspacePaneAdd'),
+          'aria-label': format('workspacePaneAdd'),
+          'aria-haspopup': 'menu',
+          'aria-expanded': props.addOpen ? 'true' : 'false',
+          onClick: () => props.onAdd(),
+        }, '＋')))
       return h('div', {
         ...drag.rootProps,
         className: 'md-split-tabs',
         role: 'tablist',
         'aria-label': format('workspaceTabs'),
         'data-focus': props.focus ? 'true' : 'false',
-      },
-        props.pane.tabs.map((tab, index) => {
-          const label = tabLabel(tab, props.title)
-          const active = index === props.pane.active
-          return h(TabItem, {
-            key: layoutTabId(tab),
-            label,
-            index,
-            active,
-            dragging: drag.draggingIndex === index,
-            drop: drag.dropAt(index),
-            onActivate: () => {
-              if (drag.consumeClick()) return
-              props.onActivate(index)
-            },
-            onClose: event => {
-              event.stopPropagation()
-              props.onClose(index)
-            },
-          })
-        }),
-        // 2026-12-14: the pane that carries the 聊天 tab is the reading side of
-        // the workspace, so the chapter's three note entries ride its strip —
-        // beside the 聊天 and 笔记 tabs, not in the top bar (which could not
-        // hold them without crushing the 定理/定义 chip).
-        props.hasChat === true
-          ? h(NoteTabGroup, {
-            bookId: props.bookId,
-            code: props.code,
-            onOpenNotebook: props.onOpenNotebook,
-          })
-          : null,
-        h('span', { className: 'md-pane-add-wrap' },
-          h('button', {
-            type: 'button',
-            className: 'md-pane-add',
-            title: format('workspacePaneAdd'),
-            'aria-label': format('workspacePaneAdd'),
-            'aria-haspopup': 'menu',
-            'aria-expanded': props.addOpen ? 'true' : 'false',
-            onClick: () => props.onAdd(),
-          }, '＋')))
+      }, rows)
     }
 
     /**
