@@ -627,14 +627,37 @@ import {
     }
 
     /**
-     * Drop the hidden 拆解/检验 request from one reduced window.
+     * The one-line label of an exercise request, for the visible user bubble
+     * (2026-12-14, T-110).
+     *
+     * The runtime's user message is the whole machine request (marker line,
+     * addressed list, tool instructions), so the chat paints one short line
+     * instead: 「解答习题一」 / 「解答本章习题」. The label comes from the
+     * request's own scope line, so a reopened session shows the same line
+     * without any client memory. 拆解/检验 requests keep their old hidden
+     * treatment (''), which also tells the caller to drop them.
+     * @param {unknown} text - one user message's text.
+     * @returns {string} the short label, or '' for a request that stays hidden.
+     */
+    function injectedRequestLabel(text) {
+      if (typeof text !== 'string' || !text.startsWith(HTML_ACT_MARK)) return ''
+      if (!text.includes('【来自笔记 · 习题】')) return ''
+      const scoped = /范围：只做「([^」]+)」这一组习题/u.exec(text)
+      if (scoped !== null) return `解答${scoped[1]}`
+      return '解答本章习题'
+    }
+
+    /**
+     * Paint the injected request rows of one reduced window.
      *
      * The request is the runtime's normal `user/message` (its `source.kind` is
-     * `user`), so no source/id filter can catch it; only the exact text can.
-     * The first match is remembered by its message key, and every later paint
-     * drops that key — the window still holds the event, and a text-only drop
-     * would let the bubble come back on the next paint. A later message with
-     * the same text is a real one: it has its own key and stays.
+     * `user`), so no source/id filter can catch it; only the marker or the exact
+     * text can. A 习题 request becomes one short visible line (`解答习题一`);
+     * every other injected request is dropped as before. The exact-text fallback
+     * (for a request whose marker was lost) is remembered by its message key, and
+     * every later paint drops that key — the window still holds the event, and a
+     * text-only drop would let the bubble come back on the next paint. A later
+     * message with the same text is a real one: it has its own key and stays.
      * @param {object} view - {@link chatMessages}'s result.
      * @param {{ text?: unknown, droppedKey?: string, dropped?: boolean } | null} hidden - the one request this mount hides.
      * @returns {object} the view to paint (the same one when nothing matched).
@@ -642,28 +665,37 @@ import {
     function hideInjectedUserMessage(view, hidden) {
       if (view === null || typeof view !== 'object') return emptyChatView()
       const messages = Array.isArray(view.messages) ? view.messages : []
-      // A 拆解/检验 request carries the marker for the rest of its life, so a
-      // reopened pane (a new mount with no `hidden` ref) still paints it away.
-      const unmarked = messages.filter(message => !(message !== null && typeof message === 'object'
-        && message.role === 'user' && typeof message.text === 'string'
-        && message.text.startsWith(HTML_ACT_MARK)))
-      const visible = unmarked.length === messages.length ? view : { ...view, messages: unmarked }
+      // A request carries the marker for the rest of its life, so a reopened
+      // pane (a new mount with no `hidden` ref) still paints it the same way.
+      let changed = false
+      const painted = []
+      for (const message of messages) {
+        if (message !== null && typeof message === 'object' && message.role === 'user'
+          && typeof message.text === 'string' && message.text.startsWith(HTML_ACT_MARK)) {
+          changed = true
+          const label = injectedRequestLabel(message.text)
+          if (label !== '') painted.push({ ...message, text: label })
+          continue
+        }
+        painted.push(message)
+      }
+      const visible = changed ? { ...view, messages: painted } : view
       if (hidden === null || typeof hidden !== 'object') return visible
       let index = -1
       if (typeof hidden.droppedKey === 'string' && hidden.droppedKey !== '') {
-        index = unmarked.findIndex(message => message !== null && typeof message === 'object'
+        index = painted.findIndex(message => message !== null && typeof message === 'object'
           && message.key === hidden.droppedKey)
       } else if (hidden.dropped !== true && typeof hidden.text === 'string' && hidden.text !== '') {
-        index = unmarked.findIndex(message => message !== null && typeof message === 'object'
+        index = painted.findIndex(message => message !== null && typeof message === 'object'
           && message.role === 'user' && message.streaming !== true && message.text === hidden.text)
         if (index >= 0) {
-          const key = unmarked[index].key
+          const key = painted[index].key
           if (typeof key === 'string' && key !== '') hidden.droppedKey = key
           else hidden.dropped = true
         }
       }
       if (index < 0) return visible
-      return { ...visible, messages: unmarked.filter((message, at) => at !== index) }
+      return { ...visible, messages: painted.filter((message, at) => at !== index) }
     }
 
     /**
@@ -3142,6 +3174,20 @@ import {
         // One turn owes one write: consume the target even when the answer has
         // no usable card, so a later unrelated answer cannot inherit it.
         autoCard.current = null
+        // 2026-12-14 (T-110): an exercise page is written by the model's
+        // `article_pdf` call, not a `pdfdesk-card` fence, so the note page's
+        // 习题 card never learned that its product appeared. The turn is over
+        // now: re-read the note (it projects the product listing) and refresh
+        // this chapter's products so the 习题 card turns from 待写 into the
+        // produced one without a manual reload.
+        if (target.kind === 'exercise-product') {
+          markNoteWritten(target.bookId, target.code)
+          if (typeof props.onArtifactWritten === 'function') props.onArtifactWritten()
+          if (typeof props.loadArtifacts === 'function') {
+            void props.loadArtifacts(target.bookId, target.code, true)
+          }
+          return
+        }
         // B5: a 拆解/检验 answer belongs to an addressed exercise turn, so it
         // knows an address even without a fence. Remember it for this message,
         // or the row could never offer the Host's short fallback; the fence,
@@ -3211,7 +3257,7 @@ import {
           writtenCards.current.delete(signature)
           warn(`the notebook write failed: ${errorTextOf(reason)}`)
         })
-      }, [view, running, sending, lastAnswerKey, refreshNotebook, markNoteWritten, chatKey, props.bookId, props.code, props.onArtifactWritten])
+      }, [view, running, sending, lastAnswerKey, refreshNotebook, markNoteWritten, chatKey, props.bookId, props.code, props.onArtifactWritten, props.loadArtifacts])
 
       // C4: the session panel's context column. One bounded, one-shot read of
       // the conversation chapter's rows when the panel opens; results land in a

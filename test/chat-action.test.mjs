@@ -196,6 +196,32 @@ ok('a marked request stays hidden on a fresh mount',
     const painted = hideInjectedUserMessage(marked, null)
     return painted.messages.length === 1 && painted.messages[0].key === 'msg:8'
   })())
+// 2026-12-14 (T-110): a 习题 request is the one injected turn the reader wants to
+// see, as one short line, so two rounds on different sections are distinguishable.
+ok('a 习题 request is painted as one short 解答习题一 line',
+  (() => {
+    const request = '\u2063【来自笔记 · 习题】\n地址：thm-exr-8\n'
+      + '范围：只做「习题一」这一组习题，共 7 题，地址按书上顺序如下：\nthm-exr-1\n'
+      + '需求：只做上面这些地址的题…'
+    const painted = hideInjectedUserMessage(viewOf([
+      user('msg:10', request),
+      assistant('msg:11', '已生成'),
+    ]), null)
+    return painted.messages.length === 2 && painted.messages[0].role === 'user'
+      && painted.messages[0].text === '解答习题一'
+      && painted.messages[1].key === 'msg:11'
+  })())
+ok('a chapter-wide 习题 request reads 解答本章习题',
+  (() => {
+    const request = '\u2063【来自笔记 · 习题】\n地址：thm-exr-8\n需求：请按习题写法把本章习题做成 HTML 产物…'
+    const painted = hideInjectedUserMessage(viewOf([user('msg:12', request)]), null)
+    return painted.messages.length === 1 && painted.messages[0].text === '解答本章习题'
+  })())
+// 2026-12-14 (T-110): the exercise product is written by `article_pdf`, not a
+// `pdfdesk-card` fence, so the turn must refresh the note page and the chapter's
+// products itself or the 习题 card stays 待写 until a manual reload.
+ok('an exercise page turn re-reads the note page and the chapter products',
+  /if \(target\.kind === 'exercise-product'\) \{[\s\S]{0,600}markNoteWritten\(target\.bookId, target\.code\)[\s\S]{0,300}props\.loadArtifacts\(target\.bookId, target\.code, true\)/u.test(paneText))
 
 /* ------------------------------------------------------- write signature -- */
 const block = { type: 'qa', fields: { position: 'p1', stuck: 's', answer: 'a', check: 'c' } }

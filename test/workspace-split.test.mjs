@@ -894,7 +894,7 @@ ok('the note stage remounts on the revision in both surfaces',
 // locate 落点 / 自动写回) is a write the open note page cannot see, so the chat
 // reports it up; only the reader owns the revision the note stage remounts on.
 ok('a chat-side notebook write re-reads the chapter\'s open note page',
-  /const markNoteWritten = useCallback\(\(\) => setNotePageRevision\(value => value \+ 1\), \[\]\)/u.test(paneText)
+  /const markNoteWritten = useCallback\(\(\) => \{[\s\S]{0,400}forgetNoteHtml\(bookId, code\)[\s\S]{0,200}setNotePageRevision\(value => value \+ 1\)/u.test(paneText)
   && /onNoteWritten: markNoteWritten,/u.test(paneText)
   && (splitText.match(/onNoteWritten: props\.onNoteWritten,/gu) ?? []).length === 3,
   (splitText.match(/onNoteWritten[^,\n]*/gu) ?? []))

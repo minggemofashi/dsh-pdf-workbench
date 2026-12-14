@@ -136,7 +136,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       // hide/restore actions do below. The stage is keyed by this counter, so a
       // bump remounts it; the chat reports the chapter it wrote, so a
       // conversation switched to another chapter never remounts this one.
-      const markNoteWritten = useCallback(() => setNotePageRevision(value => value + 1), [])
+      const markNoteWritten = useCallback(() => {
+        // Drop the stage's cached HTML as well as remounting it: the stage's
+        // fetch de-duplicates by chapter+view, so a bump alone would paint the
+        // same bytes back and the card would look frozen (the T-104/T-110 bug).
+        if (bookId !== '' && code !== '') forgetNoteHtml(bookId, code)
+        setNotePageRevision(value => value + 1)
+      }, [bookId, code])
       // N2b/N3: the note page's linked exercise cards name their product by a
       // bare stem, and only the chapter's artifact listing says which page that
       // stem is. A split pane reads that listing anyway; the 100% column would
