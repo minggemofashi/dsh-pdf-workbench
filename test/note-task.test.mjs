@@ -167,7 +167,8 @@ const COVERAGE_MISSING = ['thm-thm-1.3', 'thm-thm-1.7', 'thm-thm-1.11', 'thm-thm
 
 /**
  * One section with 24 addressed entries: the section card plus 15 定理 and 8
- * 习题 (`exr`). The note task never writes 习题, so 16 addresses are expected.
+ * 习题 (`exr`). The note task never writes 习题, and the section's own row is a
+ * heading rather than a card (2026-12-14), so 15 addresses are expected.
  * @param {string} code - chapter code.
  * @returns {object} a `format: 1` source record.
  */
@@ -2512,8 +2513,10 @@ ok('a rerun fills missing classes without duplicating the first block',
 /* ------------------- 片 G: coverage + only (只补缺的地址) -- */
 {
   // 24 addresses in the section's window: the section card, 15 定理 and 8 习题.
-  // 习题 are never written by the note task, so 16 are expected and the answer
-  // below writes 12 of them, leaving exactly the 4 of `COVERAGE_MISSING`.
+  // 习题 are never written by the note task and the section row is prose, so 15
+  // are expected and the answer below writes 11 of them, leaving exactly the 4
+  // of `COVERAGE_MISSING`. (The answer also writes a card at `s-1.1`; it is a
+  // real card the page renders, it just is not part of the expectation.)
   await writeSource(library, 'book1', 'c20', coverageSource('c20'))
   const written = ['s-1.1']
   for (let n = 1; n <= 15; n += 1) {
@@ -2529,14 +2532,14 @@ ok('a rerun fills missing classes without duplicating the first block',
   ok('a section run that covers most of its addresses is accepted',
     started.ok === true && typeof started.taskId === 'string', started)
   const task = await waitTask(harness, started.taskId, 'done')
-  ok('coverage expects 16 non-exercise addresses out of 24 and counts the 12 written',
+  ok('coverage expects 15 note-card addresses out of 24 and counts the 11 written',
     task.coverage !== undefined && task.coverage !== null
-    && task.coverage.expected === 16 && task.coverage.written === 12
+    && task.coverage.expected === 15 && task.coverage.written === 11
     && task.coverage.missing.join(',') === COVERAGE_MISSING.join(','), task.coverage)
   const coverageLog = await waitTaskLog(harness, started.taskId)
   ok('the support log carries the same coverage record',
     coverageLog.coverage !== undefined && coverageLog.coverage !== null
-    && coverageLog.coverage.expected === 16 && coverageLog.coverage.written === 12
+    && coverageLog.coverage.expected === 15 && coverageLog.coverage.written === 11
     && coverageLog.coverage.missing.join(',') === COVERAGE_MISSING.join(','), coverageLog.coverage)
   ok('the section prompt lists the 16 non-exercise addresses and no exercise one',
     coverageLog.prompt.includes('共 16 个，下面列出 16 个')
@@ -2550,11 +2553,11 @@ ok('a rerun fills missing classes without duplicating the first block',
   const failing = makeHarness({ output: '这不是 JSONL' })
   const failedStart = await startGenerate(failing, 'c20', { scope: 'section', section: '1.1' })
   const failedTask = await waitTask(failing, failedStart.taskId, 'failed')
-  ok('a failed run carries expected 16 / written 0 / every address missing',
+  ok('a failed run carries expected 15 / written 0 / every address missing',
     failedTask.coverage !== undefined && failedTask.coverage !== null
-    && failedTask.coverage.expected === 16 && failedTask.coverage.written === 0
-    && failedTask.coverage.missing.length === 16
-    && failedTask.coverage.missing[0] === 's-1.1', failedTask.coverage)
+    && failedTask.coverage.expected === 15 && failedTask.coverage.written === 0
+    && failedTask.coverage.missing.length === 15
+    && failedTask.coverage.missing[0] === 'thm-thm-1.1', failedTask.coverage)
 
   // `only`: c21 starts with an empty notebook. The answer names the two missing
   // addresses and one address outside the list; the stray one is dropped with a
@@ -2613,7 +2616,7 @@ ok('a rerun fills missing classes without duplicating the first block',
   const emptyTask = await waitTask(emptyHarness, emptyStarted.taskId, 'done')
   const emptyLog = await waitTaskLog(emptyHarness, emptyStarted.taskId)
   ok('an empty only array means no restriction',
-    emptyTask.coverage !== undefined && emptyTask.coverage.expected === 16
+    emptyTask.coverage !== undefined && emptyTask.coverage.expected === 15
     && !emptyLog.prompt.includes('本次只补这些地址'), emptyTask.coverage)
 
   // The wording itself, without a live run.

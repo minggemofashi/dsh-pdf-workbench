@@ -127,6 +127,31 @@ ok('an exercise-ask act with an address and a group name is a chat turn',
 ok('exercise-ask stays off the pane list, so the chat takes it',
   isBridgePaneAct('exercise-ask') === false && BRIDGE_ACT_ACTIONS.includes('exercise-ask') === true
   && BRIDGE_ACT_PANE_ACTIONS.includes('exercise-ask') === false)
+ok('a scoped exercise-ask act carries the run it is about',
+  (() => {
+    const out = readActMessage(actEvent(frame, {
+      type: BRIDGE_ACT_TYPE, action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一',
+      exercises: 'thm-exr-1.1,thm-exr-1.2',
+    }), frame)
+    return out !== null && out.exercises === 'thm-exr-1.1,thm-exr-1.2'
+      && out.text === '习题一' && out.action === 'exercise-ask'
+  })())
+ok('an act without a run keeps exactly the old shape',
+  (() => {
+    const out = readActMessage(actEvent(frame, {
+      type: BRIDGE_ACT_TYPE, action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一',
+    }), frame)
+    return out !== null && out.exercises === undefined
+      && JSON.stringify(Object.keys(out)) === '["action","address","text","block","blocks","link","pages","answer"]'
+  })())
+ok('a malformed or over-long run is dropped and the act kept',
+  ['bad address', 'thm-exr-1.1,,thm-exr-1.2', Array.from({ length: 61 }, (_, index) => `thm-exr-${index}`).join(',')]
+    .every(exercises => {
+      const out = readActMessage(actEvent(frame, {
+        type: BRIDGE_ACT_TYPE, action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一', exercises,
+      }), frame)
+      return out !== null && out.action === 'exercise-ask' && out.exercises === undefined
+    }))
 ok('a walk or check act needs no 题干: the pane answers it, not the model',
   readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2' }), frame)?.action === 'walk'
   && readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'check', address: 'thm-1.2' }), frame)?.action === 'check'

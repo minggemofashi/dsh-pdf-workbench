@@ -455,6 +455,13 @@ function chineseNumberOf(value) {
  *   of the run; missing on every card outside one.
  * @property {'first' | 'mid' | 'last' | 'only'} [exampleGroupPos] - where this
  *   row sits in its example run; `only` for a run of one.
+ * @property {string[]} [exercises] - the exercise addresses this row's 习题
+ *   circle asks for (2026-12-14): the section's run, or the covered problems of
+ *   the product the row opens. Present only on an exercise group row; the page
+ *   turns it into the request's scope instead of 「本章习题」.
+ * @property {string} [label] - the row's own short name (`习题一`), present only
+ *   on an exercise group row: the circle quotes it as the product's 习题 number
+ *   and as the button's label.
  */
 
 /**
@@ -2315,16 +2322,24 @@ function skeletonExerciseLabelOf(section) {
  * written still renders its own content, exactly as before. A run covered by a
  * produced exercise page is represented by that page's one link row instead
  * ({@link renderExerciseNode}), so no duplicate group row is printed.
+ * 2026-12-14: the descriptor also carries the run's own addresses
+ * (`exercises`), so the page's 习题 circle can ask the exercise session for this
+ * section's problems only — it used to send 「本章习题」 and the model wrote the
+ * whole chapter.
  * @param {object} section - the section owning the run.
  * @param {string} address - the run's first problem.
  * @param {ProjectionOutput | null} output - where to record the row.
+ * @param {string[]} [exercises] - every exercise address of the run, in book order.
  * @returns {string[]} the one callout, or [] for an unusable address.
  */
-function skeletonExerciseRowCallouts(section, address, output) {
+function skeletonExerciseRowCallouts(section, address, output, exercises = []) {
   if (!isNoteAddress(address)) return []
   const label = skeletonExerciseLabelOf(section)
   if (output !== null) {
-    output.callouts.push({ address, anchorId: true, block: '', hidden: false, link: '', skeleton: true })
+    const list = exercises.filter(item => isNoteAddress(item))
+    output.callouts.push(list.length === 0
+      ? { address, anchorId: true, block: '', hidden: false, link: '', skeleton: true, label }
+      : { address, anchorId: true, block: '', hidden: false, link: '', skeleton: true, label, exercises: list })
     output.rendered.add(address)
     output.toc.push({ kind: 'card', label, anchor: `${ADDRESS_ANCHOR_PREFIX}${address}` })
   }
@@ -2687,6 +2702,10 @@ function renderExerciseNode(node, group, plan, index, layout, view, output, hidd
         block: '',
         hidden: false,
         link: group.stem,
+        label: group.label,
+        // 2026-12-14: the product row's 习题 circle regenerates exactly the
+        // problems this product covers, never the whole chapter.
+        exercises: group.addresses.slice(),
       })
       output.toc.push({ kind: 'card', label: group.label, link: group.stem, address: group.first })
     }
@@ -2866,6 +2885,7 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
   // if something came out, so the caller records every callout, TOC candidate
   // and rendered address exactly once and in render order — and the index never
   // offers a jump to an empty page (2026-12-13).
+  /** @type {ProjectionOutput} */
   const collected = { callouts: [], toc: [], rendered: new Set() }
   const chunks = [`## ${label}`]
   if (entry !== null) {
@@ -2881,6 +2901,14 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
   const coveredRun = exercises !== null && nodes.some(node => (
     node.type === 'theorem' && exercises.byAddress.has(node.theorem.id)
   ))
+  // 2026-12-14: the section's own exercise addresses, in book order. The 待写
+  // group row carries them so the chat round it starts can ask for exactly this
+  // section's problems instead of 「本章习题」 (the whole chapter's 38).
+  const sectionExercises = []
+  for (const address of owned) {
+    const ownedEntry = index.byAddress.get(address)
+    if (ownedEntry !== undefined && ownedEntry.kind === 'exercise') sectionExercises.push(address)
+  }
   /** The callout range each node rendered, in render order (2026-12-14, 片 I). */
   const spans = []
   let exerciseGroup = false
@@ -2888,7 +2916,7 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
     if (skeleton && !coveredRun && isSkeletonExerciseNode(node)) {
       if (!exerciseGroup) {
         exerciseGroup = true
-        chunks.push(...skeletonExerciseRowCallouts(section, node.theorem.id, collected))
+        chunks.push(...skeletonExerciseRowCallouts(section, node.theorem.id, collected, sectionExercises))
       }
       continue
     }
@@ -2899,6 +2927,21 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
   // Consecutive examples are one visual card with one group action; only their
   // own rows carry the fields, so every other descriptor keeps its old shape.
   markExampleGroups(spans, collected.callouts)
+  // 2026-12-14: a section whose run a product only partly covers keeps one 待写
+  // row per leftover problem. Those rows are the same 习题 circle, so they get
+  // the section's run too — a press on 「习题 5」 must not fall back to the whole
+  // chapter's exercises. Only skeleton rows of this section's own exercise
+  // addresses are touched; the reader's Q&A card at such an address is not.
+  if (sectionExercises.length > 0) {
+    const run = sectionExercises.slice()
+    const runLabel = skeletonExerciseLabelOf(section)
+    for (const item of collected.callouts) {
+      if (item.skeleton !== true || item.label !== undefined || item.exercises !== undefined) continue
+      if (!sectionExercises.includes(item.address)) continue
+      item.label = runLabel
+      item.exercises = run.slice()
+    }
+  }
   const placeholder = chunks.length === 1
   // The skeleton page lists every section — a jump to a 待写 section is exactly
   // what its index is for — so there `placeholder` never hides the heading.

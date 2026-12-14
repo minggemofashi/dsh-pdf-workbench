@@ -2057,6 +2057,58 @@ try {
   ok('a page without the bridge draws no ask circle even for a linked descriptor',
     !article(noBridgeAsk).includes('exercise-ask') && !article(noBridgeAsk).includes('pdfdesk-act'),
     article(noBridgeAsk))
+  // 2026-12-14 (scope fix): the circle now names its own row and its run, so the
+  // chat round it starts writes that section's problems instead of 「本章习题」.
+  const scopedAsk = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [{
+      address: 'thm-exr-1.1',
+      link: '',
+      anchorId: true,
+      block: '',
+      skeleton: true,
+      label: '习题一',
+      exercises: ['thm-exr-1.1', 'thm-exr-1.2'],
+    }],
+  })
+  ok('a scoped exercise circle carries its run and its own label',
+    scopedAsk.body.includes('data-pdfdesk-action="exercise-ask" data-pdfdesk-address="thm-exr-1.1"'
+      + ' data-pdfdesk-text="习题一" data-pdfdesk-exercises="thm-exr-1.1,thm-exr-1.2"'), scopedAsk.body)
+  const scopedUnlinked = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [{
+      address: 'thm-exr-3.1',
+      link: '第三章习题3',
+      anchorId: true,
+      block: '',
+      label: '习题三',
+      exercises: ['thm-exr-3.1', 'thm-exr-3.1', 'bad address'],
+    }],
+  })
+  ok('the run is de-duplicated and a bad address never reaches the markup',
+    scopedUnlinked.body.includes('data-pdfdesk-text="习题三" data-pdfdesk-exercises="thm-exr-3.1"')
+    && !scopedUnlinked.body.includes('bad address'), scopedUnlinked.body)
+  const noScope = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [{ address: 'thm-exr-1.1', link: '', anchorId: true, block: '', skeleton: true }],
+  })
+  ok('without a run the circle keeps the old request and the old label',
+    noScope.body.includes('data-pdfdesk-text="习题"')
+    && !noScope.body.includes('data-pdfdesk-exercises'), noScope.body)
+  const longScope = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [{
+      address: 'thm-exr-1.1',
+      link: '',
+      anchorId: true,
+      block: '',
+      skeleton: true,
+      exercises: Array.from({ length: 61 }, (_, index) => `thm-exr-${index}`),
+    }],
+  })
+  ok('a run past the ceiling is dropped whole, never half-quoted',
+    !longScope.body.includes('data-pdfdesk-exercises') && longScope.body.includes('data-pdfdesk-text="习题"'),
+    longScope.body)
 
   // ---- the two generated answers (2026-12-14) ------------------------------
   // A note page's two buttons write their answer as a block, and the projection
@@ -2485,6 +2537,12 @@ try {
     && bridgeScript.includes("'pdfdesk:act'") && bridgeScript.includes("'[data-pdfdesk-action]'")
     && bridgeScript.includes('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/')
     && bridgeScript.includes('window.parent.postMessage') && bridgeScript.includes('scrollIntoView'))
+  // 2026-12-14 (scope fix): the 习题 circle's run travels like `blocks` does —
+  // read from the button, validated by the page's own rule, posted with the act.
+  ok('the bridge forwards the 习题 circle\'s run to the pane',
+    bridgeScript.includes("getAttribute('data-pdfdesk-exercises')")
+    && bridgeScript.includes('message.exercises = exercises')
+    && bridgeScript.includes('var EXERCISES = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}'), bridgeScript)
   ok('the bridge carries no eval, storage, outer URL or HTML sink',
     !/\beval\b|localStorage|sessionStorage|document\.cookie|innerHTML|https?:|fetch\(|XMLHttpRequest|import\(/u
       .test(bridgeScript), bridgeScript)

@@ -360,6 +360,45 @@ ok('the 习题产物 request still names the pressed address, and a bad one yiel
   && htmlActRequest({ action: 'exercise-ask', address: 'bad address', text: '习题一' }) === ''
   && htmlActKindOf('make-harder', 'thm-exr-1.1').kind === '')
 
+/* ------- 2026-12-14: the circle's run, not 「本章习题」 (scope fix) -------- */
+// A 习题 card's circle used to ask for the whole chapter; clicking 「习题五」 then
+// wrote all 38 problems under one number. The act now carries the row's run (the
+// section's exercise addresses, or the problems a linked product covers), and
+// the request quotes exactly that list.
+const run = ['thm-exr-1-s5.5', 'thm-exr-2-s5.5', 'thm-exr-3-s5.5', 'thm-exr-4-s5.5'].join(',')
+const scopedAsk = htmlActRequest({
+  action: 'exercise-ask', address: 'thm-exr-1-s5.5', text: '习题五', exercises: run,
+})
+ok('a scoped 习题 request lists the run and forbids the rest of the chapter',
+  scopedAsk.includes('\n范围：只做「习题五」这一组习题，共 4 题')
+  && scopedAsk.includes('\nthm-exr-1-s5.5\nthm-exr-2-s5.5\nthm-exr-3-s5.5\nthm-exr-4-s5.5\n')
+  && scopedAsk.includes('本章其它节一题都不要做')
+  && scopedAsk.includes('addresses 就按上面这个顺序逐条传')
+  && scopedAsk.includes('习题号用「习题五」')
+  && scopedAsk.includes('format:"html"')
+  && scopedAsk.includes('layout:"handout"')
+  && !scopedAsk.includes('请按习题写法把本章习题做成'),
+  scopedAsk)
+ok('a scoped 习题 request is not the chapter-wide one', scopedAsk !== askRequest
+  && askRequest.includes('请按习题写法把本章习题做成'), askRequest.slice(0, 200))
+ok('an empty, bad or over-long run falls back to the chapter-wide request',
+  htmlActRequest({ action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一', exercises: '' }) === askRequest
+  && htmlActRequest({ action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一', exercises: 'bad address' }) === askRequest
+  && htmlActRequest({
+    action: 'exercise-ask',
+    address: 'thm-exr-1.1',
+    text: '习题一',
+    exercises: Array.from({ length: 61 }, (_, index) => `thm-exr-${index}`).join(','),
+  }).includes('只做「习题一」这一组'))
+ok('the run is de-duplicated and a bad entry never reaches the request',
+  (() => {
+    const text = htmlActRequest({
+      action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一',
+      exercises: 'thm-exr-1.1,thm-exr-1.1,bad address,thm-exr-1.2',
+    })
+    return text.includes('共 2 题') && text.includes('\nthm-exr-1.1\nthm-exr-1.2\n')
+  })())
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`HTML ACT KINDS FAILED (${failures})`)

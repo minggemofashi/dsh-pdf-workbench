@@ -1393,6 +1393,13 @@ same('a fully pruned polished notebook has no TOC',
   same('one descriptor carries the product stem for the whole group',
     groupCallout.map(item => [item.address, item.anchorId, item.block, item.hidden]),
     [[EXR_IDS[0], false, '', false]])
+  // 2026-12-14: the row's 习题 circle names the run it covers and the group's own
+  // label, so its chat round asks for these problems instead of 「本章习题」.
+  ok('the group descriptor carries the run and the label for the circle',
+    groupCallout.length === 1
+    && groupCallout[0].label === '习题四'
+    && JSON.stringify(groupCallout[0].exercises) === JSON.stringify(EXR_IDS),
+    groupCallout)
   // A covered address has no place of its own, so it must not get an invisible
   // anchor either — the group row is where the reader is sent.
   ok('no covered address gets an invisible anchor',
@@ -1401,6 +1408,16 @@ same('a fully pruned polished notebook has no TOC',
     grouped.callouts)
   same('the covered group adds no callout beyond its row and the reader\'s card',
     grouped.callouts.filter(item => EXR_IDS.includes(item.address)).length, 2)
+  // A fresh chapter's page lists the section's exercises as one 待写 row; that row
+  // carries the same scope, so its circle is useful before any product exists.
+  const freshSkeleton = projectNoteDocument({ format: 1, cards: [] }, GROUP_SOURCE, { view: 'full', skeleton: true })
+  const skeletonRow = freshSkeleton.callouts.find(item => item.skeleton === true && Array.isArray(item.exercises))
+  ok('a 待写 exercise row names its run and its group label too',
+    skeletonRow !== undefined
+    && skeletonRow.label === '习题四'
+    && skeletonRow.exercises.includes(EXR_IDS[0])
+    && skeletonRow.exercises.includes(EXR_IDS[EXR_IDS.length - 1]),
+    skeletonRow)
 
   // A notebook whose only card is the client's 「加载习题」 block (a title and a
   // product stem, no text) is not the empty state: it renders the link card.

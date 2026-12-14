@@ -716,7 +716,8 @@ async function noteHtml(harness, input = {}) {
     && groupCard.includes('data-pdfdesk-link="' + C05_STEM + '"')
     && new RegExp('<p class="pdfdesk-co-title">[^<]*</p>\\n<span class="pdfdesk-act-group">'
       + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="exercise-ask"'
-      + ' data-pdfdesk-address="thm-exr-1-s4.5" data-pdfdesk-text="习题"'
+      + ' data-pdfdesk-address="thm-exr-1-s4.5" data-pdfdesk-text="习题五"'
+      + ' data-pdfdesk-exercises="thm-exr-1-s4.5,thm-exr-2-s4.5"'
       + ' title="去习题会话生成" aria-label="去习题会话生成">', 'u').test(groupCard)
     && (groupCard.match(/class="pdfdesk-act"/gu) ?? []).length === 1,
     groupCard)

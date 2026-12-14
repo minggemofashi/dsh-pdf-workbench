@@ -230,6 +230,14 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      */
     const BRIDGE_ADDRESS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/
 
+    /**
+     * The exercise addresses a 习题 circle may name (2026-12-14): comma-separated
+     * P4 addresses, at most sixty, in book order. The page posts the row's run so
+     * the chat round asks for that section's problems instead of 「本章习题」; the
+     * list is only a scope, never a write.
+     */
+    const BRIDGE_ACT_EXERCISES_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}(,[A-Za-z0-9][A-Za-z0-9._:-]{0,199}){0,59}$/
+
     /** The two kinds of page that carry the bridge. */
     const BRIDGE_FRAME_KINDS = Object.freeze(['note', 'html'])
     const BRIDGE_FRAME_KIND_SET = new Set(BRIDGE_FRAME_KINDS)
@@ -399,6 +407,19 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * One act's exercise scope, or '' when the field is absent or malformed
+     * (2026-12-14). It is the 习题 circle's own row list — comma-separated P4
+     * addresses — and the pane only quotes it into the request; a malformed list
+     * is dropped whole rather than half-quoted into a request that names a
+     * problem the reader never asked for.
+     * @param {*} value - the message's `exercises`.
+     * @returns {string} the list to carry, or ''.
+     */
+    function bridgeActExercises(value) {
+      return typeof value === 'string' && BRIDGE_ACT_EXERCISES_PATTERN.test(value) ? value : ''
+    }
+
+    /**
      * One act's answer family, or '' when the field is absent or malformed.
      * @param {*} value - the message's `answer`.
      * @returns {string} `walk` or `check`, or ''.
@@ -458,6 +479,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       if (!isBridgeAddress(data.address) && pages === '') return null
       const text = bridgeActText(data.text)
       if (text === '' && !paneAct) return null
+      const exercises = bridgeActExercises(data.exercises)
       return {
         action,
         address: isBridgeAddress(data.address) ? data.address : '',
@@ -467,6 +489,8 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
         link: bridgeActLink(data.link),
         pages,
         answer: bridgeActAnswer(data.answer),
+        // Only a 习题 circle names a run; every other act keeps the shape it had.
+        ...(exercises === '' ? {} : { exercises }),
       }
     }
 

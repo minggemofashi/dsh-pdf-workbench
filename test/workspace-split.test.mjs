@@ -93,6 +93,9 @@ ok('the drag rounds to three decimals', String(ratioFromDrag(0.5, 0, 123, 400)).
 // 片 D: the `＋` menu offers every produced file a pane can show — a produced
 // PDF (`note` tab) and the HTML screen product (the `html` tab the artifacts
 // panel draws). One row per stem, HTML first, sorted by display name.
+// 2026-12-14: a `format:"html"` product has only its `.md` on disk until the
+// reader opens it, so the menu now names the screen page that source produces
+// (`<stem>.html`) — ranking `.html` > `.md` > `.pdf`, exactly like the chat.
 const items = [
   { name: 'b 笔记.pdf', kind: 'pdf' },
   { name: 'a 笔记.pdf', kind: 'pdf' },
@@ -105,16 +108,21 @@ const products = productFiles({ items })
 ok('the HTML and the PDF products are both pane documents', products.length === 2, products)
 ok('a same-stem HTML wins over its PDF',
   products[0].name === 'a 笔记.html' && products[0].kind === 'html', products)
-ok('a PDF-only product stays a note row',
-  products[1].name === 'b 笔记.pdf' && products[1].kind === 'note', products)
+ok('a Markdown product names the screen page it is rendered from',
+  products[1].name === 'b 笔记.html' && products[1].kind === 'html', products)
 ok('the add menu sorts by display name',
-  products.map(item => item.name).join('|') === 'a 笔记.html|b 笔记.pdf', products)
+  products.map(item => item.name).join('|') === 'a 笔记.html|b 笔记.html', products)
 ok('duplicate rows collapse', products.filter(item => item.name === 'a 笔记.html').length === 1, products)
 ok('a chapter with only PDFs is still one note row',
   (() => {
     const only = productFiles({ items: [{ name: 'only.pdf', kind: 'pdf' }] })
     return only.length === 1 && only[0].name === 'only.pdf' && only[0].kind === 'note'
   })(), productFiles({ items: [{ name: 'only.pdf', kind: 'pdf' }] }))
+ok('a chapter with only a Markdown product lists its screen page',
+  (() => {
+    const only = productFiles({ items: [{ name: 'only.md', kind: 'text' }] })
+    return only.length === 1 && only[0].name === 'only.html' && only[0].kind === 'html'
+  })(), productFiles({ items: [{ name: 'only.md', kind: 'text' }] }))
 ok('a missing listing is an empty menu', productFiles(undefined).length === 0, productFiles(undefined))
 ok('a malformed listing is an empty menu', productFiles({ items: [null, 1, {}] }).length === 0, productFiles({ items: [null, 1, {}] }))
 
@@ -158,10 +166,10 @@ ok('a malformed chat listing is empty',
 // 片 D: the `＋` menu's list is folded by the same stem rule as the chat's, but
 // it offers the real files (no synthesized HTML) and always names the tab kind.
 ok('the pane menu folds the same stems as the chat, HTML first',
-  productFiles(chatListing).map(item => item.name).join('|') === 'a 笔记.html|b 笔记.pdf|c 笔记.pdf',
+  productFiles(chatListing).map(item => item.name).join('|') === 'a 笔记.html|b 笔记.html|c 笔记.pdf|d 笔记.html',
   productFiles(chatListing))
 ok('the pane menu names the tab kind of every row',
-  productFiles(chatListing).map(item => item.kind).join('|') === 'html|note|note',
+  productFiles(chatListing).map(item => item.kind).join('|') === 'html|html|note|html',
   productFiles(chatListing))
 
 /* -------------------------------- a picked product opens its own tab kind -- */

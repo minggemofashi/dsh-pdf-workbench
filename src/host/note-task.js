@@ -1188,6 +1188,13 @@ function scopedCards(task, cards) {
  * page can say 「16 个里写了 12 个」 instead of silently leaving holes. A
  * failed/cancelled run computes the same expectation with no written address:
  * the expected set is still known, the notebook is untouched.
+ *
+ * 2026-12-14: the index also carries addresses no card is ever asked for — a
+ * section's own row (`family: 'section'`), a figure or a table (`kind: 'guide'`,
+ * `family: 'figure' | 'table'`). The prompt only asks for 定理/定义/例子/证明,
+ * so counting those prose rows left `c19` permanently showing 缺口 for 7 section
+ * addresses the model is right not to write. They are no longer expected, and
+ * 「补齐缺的」 therefore never asks for them.
  * @param {object} task - the running task.
  * @param {string[]} writtenAddresses - addresses whose cards were written.
  * @returns {{ expected: number, written: number, missing: string[] }} the coverage; `missing` lists at most {@link NOTE_COVERAGE_MISSING} addresses in index order.
@@ -1204,6 +1211,7 @@ function coverageOf(task, writtenAddresses) {
   const expected = []
   for (const [address, entry] of index.byAddress) {
     if (entry.kind === 'exercise') continue
+    if (isProseAddressEntry(entry)) continue
     if (scope !== null && !scope.has(address)) continue
     if (only !== null && !only.has(address)) continue
     expected.push(address)
@@ -1213,6 +1221,22 @@ function coverageOf(task, writtenAddresses) {
     written: expected.filter(address => written.has(address)).length,
     missing: expected.filter(address => !written.has(address)).slice(0, NOTE_COVERAGE_MISSING),
   }
+}
+
+/**
+ * Whether one index entry is a prose row no note card is ever written at.
+ *
+ * A section renders as a heading, never as a card; a figure or a table has no
+ * card type either. The prompt's address index still lists them (they are real
+ * addresses a reader can jump to), so the coverage report has to know they are
+ * not part of what a run was supposed to write — otherwise the page shows a gap
+ * the model is correct to leave (2026-12-14, `c19`'s seven `s-*` rows).
+ * @param {{ family?: unknown }} entry - one `buildNoteIndex` entry.
+ * @returns {boolean} true for `section` / `figure` / `table`.
+ */
+function isProseAddressEntry(entry) {
+  const family = isRecord(entry) ? entry.family : ''
+  return family === 'section' || family === 'figure' || family === 'table'
 }
 
 /**

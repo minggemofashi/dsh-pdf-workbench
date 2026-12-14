@@ -249,10 +249,20 @@ const BRIDGE_LINK_PATTERN = '^[^\\\\/:*?"<>|]{1,160}$'
  */
 const BRIDGE_PAGES_PATTERN = '^[0-9]{1,4}(,[0-9]{1,4}){0,19}$'
 
+/**
+ * The exercise addresses one 习题 circle may carry (2026-12-14): comma-separated
+ * P4 addresses — the same shape {@link BRIDGE_ADDRESS_PATTERN} accepts — at most
+ * {@link ANCHOR_EXERCISES_MAX} of them, in book order. The page posts the list as
+ * the scope of the chat round it starts, so a section's circle can no longer ask
+ * for 「本章习题」.
+ */
+const BRIDGE_EXERCISES_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}(,[A-Za-z0-9][A-Za-z0-9._:-]{0,199}){0,59}$'
+
 /** The compiled rules the renderer itself validates a descriptor's `block`/`link` with. */
 const BLOCK_ID = new RegExp(BRIDGE_BLOCK_PATTERN, 'u')
 const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
 const PAGE_LIST = new RegExp(BRIDGE_PAGES_PATTERN, 'u')
+const EXERCISE_LIST = new RegExp(BRIDGE_EXERCISES_PATTERN, 'u')
 
 /** The most blocks one example run's group action may carry (2026-12-14, 片 I). */
 const GROUP_BLOCKS_MAX = 50
@@ -332,6 +342,7 @@ const BRIDGE_SCRIPT = `(function () {
   var BLOCKS = /${BRIDGE_BLOCKS_PATTERN}/;
   var LINK = /${BRIDGE_LINK_PATTERN}/;
   var PAGES = /${BRIDGE_PAGES_PATTERN}/;
+  var EXERCISES = /${BRIDGE_EXERCISES_PATTERN}/;
   var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
@@ -399,6 +410,10 @@ const BRIDGE_SCRIPT = `(function () {
     if (answer === 'walk' || answer === 'check') message.answer = answer;
     var link = String(button.getAttribute('data-pdfdesk-link') || '');
     if (LINK.test(link)) message.link = link;
+    // 2026-12-14: the 习题 circle names the problems it is about, so the round it
+    // starts writes that section's run instead of the whole chapter's.
+    var exercises = String(button.getAttribute('data-pdfdesk-exercises') || '');
+    if (EXERCISES.test(exercises)) message.exercises = exercises;
     if (pages !== '') message.pages = pages;
     window.parent.postMessage(message, '*');
     // A page action spends money (one OCR request per click), so the press
@@ -1776,6 +1791,55 @@ function exampleGroupPosOf(value) {
     : ''
 }
 
+/** The most exercise addresses one 习题 group row may name (a chapter's whole run). */
+const ANCHOR_EXERCISES_MAX = 60
+
+/** The longest row label a 习题 circle may name (「习题一」 is four characters). */
+const ANCHOR_LABEL_MAX = 40
+
+/**
+ * The exercise addresses one 习题 group row asks its chat round for
+ * (2026-12-14).
+ *
+ * The projection lists the addresses of the section's run (or of the product a
+ * linked row opens); the page turns them into the request's scope, so the round
+ * writes that section's problems instead of 「本章习题」. Each value is
+ * re-validated here — a page may carry only P4 addresses — de-duplicated in
+ * book order and capped at {@link ANCHOR_EXERCISES_MAX}; anything unusable is
+ * dropped one entry at a time, and an empty result means no scope attribute at
+ * all (the button then falls back to the old chapter-wide request).
+ * @param {unknown} value - the descriptor's `exercises`.
+ * @returns {string} the comma-separated addresses, or ''.
+ */
+function exercisesAttributeOf(value) {
+  if (!Array.isArray(value)) return ''
+  const seen = new Set()
+  for (const item of value) {
+    if (typeof item !== 'string' || !isNoteAddress(item) || seen.has(item)) continue
+    seen.add(item)
+    if (seen.size > ANCHOR_EXERCISES_MAX) return ''
+  }
+  return [...seen].join(',')
+}
+
+/**
+ * The short row label a 习题 circle names (「习题一」 …), or ''.
+ *
+ * The projection owns the label (it prints the same string as the row's title);
+ * the page only carries it through as the button's text, so a click can name the
+ * group without re-reading the rendered heading. Anything with a line break, a
+ * control character or more than {@link ANCHOR_LABEL_MAX} characters is dropped
+ * rather than put into a button label and a chat request.
+ * @param {unknown} value - the descriptor's `label`.
+ * @returns {string} the label, or ''.
+ */
+function anchorLabelOf(value) {
+  if (typeof value !== 'string') return ''
+  const label = value.replace(/\s+/gu, ' ').trim()
+  if (label === '' || label.length > ANCHOR_LABEL_MAX) return ''
+  return label
+}
+
 /**
  * The note-card deep-link attributes one callout may carry.
  *
@@ -1802,12 +1866,12 @@ function exampleGroupPosOf(value) {
  * Every other callout gets null, and therefore no quiz markup at all.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '' }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I).
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I), the 习题 circle's scope and its row label (2026-12-14).
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '' }} */
+  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} */
   const none = {
     attributes: '',
     address: '',
@@ -1820,6 +1884,8 @@ function calloutAnchorAttributes(token, env) {
     skeleton: false,
     exampleGroup: null,
     exampleGroupPos: '',
+    exercises: '',
+    label: '',
   }
   // A callout spliced in from an exercise break-down is not part of the
   // projection's list: it must not consume the address of a later card.
@@ -1845,9 +1911,11 @@ function calloutAnchorAttributes(token, env) {
   // card carries the run's one control.
   const exampleGroup = exampleGroupOf(entry.exampleGroup)
   const exampleGroupPos = exampleGroup === null ? '' : exampleGroupPosOf(entry.exampleGroupPos)
+  const exercises = exercisesAttributeOf(entry.exercises)
+  const label = anchorLabelOf(entry.label)
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
   if (entry.anchorId !== true) {
-    return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton, exampleGroup, exampleGroupPos }
+    return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton, exampleGroup, exampleGroupPos, exercises, label }
   }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
@@ -1863,6 +1931,8 @@ function calloutAnchorAttributes(token, env) {
     skeleton,
     exampleGroup,
     exampleGroupPos,
+    exercises,
+    label,
   }
 }
 
@@ -2715,18 +2785,25 @@ const EXERCISE_ASK_TEXT = '习题'
  *
  * The press names the card by its address (the card's own action is
  * `open-exercise`, but the bridge reads the nearest action element, and the
- * circle is that element) and repeats the card's text: the descriptor list
- * carries no headline, so the card's own label rides along and the chat round
- * has something to name.
+ * circle is that element) and carries the row's own label — 「习题一」 … — as its
+ * text. 2026-12-14: it also carries the run's exercise addresses, so the chat
+ * round asks for that section's problems only; before this the request said
+ * 「本章习题」 and the model wrote the whole chapter under one 习题 number.
  * @param {{ style: { slug: string } }} callout - the callout meta.
- * @param {{ address: string }} anchor - the callout's validated facts.
+ * @param {{ address: string, exercises?: string, label?: string }} anchor - the callout's validated facts.
  * @returns {string} the button HTML, or '' for a callout that is not an exercise group row.
  */
 function exerciseAskButton(callout, anchor) {
   if (callout.style.slug !== 'exercise' || anchor.address === '') return ''
+  const text = typeof anchor.label === 'string' && anchor.label !== '' ? anchor.label : EXERCISE_ASK_TEXT
+  const exercises = typeof anchor.exercises === 'string' ? anchor.exercises : ''
+  const scope = exercises === '' || !EXERCISE_LIST.test(exercises)
+    ? ''
+    : ` data-pdfdesk-exercises="${escapeAttr(exercises)}"`
   return `<button type="button" class="pdfdesk-act"`
     + ` data-pdfdesk-action="${BRIDGE_ACTION_ASK_EXERCISE}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
-    + ` data-pdfdesk-text="${escapeAttr(EXERCISE_ASK_TEXT)}"`
+    + ` data-pdfdesk-text="${escapeAttr(text)}"`
+    + scope
     + ` title="去习题会话生成" aria-label="去习题会话生成">${actIconHtml('chat')}</button>`
 }
 

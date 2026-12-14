@@ -502,6 +502,33 @@ import {
     }
 
     /**
+     * The exercise addresses a 习题 circle named, as its request lists them.
+     *
+     * The page already validated the list; this repeats the rule at the boundary
+     * that spends money: only P4 addresses, de-duplicated in page order, at most
+     * {@link EXERCISE_SCOPE_MAX}. An empty result means the message carried no
+     * usable scope (a page cached before the field existed), and the caller
+     * falls back to the chapter-wide request instead of quoting half a list.
+     * @param {*} value - the act's `exercises` (comma-separated addresses).
+     * @returns {string[]} the addresses to quote.
+     */
+    function exerciseScopeOf(value) {
+      if (typeof value !== 'string' || value === '') return []
+      const list = []
+      for (const item of value.split(',')) {
+        const address = item.trim()
+        if (address === '' || !isBridgeAddress(address)) continue
+        if (list.includes(address)) continue
+        list.push(address)
+        if (list.length >= EXERCISE_SCOPE_MAX) break
+      }
+      return list
+    }
+
+    /** The most exercise addresses one request may quote (mirrors the page's ceiling). */
+    const EXERCISE_SCOPE_MAX = 60
+
+    /**
      * The request one page act injects into its own slot's conversation (习题;
      * see {@link htmlActSlotOf}).
      *
@@ -525,9 +552,13 @@ import {
      *
      * 2026-12-14 (片 D): `exercise-ask` builds the 习题产物 request instead: one
      * `article_pdf` call (`format:"html"`, `layout:"handout"`) that writes the
-     * chapter's exercises as a handout product. It quotes no 题干, so it is the
-     * one family that does not need `detail.text` — the button's group name is
-     * not the prompt, and an empty one still sends the same request.
+     * chapter's exercises as a handout product. It quotes no 题干.
+     *
+     * 2026-12-14 (scope fix): the circle also carries its row's exercise addresses
+     * and the row's own label, so the request asks for **that section's** problems.
+     * Before this it always said 「本章习题」, and a click on 「习题五」 made the model
+     * write all 38 problems of the chapter under one number (and then fill every
+     * address with the same one, because none of them lined up).
      * @param {*} detail - the window event's `detail` (`{ action, address, text }`).
      * @returns {string} the prompt, or '' when the act is unusable.
      */
@@ -538,9 +569,23 @@ import {
       const act = htmlActKindOf(detail.action, address)
       if (act.kind === '') return ''
       if (act.kind === 'exercise-product') {
+        const label = typeof detail.text === 'string' ? detail.text.replace(/\s+/gu, ' ').trim() : ''
+        const scope = exerciseScopeOf(detail.exercises)
+        const name = label === '' || label === '习题' ? '这一组' : `「${label}」`
+        // A cached page from before 2026-12-14 carries no scope list; it keeps
+        // the old chapter-wide request so the button never becomes a dead one.
+        if (scope.length === 0) {
+          return `${HTML_ACT_MARK}【来自笔记 · 习题】\n地址：${address}\n`
+            + '需求：请按习题写法把本章习题做成 HTML 产物：调用 article_pdf 一次（format:"html"，layout:"handout"），'
+            + '每题 `##` 短题名、题干框最前面写五格难度星标、解答写完整证明；地址按系统段「习题地址索引」逐条传。'
+            + '只要产物，不要在对话里贴全文。'
+        }
         return `${HTML_ACT_MARK}【来自笔记 · 习题】\n地址：${address}\n`
-          + '需求：请按习题写法把本章习题做成 HTML 产物：调用 article_pdf 一次（format:"html"，layout:"handout"），'
-          + '每题 `##` 短题名、题干框最前面写五格难度星标、解答写完整证明；地址按系统段「习题地址索引」逐条传。'
+          + `范围：只做${name}这一组习题，共 ${scope.length} 题，地址按书上顺序如下：\n`
+          + `${scope.join('\n')}\n`
+          + `需求：只做上面这些地址的题，本章其它节一题都不要做、不要猜地址；按习题写法做成 HTML 产物：`
+          + '调用 article_pdf 一次（format:"html"，layout:"handout"），每题一个 `##` 短题名、题干框最前面写五格难度星标、'
+          + `解答写完整证明，addresses 就按上面这个顺序逐条传；产物标题照契约，习题号用${name}。`
           + '只要产物，不要在对话里贴全文。'
       }
       const raw = typeof detail.text === 'string' ? detail.text.trim() : ''

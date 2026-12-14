@@ -200,6 +200,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * the screen product's HTML — the same `html` tab kind the artifacts panel
      * opens. One row per stem, and the HTML screen product wins over the same
      * stem's PDF, exactly like the chat targets and the panel.
+     *
+     * 2026-12-14: a product written with `format:"html"` has no `.html` file on
+     * disk until the reader first opens it — only its `.md` source. The menu now
+     * names the screen page that source produces (`<stem>.html`), so a fresh
+     * 习题页 appears at once instead of showing a stale same-stem PDF or nothing
+     * at all; the ranking is the chat targets' own (`.html` > `.md` > `.pdf`).
      * @param {{ items?: object[] } | undefined} entry - one chapter's artifact listing.
      * @returns {Array<{ name: string, kind: string }>} the files, one entry per product, sorted by display name.
      */
@@ -209,15 +215,20 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       for (const item of items) {
         if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
         const name = item.name
-        const kind = /\.html$/iu.test(name) ? 'html' : (/\.pdf$/iu.test(name) ? 'note' : '')
-        if (kind === '') continue
-        const stem = name.replace(/\.(?:html|pdf)$/iu, '')
+        // 0 = a real screen page, 1 = the Markdown it is rendered from, 2 = a PDF.
+        const rank = /\.html$/iu.test(name) ? 0 : (/\.(?:md|markdown)$/iu.test(name) ? 1 : (/\.pdf$/iu.test(name) ? 2 : -1))
+        if (rank < 0) continue
+        const stem = name.replace(/\.(?:html|pdf|md|markdown)$/iu, '')
         if (stem === '') continue
         const current = byStem.get(stem)
-        // HTML first: a real screen product replaces the same stem's PDF.
-        if (current === undefined || (kind === 'html' && current.kind === 'note')) {
-          byStem.set(stem, { name, kind })
-        }
+        if (current !== undefined && current.rank <= rank) continue
+        // Only a real `.html` keeps its own name; the other two open the screen
+        // page the Host renders from them.
+        byStem.set(stem, {
+          rank,
+          name: rank === 1 ? `${stem}.html` : name,
+          kind: rank === 2 ? 'note' : 'html',
+        })
       }
       const found = []
       for (const [stem, product] of byStem) found.push({ stem, name: product.name, kind: product.kind })
