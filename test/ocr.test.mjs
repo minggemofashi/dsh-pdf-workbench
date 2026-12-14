@@ -8,7 +8,7 @@
  * (`purpose` + `file`), the sidecar the tools read back, and every failure the
  * browser has to show (no credential, no balance, cancel, too thick a chapter).
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -25,6 +25,7 @@ import {
   OCR_ENGINE,
   OCR_MAX_PAGES,
   OCR_MAX_WHOLE_PAGES,
+  OCR_RETRY_DPI,
   ocrSliceArgs,
 } from '../src/host/ocr.js'
 import { createTextTools, findInPages } from '../src/host/text-tool.js'
@@ -471,6 +472,135 @@ ok('the limit still caps the result', limited.length === 1, limited)
   }
   ok('patching a chapter with no sidecar refuses instead of running the chapter',
     noBase !== null && noBase.code === 'no-sidecar', noBase?.code)
+}
+
+/* --------------------------------- truncated-page image retry (2026-12-14) -- */
+// The reported case (c18 p38): sending the page's PDF slice again returned
+// finish_reason 'length' again — the recogniser loops over a figure's axis
+// labels until the token cap — so the sidecar kept flagging the page and the
+// note page (gated on an empty needsReview) looked unchanged. A page still
+// truncated after the PDF attempt is retried as a rendered image; the bill
+// names every page actually sent, the retry included.
+{
+  const retryIdentity = { size: 991, mtimeMs: 992, pages: 3 }
+  const retryPaths = ocrPaths(libraryDir, 'retry', 'c01')
+  const original = toOcrSidecar({
+    id: 'ocr-orig-2',
+    page_count: 3,
+    pages: [
+      { index: 0, text: '第一页原文' },
+      { index: 1, text: '第二页原文' },
+      { index: 2, text: '第三页被截断', finish_reason: 'length' },
+    ],
+  }, retryIdentity, { mode: 'text_recognition', expectedPages: 3, elapsedMs: 100 })
+  await writeOcr(retryPaths, original, formatOcrMarkdown(original))
+  const uploads = []
+  const imageTypes = []
+  const rasterCalls = []
+  const retryService = createOcrService({
+    authorize: async () => ({ authorization: 'Bearer test' }),
+    slice: async (source, from, to, out) => {
+      await writeFile(out, Buffer.from(`%PDF-1.4 slice ${from}-${to}`, 'utf8'))
+    },
+    raster: async (pdf, outDir, dpi) => {
+      rasterCalls.push({ pdf, outDir, dpi })
+      await mkdir(outDir, { recursive: true })
+      await writeFile(join(outDir, 'p0001.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+    },
+    fetchImpl: async (url, init) => {
+      const file = init.body.get('file')
+      uploads.push(file.name)
+      const isImage = file.name.endsWith('.png')
+      if (isImage) imageTypes.push(file.type)
+      const page = isImage
+        ? { index: 0, text: '第三页这次完整了', finish_reason: 'stop' }
+        : { index: 0, text: '第三页还是循环', finish_reason: 'length' }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ id: `ocr-${file.name}`, page_count: 1, pages: [page], usage: { input_tokens: 3, output_tokens: 4 } }),
+      }
+    },
+  })
+  await retryService.start({
+    libraryDir, book: 'retry', code: 'c01', source: pdfFile, pdf: retryIdentity, pages: 3,
+    onlyPages: [3],
+  })
+  await new Promise(resolve => setTimeout(resolve, 120))
+  const patched = await loadOcr(libraryDir, 'retry', 'c01', retryIdentity)
+  ok('a page still truncated after its PDF slice is retried as a rendered image',
+    uploads.length === 2 && uploads[0] === 'p3-3.pdf' && uploads[1] === 'p0001.png'
+      && rasterCalls.length === 1 && rasterCalls[0].dpi === OCR_RETRY_DPI
+      && imageTypes.length === 1 && imageTypes[0] === 'image/png',
+    { uploads, imageTypes, rasterCalls })
+  ok('the image retry replaces the truncated page and empties needsReview',
+    patched?.sidecar.pages[2].text === '第三页这次完整了'
+      && patched.sidecar.pages[2].finish === 'stop'
+      && patched.sidecar.pages[2].n === 3
+      && JSON.stringify(patched.sidecar.quality.needsReview) === '[]'
+      && patched.sidecar.quality.coverage === 1,
+    patched?.sidecar.quality)
+  ok('the pages the retry did not touch stay byte-identical',
+    patched?.sidecar.pages[0].text === '第一页原文'
+      && patched.sidecar.pages[1].text === '第二页原文'
+      && patched.sidecar.pages.length === 3,
+    patched?.sidecar.pages)
+  ok('the bill counts the truncated attempt and its image retry',
+    patched?.sidecar.cost.pages === 2 && patched.sidecar.cost.cny === 0.003,
+    patched?.sidecar.cost)
+  ok('the finished retry reports both requests and the merged job state',
+    patched?.sidecar.job.requests === 2
+      && retryService.status('retry', 'c01').state === 'done'
+      && retryService.status('retry', 'c01').cny === 0.003,
+    retryService.status('retry', 'c01'))
+}
+
+{
+  // Control: a patch whose PDF attempt already came back `stop` must not
+  // render or upload anything extra.
+  const cleanIdentity = { size: 993, mtimeMs: 994, pages: 3 }
+  const cleanPaths = ocrPaths(libraryDir, 'retry-clean', 'c01')
+  const original = toOcrSidecar({
+    id: 'ocr-orig-3',
+    page_count: 3,
+    pages: [
+      { index: 0, text: '第一页原文' },
+      { index: 1, text: '第二页原文' },
+      { index: 2, text: '第三页被截断', finish_reason: 'length' },
+    ],
+  }, cleanIdentity, { mode: 'text_recognition', expectedPages: 3, elapsedMs: 100 })
+  await writeOcr(cleanPaths, original, formatOcrMarkdown(original))
+  let cleanUploads = 0
+  let cleanRasters = 0
+  const cleanService = createOcrService({
+    authorize: async () => ({ authorization: 'Bearer test' }),
+    slice: async (source, from, to, out) => {
+      await writeFile(out, Buffer.from(`%PDF-1.4 slice ${from}-${to}`, 'utf8'))
+    },
+    raster: async () => { cleanRasters += 1 },
+    fetchImpl: async () => {
+      cleanUploads += 1
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          id: 'ocr-clean', page_count: 1,
+          pages: [{ index: 0, text: '第三页一次就完整了', finish_reason: 'stop' }],
+        }),
+      }
+    },
+  })
+  await cleanService.start({
+    libraryDir, book: 'retry-clean', code: 'c01', source: pdfFile, pdf: cleanIdentity, pages: 3,
+    onlyPages: [3],
+  })
+  await new Promise(resolve => setTimeout(resolve, 80))
+  const cleanSidecar = await loadOcr(libraryDir, 'retry-clean', 'c01', cleanIdentity)
+  ok('a page that stops on the PDF attempt pays for one page and renders nothing',
+    cleanUploads === 1 && cleanRasters === 0
+      && cleanSidecar?.sidecar.pages[2].text === '第三页一次就完整了'
+      && cleanSidecar.sidecar.cost.pages === 1,
+    { cleanUploads, cleanRasters, cost: cleanSidecar?.sidecar.cost })
 }
 
 await rm(libraryDir, { recursive: true, force: true })

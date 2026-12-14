@@ -65,6 +65,13 @@ export const OCR_TIMEOUT_MS = 200_000
  */
 export const OCR_BATCH_PAGES = 10
 
+/**
+ * The resolution a truncated page is rasterised at for its image retry
+ * (2026-12-14). 150 dpi drew c18 p38 (457 pt wide) as 952×1440 px: small
+ * enough for one quick image request, sharp enough for the footnotes.
+ */
+export const OCR_RETRY_DPI = 150
+
 /** The two special-token bars (ASCII and fullwidth) both appear in output. */
 const TOKEN_SPAN = /<[｜|](?:ref|box|\/ref|\/box)[｜|]>/gu
 
@@ -369,7 +376,7 @@ export async function requestOcr(options) {
   const form = new FormData()
   // The documented order is purpose first, then file.
   form.append('purpose', options.mode)
-  form.append('file', new Blob([bytes], { type: 'application/pdf' }), basename(options.source))
+  form.append('file', new Blob([bytes], { type: ocrUploadType(options.source) }), basename(options.source))
   const response = await call(OCR_API_URL, {
     method: 'POST',
     headers: { ...options.headers },
@@ -389,6 +396,19 @@ export async function requestOcr(options) {
     : ''
   if (!response.ok || detail !== '') throw httpError(response.status, detail)
   return body
+}
+
+/**
+ * The content type one OCR upload declares. A truncated page of a patch is
+ * resent as a rendered PNG; every other source keeps the PDF type it had.
+ * @param {string} source - the file being uploaded.
+ * @returns {string} the blob's `type`.
+ */
+function ocrUploadType(source) {
+  const name = basename(source).toLowerCase()
+  if (name.endsWith('.png')) return 'image/png'
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+  return 'application/pdf'
 }
 
 /**
@@ -509,8 +529,11 @@ function normalizeOnlyPages(value, pages) {
  * finished chapter still answers from it, and an interrupted one is simply
  * started again (nothing partial was written).
  * @param {{ authorize: () => Promise<Record<string, string> | null>, fetchImpl?: typeof fetch,
- *   slice?: (source: string, from: number, to: number, out: string) => Promise<unknown> }} deps - credential source and transport.
+ *   slice?: (source: string, from: number, to: number, out: string) => Promise<unknown>,
+ *   raster?: (pdf: string, outDir: string, dpi: number) => Promise<unknown> }} deps - credential source and transport.
  *   `slice` is the Host's page-range tool, needed only when a chapter exceeds one batch.
+ *   `raster` renders a one-page PDF as `p0001.png` in `outDir`, the image retry
+ *   of a page a patch still got back truncated; without it no retry happens.
  * @returns {{ start: Function, status: Function, cancel: Function }} the service.
  */
 export function createOcrService(deps) {
@@ -683,15 +706,69 @@ export function createOcrService(deps) {
           job.cny = Number((job.done * OCR_CNY_PER_PAGE).toFixed(6))
           job.elapsedMs = Date.now() - startedAt
         }
+        const fresh = bodies.flatMap(entry => pagesOfBody(entry.body, entry.from))
+        let billed = planned
+        let requests = bodies.length
+        // 2026-12-14: a page the PDF path returned as `finish_reason: 'length'`
+        // is incomplete by the API's own contract, and the note gate refuses
+        // it. Sending the same PDF slice again can make the recogniser loop
+        // again (c18 p38 repeated a figure's axis labels until the 8192-token
+        // cap, twice) so the page never leaves `needsReview`. The same page as
+        // a rendered picture came back whole; a patch therefore retries just
+        // the pages still flagged, as images. Pages already `stop` cost nothing
+        // extra, and without a Host rasteriser the old path stays as it was.
+        if (only !== null && typeof deps.raster === 'function') {
+          for (let index = 0; index < fresh.length; index += 1) {
+            if (fresh[index].finish === 'stop') continue
+            if (controller.signal.aborted) throw new OcrError('cancelled', '已取消')
+            if (tempDir === null) tempDir = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-'))
+            const retryPage = fresh[index].n
+            const pagePdf = join(tempDir, `retry-${retryPage}.pdf`)
+            const imageDir = join(tempDir, `retry-${retryPage}`)
+            try {
+              if (typeof deps.slice !== 'function') {
+                throw new OcrError('slice-unavailable', '这一章需要分批识别，但宿主没有提供分页工具')
+              }
+              await deps.slice(input.source, retryPage, retryPage, pagePdf)
+              await deps.raster(pagePdf, imageDir, OCR_RETRY_DPI)
+            } catch (error) {
+              const detail = String(error && error.message ? error.message : error)
+                .trim()
+                .split(/\r?\n/u)
+                .filter(Boolean)
+                .pop() ?? ''
+              throw new OcrError('raster-failed', `第 ${retryPage} 页重新识别时需要先渲染成图片，但渲染失败${detail === '' ? '' : `：${detail}`}`)
+            }
+            const clock = withTimeout(controller.signal, OCR_TIMEOUT_MS)
+            try {
+              const body = await requestOcr({
+                source: join(imageDir, 'p0001.png'),
+                headers,
+                mode,
+                signal: clock.signal,
+                fetchImpl: deps.fetchImpl,
+              })
+              const recognized = pagesOfBody(body, retryPage).find(page => page.n === retryPage)
+              if (recognized !== undefined) fresh[index] = recognized
+              billed += 1
+              requests += 1
+            } catch (error) {
+              if (clock.signal.aborted && !controller.signal.aborted) timedOut = true
+              throw error
+            } finally {
+              clock.dispose()
+            }
+          }
+        }
         // A patch keeps every page it did not re-recognise exactly as it was and
         // swaps in the ones it did; a full run rebuilds the sidecar from the
         // whole answer, exactly as before.
         const sidecar = only !== null && base !== null
           ? mergeOcrPages(
             base.sidecar,
-            bodies.flatMap(entry => pagesOfBody(entry.body, entry.from)),
+            fresh,
             input.pdf,
-            { elapsedMs: Date.now() - startedAt, requests: bodies.length, pages: planned },
+            { elapsedMs: Date.now() - startedAt, requests, pages: billed },
           )
           : toOcrSidecar(
             bodies.length === 1 ? bodies[0].body : mergeOcrBodies(bodies),

@@ -606,6 +606,10 @@ export function apply(ctx, rawConfig) {
     // `ocrSliceArgs` owns the argument order: `pdf_range.py` takes
     // `<in> <out> <from> <to>`, which is not the order this callback receives.
     slice: (source, from, to, out) => runTool(join(config.toolsDir, 'pdf_range.py'), ocrSliceArgs(source, from, to, out)),
+    // A page a patch still got back truncated is retried as a rendered image
+    // (2026-12-14): the PDF path can loop on a figure's labels until the output
+    // cap, while the same page as a PNG came back whole.
+    raster: (pdf, outDir, dpi) => runTool(join(config.toolsDir, 'pdf_raster.py'), [pdf, outDir, String(dpi)]),
   })
   /**
    * Which DeepSeek credential would pay for OCR, without reading it.
