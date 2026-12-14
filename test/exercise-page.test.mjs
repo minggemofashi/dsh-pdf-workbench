@@ -235,6 +235,34 @@ function readProduct(dir, stem) {
     groups[1].problems[1].statement === '证明 $\\mathbb{Q}$ 是素域。', groups[1].problems[1])
   same('a source with no sections has no exercise group', exerciseGroupsOf({ sections: [], theorems: [], proofs: [], figures: [], tables: [] }), [])
   same('a chapter without a source has no group', exerciseGroupsOf(null), [])
+  // 2026-12-14 (user-reported): a printed block may end on the page the next
+  // section opens at. 「习题一」 has 8 problems, and #8 sits on p16 where §2
+  // starts; the page rule alone split the block into 习题一(7) + 习题二(1).
+  const boundary = {
+    sections: [
+      { id: 's-1', number: '1', title: '第一节', page: 1, order: 0 },
+      { id: 's-2', number: '2', title: '第二节', page: 16, order: 1 },
+    ],
+    theorems: [
+      { id: 'thm-thm-1', kind: 'thm', number: '1', title: '定理', page: 2, statement: '定理。', proofId: '' },
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ({
+        id: `thm-exr-${n}`,
+        kind: 'exr',
+        number: String(n),
+        title: `习题 ${n}`,
+        page: n === 8 ? 16 : 13 + Math.floor(n / 3),
+        statement: `第 ${n} 题。`,
+        proofId: '',
+      })),
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const boundaryGroups = exerciseGroupsOf(boundary)
+  same('a block that ends on the next section\'s page stays one group',
+    boundaryGroups.map(group => ({ label: group.label, addresses: group.addresses })),
+    [{ label: '习题一', addresses: ['thm-exr-1', 'thm-exr-2', 'thm-exr-3', 'thm-exr-4', 'thm-exr-5', 'thm-exr-6', 'thm-exr-7', 'thm-exr-8'] }])
 }
 
 /* ----------------------------------------------------------------- stem -- */

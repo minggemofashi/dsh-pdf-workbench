@@ -2745,6 +2745,83 @@ export function sectionForTheorem(theorem, sections) {
 }
 
 /**
+ * The address family of one exercise record: everything after its number.
+ *
+ * A chapter's exercise block is printed as one run whose records share an
+ * address shape — `thm-exr-1` … `thm-exr-8`, or `thm-exr-1-s6` … for a later
+ * section — so the family is the id with its own number cut out (`''`, `-s6`,
+ * `-s6-2`). An id outside that shape gets a family nobody else can share, which
+ * guarantees it never inherits a neighbour's section.
+ * @param {unknown} record - a source 条目.
+ * @returns {string} the family.
+ */
+function exerciseFamilyOf(record) {
+  const recordOf = /** @type {{ id?: unknown, number?: unknown } | null} */ (isRecord(record) ? record : null)
+  if (recordOf === null) return ''
+  const id = trimOf(recordOf.id)
+  const number = trimOf(recordOf.number)
+  if (id === '' || number === '') return ''
+  const suffix = id.startsWith('thm-') && id.endsWith(`-${number}`) ? id.slice('thm-'.length, id.length - number.length - 1) : ''
+  return suffix === '' ? `#${id}` : suffix
+}
+
+/**
+ * The section one exercise record belongs to, following the printed run.
+ *
+ * A block's last problem can sit on the very page the next section opens on —
+ * `thm-exr-8` is printed on p16, where §2 starts — so the page rule alone gives
+ * that problem to §2 and splits one block into 「习题一 7 题 + 习题二 1 题」
+ * (2026-12-14, user-reported: 「有 8 道题但是只显示七道题」). The run is the
+ * source's own order: a record that follows another exercise record of the same
+ * address family and a greater number belongs to that record's section. A
+ * number that restarts (1 after 8) is a new block and falls back to the page
+ * rule, which is what keeps two adjacent sections apart.
+ * @param {unknown} record - the exercise record.
+ * @param {object[]} sections - source sections in document order.
+ * @param {unknown} previous - the exercise record printed just before it, or null.
+ * @returns {object | null} the owning section.
+ */
+export function exerciseSectionOf(record, sections, previous) {
+  const run = isRecord(previous) ? previous : null
+  if (run !== null && exerciseFamilyOf(run) === exerciseFamilyOf(record)) {
+    const number = Number(trimOf(/** @type {{ number?: unknown }} */ (record).number))
+    const previousNumber = Number(trimOf(/** @type {{ number?: unknown }} */ (run).number))
+    if (Number.isFinite(number) && Number.isFinite(previousNumber) && number > previousNumber) {
+      const inherited = sectionForTheorem(run, sections)
+      if (inherited !== null) return inherited
+    }
+  }
+  return sectionForTheorem(record, sections)
+}
+
+/**
+ * Every exercise record's section, keyed by its address (2026-12-14).
+ *
+ * One pass in the source's own order, so every caller — the address ownership,
+ * the node placement and the Host's exercise groups — agrees on where a printed
+ * block begins and ends. See {@link exerciseSectionOf} for why a printed block
+ * must not be split by the page rule.
+ * @param {object[]} theorems - the source's theorem records, in document order.
+ * @param {object[]} sections - source sections in document order.
+ * @returns {Map<string, string>} address → its owning section's id.
+ */
+export function exerciseSectionIdsOf(theorems, sections) {
+  /** @type {Map<string, string>} */
+  const mapped = new Map()
+  let previous = null
+  for (const record of Array.isArray(theorems) ? theorems : []) {
+    if (!isRecord(record)) continue
+    if (trimOf(record.kind) !== 'exr') continue
+    const section = exerciseSectionOf(record, sections, previous)
+    previous = record
+    const id = trimOf(record.id)
+    const sectionId = section === null ? '' : trimOf(section.id)
+    if (id !== '' && sectionId !== '') mapped.set(id, sectionId)
+  }
+  return mapped
+}
+
+/**
  * The source addresses each section owns, in index order.
  *
  * The projection renders a card where the source record it belongs to sits, and
@@ -2775,6 +2852,9 @@ function sectionAddresses(index, sections) {
     if (list === undefined) owned.set(id, [address])
     else list.push(address)
   }
+  // One map decides every exercise's section, so a block that runs past its
+  // section's page keeps that section (see {@link exerciseSectionIdsOf}).
+  const exerciseSectionIds = exerciseSectionIdsOf(index.theorems, sections)
   for (const [address, entry] of index.byAddress) {
     if (!isNoteAddress(address)) continue
     if (NO_ANCHOR_FAMILIES.has(entry.family)) continue
@@ -2783,7 +2863,12 @@ function sectionAddresses(index, sections) {
       continue
     }
     if (entry.family === 'theorem') {
-      add(sectionForTheorem(entry.record, sections), address)
+      const exercise = textOf(entry.kind) === 'exercise'
+      const sectionId = exercise ? exerciseSectionIds.get(address) ?? '' : ''
+      const section = exercise
+        ? (sectionId === '' ? null : sections.find(item => trimOf(item.id) === sectionId) ?? null)
+        : sectionForTheorem(entry.record, sections)
+      add(section, address)
       continue
     }
     const theorem = /** @type {object | null} */ (isRecord(entry.theorem) ? entry.theorem : null)
@@ -3466,10 +3551,19 @@ export function projectNoteDocument(notebook, source, options = {}) {
   const owned = sectionAddresses(index, sections)
   const grouped = new Map()
   const orphans = []
+  // The same map the ownership uses: an exercise node sits under the section its
+  // printed block belongs to, never under the section its last page touches.
+  const exerciseSectionIds = exerciseSectionIdsOf(index.theorems, sections)
   for (const node of nodes) {
-    let section = node.type === 'theorem'
-      ? sectionForTheorem(node.theorem, sections)
-      : sectionForPage(node.page, sections)
+    let section
+    if (node.type === 'theorem' && textOf(node.theorem?.kind) === 'exr') {
+      const sectionId = trimOf(node.theorem?.id) === '' ? '' : exerciseSectionIds.get(trimOf(node.theorem?.id)) ?? ''
+      section = sectionId === '' ? sectionForTheorem(node.theorem, sections) : sections.find(item => trimOf(item.id) === sectionId) ?? null
+    } else {
+      section = node.type === 'theorem'
+        ? sectionForTheorem(node.theorem, sections)
+        : sectionForPage(node.page, sections)
+    }
     if (section === null && sections.length > 0 && node.page > 0) section = sections[0]
     if (section === null) {
       orphans.push(node)

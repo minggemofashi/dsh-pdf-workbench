@@ -1602,6 +1602,34 @@ same('a fully pruned polished notebook has no TOC',
   ok('an unnumbered section names its group by appearance order',
     unnumbered.markdown.includes('> [!习题] 习题一\n> 待写')
     && unnumbered.markdown.includes('> [!习题] 习题二\n> 待写'), unnumbered.markdown)
+  // 2026-12-14 (user-reported): 「习题一」 has eight problems and #8 is printed on
+  // p16, where §2 opens — the page rule alone split the block into 「习题一(7) +
+  // 习题二(1)」. A printed block keeps the section of its own run.
+  const boundarySource = {
+    sections: [
+      { id: 's-1', number: '1', title: '甲', page: 1, order: 0 },
+      { id: 's-2', number: '2', title: '乙', page: 16, order: 1 },
+    ],
+    theorems: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({
+      id: `thm-exr-${n}`,
+      kind: 'exr',
+      number: String(n),
+      title: '',
+      page: n === 8 ? 16 : 13 + Math.floor(n / 3),
+      proofId: '',
+    })),
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const boundary = projectNoteDocument(empty, boundarySource, { view: 'full', skeleton: true })
+  ok('a block whose last problem sits on the next section page is one row',
+    boundary.markdown.split('> [!习题]').length - 1 === 1
+    && boundary.markdown.includes('> [!习题] 习题一\n> 待写')
+    && !boundary.markdown.includes('> [!习题] 习题二'), boundary.markdown)
+  same('that one row carries all eight addresses',
+    boundary.callouts.filter(item => item.skeleton === true && Array.isArray(item.exercises))
+      .map(item => item.exercises.length), [8])
 
   // The TOC cap is unchanged: a skeleton of 205 entries lists the first 200.
   const manyTheorems = []

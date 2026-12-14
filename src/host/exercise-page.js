@@ -31,7 +31,7 @@
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 
 import { buildNoteIndex, isNoteAddress } from './note-cards.js'
-import { sectionForTheorem, skeletonExerciseLabelOf } from './note-projection.js'
+import { exerciseSectionIdsOf, skeletonExerciseLabelOf } from './note-projection.js'
 
 /** Format written into `<stem>.solutions.json`; a different number is not ours. */
 export const SOLUTIONS_FORMAT = 1
@@ -183,6 +183,7 @@ function orderedSectionsOf(sections) {
 export function exerciseGroupsOf(source) {
   const index = buildNoteIndex(source)
   const sections = orderedSectionsOf(index.sections)
+  const sectionIds = exerciseSectionIdsOf(index.theorems, sections)
   /** @type {Map<string, ExerciseGroup>} */
   const groups = new Map()
   for (const [address, entry] of index.byAddress) {
@@ -190,7 +191,11 @@ export function exerciseGroupsOf(source) {
     if (entry.family !== 'theorem') continue
     const record = /** @type {Record<string, unknown>} */ (entry.record)
     if (trimOf(record.kind) !== 'exr') continue
-    const section = sectionForTheorem(record, sections)
+    // One shared map decides the block's section, so a block whose last problem
+    // is printed on the next section's page stays one group (see
+    // `exerciseSectionIdsOf`).
+    const ownerId = sectionIds.get(address) ?? ''
+    const section = ownerId === '' ? null : sections.find(item => trimOf(item.id) === ownerId) ?? null
     if (section === null) continue
     const sectionId = trimOf(section.id)
     if (sectionId === '') continue
