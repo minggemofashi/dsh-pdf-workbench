@@ -808,8 +808,12 @@ try {
     // gate now runs against the index the run resolves, so a chapter whose text
     // does have sections is accepted and builds the index itself.)
     const c01Pdf = await stat(join(config.fragmentDir, 'book1', 'book1_c01_p1-2.pdf'))
+    // One theorem and one example: the answer-card checks below need two printed
+    // items (an empty `address` resolves from `定理 1.1`, and the reader-typed
+    // `position` resolves `例 1`), and a page header alone is not a section, so
+    // the `scope:'section'` refusal below still holds.
     await writeFile(chapterTextPath(work, 'book1', 'c01'),
-      '## 第 1 页\n\n定理 1.1 任意集合包含自身。\n', 'utf8')
+      '## 第 1 页\n\n定理 1.1 任意集合包含自身。\n\n例 1 取任意集合 A，验证 A⊆A。\n', 'utf8')
     await writeChapterSessions(work, 'book1', 'c01', {
       format: 3,
       base: { id: 'session-base', atSeq: 1 },
@@ -901,6 +905,70 @@ try {
     })
     ok('an answer that names no printed item is a 400 no-address',
       noAddress.status === 400 && noAddress.json?.error?.code === 'no-address', noAddress.json)
+
+    // -------------------------------- the reader-typed position (2026-12-14) --
+    // When the answer names no printed item, the client lets the reader type
+    // where the card goes (`例 1`, `定理 4.1.1`) and retries with `position`.
+    // The route hands it to the same resolver as the prose: a phrase that names
+    // an item wins over the answer's words, and a phrase that names nothing is
+    // still the old 400 `no-address` (the client answers by showing the box
+    // again). A phrase longer than 200 characters is the route's own 400.
+    const typedFence = [
+      '```pdfdesk-card',
+      JSON.stringify({
+        address: '',
+        blocks: [{ type: 'qa', fields: { position: '任意集合 A', answer: 'A⊆A 直接由定义得到。' } }],
+      }),
+      '```',
+    ].join('\n')
+    const typedText = `为什么 A⊆A？\n\n${typedFence}`
+    const typedPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText, position: '例 1',
+    })
+    ok('a typed position resolves `例 1` on an answer that names nothing (200 with that address)',
+      typedPosition.status === 200 && typedPosition.json?.ok === true
+      && typedPosition.json?.address === 'thm-ex-1'
+      && typedPosition.json?.card?.address === 'thm-ex-1', typedPosition.json)
+    const paddedPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText, position: '   例 1   ',
+    })
+    ok('the typed position is trimmed before it is resolved',
+      paddedPosition.status === 200 && paddedPosition.json?.address === 'thm-ex-1', paddedPosition.json)
+    // The same body without the field is the behaviour this route had before:
+    // the new field must be what changed the answer, not the fixture.
+    const untypedPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText,
+    })
+    ok('without position the same answer is still a 400 no-address',
+      untypedPosition.status === 400 && untypedPosition.json?.error?.code === 'no-address', untypedPosition.json)
+    const blankPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText, position: '   ',
+    })
+    ok('a blank position is the absent one: still a 400 no-address',
+      blankPosition.status === 400 && blankPosition.json?.error?.code === 'no-address', blankPosition.json)
+    const nonStringPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText, position: 12,
+    })
+    ok('a non-string position is ignored, not a new error',
+      nonStringPosition.status === 400 && nonStringPosition.json?.error?.code === 'no-address',
+      nonStringPosition.json)
+    const unknownPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText, position: '习题二',
+    })
+    ok('a typed position that names no item is the same 400 no-address (no new code)',
+      unknownPosition.status === 400 && unknownPosition.json?.error?.code === 'no-address', unknownPosition.json)
+    const longPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText, position: '落'.repeat(201),
+    })
+    ok('a typed position over 200 characters is a 400 bad-position',
+      longPosition.status === 400 && longPosition.json?.error?.code === 'bad-position'
+      && longPosition.json?.error?.message === '落点太长了（最多 200 字）', longPosition.json)
+    const boundaryPosition = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1', code: 'c01', address: '', text: typedText, position: '落'.repeat(200),
+    })
+    ok('exactly 200 characters is still in contract: it is resolved, not refused as bad-position',
+      boundaryPosition.status === 400 && boundaryPosition.json?.error?.code === 'no-address',
+      boundaryPosition.json)
 
     // ------------------------------------------------ the intent judgement --
     // `/pdfdesk/intent` answers `{ ok, kind }` for a question the client will
@@ -1020,6 +1088,51 @@ try {
       unknownKind.status === 400 && unknownKind.json?.error?.code === 'invalid-kind'
       && typeof unknownKind.json?.error?.message === 'string'
       && unknownKind.json.error.message.includes('kind:answer'), unknownKind.json)
+
+    // ------------------------------------- kind:locate (2026-12-14) --
+    // When the answer names no printed item (`no-address`), the client opens its
+    // 「放到哪个条目」 box and posts `kind: 'locate'` with the answer (`text`) and
+    // the reader's own words (`hint`); one hidden turn decides the address. The
+    // route owns only the two fields' presence and size — which address exists
+    // is `startNoteTask`'s — so every 400 here is a client-shape refusal that
+    // never reaches a start.
+    const locateAnswer = '定理 1.1 说任意集合包含自身，所以这里也是同一个结论。'
+    const locate = await startAndStop({
+      kind: 'locate', text: locateAnswer, hint: '放在例 1 后面', book: 'book1', code: 'c01',
+    })
+    ok('POST note-task kind:locate with text and hint answers 202 { ok, taskId }',
+      locate.status === 202 && locate.json?.ok === true && typeof locate.json?.taskId === 'string',
+      locate.json)
+    const locateNoText = await call('POST', '/pdfdesk/note-task', {
+      kind: 'locate', hint: '例 1', book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:locate without text is a 400 bad-text',
+      locateNoText.status === 400 && locateNoText.json?.error?.code === 'bad-text', locateNoText.json)
+    const locateLongText = await call('POST', '/pdfdesk/note-task', {
+      kind: 'locate', text: '字'.repeat(20001), hint: '例 1', book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:locate with an answer over 20000 characters is a 400 bad-text',
+      locateLongText.status === 400 && locateLongText.json?.error?.code === 'bad-text'
+      && String(locateLongText.json?.error?.message).includes('20000'), locateLongText.json)
+    const locateNoHint = await call('POST', '/pdfdesk/note-task', {
+      kind: 'locate', text: locateAnswer, book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:locate without hint is a 400 bad-hint',
+      locateNoHint.status === 400 && locateNoHint.json?.error?.code === 'bad-hint', locateNoHint.json)
+    const locateLongHint = await call('POST', '/pdfdesk/note-task', {
+      kind: 'locate', text: locateAnswer, hint: '落'.repeat(201), book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:locate with a hint over 200 characters is a 400 bad-hint',
+      locateLongHint.status === 400 && locateLongHint.json?.error?.code === 'bad-hint'
+      && String(locateLongHint.json?.error?.message).includes('200'), locateLongHint.json)
+    ok('a malformed locate carries no taskId',
+      [locateNoText, locateLongText, locateNoHint, locateLongHint].every(item => item.json?.taskId === undefined),
+      [locateNoText.json, locateNoHint.json])
+    const locateBoundary = await startAndStop({
+      kind: 'locate', text: locateAnswer, hint: '落'.repeat(200), book: 'book1', code: 'c01',
+    })
+    ok('exactly 200 characters of hint is in contract: 202, never a 400 bad-hint',
+      locateBoundary.status === 202 && locateBoundary.json?.ok === true, locateBoundary.json)
 
     // ------------------------------------------------ the 404 fallback --
     ok('a path no route owns is a 404 not-found',

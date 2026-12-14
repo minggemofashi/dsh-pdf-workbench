@@ -854,7 +854,7 @@ ok('the pane keeps one slot view per chat slot',
 ok('the target chip uses the target keys',
   paneText.includes("format('chatTarget')") && paneText.includes("format('chatTargetChapter')"))
 ok('the mode picker is one KitSelect in the composer above the textarea, not a button row',
-  /import \{ KitSelect \} from '\.\.\/\.\.\/shared\/kit\.js'/u.test(paneText)
+  /import \{[^}]*KitSelect[^}]*\} from '\.\.\/\.\.\/shared\/kit\.js'/u.test(paneText)
   && /h\(KitSelect, \{[\s\S]{0,220}value: activeSlot,/u.test(paneText)
   && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
   // boss 2026-12-13: the composer root took the right-click menu, so the style
@@ -1693,6 +1693,49 @@ ok('a sent quote row goes back to its address through the workspace jump',
 ok('a quote never adds a bubble or opens a session by itself',
   !/addQuoteToChat|QUESTION_INJECT_EVENT/u.test(quotePickBlock)
   && !/sendDraft|setSlot\(|createChatSession/u.test(quotePickBlock + addQuoteBlock))
+
+/* --------------------------------- answer-card locate form (2026-12-14) -- */
+// A no-address failure used to end in one red line the reader could not act
+// on. The row now asks 「放到哪个条目」 in place and hands the words to one
+// `note-task { kind: 'locate' }` job: 「放在五个例子后面」 is a judgement call,
+// so the Host turns it into an address, never the client. A second miss keeps
+// the text so it can be said another way.
+const locateAt = paneText.indexOf('function ChatAnswerCard(props) {')
+const locateEnd = locateAt < 0 ? -1 : paneText.indexOf('function ChatAnswerExercise(props) {', locateAt)
+const locateBlock = locateAt < 0 || locateEnd < locateAt ? '' : paneText.slice(locateAt, locateEnd)
+ok('a no-address failure opens a locate form in the row',
+  locateBlock.includes("className: 'md-chat-answer-card-locate'")
+  && locateBlock.includes("if (failure === 'no-address') setLocate({ failure: '' })")
+  && locateBlock.includes('没找到落点，告诉我放到哪个条目：')
+  && locateBlock.includes("placeholder: '例 1 / 定理 4.1.1 / 习题二'")
+  && locateBlock.includes('maxLength: 200'), locateBlock.slice(0, 400))
+ok('the form is the row’s own input and 放到这里 button, not a new surface',
+  locateBlock.includes("className: 'md-settings-input'")
+  && locateBlock.includes("locateBusy ? '放到中…' : '放到这里'")
+  && locateBlock.includes('md-btn md-btn-small md-btn-ghost')
+  && !/KitModal|createPortal/u.test(locateBlock))
+ok('an empty box disables 放到这里 and a typing box does not',
+  /disabled: locateBusy \|\| position\.trim\(\) === ''/u.test(locateBlock), locateBlock.slice(0, 400))
+ok('放到这里 and Enter both start one locate task with the typed item',
+  /const place = \(\) => \{[\s\S]{0,420}startLocateTask\(bookId, code, text, hint\)/u.test(locateBlock)
+  && /event\.key !== 'Enter'/u.test(locateBlock)
+  && /isComposing === true/u.test(locateBlock)
+  && !/fetchAnswerCard\(bookId, code, address, text, hint\)/u.test(locateBlock))
+ok('the locate job is polled through the notes feature’s own readers',
+  /listNoteTask\(locateTaskId\)/u.test(locateBlock)
+  && /noteTaskStatus\(task\)/u.test(locateBlock)
+  && /nextLocateDelay\(task, Date\.now\(\) - startedAt\)/u.test(locateBlock))
+ok('a landed locate settles on the item and refreshes the notes',
+  locateBlock.includes('已收入 · 放到「${placed.label}」下面')
+  && /if \(state === 'done'\) \{[\s\S]{0,1200}props\.onRefresh\(\)/u.test(locateBlock),
+  locateBlock.slice(0, 400))
+ok('a miss keeps the reader’s text in the box (only a landed locate clears it)',
+  (locateBlock.match(/setPosition\(''\)/gu) ?? []).length === 1
+  && locateBlock.indexOf("setPosition('')") > locateBlock.indexOf("if (state === 'done')"),
+  locateBlock.slice(0, 400))
+ok('a locate never opens a session or appends to the chat',
+  !/sendDraft|createChatSession|openHostSession|QUESTION_INJECT_EVENT|setSlot\(/u.test(locateBlock),
+  locateBlock.slice(0, 400))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -33,6 +33,17 @@
  * and position, and a click on an 条目 that already carries this answer is a 409
  * that never asks the model.
  *
+ * 2026-12-14 (收入笔记的落点) adds `kind: 'locate'`: when the answer's own words
+ * name no printed item (「放在五个例子后面」), the client lets the reader say it
+ * in their own words and hands the sentence to one hidden note turn, together
+ * with the answer it belongs to and the chapter's address index. The model
+ * answers `地址：<P4 地址>` (optionally a second `条目：<印刷名>` line); the Host
+ * accepts only an address that is literally in the index, writes one `qa` card
+ * (`fields.question` = the reader's words, `fields.answer` = the answer) and
+ * reports the address plus the 条目's printed name. An empty or unknown address
+ * fails the task with `address-unknown` — it is never guessed — and writes
+ * nothing.
+ *
  * 「停止」 is a user cancel, not a failure: `cancelNoteTask` asks the live turn
  * to end (the same `agent.cancel({ kind: 'user' })` the run timeout uses), the
  * runner stops before it parses or writes, and the ending is reported as the
@@ -59,7 +70,8 @@ import { buildSourceRecord, PARSER_VERSION } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
 import { chapterTextPath, readChapterText, textQualityOf } from './chapter-text.js'
 import {
-  buildNoteIndex, NOTE_TEXT_LIMIT, parseNoteJsonl, toNotebookCards, validateNoteCards, validateNotePatch,
+  buildNoteIndex, isNoteAddress, NOTE_FIELD_LIMIT, NOTE_TEXT_LIMIT, parseNoteJsonl, toNotebookCards,
+  validateNoteCards, validateNotePatch,
 } from './note-cards.js'
 import { writeNoteLog } from './note-log.js'
 import { projectNoteMarkdown } from './note-projection.js'
@@ -94,6 +106,20 @@ export const NOTE_SECTION_TEXT_CHARS = 16_000
 
 /** Characters of the current notebook projection one absorb prompt carries. */
 export const NOTE_ABSORB_NOTEBOOK_CHARS = 60_000
+
+/**
+ * Characters of the answer one `locate` request carries: the chat answer the
+ * card is written from. It is the notebook store's own block-text cap, so a
+ * longer answer could not be stored whole anyway; the route refuses one over
+ * this before the task exists.
+ */
+export const NOTE_LOCATE_TEXT_CHARS = NOTE_TEXT_LIMIT
+
+/**
+ * Characters of the reader's own 「放到哪个条目」 phrase. It becomes the card's
+ * `fields.question`, i.e. a label, not a paragraph.
+ */
+export const NOTE_LOCATE_HINT_CHARS = 200
 
 /** Most missing addresses one coverage record lists; the count stays the real one. */
 const NOTE_COVERAGE_MISSING = 40
@@ -968,6 +994,128 @@ export function answerTaskPrompt(input) {
     ...(action === 'walk' ? walk : check),
   ]
   return { prompt: head.join('\n') }
+}
+
+/** The one line a locate turn answers with: `地址：<P4 地址>` (ASCII spelling tolerated). */
+const LOCATE_ADDRESS_LINE = /^[\s>*#+_~-]*(?:地址|address)\s*\**\s*[:：]\s*\**\s*(.*)$/iu
+
+/** The optional second line naming the printed item: `条目：<印刷名>`. */
+const LOCATE_LABEL_LINE = /^[\s>*#+_~-]*(?:条目|title)\s*\**\s*[:：]\s*\**\s*(.*)$/iu
+
+/**
+ * One value off a `地址：` / `条目：` line, with the decorations a model still
+ * adds removed: whitespace, and one pair of wrapping backticks, quotes or bold
+ * markers.
+ *
+ * Only decoration is stripped — never a word inside the value. An address has
+ * to be the whole value, so a line that says something more (`thm-ex-1（例 1）`)
+ * stays one unusable address and the task fails instead of guessing which part
+ * of it was meant.
+ * @param {string} value - the captured line value.
+ * @returns {string} the value.
+ */
+function locateValueOf(value) {
+  return String(value)
+    .trim()
+    .replace(/^[`'"「『*]+/u, '')
+    .replace(/[`'"」』*]+$/u, '')
+    .trim()
+}
+
+/**
+ * Read one locate answer (2026-12-14).
+ *
+ * The contract is two short lines, so this is a line reader rather than a
+ * parser: the first `地址：` line decides the address (an empty one is the
+ * model's 「拿不准」 answer and stays empty), and the first `条目：` line after
+ * it is the optional printed name. Nothing else in the answer is read, and an
+ * answer with no address line at all reads as `{ address: '', label: '' }` —
+ * both cases are the caller's `address-unknown`, never a guess.
+ * @param {unknown} output - the model's final answer.
+ * @returns {{ address: string, label: string }} the address and the printed name it named.
+ */
+export function parseLocateAnswer(output) {
+  const raw = typeof output === 'string' ? output : ''
+  let address = ''
+  let label = ''
+  let found = false
+  for (const line of raw.split(/\r?\n/u)) {
+    const text = line.trim()
+    if (text === '') continue
+    if (!found) {
+      const match = LOCATE_ADDRESS_LINE.exec(text)
+      if (match === null) continue
+      found = true
+      address = locateValueOf(match[1])
+      continue
+    }
+    const match = LOCATE_LABEL_LINE.exec(text)
+    if (match === null) continue
+    label = locateValueOf(match[1])
+    break
+  }
+  return { address, label }
+}
+
+/**
+ * The user turn that asks where one answer belongs (2026-12-14).
+ *
+ * 「收入笔记」 used to derive the address from the answer's own words
+ * (`answer-card.js`'s `resolveNoteAddress`): a sentence like 「放在五个例子后面」
+ * names no printed item, and the reader was left in a `no-address` dead end.
+ * This turn hands the judgement to the model: the chapter's address index is
+ * the context, the reader's own words plus the answer are the question, and the
+ * answer contract is two short lines so {@link parseLocateAnswer} can read it
+ * without a parser. The prompt says verbatim-or-empty in so many words, and the
+ * caller still re-checks the address against the index — a model that guesses
+ * costs a failed task, never a card under the wrong 条目.
+ *
+ * The index is the same one a generation gets (`addressLine`: address | kind |
+ * printed title | page), capped by the same two constants; the chapter text
+ * itself rides in the branch's hidden section, not here.
+ * @param {{ source?: object | null, text?: unknown, hint?: unknown, bookTitle?: unknown, chapterTitle?: unknown }} input - the chapter and the two texts.
+ * @returns {{ prompt: string, addresses: number, listed: number }} the prompt and the index sizes.
+ */
+export function locateTaskPrompt(input) {
+  const value = isRecord(input) ? input : {}
+  const index = buildNoteIndex(value.source)
+  const text = typeof value.text === 'string' ? value.text.trim() : ''
+  const hint = typeof value.hint === 'string' ? value.hint.trim() : ''
+  const title = [value.bookTitle, value.chapterTitle]
+    .filter(part => typeof part === 'string' && part !== '')
+    .join(' · ')
+  // The chapter names itself the way the generation prompt names it: book ·
+  // chapter, or the chapter code when the caller had no titles.
+  const chapter = title === ''
+    ? String(isRecord(value.source) && typeof value.source.code === 'string' ? value.source.code : '')
+    : title
+  const lines = []
+  let chars = 0
+  for (const [address, entry] of index.byAddress) {
+    const line = addressLine(address, entry)
+    if (lines.length >= NOTE_ADDRESS_LINES || chars + line.length + 1 > NOTE_ADDRESS_CHARS) break
+    lines.push(line)
+    chars += line.length + 1
+  }
+  const head = [
+    '你在把一条答疑回答放进本章笔记的某个条目下面。这一回合只回答一件事：这条回答说的是哪个印刷条目。',
+    '第一行只写：地址：<P4 地址>',
+    '需要说明是哪个条目时，第二行写：条目：<印刷名>',
+    '地址必须从下面的地址索引里逐字复制（大小写、连字符都要一样），一个字都不要改。拿不准就只写「地址：」，把冒号后面留空——留空不算错，猜错才算。',
+    '除了这一两行不要写任何字：不要解释，不要写卡片，不要写文件，也不要加 Markdown 围栏。',
+    '',
+    '读者说的落点：',
+    hint === '' ? '（读者没有说明）' : hint,
+    '',
+    '这条回答的原文：',
+    text === '' ? '（没有原文）' : text,
+    '',
+    `本章：${chapter}`,
+    '',
+    `地址索引（address | kind | 印刷标题 | 页；共 ${index.byAddress.size} 个，下面列出 ${lines.length} 个）：`,
+    ...lines,
+  ]
+  return { prompt: head.join('\n'), addresses: index.byAddress.size, listed: lines.length }
 }
 
 /**
@@ -1931,7 +2079,7 @@ async function askUsageSummary(task, facts) {
 export function noteLogRecord(task, facts, usage = null) {
   const prompt = capLogText(task.prompt, NOTE_LOG_PROMPT_CHARS)
   const output = capLogText(facts.output, NOTE_LOG_OUTPUT_CHARS)
-  const kind = task.kind === 'absorb' ? 'absorb' : (task.kind === 'answer' ? 'answer' : 'generate')
+  const kind = publicKindOf(task.kind)
   const summary = isRecord(usage) && typeof usage.summary === 'string' ? usage.summary.trim() : ''
   const warning = isRecord(usage) && isRecord(usage.warning) ? usage.warning : null
   return {
@@ -1965,6 +2113,18 @@ export function noteLogRecord(task, facts, usage = null) {
       ? {
         action: task.action ?? '',
         address: task.address ?? '',
+        card: facts.card ?? null,
+        ...(facts.skipped === true ? { skipped: true } : {}),
+      }
+      : {}),
+    // A locate log keeps the resolved address and the 条目's printed name (the
+    // two things the response reported) plus the reader's own words: after a
+    // restart they are what tells the tab where the answer landed.
+    ...(kind === 'locate'
+      ? {
+        address: typeof task.address === 'string' ? task.address : '',
+        title: typeof task.title === 'string' ? task.title : '',
+        hint: typeof task.hint === 'string' ? task.hint : '',
         card: facts.card ?? null,
         ...(facts.skipped === true ? { skipped: true } : {}),
       }
@@ -2819,6 +2979,260 @@ async function runAnswerTask(task) {
 }
 
 /**
+ * Run one locate task to completion (2026-12-14).
+ *
+ * Same scaffolding as {@link runAnswerTask} — one hidden fresh section branch,
+ * one followup, a wall-clock timeout, a support log and an archived branch —
+ * and a different question: the turn names the printed item the answer belongs
+ * to, and the run writes that answer as one `qa` card under it. The address is
+ * read from the model's `地址：` line and then checked twice (`isNoteAddress`
+ * and the chapter index); an empty or unknown address fails the task with
+ * `address-unknown` and writes nothing, because a card under the wrong 条目 is
+ * worse than a card the reader has to place again.
+ *
+ * A run whose card already carries this exact block (the reader pressed 「收入」
+ * twice) writes nothing and still ends `done` with the address and the title,
+ * so the client can open the saved note page either way.
+ * @param {object} task - the registered locate task.
+ * @returns {Promise<void>}
+ */
+async function runLocateTask(task) {
+  const { services, config, library, book, code, chosen, scanMap, chapterText, chapterTitle, bookTitle } = task
+  /** @type {{ promise: Promise<void> | null, resolve: ((value?: unknown) => void) | null }} */
+  const cancelSignal = { promise: null, resolve: null }
+  cancelSignal.promise = new Promise(resolve => { cancelSignal.resolve = resolve })
+  task.cancelSignal = cancelSignal
+  let sessionId = ''
+  let createdSessionId = ''
+  let agent = null
+  let boundPending = false
+  let output = ''
+  let written = 0
+  let skipped = false
+  let archived = false
+  let events = []
+  /** @type {object[]} */
+  let writtenBlocks = []
+  try {
+    throwIfCancelled(task)
+    const currentManifest = await readChapterSessions(library.libraryDir, book, code)
+    throwIfCancelled(task)
+    const branch = await withTimeout(ensureBranchSession({
+      agents: services.agents,
+      sessionQuery: services.query,
+      presets: services.presets,
+      workspace: services.workspace,
+      libraryDir: library.libraryDir,
+      book,
+      code,
+      cwd: config.dataDir,
+      manifest: currentManifest ?? task.manifest,
+      mode: 'guide',
+      brief: '',
+      fresh: true,
+      section: true,
+      chapterText: chosen.scan ? '' : chapterText,
+      scan: chosen.scan,
+      scanMap: chosen.scan ? scanMap : '',
+      agentOptions: task.model,
+      newId: () => {
+        createdSessionId = `session-${randomUUID()}`
+        task.sessionId = createdSessionId
+        return createdSessionId
+      },
+    }), NOTE_TASK_SETUP_TIMEOUT_MS, () => {}, '任务会话启动超时，请重试')
+    sessionId = branch.sessionId
+    createdSessionId = sessionId
+    task.sessionId = sessionId
+    if (branch.briefApplied !== true) {
+      // The chapter rides in the hidden system section; a locate turn without it
+      // would have only the address index to judge from.
+      throw taskFailure('section-failed', '章节全文没有注入任务会话，请重试')
+    }
+    agent = typeof services.agents.get === 'function' ? services.agents.get(sessionId) : null
+    if (agent === null || agent === undefined) {
+      throw taskFailure('session-unavailable', '任务会话没有启动')
+    }
+    if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
+      throw taskFailure('session-unavailable', '任务会话缺少 followup/whenIdle')
+    }
+    // The same live-turn handle a user cancel reaches, exactly like a generate.
+    task.agent = agent
+    throwIfCancelled(task)
+    if (task.pending !== null && typeof task.pending.put === 'function') {
+      try {
+        await task.pending.put(sessionId, {
+          title: `[${book} ${code}] 落点`.slice(0, 200),
+          bookId: book,
+          code,
+          mode: 'guide',
+        })
+        boundPending = true
+      } catch {
+        // The prompt carries the index and both texts; a scan chapter's page
+        // reads would fail without the intent, and the model reports that in
+        // its turn.
+      }
+    }
+    throwIfCancelled(task)
+    task.state = 'running'
+    const built = locateTaskPrompt({
+      source: task.source,
+      text: task.text,
+      hint: task.hint,
+      bookTitle,
+      chapterTitle,
+    })
+    task.prompt = built.prompt
+    task.section = {
+      kind: chosen.scan ? 'scan-map' : 'chapter-text',
+      chars: chosen.scan ? scanMap.length : chapterText.length,
+    }
+    agent.followup({
+      role: 'user',
+      id: `pdfdesk-${randomUUID()}`,
+      content: [{ type: 'text', text: built.prompt }],
+      source: { kind: 'user' },
+    })
+    await withTimeout(Promise.race([agent.whenIdle(), cancelSignal.promise]), NOTE_TASK_TIMEOUT_MS, () => {
+      if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
+    })
+    // Same rule as a generation: a stopped turn writes no card.
+    throwIfCancelled(task)
+    try {
+      events = await readSessionEvents(services.query, sessionId)
+    } catch (error) {
+      throw taskFailure('session-log-failed', `读不到任务会话日志：${messageOf(error)}`)
+    }
+    output = finalAssistantText(events)
+    task.output = output
+    task.usage = sumSessionUsage(events)
+    const turnFailure = turnFailureOf(events)
+    if (turnFailure !== '') throw taskFailure('turn-failed', turnFailure)
+    if (output === '') throw taskFailure('empty-output', '模型没有给出落点，请重试')
+
+    // The one thing this turn produces, read strictly: `地址：` decides, and the
+    // address has to be a real P4 address of THIS chapter. Both checks are the
+    // documented double check; neither is allowed to fall back to a guess.
+    const index = buildNoteIndex(task.source)
+    const located = parseLocateAnswer(output)
+    const meta = index.byAddress.get(located.address)
+    if (!isNoteAddress(located.address) || meta === undefined) {
+      throw taskFailure('address-unknown', located.address === ''
+        ? '模型没有给出落点（地址留空），这张卡没有写进笔记'
+        : `模型给的落点不在本章的地址索引里：${located.address.slice(0, 200)}`)
+    }
+    const printed = typeof meta.title === 'string' ? meta.title.trim() : ''
+    const title = printed === '' ? located.label : printed
+
+    // One write at the end: the answer becomes one `qa` card under that 条目.
+    // `question` is the reader's own words (that is what the card is for), and
+    // `answer` is the answer the note was made from — capped at the same field
+    // size the block contract and the store use, so a long answer is stored as
+    // far as a field can hold instead of failing the card.
+    const notebook = await readNotebook(library, book, code)
+    const knownAddresses = (Array.isArray(notebook.cards) ? notebook.cards : [])
+      .map(item => (isRecord(item) ? item.address : ''))
+      .filter(item => typeof item === 'string' && item !== '')
+    const verdict = validateNotePatch({
+      address: located.address,
+      blocks: [{
+        type: 'qa',
+        fields: {
+          question: task.hint,
+          answer: String(task.text).slice(0, NOTE_FIELD_LIMIT),
+        },
+      }],
+    }, task.source, { knownAddresses })
+    if (verdict.ok !== true) throw taskFailure('bad-cards', describeNoteCardErrors(verdict.errors))
+    const existing = cardOf(notebook, located.address)
+    const existingBlocks = existing !== null && Array.isArray(existing.blocks) ? existing.blocks : []
+    if (verdict.blocks.every(block => existingBlocks.some(item => blockSignature(item) === blockSignature(block)))) {
+      // The same answer is already filed under this 条目 (a second 「收入」, or the
+      // retry of a task whose response the client missed): nothing is written.
+      skipped = true
+    } else {
+      const now = Date.now()
+      const next = upsertCard(notebook, {
+        address: located.address,
+        kind: meta.kind,
+        ...(printed === '' ? {} : { title: meta.title }),
+        ...(Number(meta.page) > 0 ? { page: Math.round(Number(meta.page)) } : {}),
+        blocks: verdict.blocks,
+      }, now)
+      throwIfCancelled(task)
+      await writeNotebook(library, book, code, next)
+      written = verdict.blocks.length
+      writtenBlocks = verdict.blocks
+    }
+    // The address and its printed name are the run's result; a waiting/failed
+    // task has neither, so the client never reads a half result.
+    task.address = located.address
+    task.title = title
+    if (written > 0) task.cards = [{ address: located.address, blocks: writtenBlocks }]
+    task.endedAt = Date.now()
+    task.state = 'done'
+  } catch (error) {
+    // A user cancel is the task's own ending, not a failure: no error object,
+    // no failure copy on the client and no failure log entry below.
+    if (task.cancelRequested === true) {
+      task.state = 'cancelled'
+      task.error = null
+    } else {
+      task.state = 'failed'
+      task.error = {
+        code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
+        message: messageOf(error),
+      }
+    }
+    task.endedAt = Date.now()
+    if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
+  } finally {
+    task.agent = null
+    task.cancelSignal = null
+    if (boundPending && task.pending !== null && typeof task.pending.remove === 'function') {
+      try {
+        await task.pending.remove(sessionId)
+      } catch {
+        // A stale pending record is harmless; the archived session is ignored by
+        // the chapter rows and a retry overwrites the entry.
+      }
+    }
+    archived = await archiveTaskSession(services.workspace, sessionId !== '' ? sessionId : createdSessionId)
+    await writeTaskLog(task, {
+      output: typeof task.output === 'string' && task.output !== '' ? task.output : output,
+      parsed: null,
+      accepted: written,
+      written,
+      archived,
+      skipped,
+      card: { address: task.address ?? '', blocks: writtenBlocks.length },
+    })
+    const key = noteTaskKey(library, book, code)
+    if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    const prune = setTimeout(() => {
+      tasks.delete(task.id)
+      if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    }, NOTE_TASK_TTL_MS)
+    if (typeof prune.unref === 'function') prune.unref()
+  }
+}
+
+/**
+ * The public name of one task kind.
+ *
+ * `generate` stays the fallback so an unknown kind is never invented as a new
+ * one; the three additive kinds (`absorb`, `answer`, `locate`) keep their own
+ * names because the client renders a different row per kind.
+ * @param {unknown} kind - the registry's kind.
+ * @returns {'generate' | 'absorb' | 'answer' | 'locate'} the public kind.
+ */
+function publicKindOf(kind) {
+  if (kind === 'absorb' || kind === 'answer' || kind === 'locate') return kind
+  return 'generate'
+}
+
+/**
  * The public shape of one task.
  * @param {object} task - the registered task.
  * @returns {object} `{ id, kind, book, code, state, cards?, progress?, warnings?, error?, truncated?, usage?, startedAt, endedAt? }`.
@@ -2826,7 +3240,7 @@ async function runAnswerTask(task) {
 function publicTask(task) {
   const value = {
     id: task.id,
-    kind: task.kind === 'absorb' ? 'absorb' : (task.kind === 'answer' ? 'answer' : 'generate'),
+    kind: publicKindOf(task.kind),
     book: task.book,
     code: task.code,
     state: task.state,
@@ -2837,6 +3251,14 @@ function publicTask(task) {
   if (value.kind === 'answer') {
     value.action = task.action
     value.address = task.address
+  }
+  // A locate task's whole result is where the answer landed and what that 条目
+  // is printed as (2026-12-14). Both exist only after the address passed the
+  // double check, so a failed task reports neither and the client never reads a
+  // half result.
+  if (value.kind === 'locate') {
+    if (typeof task.address === 'string' && task.address !== '') value.address = task.address
+    if (typeof task.title === 'string' && task.title !== '') value.title = task.title
   }
   if (Array.isArray(task.cards) && task.cards.length > 0) value.cards = task.cards
   // Progress exists from `running` onward: it starts at zero before the first
@@ -2945,7 +3367,7 @@ export function noteTaskFromLog(taskId, log) {
   const endedAt = typeof log.endedAt === 'number' && Number.isFinite(log.endedAt) ? log.endedAt : 0
   const value = {
     id: taskId,
-    kind: log.kind === 'absorb' ? 'absorb' : (log.kind === 'answer' ? 'answer' : 'generate'),
+    kind: publicKindOf(log.kind),
     book: typeof log.book === 'string' ? log.book : '',
     code: typeof log.code === 'string' ? log.code : '',
     state,
@@ -2956,6 +3378,12 @@ export function noteTaskFromLog(taskId, log) {
   if (value.kind === 'answer') {
     value.action = typeof log.action === 'string' ? log.action : ''
     value.address = typeof log.address === 'string' ? log.address : ''
+  }
+  // Same fields a live locate task reports: a restart must not turn a placed
+  // card back into an unknown one.
+  if (value.kind === 'locate') {
+    if (typeof log.address === 'string' && log.address !== '') value.address = log.address
+    if (typeof log.title === 'string' && log.title !== '') value.title = log.title
   }
   // Same optional fields and order as `publicTask`: a field the log does not
   // carry is simply absent, never invented as an empty object.
@@ -3079,16 +3507,19 @@ export function resetUsageSummaryBreaker() {
  * generate + generate keeps N2's single-flight (the second POST gets the same
  * `taskId`). An answer click is the same question only when it names the same
  * button at the same address: that repeat joins the live task, so a double click
- * costs one turn, not two (2026-12-14, 片 B). Every other combination (absorb
- * while anything runs, generate while an absorb or an answer runs, absorb +
- * absorb, answer while anything else runs) is refused with 409 `busy`: an
- * absorb turn rewrites one card while a generation rewrites the whole notebook,
- * and an answer writes at one address, so the three must not interleave.
+ * costs one turn, not two (2026-12-14, 片 B). A locate request is the same
+ * question only when it carries the same answer and the same reader's words, so
+ * a repeated 「收入」 of one exchange joins the live task (2026-12-14). Every
+ * other combination (absorb while anything runs, generate while an absorb, an
+ * answer or a locate runs, absorb + absorb, answer while anything else runs,
+ * locate for another exchange) is refused with 409 `busy`: an absorb turn
+ * rewrites one card while a generation rewrites the whole notebook, and an
+ * answer or a locate writes at one address, so the kinds must not interleave.
  * @param {object | null | undefined} library - the active library.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {'generate' | 'absorb' | 'answer'} kind - the incoming kind.
- * @param {{ action?: unknown, address?: unknown } | null} [request] - the answer request, when the kind is `answer`.
+ * @param {'generate' | 'absorb' | 'answer' | 'locate'} kind - the incoming kind.
+ * @param {{ action?: unknown, address?: unknown, text?: unknown, hint?: unknown } | null} [request] - the answer request (`action`/`address`) or the locate request (`text`/`hint`).
  * @returns {{ taskId: string } | { refusal: { ok: false, status: number, code: string, message: string } } | null} the live task, a refusal, or null.
  */
 function liveStartOf(library, book, code, kind, request = null) {
@@ -3108,7 +3539,19 @@ function liveStartOf(library, book, code, kind, request = null) {
     if (same) return { taskId: live }
     return { refusal: refuse(409, 'busy', '这一章正在生成笔记、收入笔记或回答别的条目，等它完成后再试') }
   }
-  if (kind === 'generate' && task.kind !== 'absorb' && task.kind !== 'answer') return { taskId: live }
+  if (kind === 'locate') {
+    const wanted = isRecord(request) ? request : {}
+    const hint = typeof wanted.hint === 'string' ? wanted.hint.trim() : ''
+    const answer = typeof wanted.text === 'string' ? wanted.text.trim() : ''
+    const same = task.kind === 'locate'
+      && typeof task.hint === 'string' && task.hint === hint
+      && typeof task.text === 'string' && task.text === answer
+    if (same) return { taskId: live }
+    return { refusal: refuse(409, 'busy', '这一章正在生成笔记、收入笔记或定位另一个落点，等它完成后再试') }
+  }
+  if (kind === 'generate' && task.kind !== 'absorb' && task.kind !== 'answer' && task.kind !== 'locate') {
+    return { taskId: live }
+  }
   return { refusal: refuse(409, 'busy', '这一章正在生成或收入笔记，等它完成后再试') }
 }
 
@@ -3118,9 +3561,10 @@ function liveStartOf(library, book, code, kind, request = null) {
  * The preflight is synchronous with respect to a chapter: a second POST while
  * the first is still checking preconditions shares its promise, and a POST for
  * a chapter that already waits/runs gets the same `taskId` back (single-flight)
- * for a generation and for the same answer click. An absorb start, and an
- * answer for another button or address, is refused with 409 `busy` while
- * anything of the chapter runs (see {@link liveStartOf}).
+ * for a generation, for the same answer click and for the same locate request.
+ * An absorb start, an answer for another button or address, and a locate for
+ * another exchange, are refused with 409 `busy` while anything of the chapter
+ * runs (see {@link liveStartOf}).
  *
  * A `generate` start may carry `replace: true`: the run swaps the stored
  * `guide-card` / `guide-derivation` classes this answer writes instead of only
@@ -3128,10 +3572,11 @@ function liveStartOf(library, book, code, kind, request = null) {
  * pruning state stay put. The default (`false`) keeps the additive N2 merge,
  * so an older client sees no change.
  * @param {{
- *   kind?: 'generate' | 'absorb' | 'answer', library: object, book: string, code: string, chapter: object,
+ *   kind?: 'generate' | 'absorb' | 'answer' | 'locate', library: object, book: string, code: string, chapter: object,
  *   bookTitle?: string, chapterTitle?: string, choice?: object | null,
  *   card?: object | null, replace?: boolean,
  *   action?: 'walk' | 'check', address?: string, blockId?: string,
+ *   text?: string, hint?: string,
  *   scope?: string, section?: string, only?: string[],
  *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
  *   pending?: { put: Function, remove: Function } | null,
@@ -3149,7 +3594,9 @@ function liveStartOf(library, book, code, kind, request = null) {
 export async function startNoteTask(input) {
   const book = typeof input.book === 'string' ? input.book : ''
   const code = typeof input.code === 'string' ? input.code : ''
-  const kind = input.kind === 'absorb' ? 'absorb' : (input.kind === 'answer' ? 'answer' : 'generate')
+  const kind = input.kind === 'absorb'
+    ? 'absorb'
+    : input.kind === 'answer' ? 'answer' : input.kind === 'locate' ? 'locate' : 'generate'
   // `scope` is additive: absent means the whole chapter, exactly as before. An
   // explicit unknown value is refused instead of silently starting a (much more
   // expensive) whole-chapter run.
@@ -3179,13 +3626,20 @@ export async function startNoteTask(input) {
     return live.refusal
   }
   const chapterKey = noteTaskKey(input.library, book, code)
-  const startingKey = `${chapterKey}|${kind}`
+  // A locate preflight is per request, not per chapter: two different answers
+  // locating at once are two questions, so the second must not join the first
+  // one's in-flight preflight (the single-flight rule is settled by
+  // `liveStartOf` on the exact hint + answer).
+  const startingKey = kind === 'locate'
+    ? `${chapterKey}|locate|${typeof input.hint === 'string' ? input.hint.trim() : ''}`
+    : `${chapterKey}|${kind}`
   const starting = startingTasks.get(startingKey)
   if (starting !== undefined) return starting
   const promise = (async () => {
     try {
       if (kind === 'absorb') return await beginAbsorbTask({ ...input, kind, pending })
       if (kind === 'answer') return await beginAnswerTask({ ...input, kind, pending })
+      if (kind === 'locate') return await beginLocateTask({ ...input, kind, pending })
       return await beginNoteTask({ ...input, kind, pending, scope, only })
     } finally {
       startingTasks.delete(startingKey)
@@ -3634,5 +4088,116 @@ async function beginAnswerTask(input) {
   tasks.set(task.id, task)
   activeTasks.set(noteTaskKey(library, book, code), task.id)
   void runAnswerTask(task).catch(() => {})
+  return { ok: true, taskId: task.id }
+}
+
+/**
+ * The preflight and registration half of a locate start (2026-12-14).
+ *
+ * 「收入笔记」 falls back to this when the answer's own words name no printed
+ * item: the reader types where it goes and the judgement is the model's, in one
+ * hidden note turn. The two texts are the request's own shape (an answer this
+ * card is made from, ≤ {@link NOTE_LOCATE_TEXT_CHARS}, and the reader's words,
+ * ≤ {@link NOTE_LOCATE_HINT_CHARS}); the chapter only has to have an address
+ * index, a shared prefix and the hidden branch's text, exactly like an absorb.
+ * The address itself is not known yet — it is what the turn answers — so
+ * nothing here can validate it; {@link runLocateTask} does that after the turn
+ * and refuses to write on anything but a verbatim index address.
+ * @param {object} input - the start request (`text` and `hint`).
+ * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
+ */
+async function beginLocateTask(input) {
+  const { library, book, code, services, config } = input
+  const text = typeof input.text === 'string' ? input.text.trim() : ''
+  if (text === '') {
+    return refuse(400, 'bad-text', '缺少要定位的答疑回答原文（text）')
+  }
+  if (text.length > NOTE_LOCATE_TEXT_CHARS) {
+    return refuse(400, 'bad-text', `回答原文太长了（最多 ${NOTE_LOCATE_TEXT_CHARS} 字）`)
+  }
+  const hint = typeof input.hint === 'string' ? input.hint.trim() : ''
+  if (hint === '') {
+    return refuse(400, 'bad-hint', '缺少落点说明（hint）：读者要放哪个条目')
+  }
+  if (hint.length > NOTE_LOCATE_HINT_CHARS) {
+    return refuse(400, 'bad-hint', `落点说明太长了（最多 ${NOTE_LOCATE_HINT_CHARS} 字）`)
+  }
+  // 1. The address space, read-only: the locate turn may only answer with an
+  //    address this record explains, and the card is validated against it.
+  const prepared = await readNotePreviewSource({ library, book, code })
+  if (prepared.ok !== true) return prepared
+  if (buildNoteIndex(prepared.source).byAddress.size === 0) {
+    return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能收入笔记卡片')
+  }
+  // 2. The hidden branch still needs the chapter's base map and (for a scan) the
+  //    quick-browse map the branch's hidden section carries.
+  const manifest = await readChapterSessions(library.libraryDir, book, code)
+  if (manifest === null || !isRecord(manifest.base) || typeof manifest.base.id !== 'string' || manifest.base.id === '') {
+    return refuse(409, 'need-prefix', '这一章还没有共享前缀：先打开一次本章（完成通读）后再收入笔记')
+  }
+  const chosen = prepared.chosen
+  const scanMap = manifest.scan === true && typeof manifest.scanText === 'string' ? manifest.scanText : ''
+  if (chosen.scan && scanMap.trim() === '') {
+    return refuse(409, 'no-text', '扫描章还没有快速浏览地图：请先重建本章共享前缀，再收入笔记')
+  }
+  const chapterText = chosen.text
+  // 3. The model route.
+  let model = null
+  try {
+    model = typeof services.agentOptions === 'function' ? services.agentOptions(input.choice ?? null) : null
+  } catch (error) {
+    return refuse(503, 'no-model', `没有可用的默认模型：${messageOf(error)}`)
+  }
+  if (model === null || typeof model !== 'object'
+    || typeof model.provider !== 'string' || model.provider === ''
+    || typeof model.model !== 'string' || model.model === '') {
+    return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再收入笔记')
+  }
+  const task = {
+    id: `note-${randomUUID()}`,
+    kind: 'locate',
+    book,
+    code,
+    text,
+    hint,
+    // Filled in by the runner once the address passed both checks; a waiting,
+    // failed or cancelled task reports neither, so the client never reads a
+    // half result.
+    address: '',
+    title: '',
+    state: 'waiting',
+    startedAt: Date.now(),
+    endedAt: undefined,
+    cards: [],
+    cardsKey: '',
+    truncated: false,
+    usage: undefined,
+    error: null,
+    model,
+    prefix: { provider: chosen.provider, scan: chosen.scan === true, quality: chosen.quality },
+    section: null,
+    prompt: '',
+    output: '',
+    sessionId: '',
+    source: prepared.source,
+    manifest,
+    chosen,
+    scanMap,
+    chapterText,
+    bookTitle: typeof input.bookTitle === 'string' ? input.bookTitle : '',
+    chapterTitle: typeof input.chapterTitle === 'string' ? input.chapterTitle : '',
+    library,
+    services,
+    config,
+    pending: input.pending ?? null,
+  }
+  const liveNow = liveStartOf(library, book, code, 'locate', { text, hint })
+  if (liveNow !== null) {
+    if ('taskId' in liveNow) return { ok: true, taskId: liveNow.taskId }
+    return liveNow.refusal
+  }
+  tasks.set(task.id, task)
+  activeTasks.set(noteTaskKey(library, book, code), task.id)
+  void runLocateTask(task).catch(() => {})
   return { ok: true, taskId: task.id }
 }

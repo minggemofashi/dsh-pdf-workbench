@@ -171,7 +171,7 @@ function referenceNumber(value) {
  * Several hits mean the chapter prints that number more than once (numbering
  * restarts per section: two `习题 1`); whether that can be told apart is the
  * caller's decision, which is why the page travels with every hit.
- * @param {{ byAddress: Map<string, { family: string, title: string, record: object }> }} index - the chapter index.
+ * @param {{ byAddress: Map<string, { family: string, title: string, page: number, record: object }> }} index - the chapter index.
  * @param {string} kind - the theorem kind.
  * @param {string} number - the printed number.
  * @returns {{ address: string, label: string, page: number }[]} the matches, in chapter index order.

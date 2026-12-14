@@ -21,6 +21,7 @@
  *   GET  notebook?book&code        → { ok, notebook }
  *   POST notebook                  → { ok, notebook }   (action add-block)
  *   POST note-task { kind: absorb }→ { ok, taskId }
+ *   POST note-task { kind: locate }→ { ok, taskId }
  *   GET  note-task?task            → { ok, task }
  *
  * No storage key: the notebook on disk is the durable record, and the button's
@@ -28,6 +29,7 @@
  * @module dsh-pdf-workbench/client/features/chat/card
  */
 import { request, requestRaw } from '../../shared/api.js'
+import { noteTaskNextDelay } from '../notes/task.js'
 
     /** The fence info string the answer card uses. */
     const CARD_FENCE_TAG = 'pdfdesk-card'
@@ -685,6 +687,30 @@ import { request, requestRaw } from '../../shared/api.js'
       return isRecord(record.card) && record.notebookHasAddress === true ? 'load' : 'generate'
     }
 
+    /**
+     * The Host code behind one failed answer-card call.
+     *
+     * `request()` copies the envelope's `error.code` onto the thrown Error, so
+     * `reason.code` is the usual read. A plain message that still names
+     * `no-address` is accepted too — the row's behaviour must not change because
+     * an error was re-wrapped — but nothing is ever guessed beyond the one code
+     * this row acts on.
+     * @param {unknown} reason - whatever the call threw.
+     * @returns {string} the code, or '' when the failure names none.
+     */
+    function answerCardFailureCode(reason) {
+      const record = isRecord(reason)
+        ? /** @type {{ code?: unknown, message?: unknown }} */ (reason)
+        : {}
+      const code = textOf(record.code)
+      if (code !== '') return code
+      const message = typeof record.message === 'string'
+        ? record.message
+        : typeof reason === 'string' ? reason : ''
+      // The only code this row acts on is the one that opens the locate form.
+      return message.includes('no-address') ? 'no-address' : ''
+    }
+
     /* -------------------------------- the exercise page entry (N2b/N3) -- */
     // The compact 「加载习题」 entry under an exercise-page answer: one click writes
     // one `exercise` block at the answered address, naming the produced page the
@@ -1042,11 +1068,109 @@ import { request, requestRaw } from '../../shared/api.js'
       return textOf(task.error.message)
     }
 
+    /* ------------------------------ the locate task (2026-12-14) -- */
+    // The answer-card call can fail because the answer named no printed item.
+    // The reader then types where it belongs in their own words (`放在五个例子
+    // 后面`), which only a model can turn into an address — so the guess is one
+    // note task on the route that already owns chapter jobs, not a second
+    // answer-card call. The row owns the form; the job is the Host's.
+
+    /** How long one locate task may run before the row stops waiting. */
+    const LOCATE_TASK_DEADLINE_MS = 15 * 60 * 1000
+
+    /**
+     * The body of one `POST /pdfdesk/note-task` locate job.
+     * @param {{ book?: unknown, code?: unknown, text?: unknown, hint?: unknown }} input - the chapter, the answer and the reader's words.
+     * @returns {{ kind: string, book: string, code: string, text: string, hint: string }} the request body.
+     */
+    function locateTaskBody(input) {
+      const record = isRecord(input) ? input : {}
+      return {
+        kind: 'locate',
+        book: textOf(record.book),
+        code: textOf(record.code),
+        // The whole answer travels: the Host reads the reader's `hint` first
+        // and the answer's own words after it, the same order the failed
+        // answer-card call would have used.
+        text: typeof record.text === 'string' ? record.text : '',
+        hint: textOf(record.hint),
+      }
+    }
+
+    /**
+     * Ask the Host to place one answer under the item the reader named. The
+     * Host answers `202 { ok, taskId }`; the row then polls the same route.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} text - the answer's own text.
+     * @param {string} hint - what the reader typed (`例 1`, `放在五个例子后面`).
+     * @returns {Promise<{ taskId: string }>} the Host task id.
+     */
+    async function startLocateTask(bookId, code, text, hint) {
+      const body = locateTaskBody({ book: bookId, code, text, hint })
+      if (body.book === '' || body.code === '' || body.text.trim() === '' || body.hint === '') {
+        throw new Error('missing book, code, answer text or hint')
+      }
+      const result = await requestRaw('POST', 'note-task', body)
+      const payload = parseRaw(result)
+      if (!isRecord(result) || result.ok !== true || !isRecord(payload) || payload.ok !== true) {
+        throw rawFailure(result, payload)
+      }
+      const taskId = textOf(payload.taskId)
+      if (taskId === '') throw rawFailure(result, payload, 'missing-task-id')
+      return { taskId }
+    }
+
+    /**
+     * Milliseconds until the next locate poll; 0 stops the loop.
+     *
+     * The cadence is the notes page's own note-task poll — `noteTaskNextDelay`
+     * is the one place in the client that knows it — capped so a job the Host
+     * forgot cannot keep a row waiting forever. A cancelled job ends the wait
+     * too: it will not write anything any more.
+     * @param {object | null} task - one task record.
+     * @param {number} [elapsedMs] - how long the row has been waiting, in milliseconds.
+     * @returns {number} the delay, 0 to stop.
+     */
+    function nextLocateDelay(task, elapsedMs) {
+      const state = textOf(isRecord(task) ? task.state : '')
+      if (state === 'cancelled') return 0
+      const elapsed = typeof elapsedMs === 'number' && Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0
+      if (elapsed >= LOCATE_TASK_DEADLINE_MS) return 0
+      return noteTaskNextDelay(task)
+    }
+
+    /**
+     * The item a finished locate task names, for the row's settled line.
+     * @param {object | null} task - the done task record.
+     * @returns {string} the printed item's title, else its address, else ''.
+     */
+    function locateTaskTitle(task) {
+      if (!isRecord(task)) return ''
+      return textOf(task.title) || textOf(task.address)
+    }
+
+    /**
+     * The message a failed locate task carries, or ''.
+     *
+     * The Host stores a failure the way every note task does,
+     * `task.error = { code, message }`; a hand-written or logged task may carry
+     * a plain string. Both read here so the row can show the Host's sentence.
+     * @param {object | null} task - the failed task record.
+     * @returns {string} the message, '' when the task names none.
+     */
+    function locateTaskError(task) {
+      if (!isRecord(task)) return ''
+      if (typeof task.error === 'string') return task.error.trim()
+      return isRecord(task.error) ? textOf(task.error.message) : ''
+    }
+
 export {
   CARD_FENCE_TAG,
   INCOME_PHASES,
   INCOME_POLL_MS,
   ANSWER_CARD_TIMEOUT_MS,
+  LOCATE_TASK_DEADLINE_MS,
   SCAFFOLD_MODES,
   SCAFFOLD_STEPS_MAX,
   absorbBody,
@@ -1056,6 +1180,7 @@ export {
   addNotebookBlock,
   answerCardBody,
   answerCardButton,
+  answerCardFailureCode,
   answerCardKey,
   answerCardPhaseAfter,
   answerCardRetryAction,
@@ -1074,8 +1199,12 @@ export {
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  locateTaskBody,
+  locateTaskError,
+  locateTaskTitle,
   markAnswerCardLoaded,
   nextAbsorbDelay,
+  nextLocateDelay,
   notebookQuery,
   notebookHasBlock,
   notebookHasExerciseLink,
@@ -1087,6 +1216,7 @@ export {
   readAbsorbTask,
   scaffoldOf,
   startAbsorbTask,
+  startLocateTask,
   stepsOf,
   stripCardFence,
   turnAddressKey,

@@ -4771,3 +4771,19 @@
 - 回退：单 commit `git revert`；`toggle-example-group` 在旧页面不存在，旧客户端不受影响。
 - **CHANGELOG 草稿**：一段连续的例子现在是一张带卡头的大卡，卡头一颗「全部收起 / 全部展开」；每条例子的正文恢复折叠，点标题展开；单条的眼睛还在；段首那几个圆钮也不再挤在一起了。针对一组例子提问的回答，收入笔记时会落在这一组的第一条下面。
 - 追加（11:1x，用户纠正口径）：「按页序取最早」改成**按答案里的限定语**——答案写「章首 / 本章开头 / 一开始 / 最前面 / 开头」时，重复编号的「例」才取页序最早那条；没有这类限定语就仍判歧义、不落（不替读者猜）。实现：`answer-card.js` 新增 `OPENING_QUALIFIER` 与 `referenceHit`，`resolveReferences` 只在 `kind === 'ex'` 且限定语为真时消歧；其它 kind 完全不动。`answer-card` 92→97 条，全套 150/150、T1/T2 0/0、arch 零 diff。真数据：`卓里奇数分二/c19` 的「章首例 1–5 …」→ `thm-ex-1`（p1，另一条是 p16 的 `thm-ex-1-s2`）；把「章首」删掉 → 仍空。
+
+## T-20261214-102 · 收入笔记落不下去时给输入框：读者用一句话说明落点，由模型在隐藏分支判定并写卡
+
+- 用户可感知：①「收入笔记」落不下去时，那一行不再只给一句看不懂的红字，而是就地出现输入框：`没找到落点，告诉我放到哪个条目：[ 例 1 / 定理 4.1.1 / 习题二 ] [放到这里]`；②可以写**任意人话**（「放在五个例子后面」），提交后交给模型判定落点，**在隐藏分支里跑**——聊天历史不新增任何消息；③成功 → 这一行变成「已收入 · 放到「<条目名>」下面」，笔记页自动刷新出现那张卡；④失败 → 「没找到落点：<原因>」，输入框保留你的话可再试。
+- 入口：
+  - `src/client/features/chat/card.js`（`answerCardFailureCode` 认出 `no-address`；新增 `startLocateTask` / `locateTaskBody` / `nextLocateDelay` / `locateTaskTitle` / `locateTaskError`，轮询复用 notes 侧既有 `listNoteTask` 节奏，15 分钟上限）。
+  - `src/client/features/chat/pane.js`（`ChatAnswerCard`：`locate` / `position` / `placing` / `locateTaskId` / `placed` 状态，`data-locate=ask|failed` 表单 + 「放到这里」按钮（空输入 disabled、Enter 同提交），成功调既有 `onRefresh` 重读笔记本，全程不 `sendDraft`、不建会话）。
+  - `src/host/note-task.js`（新 `kind: 'locate'`：`locateTaskPrompt` 把读者原话 + 本章地址索引交给模型，要求只回 `地址：<P4>`；`parseLocateAnswer` 严格解析；`runLocateTask` 用 `isNoteAddress` + `buildNoteIndex().byAddress.has` 双校验，再 `validateNotePatch` + `upsertCard` + `writeNotebook` 写一张 `qa` 卡（`fields.question` = 读者原话，`fields.answer` = 回答原文）；日志 `noteLogRecord` 记 `address/title/hint/card`，`noteTaskFromLog` 支持重启回放；`liveStartOf` 同 text+hint 单飞）。
+  - `src/host/routes/notes.js`（`/pdfdesk/note-task` 透传 `kind:'locate'` + `text`(≤20000) + `hint`(≤200)，body 上限 64KB→256KB；`GET` 任务新增可选 `address` / `title`；`/pdfdesk/answer-card` 另接受可选 `position`（≤200，人话直接解析的快速通道，**当前客户端未使用**，留作以后）。`client.js` 重建 **2,427.7 KB**）。
+- 原因（用户 2026-12-14 11:2x～11:4x：「落不下去怎么办？我认为可以由人告知模型想要把卡片落到什么位置，而不是像现在这样直接报错」「应该给我一个输入框…现在"点开条目再问"我根本不知道是什么意思」「肯定要交给 AI 啊，因为人的描述是模糊的，不一定是"例子 2"，而可能是"放在五个例子后面"之类的描述」）：原来的收入路径只靠答案正文里的引用（`resolveNoteAddress`）反推地址，人话一模糊就 400 `no-address`，界面只剩一句让人猜的红字；而真正能读懂「五个例子后面」的只有模型。
+- 行为：locate 只写一张 `qa` 卡，不碰其它块；模型没给地址或给的地址不在本章索引 → 任务 `failed`（`address-unknown`），**一个字都不写**；同一回答 + 同一句话重复提交只跑一个任务；超时沿用 `NOTE_TASK_TIMEOUT_MS`。
+- 契约：`POST /pdfdesk/note-task` 新增 `kind:'locate'` 与 `text`/`hint` 两个 body 字段；任务对象新增可选 `address`/`title`；错误码新增 `bad-hint`（`bad-text`/`invalid-kind` 沿用既有）；该路由 body 上限 64KB→256KB；`/pdfdesk/answer-card` 新增可选 `position`。**无新端点、无新 locale 键**（错误文案在 Host 侧），`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node --check` 四个改动文件 + `client.js` / `index.js` + `src/host/**` 全量；`note-task` 248→**283**（locate 202、hint 超长 400、`地址：thm-ex-1` → done 且 notebook 出现 qa 卡且响应带 address/title、空地址 → failed `address-unknown` 且不写卡、同 hint 单飞、重启回放、提示词无反引号）；`routes-notes` 125→**140**；`chat-card` **294**；`chat-pane` **385**；全套 **150/150 FILES, FAILED 0**；T1 **0/0** / T2 **0/0**（顺手修了 4 处新代码的 JSDoc/窄化）；`arch` 0；`check-routes` 0；`client-build` 0（16）；`check-keys` / `check-deps` 0。
+- 风险 / 未覆盖：①**未真机**：要重启后手动制造一次「落不下去」（问一个没有条目引用的泛问题），看输入框、提交、刷新、成功行；②这一步**会花一次模型调用**（隐藏分支，超时 15 分钟）；③`answer-card` 的 `position` 暂无调用方，属预留，若确定不要可一处删除；④`qa` 卡的 `question` 用读者原话、`answer` 用回答原文，读者若想改文案目前只能在笔记里编辑；⑤`build:host-ui` 仍未跑（沙箱 `spawn EPERM`，本片没动 host-ui 入口与 vendor）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）；旧客户端不会提交 `kind:'locate'`，旧 Host 会以 `invalid-kind` 拒绝，互不破坏。
+- **CHANGELOG 草稿**：收入笔记落不下去时，现在可以自己说一句「放到哪」（比如「放在五个例子后面」），由模型判定落点并写进笔记；整个过程不占用聊天记录，失败会保留你写的话。

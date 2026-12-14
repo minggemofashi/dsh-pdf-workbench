@@ -35,6 +35,7 @@ import {
   addNotebookBlock,
   answerCardBody,
   answerCardButton,
+  answerCardFailureCode,
   answerCardKey,
   answerCardPhaseAfter,
   answerCardRetryAction,
@@ -53,8 +54,13 @@ import {
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  LOCATE_TASK_DEADLINE_MS,
+  locateTaskBody,
+  locateTaskError,
+  locateTaskTitle,
   markAnswerCardLoaded,
   nextAbsorbDelay,
+  nextLocateDelay,
   notebookQuery,
   notebookHasBlock,
   notebookHasExerciseLink,
@@ -65,6 +71,7 @@ import {
   rememberAnswerCard,
   scaffoldOf,
   startAbsorbTask,
+  startLocateTask,
   stepsOf,
   stripCardFence,
   turnAddressKey,
@@ -593,8 +600,44 @@ const answerBody = answerCardBody({ book: 'book-1', code: 'c01', address: 's-1.1
 ok('the answer-card body carries book/code/address/text',
   answerBody.book === 'book-1' && answerBody.code === 'c01'
   && answerBody.address === 's-1.1' && answerBody.text === FENCE, answerBody)
+ok('a failure’s Host code is read off the thrown error',
+  answerCardFailureCode(Object.assign(new Error('这条回答没有对应到本章的条目'), { code: 'no-address' })) === 'no-address'
+  && answerCardFailureCode(Object.assign(new Error('落点太长了'), { code: 'bad-position' })) === 'bad-position')
+ok('a message that names the code still locates, without inventing one',
+  answerCardFailureCode(new Error('HTTP 400 no-address')) === 'no-address'
+  && answerCardFailureCode(new Error('timeout')) === ''
+  && answerCardFailureCode(null) === '' && answerCardFailureCode('') === '')
 ok('a garbage answer-card body keeps the agreed shape',
   answerCardBody(null).book === '' && answerCardBody(null).text === '', answerCardBody(null))
+
+/* ---------------------------------------------------- the locate task -- */
+// The reader's words are not mapped to an address by the client: 「放在五个例子
+// 后面」 is a judgement call, so one note task carries the answer and the hint
+// and the Host answers with an address/title.
+const locateBody = locateTaskBody({ book: 'book-1', code: 'c01', text: FENCE, hint: ' 放在五个例子后面 ' })
+ok('a locate task is one note-task body with the answer and the reader’s words',
+  locateBody.kind === 'locate' && locateBody.book === 'book-1' && locateBody.code === 'c01'
+  && locateBody.text === FENCE && locateBody.hint === '放在五个例子后面', locateBody)
+ok('a garbage locate body keeps the agreed shape',
+  locateTaskBody(null).kind === 'locate' && locateTaskBody(null).hint === ''
+  && locateTaskBody(null).text === '', locateTaskBody(null))
+ok('a locate poll keeps the note-task cadence until it settles',
+  nextLocateDelay({ state: 'waiting' }, 0) === 1000 && nextLocateDelay({ state: 'running' }, 0) === 1000
+  && nextLocateDelay(null, 0) === 1000)
+ok('a landed, failed or cancelled locate stops polling',
+  nextLocateDelay({ state: 'done' }, 0) === 0 && nextLocateDelay({ state: 'failed' }, 0) === 0
+  && nextLocateDelay({ state: 'cancelled' }, 0) === 0)
+ok('a locate task older than the deadline stops waiting',
+  nextLocateDelay({ state: 'running' }, LOCATE_TASK_DEADLINE_MS) === 0
+  && nextLocateDelay({ state: 'running' }, LOCATE_TASK_DEADLINE_MS - 1) > 0)
+ok('a finished locate names the printed item, else its address',
+  locateTaskTitle({ title: '例 1', address: 'thm-ex-1' }) === '例 1'
+  && locateTaskTitle({ address: 'thm-ex-1' }) === 'thm-ex-1'
+  && locateTaskTitle({ title: '  ' }) === '' && locateTaskTitle(null) === '')
+ok('a failed locate surfaces the Host’s sentence, whatever shape it takes',
+  locateTaskError({ error: { code: 'address-unknown', message: '模型给的落点不在本章' } }) === '模型给的落点不在本章'
+  && locateTaskError({ error: ' 出错了 ' }) === '出错了'
+  && locateTaskError({ state: 'failed' }) === '' && locateTaskError(null) === '')
 
 /* -------------------------------------------------------------- bodies -- */
 ok('the notebook query encodes book and code',
@@ -788,6 +831,65 @@ try {
   globalThis.fetch = originalAnswerFetch
 }
 
+/* -------------------------------------------------- locate transport -- */
+const locateCalls = []
+const originalLocateFetch = globalThis.fetch
+globalThis.fetch = async (url, init) => {
+  locateCalls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
+  if (url === 'pdfdesk/note-task') return reply({ ok: true, taskId: 'locate-1' }, { status: 202 })
+  if (String(url).startsWith('pdfdesk/note-task?task=')) {
+    return reply({ ok: true, task: { taskId: 'locate-1', state: 'done', address: 'thm-ex-1', title: '例 1' } })
+  }
+  return reply({ ok: false, error: { code: 'not-found', message: '没有这个接口' } }, { ok: false, status: 404 })
+}
+try {
+  const started = await startLocateTask('book-1', 'c01', FENCE, ' 放在五个例子后面 ')
+  const startCall = locateCalls[0]
+  ok('startLocateTask POSTs one note-task with kind locate',
+    startCall?.method === 'POST' && startCall?.url === 'pdfdesk/note-task'
+    && startCall?.body.kind === 'locate', startCall)
+  ok('the locate start carries the whole answer and the trimmed hint',
+    startCall?.body.book === 'book-1' && startCall?.body.code === 'c01'
+    && startCall?.body.text === FENCE && startCall?.body.hint === '放在五个例子后面', startCall?.body)
+  ok('startLocateTask returns the Host task id', started.taskId === 'locate-1', started)
+
+  globalThis.fetch = async (url, init) => {
+    locateCalls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
+    return reply({ ok: false, error: { code: 'need-prefix', message: '先读完这一章' } }, { ok: false, status: 409 })
+  }
+  let locateFailure = null
+  try {
+    await startLocateTask('book-1', 'c01', FENCE, '例 1')
+  } catch (reason) {
+    locateFailure = reason
+  }
+  ok('a refused locate start throws the Host code and message',
+    locateFailure !== null && locateFailure.code === 'need-prefix'
+    && locateFailure.message.includes('先读完'), locateFailure)
+
+  const beforeBlankHint = locateCalls.length
+  let blankHint = null
+  try {
+    await startLocateTask('book-1', 'c01', FENCE, '   ')
+  } catch (reason) {
+    blankHint = reason
+  }
+  ok('a blank hint is refused before the network',
+    blankHint !== null && locateCalls.length === beforeBlankHint, blankHint)
+
+  const beforeBlankChapter = locateCalls.length
+  let blankChapter = null
+  try {
+    await startLocateTask('', 'c01', FENCE, '例 1')
+  } catch (reason) {
+    blankChapter = reason
+  }
+  ok('a locate start without a chapter never reaches the Host',
+    blankChapter !== null && locateCalls.length === beforeBlankChapter, blankChapter)
+} finally {
+  globalThis.fetch = originalLocateFetch
+}
+
 /* -------------------------------------------------------------- polling -- */
 ok('a running absorb task polls every second', nextAbsorbDelay({ state: 'running' }) === 1000)
 ok('a waiting absorb task polls every second', nextAbsorbDelay({ state: 'waiting' }) === 1000)
@@ -916,7 +1018,7 @@ ok('the row keeps the Host-resolved address for load/loaded',
   && /const address = resolvedAddress !== '' \? resolvedAddress : propsAddress/u.test(paneText)
   && /if \(typeof result\.address === 'string' && result\.address !== ''\) \{[\s\S]{0,80}setResolvedAddress\(result\.address\)/u.test(paneText))
 ok('a failed generate only logs a warning and stays retryable',
-  /\[pdfdesk:answer-card\][\s\S]{0,160}setPhase\(answerCardPhaseAfter\('working', 'fail'\)\)/u.test(paneText))
+  /\[pdfdesk:answer-card\][\s\S]{0,320}setPhase\(answerCardPhaseAfter\('working', 'fail'\)\)/u.test(paneText))
 ok('the answered turn is remembered by chapter, slot and message',
   /turnAddressKey\(chatKey, chatSlotOf\('exercise'\), lastAnswerKey\)/u.test(paneText))
 ok('the turn address is client memory only',

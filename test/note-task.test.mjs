@@ -22,8 +22,9 @@ import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
-  answerTaskPrompt, cancelNoteTask, noteTaskFromLog, noteTaskPrompt, noteUsageFacts, noteUsagePrompt, noteUsageSummary,
-  resetNoteTasks, resetUsageSummaryBreaker, scanSectionBlock, sectionPageText, startNoteTask, summaryTextOf,
+  answerTaskPrompt, cancelNoteTask, locateTaskPrompt, noteTaskFromLog, noteTaskPrompt, noteUsageFacts, noteUsagePrompt,
+  noteUsageSummary, parseLocateAnswer, resetNoteTasks, resetUsageSummaryBreaker, scanSectionBlock, sectionPageText,
+  startNoteTask, summaryTextOf,
 } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
@@ -125,6 +126,10 @@ const SCAN_TEXT = [
  * 片 B (2026-12-14): the answer task writes one `walk` / `check` block under an
  * existing card, so its chapter needs both a theorem (with a card that records
  * an example) and an exercise address, which must be refused.
+ *
+ * 2026-12-14 (收入笔记的落点): the same chapter also carries one 例, because a
+ * locate task answers with a printed-item address (`thm-ex-1`) and the success
+ * case writes its `qa` card there.
  */
 const ANSWER_TEXT = [
   '## 第 1 页',
@@ -134,6 +139,8 @@ const ANSWER_TEXT = [
   '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。',
   '',
   '证明 任取 $x\\in A$，则 $x\\in A$，所以 $A\\subseteq A$。 □',
+  '',
+  '例 1 取任意集合 A，验证 A 包含于自身。',
   '',
   '习题 1.2 证明空集包含于任意集合。',
 ].join('\n')
@@ -791,6 +798,25 @@ async function readChapterNotebook(harness, code) {
  */
 async function startAnswer(harness, code, extra = {}) {
   const response = await startTask(harness, 'book1', code, { kind: 'answer', ...extra })
+  if (response.statusCode === 202) return { ok: true, taskId: response.json.taskId }
+  const body = response.json !== null && typeof response.json === 'object' ? response.json : {}
+  const error = body.error !== null && typeof body.error === 'object' ? body.error : {}
+  return { ok: false, status: response.statusCode, code: error.code, message: error.message }
+}
+
+/**
+ * POST one locate start and normalize the route envelope (2026-12-14).
+ *
+ * `kind: 'locate'` reuses `/pdfdesk/note-task`, so these cases go through the
+ * real route and read the same `{ ok, taskId }` / `{ ok: false, status, code,
+ * message }` shape a client sees.
+ * @param {object} harness - the harness.
+ * @param {string} code - chapter code.
+ * @param {object} [extra] - `text` and `hint`.
+ * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the start result.
+ */
+async function startLocate(harness, code, extra = {}) {
+  const response = await startTask(harness, 'book1', code, { kind: 'locate', ...extra })
   if (response.statusCode === 202) return { ok: true, taskId: response.json.taskId }
   const body = response.json !== null && typeof response.json === 'object' ? response.json : {}
   const error = body.error !== null && typeof body.error === 'object' ? body.error : {}
@@ -2508,6 +2534,158 @@ ok('a rerun fills missing classes without duplicating the first block',
     afterRestart.statusCode === 200 && afterRestart.json.task.kind === 'answer'
     && afterRestart.json.task.action === 'check'
     && afterRestart.json.task.address === 'thm-thm-1.1', afterRestart.json)
+}
+
+/* ------------------------- locate: the reader's 落点 (2026-12-14) -- */
+{
+  // 「放在五个例子后面」 names no printed item, so `/answer-card` answers
+  // `no-address` and the client opens its 「放到哪个条目」 box. The reader's
+  // sentence then goes to `kind: 'locate'`: one hidden note turn names the
+  // printed item, the Host checks the address against the chapter index, and the
+  // answer is written as one qa card under it.
+  const answerText = '定理 1.1 说任意集合包含自身，所以这里 $A\\subseteq A$ 也是同一个结论。'
+  const hint = '放在五个例子后面那个例子上'
+  const harness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const started = await startTask(harness, 'book1', 'c19', { kind: 'locate', text: answerText, hint })
+  ok('POST kind:locate is accepted with 202 { ok, taskId }',
+    started.statusCode === 202 && started.json.ok === true
+    && typeof started.json.taskId === 'string' && started.json.taskId.startsWith('note-'), started.json)
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('the public locate task names its kind, its address and that 条目\'s printed title',
+    task.kind === 'locate' && task.address === 'thm-ex-1' && task.title === '例 1', task)
+  ok('a locate task reports no card progress and no generation fields',
+    task.progress === undefined && task.coverage === undefined && task.action === undefined, Object.keys(task))
+  const located = cardOf(await readChapterNotebook(null, 'c19'), 'thm-ex-1')
+  const qaBlocks = located === null ? [] : located.blocks.filter(block => block.type === 'qa')
+  ok('the located answer lands as one qa card under that 条目',
+    qaBlocks.length === 1 && located.kind === 'example', located)
+  ok('the qa card keeps the reader\'s own words as the question and the answer as the answer',
+    qaBlocks[0].fields.question === hint && qaBlocks[0].fields.answer === answerText, qaBlocks[0])
+
+  // The prompt is the whole contract: two lines, the index, and no guessing.
+  const prompt = harness.state.messages.length === 1 ? harness.state.messages[0].content[0].text : ''
+  ok('the locate prompt asks for the address line, the optional 条目 line and forbids guessing',
+    prompt.includes('第一行只写：地址：') && prompt.includes('第二行写：条目：')
+    && prompt.includes('拿不准就只写「地址：」') && prompt.includes('留空不算错，猜错才算'),
+    prompt.slice(0, 700))
+  ok('the locate prompt carries no backtick and no template interpolation',
+    !prompt.includes('`') && !prompt.includes('${'), prompt.slice(0, 400))
+  ok('the locate prompt carries the reader\'s words, the answer and the chapter index',
+    prompt.includes(hint) && prompt.includes(answerText)
+    && prompt.includes('thm-ex-1 |') && prompt.includes('例 1')
+    && prompt.includes('共 ') && prompt.includes('本章：一本书'), prompt.slice(-900))
+
+  // The two fields are the request's own shape: an empty or oversized one is a
+  // route 400 and no branch is ever created for it.
+  const longHint = await startLocate(harness, 'c19', { text: answerText, hint: '落'.repeat(201) })
+  ok('a hint over 200 characters is a 400 bad-hint',
+    longHint.ok === false && longHint.status === 400 && longHint.code === 'bad-hint', longHint)
+  const noHint = await startLocate(harness, 'c19', { text: answerText })
+  ok('a missing hint is a 400 bad-hint', noHint.ok === false && noHint.code === 'bad-hint', noHint)
+  const blankHint = await startLocate(harness, 'c19', { text: answerText, hint: '   ' })
+  ok('a blank hint is the missing one', blankHint.ok === false && blankHint.code === 'bad-hint', blankHint)
+  const noText = await startLocate(harness, 'c19', { hint })
+  ok('a missing answer text is a 400 bad-text', noText.ok === false && noText.status === 400 && noText.code === 'bad-text', noText)
+  const longText = await startLocate(harness, 'c19', { text: '字'.repeat(20001), hint })
+  ok('an answer over 20000 characters is a 400 bad-text',
+    longText.ok === false && longText.status === 400 && longText.code === 'bad-text', longText)
+  ok('no refused locate field started a branch', harness.state.created.length === 1, harness.state.created.length)
+
+  // 「收入」 pressed twice: the second turn resolves the same address and finds
+  // the identical qa block already on the card, so it ends done without writing
+  // a second copy — one answer is one card, however often the reader presses.
+  const repeatHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const repeat = await startLocate(repeatHarness, 'c19', { text: answerText, hint })
+  const repeatTask = await waitTask(repeatHarness, repeat.taskId, 'done')
+  const repeatCard = cardOf(await readChapterNotebook(null, 'c19'), 'thm-ex-1')
+  const repeatQa = repeatCard === null ? [] : repeatCard.blocks.filter(block => block.type === 'qa')
+  ok('the same answer filed twice stays one qa card and still reports its address',
+    repeatQa.length === 1 && repeatTask.address === 'thm-ex-1' && repeatTask.title === '例 1',
+    { task: repeatTask, blocks: repeatQa })
+  const repeatLog = await waitTaskLog(repeatHarness, repeat.taskId)
+  ok('a repeat locate is logged as skipped, with no written block',
+    repeatLog.skipped === true && repeatLog.cards.blocksWritten === 0
+    && repeatLog.address === 'thm-ex-1', repeatLog)
+
+  // The address the model answers with is checked twice: the P4 syntax and the
+  // chapter index. Neither an empty one nor an unknown one is repaired.
+  const emptyHarness = makeHarness({ output: '地址：\n条目：' })
+  const emptyStart = await startLocate(emptyHarness, 'c21', { text: '这一句话为什么成立？', hint: '例 5 后面' })
+  const emptyTask = await waitTask(emptyHarness, emptyStart.taskId, 'failed')
+  ok('an empty 地址： line fails the task with address-unknown and its own copy',
+    emptyTask.error !== undefined && emptyTask.error.code === 'address-unknown'
+    && emptyTask.error.message.includes('留空'), emptyTask.error)
+  ok('a failed locate reports neither an address nor a title',
+    emptyTask.address === undefined && emptyTask.title === undefined, emptyTask)
+  const unknownHarness = makeHarness({ output: '地址：thm-thm-9.9' })
+  const unknownStart = await startLocate(unknownHarness, 'c21', { text: '这一句话为什么成立？', hint: '例 5 后面' })
+  const unknownTask = await waitTask(unknownHarness, unknownStart.taskId, 'failed')
+  ok('an address outside the chapter index fails with address-unknown, naming it',
+    unknownTask.error !== undefined && unknownTask.error.code === 'address-unknown'
+    && unknownTask.error.message.includes('thm-thm-9.9'), unknownTask.error)
+  ok('a failed locate writes no notebook at all',
+    await readFile(notebookFile(library, 'book1', 'c21'), 'utf8').catch(() => null) === null)
+
+  // One flight per (answer, hint): the same pair joins the live task, another
+  // hint in the same chapter is 409 busy, and so is a generation.
+  await seedAnswerNotebook()
+  let release = null
+  const gate = new Promise(resolve => { release = resolve })
+  const live = makeHarness({ output: '地址：thm-ex-1' })
+  live.state.whenIdle = () => gate
+  const first = await startLocate(live, 'c19', { text: '同一个回答', hint: '例 1 那里' })
+  await waitForTask(live, first.taskId, item => item.state === 'running')
+  ok('the first locate starts exactly one branch', live.state.created.length === 1, live.state.created.length)
+  const joined = await startLocate(live, 'c19', { text: '同一个回答', hint: '例 1 那里' })
+  ok('the same answer and the same hint join the live locate task',
+    joined.ok === true && joined.taskId === first.taskId, joined)
+  ok('joining a live locate starts no second branch', live.state.created.length === 1, live.state.created.length)
+  const otherHint = await startLocate(live, 'c19', { text: '同一个回答', hint: '定理 1.1 那里' })
+  ok('another hint in the same chapter is 409 busy',
+    otherHint.ok === false && otherHint.status === 409 && otherHint.code === 'busy', otherHint)
+  const generateDuring = await startTask(live, 'book1', 'c19', { kind: 'generate' })
+  ok('a generation waits for a live locate (409 busy)',
+    generateDuring.statusCode === 409 && generateDuring.json.error.code === 'busy', generateDuring.json)
+  release()
+  await waitTask(live, first.taskId, 'done')
+  ok('the joined locate runs exactly one turn',
+    live.state.messages.length === 1 && live.state.created.length === 1, live.state.messages.length)
+
+  // The support log is what a Host restart falls back to: it has to carry the
+  // resolved address, the printed title and the reader's own words.
+  const log = await waitTaskLog(harness, started.json.taskId)
+  ok('the locate log records kind, address, printed title and the reader\'s words',
+    log.kind === 'locate' && log.address === 'thm-ex-1' && log.title === '例 1' && log.hint === hint, log)
+  ok('the locate log records one written block and no parsed card',
+    log.cards.parsed === 0 && log.cards.blocksWritten === 1
+    && log.card.address === 'thm-ex-1' && log.card.blocks === 1, log.cards)
+  const rebuilt = noteTaskFromLog(started.json.taskId, log)
+  ok('a Host restart rebuilds the locate task from its log',
+    rebuilt !== null && rebuilt.kind === 'locate' && rebuilt.address === 'thm-ex-1'
+    && rebuilt.title === '例 1' && rebuilt.state === 'done', rebuilt)
+  resetNoteTasks()
+  const afterRestart = await getTask(harness, started.json.taskId)
+  ok('with the registry gone the status route still answers the located address and title',
+    afterRestart.statusCode === 200 && afterRestart.json.task.kind === 'locate'
+    && afterRestart.json.task.address === 'thm-ex-1' && afterRestart.json.task.title === '例 1',
+    afterRestart.json)
+
+  // The line reader itself: decoration around the address is tolerated, extra
+  // words on the line are not made into an address, and no line is no address.
+  const decorated = parseLocateAnswer('我想是这一条\n地址： `thm-ex-1` \n条目：例 1\n')
+  ok('the locate reader reads the address and the printed name off the two lines',
+    decorated.address === 'thm-ex-1' && decorated.label === '例 1', decorated)
+  ok('a locate answer with no address line reads as the empty address',
+    parseLocateAnswer('放在五个例子后面').address === '' && parseLocateAnswer('放在五个例子后面').label === '')
+  const extraWords = parseLocateAnswer('地址：thm-ex-1（就是例 1）')
+  ok('an address line with extra words is not repaired into an address',
+    extraWords.address === 'thm-ex-1（就是例 1）', extraWords)
+  const bold = parseLocateAnswer('**地址：** `thm-ex-1`\n**条目：** 例 1')
+  ok('a bolded address line still reads as its value',
+    bold.address === 'thm-ex-1' && bold.label === '例 1', bold)
+  const listed = parseLocateAnswer('- 地址: thm-thm-1.1')
+  ok('an ASCII colon and a list marker are read too',
+    listed.address === 'thm-thm-1.1' && listed.label === '', listed)
 }
 
 /* ------------------- 片 G: coverage + only (只补缺的地址) -- */

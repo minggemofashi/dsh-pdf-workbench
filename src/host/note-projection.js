@@ -1952,7 +1952,8 @@ function isExampleEntry(cardKind, sourceKind) {
 function markExampleGroups(spans, callouts) {
   /**
    * One run of consecutive example spans, flushed by the next non-example one.
-   * @type {Array<{ start: number, end: number, example: boolean, address: string, hiddenIds: Set<string> }>}
+   * @type {Array<{ start: number, end: number, example: boolean, address: string,
+   *   number: string, page: number, hiddenIds: Set<string> }>}
    */
   let run = []
   const flush = () => {

@@ -26,7 +26,7 @@ import { ocrPaths } from '../ocr.js'
 import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
-import { cancelNoteTask, describeNoteCardErrors, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
+import { cancelNoteTask, describeNoteCardErrors, NOTE_LOCATE_HINT_CHARS, NOTE_LOCATE_TEXT_CHARS, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -35,8 +35,27 @@ const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 /** Body ceiling for the answer-card request: a 20KB answer plus JSON escaping. */
 const ANSWER_CARD_BODY_MAX_BYTES = 64 * 1024
 
+/**
+ * The longest "where should this card go" phrase an answer-card request may
+ * carry, after trimming: the reader's own words (`例 1`, `定理 4.1.1`) sit in
+ * the same box as an answer, and the route only hands them to
+ * `resolveNoteAddress`.
+ */
+const ANSWER_CARD_POSITION_MAX_CHARS = 200
+
 /** Body ceiling for the intent request: a 4KB sentence plus JSON escaping. */
 const INTENT_BODY_MAX_BYTES = 64 * 1024
+
+/**
+ * Body ceiling for a `note-task` start.
+ *
+ * A generation/absorb/answer start carries a few hundred bytes, but a
+ * `kind: 'locate'` start carries the answer the card is written from (up to
+ * {@link NOTE_LOCATE_TEXT_CHARS} characters, three bytes each in UTF-8) on top
+ * of the reader's hint. 64KB would cut a long Chinese answer; the ceiling only
+ * bounds the read, while the per-field limits below are what the route refuses.
+ */
+const NOTE_TASK_BODY_MAX_BYTES = 256 * 1024
 
 /**
  * The notebook POST verbs. Most address one card; `reset-guide` and `organize`
@@ -634,6 +653,10 @@ export function createNoteRoutes(context) {
       // named waiting/running task, which then settles as `cancelled` (archived
       // and slot-free) instead of `failed`. It answers `{ ok, task }` and needs
       // no chapter: the task id already names the job.
+      // 2026-12-14: `kind: 'locate'` reuses the same endpoint for the one turn
+      // that decides where an answer goes when its own words named no printed
+      // item (the client's 「放到哪个条目」 box). Its GET task carries the
+      // resolved `address` and that 条目's printed `title`.
     {
       path: `${PREFIX}/note-task`,
       async handler(request, response, url) {
@@ -660,7 +683,7 @@ export function createNoteRoutes(context) {
           return
         }
         if (!allows(request, response, 'POST')) return
-        const body = await mutationBody(request, response, 64 * 1024)
+        const body = await mutationBody(request, response, NOTE_TASK_BODY_MAX_BYTES)
         if (body === undefined) return
         const record = bodyRecord(body)
         // 「停止」 is a verb on an existing task, not a new generation: it is
@@ -680,9 +703,11 @@ export function createNoteRoutes(context) {
           sendJson(response, 200, { ok: true, task: cancelled.task })
           return
         }
-        const kind = record.kind === 'absorb' ? 'absorb' : record.kind === 'answer' ? 'answer' : record.kind === 'generate' ? 'generate' : ''
+        const kind = record.kind === 'absorb'
+          ? 'absorb'
+          : record.kind === 'answer' ? 'answer' : record.kind === 'locate' ? 'locate' : record.kind === 'generate' ? 'generate' : ''
         if (kind === '') {
-          fail(response, 400, 'invalid-kind', '这个接口只支持生成笔记（kind:generate）、收入笔记（kind:absorb）或按例子/检验答案（kind:answer）')
+          fail(response, 400, 'invalid-kind', '这个接口只支持生成笔记（kind:generate）、收入笔记（kind:absorb）、按例子/检验答案（kind:answer）或定位落点（kind:locate）')
           return
         }
         // 2026-12-14 (片 G): a 「补齐缺的」 run reuses this endpoint and names the
@@ -720,6 +745,34 @@ export function createNoteRoutes(context) {
           fail(response, 400, 'bad-address', '缺少地址（address）')
           return
         }
+        // 2026-12-14: 「收入笔记」 falls back to this endpoint when the answer's own
+        // words name no printed item (`no-address`): the reader says where it
+        // goes in their own words and the model judges it in a hidden branch.
+        // The route owns only the two fields' presence and size — which address
+        // exists is `startNoteTask`'s and the locate turn's, never the route's —
+        // so a 400 here always means a client bug, not a bad chapter.
+        let locateText = ''
+        let locateHint = ''
+        if (kind === 'locate') {
+          locateText = typeof record.text === 'string' ? record.text.trim() : ''
+          if (locateText === '') {
+            fail(response, 400, 'bad-text', '缺少要定位的答疑回答原文（text）')
+            return
+          }
+          if (locateText.length > NOTE_LOCATE_TEXT_CHARS) {
+            fail(response, 400, 'bad-text', `回答原文太长了（最多 ${NOTE_LOCATE_TEXT_CHARS} 字）`)
+            return
+          }
+          locateHint = typeof record.hint === 'string' ? record.hint.trim() : ''
+          if (locateHint === '') {
+            fail(response, 400, 'bad-hint', '缺少落点说明（hint）：读者要放到哪个条目')
+            return
+          }
+          if (locateHint.length > NOTE_LOCATE_HINT_CHARS) {
+            fail(response, 400, 'bad-hint', `落点说明太长了（最多 ${NOTE_LOCATE_HINT_CHARS} 字）`)
+            return
+          }
+        }
         const book = typeof record.book === 'string' ? record.book : ''
         const code = typeof record.code === 'string' ? record.code.toLowerCase() : ''
         const match = resolveChapter(await catalog(), book, code)
@@ -756,6 +809,10 @@ export function createNoteRoutes(context) {
             action: kind === 'answer' && answerAction !== '' ? answerAction : undefined,
             address: kind === 'answer' ? answerAddress : undefined,
             blockId: kind === 'answer' && typeof record.blockId === 'string' ? record.blockId : undefined,
+            // 2026-12-14: only a locate task carries these two; every other kind
+            // passes `undefined`, so its start object is exactly what it was.
+            text: kind === 'locate' ? locateText : undefined,
+            hint: kind === 'locate' ? locateHint : undefined,
             // Additive N7e: a section run reuses this same endpoint. An absent
             // scope keeps the whole-chapter generation unchanged; an explicit
             // unknown value is refused by startNoteTask, not silently widened.
@@ -1021,6 +1078,16 @@ export function createNoteRoutes(context) {
           fail(response, 413, 'too-large', '回答文本超过 20KB，请缩短后再试')
           return
         }
+        // The reader's own answer to "which item does this go to?" (`例 1`,
+        // `定理 4.1.1`), typed in the client when the prose named nothing. It
+        // is only another way to name the same printed item: when it resolves
+        // it wins over the answer's own words, and when it does not the route
+        // still reports `no-address` so the client can ask again.
+        const position = typeof record.position === 'string' ? record.position.trim() : ''
+        if (position.length > ANSWER_CARD_POSITION_MAX_CHARS) {
+          fail(response, 400, 'bad-position', '落点太长了（最多 200 字）')
+          return
+        }
         try {
           // The address space comes from the chapter source, built in memory
           // when P4b has not run yet: validating a card must never write.
@@ -1032,11 +1099,13 @@ export function createNoteRoutes(context) {
           }
           // The card's own words are the last way to learn where it belongs:
           // `定理 4.1.1` in its position or its prose maps to the address the
-          // chapter source already has. A reference that is unknown or printed
-          // twice is not guessed; the reader is asked to open the item first.
+          // chapter source already has. The reader's typed `position` is read
+          // first (`resolveNoteAddress` prefers it). A reference that is unknown
+          // or printed twice is not guessed; the reader is asked to open the
+          // item first, or to type which one they meant.
           let target = address
           if (target === '') {
-            const resolved = resolveNoteAddress({ text, source: prepared.source })
+            const resolved = resolveNoteAddress({ text, position, source: prepared.source })
             if (resolved.address === '') {
               fail(response, 400, 'no-address', '这条回答没有对应到本章的条目，先点开对应条目再问，或在笔记里手写')
               return

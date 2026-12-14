@@ -23,6 +23,7 @@ import { addressIdOf } from '../reader/address.js'
 import { setChapterPage } from '../reader/state.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { ConceptAction } from '../concepts/concepts.js'
+import { listNoteTask, noteTaskStatus } from '../notes/task.js'
 import { OcrProgressLine } from '../ocr/progress.js'
 import { FallbackMenu } from '../reader/chrome.js'
 import { annotIcon } from '../reader/icons.js'
@@ -38,7 +39,7 @@ import { request } from '../../shared/api.js'
 import { readChatLastSession, rememberChatLastSession } from '../../shared/chat-last.js'
 import { HTML_ACTION_EVENT, QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format, useT } from '../../shared/locale.js'
-import { KitSelect } from '../../shared/kit.js'
+import { KitButton, KitSelect } from '../../shared/kit.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { createPortal } from 'react-dom'
 import { dropChatAct, peekChatAct, takeChatAct } from './act-queue.js'
@@ -69,6 +70,7 @@ import {
   absorbTaskState,
   addNotebookBlock,
   answerCardButton,
+  answerCardFailureCode,
   answerCardKey,
   answerCardPhaseAfter,
   answerCardRetryAction,
@@ -86,8 +88,11 @@ import {
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  locateTaskError,
+  locateTaskTitle,
   markAnswerCardLoaded,
   nextAbsorbDelay,
+  nextLocateDelay,
   notebookHasExerciseLink,
   postArtifactScaffold,
   qaBlockOf,
@@ -97,6 +102,7 @@ import {
   rememberAnswerCard,
   scaffoldOf,
   startAbsorbTask,
+  startLocateTask,
   stepsOf,
   stripCardFence,
   turnAddressKey,
@@ -1872,6 +1878,26 @@ import {
     const ANSWER_CARD_ICON = 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5'
     const ANSWER_CARD_WRAP_STYLE = { display: 'inline-flex', alignItems: 'center' }
     const ANSWER_CARD_BUTTON_STYLE = { display: 'inline-flex', alignItems: 'center', gap: '4px' }
+    // The 「放到哪个条目」 form a no-address failure opens in place (2026-12-14).
+    // The input is the composer's own `.md-settings-input`, so it keeps the 1px
+    // hairline and the 6px radius of every other input in this pane; this only
+    // caps how much of the row it may take, so the prompt and the button always
+    // fit and a narrow pane wraps instead of overflowing.
+    const LOCATE_ROW_STYLE = {
+      display: 'flex',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: '8px',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
+    }
+    const LOCATE_INPUT_STYLE = {
+      flex: '0 1 200px',
+      width: '200px',
+      minWidth: '0',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
+    }
 
     /**
      * The income row of one answer.
@@ -2056,6 +2082,13 @@ import {
      * qa block the row reads 「识别条目并生成」, the Host resolves the printed
      * item from the card's own position, and the address it returns is kept in
      * `resolvedAddress` so load/loaded work from then on.
+     *
+     * When that call still finds no item (`no-address`), the row no longer
+     * stops at the Host's red line: it asks in place 「没找到落点，告诉我放到
+     * 哪个条目」 and hands the reader's words to one `note-task` locate job —
+     * 「放在五个例子后面」 is a judgement call, so the Host, not this client,
+     * turns it into an address. A second miss keeps the box and its text and
+     * says so; nothing here opens a session or appends to the conversation.
      * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook.
      * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
@@ -2082,14 +2115,82 @@ import {
       const [loaded, setLoaded] = useState(remembered !== null && remembered.loaded === true)
       const [phase, setPhase] = useState('idle')
       const [error, setError] = useState('')
+      // The locate form: opened by a failure that named no printed item. Its
+      // `failure` is the line above the input; '' is the plain question.
+      const [locate, setLocate] = useState(null)
+      const [position, setPosition] = useState('')
+      const [placing, setPlacing] = useState(false)
+      // The Host's locate job, while this row is waiting for it.
+      const [locateTaskId, setLocateTaskId] = useState('')
+      // Where the task put the answer, for the row's settled line.
+      const [placed, setPlaced] = useState(null)
       const alive = useRef(true)
       const busy = useRef(false)
+      const locateStarted = useRef(0)
+      const locateHint = useRef('')
       const address = resolvedAddress !== '' ? resolvedAddress : propsAddress
 
       useEffect(() => {
         alive.current = true
         return () => { alive.current = false }
       }, [])
+
+      // One locate job, polled on the note-task cadence the notes page already
+      // uses (`listNoteTask` + `nextLocateDelay` are that feature's, not this
+      // row's). The row owns only the timer: the Host does the writing.
+      useEffect(() => {
+        if (locateTaskId === '') return undefined
+        let stopped = false
+        let timer = null
+        const startedAt = locateStarted.current
+        const stop = failure => {
+          stopped = true
+          if (!alive.current) return
+          setLocateTaskId('')
+          setLocate({ failure })
+        }
+        const tick = () => {
+          listNoteTask(locateTaskId).then(task => {
+            if (stopped || !alive.current) return
+            const state = noteTaskStatus(task)
+            if (state === 'done') {
+              // The reader's words win over the address: 「放到「例 1」下面」 reads
+              // better than a P4 id, and the Host's own title wins over both.
+              const label = locateTaskTitle(task) || locateHint.current
+              const target = typeof task.address === 'string' ? task.address.trim() : ''
+              stopped = true
+              setPlaced({ label, address: target })
+              if (target !== '') setResolvedAddress(target)
+              setLocate(null)
+              setPosition('')
+              setLocateTaskId('')
+              // The note is written on the Host: the chapter's existing refresh
+              // re-reads its notebook, exactly the path 「加载卡片」 uses.
+              if (typeof props.onRefresh === 'function') props.onRefresh()
+              return
+            }
+            if (state === 'failed' || state === 'cancelled') {
+              const reason = locateTaskError(task)
+              stop(reason === '' ? '没找到落点，换个说法试试' : `没找到落点：${reason}`)
+              return
+            }
+            const delay = nextLocateDelay(task, Date.now() - startedAt)
+            if (delay <= 0) {
+              stop('没找到落点：等待超时，稍后再试')
+              return
+            }
+            timer = setTimeout(tick, delay)
+          }, reason => {
+            if (stopped || !alive.current) return
+            stop(`没找到落点：${errorTextOf(reason)}`)
+          })
+        }
+        timer = setTimeout(tick, nextLocateDelay(null, 0))
+        return () => {
+          stopped = true
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [locateTaskId, props.onRefresh])
 
       const notebookReady = props.notebook !== null && props.notebook !== undefined
         && typeof props.notebook === 'object'
@@ -2109,6 +2210,12 @@ import {
         notebookHasAddress,
         error,
       })
+      // A finished locate is the row's whole answer: the Host wrote the note,
+      // so there is no button left to press — only where it went.
+      if (placed !== null) {
+        return h('div', { className: 'md-chat-answer-card', 'data-card': 'placed', style: INCOME_ROW_STYLE },
+          h('span', { style: INCOME_ASK_STYLE, role: 'status' }, `已收入 · 放到「${placed.label}」下面`))
+      }
       if (button === null) return null
 
       const refresh = payload => {
@@ -2157,6 +2264,7 @@ import {
           }
           setCard(result.card)
           setPhase(answerCardPhaseAfter('working', 'ok'))
+          setLocate(null)
         } catch (reason) {
           // A short card call is never the chat's problem: log it, keep the row
           // in its retryable error state and let the next question go through.
@@ -2164,11 +2272,40 @@ import {
             console.warn(`[pdfdesk:answer-card] no card for ${address}: ${errorTextOf(reason)}`)
           }
           if (!alive.current) return
+          const failure = answerCardFailureCode(reason)
           setError(errorTextOf(reason))
           setPhase(answerCardPhaseAfter('working', 'fail'))
+          // A no-address failure is the row's own question, not a dead end:
+          // the form asks which printed item the reader meant and one note task
+          // turns their words into an address (`place` below).
+          if (failure === 'no-address') setLocate({ failure: '' })
         } finally {
           busy.current = false
         }
+      }
+
+      /**
+       * One click in the locate form: one note task for the Host to judge the
+       * reader's words (「放在五个例子后面」 is not a string this client can map
+       * to a P4 address by itself). The form stays up — disabled — until the
+       * task settles, so the typed text is never lost on a second miss.
+       */
+      const place = () => {
+        const hint = position.trim()
+        if (placing || locateTaskId !== '' || hint === '' || bookId === '' || code === '') return
+        setPlacing(true)
+        setLocate({ failure: '' })
+        locateHint.current = hint
+        locateStarted.current = Date.now()
+        void startLocateTask(bookId, code, text, hint).then(answer => {
+          if (!alive.current) return
+          setLocateTaskId(answer.taskId)
+        }, reason => {
+          if (!alive.current) return
+          setLocate({ failure: `没找到落点：${errorTextOf(reason)}` })
+        }).finally(() => {
+          if (alive.current) setPlacing(false)
+        })
       }
 
       /** One click: generate, load, or retry whichever half failed. */
@@ -2189,6 +2326,54 @@ import {
       const problem = button.state === 'error' && error !== ''
         ? h('span', { style: ERROR_STYLE, role: 'status' }, error)
         : null
+
+      // The form replaces the row's button while it asks: a 重试 click without a
+      // place would fail the same way.
+      const locateBusy = placing || locateTaskId !== ''
+      if (locate !== null) {
+        return h('div', {
+          className: 'md-chat-answer-card',
+          'data-card': button.state,
+          'data-locate': locate.failure === '' ? 'ask' : 'failed',
+          style: INCOME_ROW_STYLE,
+        },
+          h('div', { className: 'md-chat-answer-card-locate', style: LOCATE_ROW_STYLE },
+            h('span', {
+              style: locate.failure === '' ? INCOME_ASK_STYLE : ERROR_STYLE,
+              role: locate.failure === '' ? undefined : 'status',
+            }, locate.failure === '' ? '没找到落点，告诉我放到哪个条目：' : locate.failure),
+            h('input', {
+              className: 'md-settings-input',
+              type: 'text',
+              value: position,
+              maxLength: 200,
+              placeholder: '例 1 / 定理 4.1.1 / 习题二',
+              title: '例 1 / 定理 4.1.1 / 习题二',
+              'aria-label': '放到哪个条目',
+              style: LOCATE_INPUT_STYLE,
+              disabled: locateBusy,
+              onChange: event => setPosition(event.target.value),
+              onKeyDown: event => {
+                if (event.key !== 'Enter') return
+                const native = event.nativeEvent
+                if (native !== null && native !== undefined && native.isComposing === true) return
+                event.preventDefault()
+                place()
+              },
+            }),
+            h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-btn-ghost',
+              style: ANSWER_CARD_BUTTON_STYLE,
+              title: '把这个回答的卡片放到这个条目下面',
+              'aria-label': '放到这里',
+              disabled: locateBusy || position.trim() === '',
+              onClick: place,
+            },
+              annotIcon(ANSWER_CARD_ICON, 13),
+              h('span', null, locateBusy ? '放到中…' : '放到这里'))))
+      }
+
       return h('div', { className: 'md-chat-answer-card', 'data-card': button.state, style: INCOME_ROW_STYLE },
         h('div', { style: INCOME_ACTIONS_STYLE },
           h('span', { title: button.title, style: ANSWER_CARD_WRAP_STYLE },
