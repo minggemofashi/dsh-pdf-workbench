@@ -4854,8 +4854,9 @@
 - 入口：`src/client/features/chat/pane.js` 的队列分支：`exercise-product`（即 `exercise-ask`）且习题槽已有会话时，先 `prefix.create('session', exerciseSlot)`，**创建成功后才** `beginExerciseTurn(text, …)`；创建失败只记日志并让这次点击继续停在队列里，绝不退回旧会话；习题槽本来没有会话时仍走原来的自动创建。其它 family（拆解/检验）不动。
 - 原因（用户 2026-12-14 13:1x：「我先让AI解了一个附件题，再通过按钮让其解了书本上的习题，现在就变成这样了…书本上的习题没有解，反而是把附件的再解了一遍，这个按钮应当新建一个习题会话的」）：`beginExerciseTurn` 只把请求挂到当前槽位，槽位的 `effectiveId` 仍是附件那条会话，隐藏请求就发进了附件上下文。
 - 行为：一次「去习题会话生成」= 可能新建一条习题会话 + 一次请求；点击不写 notebook、不改路由；同一章多次点击会留下多条习题会话（这是这次的预期，不是回归）。
+- 追加（2026-12-14 13:2x）：只创建还不够——新会话的 row 进入会话索引前，`effectiveId` 可能仍是旧会话，请求会被提前发到旧会话。现在 `beginExerciseTurn` 把新建的 id 记进 `pendingExerciseRequest.session`，发送 effect 只在 `effectiveId === pending.session` 时发；自动创建/拆解/检验的请求 `session` 为空，行为不变。
 - 契约：只用现有的「新建<模式>会话」动作（`prefix.create('session', …)` / `onCreateChatSession`），无新路由/locale/存储键；`arch` 零 diff。
-- 验证（仓库根目录，exit 0）：`chat-action` **53**（队列入口改为 `slot`/`kind`/`link` 局部量 + 新会话分支）、`chat-act-queue` **45**（新增「先建会话再排队」断言）、`chat-pane` **390**、`chat-chapter` **86**；全套 **150/150 FILES, FAILED 0**；T1/T2 **0/0**；`client.js` **2,433.4 KB**。
+- 验证（仓库根目录，exit 0）：`chat-action` **53**（队列入口改为 `slot`/`kind`/`link` 局部量 + 新会话分支）、`chat-act-queue` **46**（「先建会话再排队」+「只发在新建会话里」断言）、`chat-pane` **390**、`chat-chapter` **86**；全套 **150/150 FILES, FAILED 0**；T1/T2 **0/0**；`client.js` **2,433.9 KB**（追加后重建）。
 - 风险 / 未覆盖：①**未真机**：重启后在附件题会话之后点一次「去习题会话生成」，确认切到一条新的习题会话且请求里是这本书的习题；②每次点都新建会话，习题槽会积累多条会话；③创建会话失败时请求留在队列，用户再点一次会重试（控制台有 `[pdfdesk:exercise-ask] new session failed:` 日志）。
 - 回退：单 commit（含 `client.js` 重建）；旧客户端没有这条分支，行为回到旧逻辑。
 - **CHANGELOG 草稿**：笔记页的「去习题会话生成」现在会先开一条新的习题会话再发请求，不会再把书本习题塞进刚才的附件题会话里。
@@ -4866,7 +4867,7 @@
 - 入口：`src/host/html-render.js` 的 DOCUMENT_CSS：在 `.pdfdesk-doc .pdfdesk-co > p { margin: 8px 0; }` 之后补 `.pdfdesk-doc .pdfdesk-co > .pdfdesk-co-title { margin-top: 0; }`。不新增类名、不改 DOM。
 - 原因：非 `<details>` 卡片的标题行是一个 `<p class="pdfdesk-co-title">`，卡片正文的 `> p` 规则（0,2,1）压过了标题自己的 `margin: 0 0 8px`（0,2,0），给它加了 8px 顶距；而右侧圆钮是绝对定位在 `padding + 1px` 上的，于是标题比按钮低 7px。例子卡片的标题是 `<summary>`，不匹配 `> p`，所以一直是对的——这正是用户看到的「按例子的证明对齐、定义之类的略微向上」。无头 Edge 实测（真实 c19 页）：定义卡 titleTop 21 / buttonTop 14（−7）；例子卡 8.5 / 9.5（+1）。
 - 行为：所有卡片标题行顶距 0，圆钮仍在 `padding + 1px`；修后所有卡片 titleTop 13 / buttonTop 14（+1），例子 8.5 / 9.5，答案卡 13 / 14，完全一致。
-- 契约：纯 CSS，无路由/locale/存储/DOM 变化；`client.js` 不变（仍是 **2,433.4 KB**）。
+- 契约：纯 CSS，无路由/locale/存储/DOM 变化；本片不改客户端（`client.js` 由 T-107 追加重建为 **2,433.9 KB**，与本片无关）。
 - 验证（仓库根目录，exit 0）：`html-render` **479→480**（新增「标题行不吃正文段落顶距」断言）；全套 **150/150 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 0；`check-routes` 0；无头 Edge 560px 截图 `.dsh-scratch/preview/c19-align-crop.png`，几何量测（`c19-geom2.html`）逐卡核对。
 - 风险 / 未覆盖：①**未真机**：重启后看深色与打印；②这条规则同时作用于产物页（`.pdfdesk-doc` 的 callout 也是 div），产物页的标题行也会上移 8px，属于同一处修正；③若某类卡片原本依赖这 8px 顶距（视觉上暂无），会显得更紧——目前只有标题受影响，正文段落的 8px 不变。
 - 回退：单 commit `git revert`；纯 CSS。

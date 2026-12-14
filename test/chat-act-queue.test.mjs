@@ -249,9 +249,12 @@ ok('the pane reads the queue itself, so a pane opened after the click still send
   && queueEffect.indexOf('peekChatAct(') < queueEffect.indexOf('beginExerciseTurn('))
 ok('去习题会话生成 creates a fresh 习题 conversation before queueing the request',
   /kind === 'exercise-product' && exerciseRows\.length > 0 && typeof prefix\.create === 'function'/u.test(queueEffect)
-  && /prefix\.create\('session', exerciseSlot\)\.then\(id => \{[\s\S]{0,500}beginExerciseTurn\(text, \{/u.test(queueEffect)
+  && /prefix\.create\('session', exerciseSlot\)\.then\(id => \{[\s\S]{0,500}beginExerciseTurn\(text, \{[\s\S]{0,200}session: id/u.test(queueEffect)
   && /if \(id === ''\) \{[\s\S]{0,200}armedAct\.current = null/u.test(queueEffect)
   && queueEffect.indexOf("prefix.create('session', exerciseSlot)") < queueEffect.indexOf('startTurn()'))
+ok('the request waits for the session it created, never the slot\'s previous one',
+  /session: typeof opts\.session === 'string' \? opts\.session : ''/u.test(paneText)
+  && /pending\.session !== '' && effectiveId !== pending\.session/u.test(paneText))
 ok('an act that arrives while the pane waits is armed once, not every render',
   /if \(armedAct\.current !== null && armedAct\.current\.id === act\.id\) return/u.test(queueEffect)
   && /armedAct\.current = \{ id: act\.id, bookId: act\.bookId, code: act\.code \}/u.test(queueEffect))

@@ -3730,6 +3730,10 @@ import {
             // N2b/N3: the produced page the act came from, carried through the
             // turn so its answer's 「加载习题」 row knows which page to link.
             link: typeof opts.link === 'string' ? opts.link : '',
+            // 2026-12-14 (T-107): a request that created its own session waits
+            // for exactly that session, never for whatever the slot still shows
+            // while the new row is on its way into the session index.
+            session: typeof opts.session === 'string' ? opts.session : '',
             text,
             // B7: the queued act this request came from. The send spends
             // exactly that click when it settles, never a newer one that
@@ -3842,7 +3846,7 @@ import {
               if (armedAct.current !== null && armedAct.current.id === act.id) armedAct.current = null
               return
             }
-            beginExerciseTurn(text, { address, act: { id: act.id, bookId: act.bookId, code: act.code }, slot, kind, link })
+            beginExerciseTurn(text, { address, act: { id: act.id, bookId: act.bookId, code: act.code }, slot, kind, link, session: id })
           }).catch(reason => {
             if (typeof console !== 'undefined' && typeof console.warn === 'function') {
               console.warn(`[pdfdesk:exercise-ask] new session failed: ${errorTextOf(reason)}`)
@@ -4202,6 +4206,10 @@ import {
         const pending = pendingExerciseRequest.current
         if (pending === null) return
         if (pending.key !== chatKey || activeSlot !== chatSlotOf(pending.slot)) return
+        // T-107: a request that created its own session is sent only in that
+        // session — the slot may still paint the previous one for a frame while
+        // the new session row travels into the index.
+        if (typeof pending.session === 'string' && pending.session !== '' && effectiveId !== pending.session) return
         if (effectiveId === '' || faceRef.current === null || face === null) return
         if (sendingRef.current === true || prefixLocked) return
         pendingExerciseRequest.current = null
