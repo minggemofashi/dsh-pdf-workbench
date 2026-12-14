@@ -4731,3 +4731,15 @@
 - 风险 / 未覆盖：①**未真机**（沙箱打不开界面）：要看三件事——工具行仍是两行、`笔记` 块在「打开AI聊天」右边、顶条胶囊能读到文字；②窄窗口（约 1280）下第二行可能再折一行，需真机确认；③复习面板沿用旧的浮动位置（右上角），不是贴着按钮弹出；④`build:host-ui` 仍未跑（沙箱 `spawn EPERM`，本片没动 host-ui 入口与 vendor）。
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：「生成本章笔记 / 查看笔记 / 复习」挪到了阅读器下方工具行里、「聊天」块右边，单独一块「笔记」，和「聊天」同一身块；工具行仍是两行，顶条不再被挤——定理/定义索引胶囊重新能读到文字。
+
+## T-20261214-99 · 习题星级不再被「同逻辑」压住（184 → 208px，缓存代号升 12）
+
+- 用户可感知：习题页（`::: stmt` 题干框）右上角的难度星级不再被「同逻辑」按钮盖住——第五颗星完整可见。
+- 入口：`src/host/html-render.js`（`DOCUMENT_CSS` 里 `.pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label` 的 `padding-right` 184px → **208px**）；`src/host/routes/artifacts.js`（`HTML_RENDERER_VERSION` 11 → 12，让磁盘上已渲染的习题页按新样式重渲一次）。
+- 原因（用户 2026-12-14 10:1x 复看：「习题的星星又被覆盖了」）：T-97 里这一处修过，但 T-97 随「笔记入口搬家」被整段回退，于是标签行又只让出 184px。动作组是 4 个 44px 按钮 + 3 个 4px 间距 = 188px、右偏 12px，实际要 200px；星级 `margin-left: auto` 顶到 `宽 − 184`，与按钮起点 `宽 − 200` 重叠 16px，正好吞掉第五颗星。208 = 188 + 12 + 8。
+- 行为：只影响带动作组的题干标签行；`➤ 题干` 的文字区右侧留白变宽 24px，其余版式不变。打印页没有动作组，规则不匹配。
+- 契约：无路由 / 端点 / locale / 存储键 / 事件名变化；`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。`HTML_RENDERER_VERSION` 只升缓存代号：磁盘上 `.html.meta.json` 全部变旧，下次打开各重渲一次 HTML（不跑 TeX、不动 md/pdf）。
+- 验证（仓库根目录，exit 0）：`node --check src/host/html-render.js`；`html-render` **454**（184→208 的断言）；`artifact-html` **109**（三处 `renderer === 12`）；全套 **150/150 FILES, FAILED 0**；T1 **0/0** / T2 **0/0**；`arch` 0；`check-routes` 0；`client-build` 0（16）。真数据：`.dsh-scratch/note-example-probe/probe-stars.mjs` 用真产物 `代数学基础 第四章 习题四 解答.md` 渲染 → `padding-right: 208px` 命中、旧 `184px` 不再出现、10 个星级徽标、19 个动作组。
+- 风险 / 未覆盖：①**未真机**：要重启插件实例后打开任一习题页看第五颗星（首次打开会重渲一次）；②窄页面上标签行文字区变窄 24px，长题头只多用一次省略号；③`build:host-ui` 仍未跑（沙箱 `spawn EPERM`，本片没动 host-ui 入口与 vendor）。
+- 回退：单 commit `git revert`；`renderer` 留在 12 不会让旧客户端出错（旧客户端不读它）。
+- **CHANGELOG 草稿**：习题页题干框右上角的难度星级不会再被「同逻辑」按钮压住，五颗星完整显示。

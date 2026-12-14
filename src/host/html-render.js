@@ -4687,9 +4687,14 @@ body { color: var(--note-text);
 /* The label row keeps its right end free for the action button below. */
 .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { padding-right: 32px; }
 /* An exercise box carries the three 拆解 buttons and 在笔记中查看, so its label
-   needs the whole row. Four 44px words and their 4px gaps leave the label 184px
-   of text plus an 8px gap before the first button. */
-.pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 184px; }
+   needs the whole row. The group is anchored 12px from the box's right edge and
+   is 4 x 44px + 3 x 4px = 188px wide, so the label has to clear 200px — plus an
+   8px gap before the first button. 2026-12-14: the reserve used to be a flat
+   184px, 16px short of the group (4 x 44 + 3 x 4 = 188, plus the 12px inset =
+   200), and the difficulty stars — parked at the row's right end by the stars
+   rule below — slid underneath 同逻辑: the fifth star was covered. 208 is that
+   sum plus an 8px breath; a fifth button would make it 256. */
+.pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 208px; }
 /* A 题干 or 证明 box on an HTML product page folds from its label row: the label
    is the summary and the body the fold. The 题干 starts open, the 证明 folded;
    the print page and every other box keep the plain div, so these rules never
