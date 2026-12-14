@@ -4950,3 +4950,15 @@
 - 风险 / 未覆盖：①未真机：重启后打开面板看是否 8 行；②若某本书的两节习题块地址族相同且题号连续（例如第二节也从 1 起但编号接着上一节写成 9、10），会被判成同一块——本书与现有三本书源里没有这种写法；③习题页若已经用旧分组生成过（7 题版），需要在面板里重新生成一次才会变成 8 题。
 - 回退：单 commit `git revert`；已生成产物不受影响。
 - **CHANGELOG 草稿**：习题一的第八题不再被算到下一节去，选题和习题页都是完整的 8 道题。
+
+## T-20261214-115 · 选题面板的题面公式用 KaTeX 渲染
+
+- 用户可感知：点「生成解答」弹出的面板里，每道题的首句现在把 `$|z| > R$`、`$\sum_{n=0}^{\infty} a_n z^{-n}$`、`$\frac{\partial^2 u}{\partial x^2}$` 这些公式**排成数学式**，不再是带 `$` 的源码；行仍是一行、超长仍以省略号收尾。
+- 入口：`src/client/features/notes/exercise-picker.js`——新增 `pickerExcerptSegments`（把首句切成「文字 / 公式」段：公式整段保留，`50` 字上限只数散文，`$$…$$` 标记为 display 但行内一律按 inline 排，避免撑破单行），`pickerRowsOf` 的行带上 `segments`；组件用 `loadKatex()` 载入读者自己的 vendored KaTeX，再逐段交给 `overlayMathNode`（与聊天气泡同一套），KaTeX 未就绪时回退成公式源码。
+- 原因（用户 2026-12-14 18:3x 截图 +「这里的数学公式可以渲染一下吗？」）：面板把题面当纯文本打印，且旧的硬截断可能切在公式中间，出现半个 `\sum`。
+- 行为：不新增依赖（复用 `vendor/katex` 与 `overlayMathNode`），不改 Host、不改路由；`title` 悬停仍是完整题面原文。
+- 契约：纯客户端展示，无 locale/存储/端点变化；`client.js` 重建 **2,464.3 KB**。
+- 验证（仓库根目录，exit 0）：`exercise-picker` **42→48**（散文/公式切分、不出现裸 `$`、display 与 inline 标记、上限只切散文、行带 segments、组件用 `loadKatex`+`overlayMathNode` 且强制 inline）；`client-modules` 9；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 0；`check-routes` 0；`client-build` 16。静态版式探针 `.dsh-scratch/preview/picker-math.html/.png`：三行分别含求和、积分、分式，均单行不破版。
+- 风险 / 未覆盖：①未真机（面板里的渲染与滚动只到组件源码与静态同款探针）；②KaTeX 载入前的第一帧显示公式源码，载入后替换（与聊天气泡一致），若首帧需要占位可再加骨架；③公式高度较大时行高会略增，`overflow: hidden` 仍按单行截断。
+- 回退：单 commit（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：选题面板里的题目首句现在会把公式排版出来，不再显示 `$…$` 源码。

@@ -38,6 +38,7 @@ import {
   pickerActBody,
   pickerAllRows,
   pickerExcerptOf,
+  pickerExcerptSegments,
   pickerOrdered,
   pickerPageOf,
   pickerRowsOf,
@@ -114,6 +115,48 @@ ok('an empty statement is an empty excerpt',
   pickerExcerptOf('') === '' && pickerExcerptOf(null) === '' && pickerExcerptOf(undefined) === '')
 ok('the ceiling can be lowered for a caller that needs a shorter row',
   pickerExcerptOf('abcdefghij', 4) === 'abcd…')
+
+/* --------------------------------------- formulas in the row (T-115) ----- */
+// The panel used to print the excerpt as raw text, so a row showed `$|z|>R$`
+// and a hard cut could leave half a `\sum` behind. The excerpt is now a list of
+// text/formula segments: every formula stays whole, and the ceiling counts prose
+// only.
+const mathStatement = '设当 $|z| > R$，$z \\in \\mathbb{C}$ 时 $h(z)=\\sum_{n=0}^{\\infty} a_n z^{-n}$。请证明。'
+const segments = pickerExcerptSegments(mathStatement)
+ok('the excerpt is split into prose and whole formulas',
+  segments.length === 7
+  && segments[0].type === 'text' && segments[0].value === '设当 '
+  && segments[1].type === 'math' && segments[1].value === '|z| > R'
+  && segments[2].type === 'text' && segments[2].value === '，'
+  && segments[3].type === 'math' && segments[3].value === 'z \\in \\mathbb{C}'
+  && segments[5].type === 'math' && segments[5].value === 'h(z)=\\sum_{n=0}^{\\infty} a_n z^{-n}'
+  && segments[6].type === 'text',
+  segments)
+ok('no segment carries a bare $ or an unbalanced formula',
+  segments.every(segment => !segment.value.includes('$') || segment.type === 'math')
+  && segments.every(segment => segment.type !== 'math' || (segment.value !== '' && !/^\s|\s$/u.test(segment.value))),
+  segments)
+ok('a display formula is marked display, the row typesets it flat',
+  pickerExcerptSegments('先看 $$\\int_0^1 f$$ 再算。').some(segment => segment.type === 'math' && segment.display === true)
+  && pickerExcerptSegments('先看 $x$。')[1].display === false)
+ok('the ceiling cuts prose and never leaves half a formula',
+  (() => {
+    const long = `开头${'字'.repeat(80)} $\\sum_{k=1}^{n} k$ 结尾。`
+    const pieces = pickerExcerptSegments(long, 10)
+    const prose = pieces.filter(segment => segment.type === 'text').map(segment => segment.value).join('')
+    const formulas = pieces.filter(segment => segment.type === 'math').map(segment => segment.value)
+    return prose.endsWith('…') && formulas.every(value => value === '\\sum_{k=1}^{n} k')
+      || (prose.endsWith('…') && formulas.length === 0)
+  })(),
+  pickerExcerptSegments(`开头${'字'.repeat(80)} $\\sum_{k=1}^{n} k$ 结尾。`, 10))
+ok('a row carries the segments beside the plain excerpt',
+  Array.isArray(pickerRowsOf({ problems: [{ address: 'thm-exr-1', statement: '设 $f$ 连续。' }] }).rows[0].segments)
+  && pickerRowsOf({ problems: [{ address: 'thm-exr-1', statement: '设 $f$ 连续。' }] }).rows[0].segments
+    .some(segment => segment.type === 'math' && segment.value === 'f'))
+ok('the panel typesets each formula with the reader’s own KaTeX',
+  /import \{ loadKatex, overlayMathNode \} from '\.\.\/reader\/overlay\.js'/u.test(pickerText)
+  && /void loadKatex\(\)/u.test(pickerText)
+  && /overlayMathNode\(katex, segment\.value, false, /u.test(pickerText))
 
 /* ------------------------------------------------------ page numbers ----- */
 ok('a numeric page survives, a numeric string is read, junk is 0',

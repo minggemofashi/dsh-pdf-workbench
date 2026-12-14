@@ -32,6 +32,7 @@ import { KitButton } from '../../shared/kit.js'
 import { request } from '../../shared/api.js'
 import { isBridgeAddress } from '../workspace/address-bridge.js'
 import { h, useCallback, useEffect, useState } from '../../shared/react.js'
+import { loadKatex, overlayMathNode } from '../reader/overlay.js'
 
     /* --------------------------------------------------------------- copy -- */
     // Inline on purpose (see the module doc): the picker is one task sentence,
@@ -98,6 +99,60 @@ import { h, useCallback, useEffect, useState } from '../../shared/react.js'
       return `${Array.from(sentence).slice(0, max).join('')}…`
     }
 
+    /** One math span inside a statement: `$…$` or `$$…$$`, delimiters included. */
+    const PICKER_MATH_SPAN = /(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/gu
+
+    /**
+     * The same excerpt as renderable segments: plain text and formulas
+     * (2026-12-14, T-115).
+     *
+     * The row used to print the raw `$…$` source, and a hard cut could land
+     * inside a formula and leave half a `\sum`. This keeps every formula whole —
+     * the character ceiling only counts the prose — and reports each formula as
+     * its own segment, so the panel can hand it to KaTeX. A formula the ceiling
+     * never reaches is dropped whole, exactly like prose.
+     * @param {unknown} value - the raw statement.
+     * @param {number} [limit] - the prose ceiling; defaults to {@link PICKER_STATEMENT_MAX}.
+     * @returns {Array<{ type: 'text' | 'math', value: string, display: boolean }>} the segments, in reading order.
+     */
+    function pickerExcerptSegments(value, limit) {
+      const text = textOf(value)
+      if (text === '') return []
+      const max = typeof limit === 'number' && limit > 0 ? Math.floor(limit) : PICKER_STATEMENT_MAX
+      const cut = text.search(/[。！？；]|[.!?;](?=\s|$)/u)
+      const source = cut < 0 ? text : text.slice(0, cut + 1)
+      /** @type {Array<{ type: 'text' | 'math', value: string, display: boolean }>} */
+      const segments = []
+      let used = 0
+      let truncated = false
+      let index = 0
+      for (const part of source.split(PICKER_MATH_SPAN)) {
+        if (part === '' || truncated) continue
+        const display = part.length >= 4 && part.startsWith('$$') && part.endsWith('$$')
+        const inline = !display && part.length >= 2 && part.startsWith('$') && part.endsWith('$')
+        if (display || inline) {
+          const latex = display ? part.slice(2, -2).trim() : part.slice(1, -1).trim()
+          if (latex === '') continue
+          segments.push({ type: 'math', value: latex, display })
+          index += 1
+          continue
+        }
+        const chars = Array.from(part)
+        const room = max - used
+        if (room <= 0) {
+          truncated = true
+          continue
+        }
+        const taken = chars.length > room ? chars.slice(0, room).join('') : part
+        if (taken !== '') segments.push({ type: 'text', value: taken, display: false })
+        used += Array.from(taken).length
+        if (taken.length < part.length) truncated = true
+        index += 1
+      }
+      if (truncated) segments.push({ type: 'text', value: '…', display: false })
+      return segments
+    }
+
     /**
      * The page number of one problem, or 0.
      * @param {unknown} value - the Host's page (a number, or a numeric string).
@@ -118,7 +173,7 @@ import { h, useCallback, useEffect, useState } from '../../shared/react.js'
      * P4 address cannot be solved by address, so it is dropped instead of
      * painted as a row that would post nothing.
      * @param {unknown} indexPayload - the `exercise-index` answer.
-     * @returns {{ label: string, rows: Array<{ address: string, number: string, page: number, statement: string, title: string, solved: boolean }> }} the panel's group name and rows, in book order.
+     * @returns {{ label: string, rows: Array<{ address: string, number: string, page: number, statement: string, segments: Array<{ type: 'text' | 'math', value: string, display: boolean }>, title: string, solved: boolean }> }} the panel's group name and rows, in book order.
      */
     function pickerRowsOf(indexPayload) {
       const payload = /** @type {{ group?: unknown, problems?: unknown, exercises?: unknown, label?: unknown }} */ (
@@ -142,6 +197,9 @@ import { h, useCallback, useEffect, useState } from '../../shared/react.js'
           number: textOf(problem.number) || String(rows.length + 1),
           page: pickerPageOf(problem.page),
           statement: pickerExcerptOf(statement),
+          // 2026-12-14 (T-115): the same excerpt as segments, so the row can
+          // typeset its formulas instead of printing `$…$` source.
+          segments: pickerExcerptSegments(statement),
           title: statement,
           solved: problem.hasSolution === true || problem.has_solution === true || problem.solved === true,
         })
@@ -384,6 +442,17 @@ import { h, useCallback, useEffect, useState } from '../../shared/react.js'
       const [failure, setFailure] = useState('')
       const [selected, setSelected] = useState([])
       const [busy, setBusy] = useState(false)
+      // 2026-12-14 (T-115): the row excerpt typesets its `$…$` formulas with the
+      // reader's own vendored KaTeX. Until it lands (or if it fails) the segment
+      // renders as its source text, so the row is never blank.
+      const [katex, setKatex] = useState(null)
+      useEffect(() => {
+        let alive = true
+        void loadKatex().then(loaded => {
+          if (alive) setKatex(loaded ?? null)
+        }).catch(() => {})
+        return () => { alive = false }
+      }, [])
       const onEscape = useCallback(event => {
         if (event === null || event === undefined || event.key !== 'Escape') return
         if (onClose !== null) onClose()
@@ -452,7 +521,14 @@ import { h, useCallback, useEffect, useState } from '../../shared/react.js'
                   },
                     h('span', { style: MARK_STYLE, 'aria-hidden': 'true' }, isPicked ? '✓' : ''),
                     h('span', { style: NUMBER_STYLE }, row.number),
-                    h('span', { style: STATEMENT_STYLE }, row.statement),
+                    h('span', { style: STATEMENT_STYLE },
+                      ...(Array.isArray(row.segments) && row.segments.length > 0
+                        ? row.segments.map((segment, at) => (segment.type === 'math'
+                          // Always inline: the row is one line, so a `$$…$$` in the
+                          // excerpt is typeset flat instead of breaking the list.
+                          ? overlayMathNode(katex, segment.value, false, `m${row.address}:${at}`)
+                          : segment.value))
+                        : [row.statement])),
                     row.page === 0 ? null : h('span', { style: META_STYLE }, `${PICKER_PAGE_PREFIX}${row.page}`),
                     row.solved ? h('span', { style: META_STYLE }, PICKER_SOLVED) : null
                   ))
@@ -523,6 +599,7 @@ export {
   pickerActBody,
   pickerAllRows,
   pickerExcerptOf,
+  pickerExcerptSegments,
   pickerOrdered,
   pickerPageOf,
   pickerRowsOf,
