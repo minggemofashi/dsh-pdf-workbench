@@ -343,6 +343,54 @@ import { noteTaskNextDelay } from '../notes/task.js'
     }
 
     /**
+     * The first piece of bare Unicode maths in a Markdown field, or ''.
+     *
+     * A scaffold step's `title` / `statement` / `proof` go through the same
+     * Markdown + KaTeX pipeline as the page, so a formula has to be delimited
+     * as maths. After the legal spans (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`) and
+     * inline code are removed, a `∑`, a Unicode superscript/subscript, `≤/≃`,
+     * `^`, `_` or a bare `\command` left in the prose is a field the page can
+     * only print verbatim. That is what a model writes when it formats the
+     * JSON field as a plain-text summary instead of Markdown.
+     * @param {unknown} text - one step field.
+     * @returns {string} the offending snippet, or '' when the field is clean.
+     */
+    function bareMathOf(text) {
+      const stripped = String(text ?? '')
+        .replace(/\$\$[\s\S]*?\$\$/gu, ' ')
+        .replace(/\$[^$\n]*?\$/gu, ' ')
+        .replace(/\\\[[\s\S]*?\\\]/gu, ' ')
+        .replace(/\\\([\s\S]*?\\\)/gu, ' ')
+        .replace(/\x60[^\x60\n]*\x60/gu, ' ')
+      const match = /[\u2070-\u209F\u00B2\u00B3\u00B9\u00BC-\u00BE]|[∑∏∐∫∮√∞≤≥≠≈≃≅∼≡∈∉∋⊂⊆⊃⊇∪∩∀∃⇒⇔→←↦±×÷∂∇∝∴∵∠⊥∥⊙⊗⊕]|\^|_|\\[A-Za-z]+/u.exec(stripped)
+      return match === null ? '' : match[0]
+    }
+
+    /**
+     * The first scaffold field that still contains bare Unicode maths.
+     *
+     * The caller checks this before posting `/pdfdesk/artifact-scaffold`: a
+     * card whose prose formulas are not LaTeX must not replace the card on the
+     * page (the old card stays read until the model answers properly).
+     * @param {unknown} steps - `scaffold.steps` (or anything step-shaped).
+     * @returns {{ index: number, field: 'title' | 'statement' | 'proof', sample: string } | null} the first offending field, or null.
+     */
+    function scaffoldMathIssue(steps) {
+      const list = Array.isArray(steps) ? steps : []
+      for (let index = 0; index < list.length; index += 1) {
+        const item = list[index]
+        if (!isRecord(item)) continue
+        const step = /** @type {{ title?: unknown, statement?: unknown, proof?: unknown }} */ (item)
+        const fields = /** @type {Array<'title' | 'statement' | 'proof'>} */ (['title', 'statement', 'proof'])
+        for (const field of fields) {
+          const sample = bareMathOf(step[field])
+          if (sample !== '') return { index, field, sample }
+        }
+      }
+      return null
+    }
+
+    /**
      * The `.md` name one 拆解 write names its product by.
      *
      * The act carries the product's bare stem, so the name is usually the stem
@@ -1262,6 +1310,7 @@ export {
   qaCardOf,
   readAbsorbTask,
   scaffoldOf,
+  scaffoldMathIssue,
   startAbsorbTask,
   startLocateTask,
   stepsOf,

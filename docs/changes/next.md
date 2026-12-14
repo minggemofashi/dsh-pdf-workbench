@@ -5018,3 +5018,18 @@
 - 风险 / 未覆盖：①**未真机**：重启插件实例后打开 c19 习题页，确认标题条是赭红、旧页面因 renderer 13 被重渲一次；②`HTML_RENDERER_VERSION` 升到 13 会让所有旧产物页在下次打开时重渲一遍（只写派生 html/meta，不动 md / sidecar）；③打印页沿用同一 title strip 色（print 只把左条恢复为实线）；④「按例子的证明」卡 / 笔记页 / 其它 box 不在本片范围。
 - 回退：单 commit `git revert`（renderer 13 回 12 会让旧缓存按旧样式）。
 - **CHANGELOG 草稿**：习题页的「题干」「证明」两条标题条换成了赭红色，题面与证明正文仍在条下的白底上，没有多出外框。
+
+## T-20261214-120 · 拆解字段必须写 LaTeX；写卡前检测裸 Unicode 数学
+
+- 用户可感知：给模型的拆解要求现在明确——`pdfdesk-card` 围栏里 `scaffold` 的 `title` / `statement` / `proof` 也是 Markdown + LaTeX：公式只能用 `$…$`（行内）或独占一行的 `$$…$$`，不要用 `∑`、下标上标、`^{N+1}` 这类 Unicode 裸数学（JSON 字符串里 LaTeX 反斜杠双写）。结算时若这些字段仍出现这类裸数学，卡片**不写入**（旧卡保持原样），聊天区域给一行提示：「拆解第 N 条的…里还写着裸文本公式（…）；公式要写成 $…$ 或 $$…$$。这张卡没有写入，请点卡片上的『重新生成』再试一次。」
+- 入口：
+  - `src/client/features/chat/pane.js`：`HTML_ACT_SCAFFOLD_LADDER` 末尾加硬要求（字段是 Markdown、`$…$` / `$$…$$`、禁 Unicode 裸数学、JSON 反斜杠双写 + 合法示例）；新增 `scaffoldNotice` 状态并在 `shownSendError` 旁画一行 `role="status" data-scaffold-notice`；结算 effect 里在 `postArtifactScaffold` 之前跑 `scaffoldMathIssue(scaffoldBody.steps)`，不合格走提示、不 POST。
+  - `src/client/features/chat/card.js`：新增 `bareMathOf`（剥掉 `$…$` / `$$…$$` / `\(…\)` / `\[…\]` / 行内代码后查 Unicode 上下标与 `∑ ∏ ∫ … ≤ / ≥ / ≃ / ^ / _ / 裸 \command`）和导出的 `scaffoldMathIssue(steps)`（返回 `{ index, field, sample } | null`）。
+  - `src/client/shared/locale.js`：中英文 `exerciseContract` 的拆解段各加同一句「scaffold 的 title / statement / proof 都是 Markdown，公式只能用 $…$ / $$…$$…」。
+  - 测试：`test/chat-card.test.mjs`（294→301：真 Unicode 样例能抓、报告首条 field+sample、`$…$ / $$…$$` 通过、纯中文通过、行内代码不误报、`\(…\) / \[…\]` 通过、空列表通过）；`test/chat-action.test.mjs`（68→70：新请求含 LaTeX 硬要求、结算先过检测再 POST）。
+- 原因（用户 2026-12-14 20:0x 截图「左边的渲染还是有问题，根本不是latex」）：真实会话 seq 273 的 `pdfdesk-card` 里，可见正文用了 `\(…\)` / `\[…\]`，但同一条围栏的 `scaffold.steps[].statement/proof` 是 `H(w)=∑aₙwⁿ … O(|w|^{N+1})` 的 Unicode 纯文本——整份 scaffold JSON 里 `$` / `\(` / `\[` 都是 0 个，sidecar 与 HTML 同样如此。Host 的 `normalizeMathDelimiters` + KaTeX 没问题，是结构化字段没写成 LaTeX，所以页面只能原样打印。
+- 契约：无路由 / locale 键 / 存储 / sidecar 结构变化；只加提示词、一个纯函数检测和聊天里的一行提示。
+- 验证（仓库根目录，exit 0）：`chat-card` **294→301**；`chat-action` **68→70**；`chat-pane` 390；`client-modules` 9；`client-build` 16；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` `126/2/1503/1503/53/106`。`client.js` 重建 **2,473.2 KB**（2,532,554 B）。
+- 风险 / 未覆盖：①**未真机**：重启后让模型重做拆解，看新字段是否带 `$…$`；②检测是字符启发式（`∑` / 上下标 / `^` / `_` / `裸 \command`），不一定抓到只用 ASCII 纯文本写的 `x=1`（它能正常打印，不拦）；③检测不合格时不写卡、不自动重问；旧卡和旧 `scaffold.json` 里的 Unicode 数学不会自动转换，要靠点卡片上的「重新生成」得到新卡；④提示词改动只影响新会话（拆解点击本来也会新建会话）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：拆解卡片里的公式现在要求模型按 LaTeX 写（`$…$` / `$$…$$`）；模型若仍交来 Unicode 裸数学，卡片不会写入，会提示你点「重新生成」。

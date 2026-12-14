@@ -101,6 +101,7 @@ import {
   readAbsorbTask,
   readAnswerCardMemory,
   rememberAnswerCard,
+  scaffoldMathIssue,
   scaffoldOf,
   startAbsorbTask,
   startLocateTask,
@@ -453,7 +454,10 @@ import {
     const HTML_ACT_SCAFFOLD_LADDER = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
       + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题。'
       + '子题标题只写原题编号与这道小题目名：页面会把标题和题干原样显示，所以不要写「对应原题第几步」这类步骤标注。'
-      + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）。'
+      + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）；围栏里的 scaffold 字段也必须是 Markdown：'
+      + 'scaffold.steps 的 title / statement / proof 里，公式只能用 $…$（行内）或独占一行的 $$…$$，'
+      + '不要用 ∑、∫、≤、≃、ₙ、ⁿ 这类 Unicode 裸数学或上下标，也不要写没包在 $…$ 里的 LaTeX 命令；'
+      + 'JSON 字符串里的 LaTeX 反斜杠要双写，例如 "$\\\\sum_{n=0}^{\\\\infty}a_nw^n$"。'
 
     /**
      * The invisible prefix every injected page-act request carries.
@@ -3081,6 +3085,10 @@ import {
       // `{ address, bookId, code }`. State, not a ref: the row's button has to
       // paint when the turn settles.
       const [solutionsMiss, setSolutionsMiss] = useState(() => new Map())
+      // T-120: a 拆解 whose scaffold fields still carry bare Unicode maths is
+      // not written to the page; this one line tells the reader why and how to
+      // retry. State, so the notice appears when the turn settles.
+      const [scaffoldNotice, setScaffoldNotice] = useState('')
       // Write signatures already sent in this mount: same chapter + address +
       // block is one notebook write, however often the answer is repainted.
       const writtenCards = useRef(new Set())
@@ -3432,18 +3440,29 @@ import {
         // Host's entry by address.
         const scaffoldBody = scaffoldTurnOf(target, parsed === null ? null : parsed.card)
         if (scaffoldBody !== null) {
-          void postArtifactScaffold(scaffoldBody).then(() => {
-            if (!mounted.current) return
-            // Only a write to the chapter these panes show can be on screen: a
-            // conversation switched to another chapter has no page here to
-            // re-read, so it must not remount this chapter's html tab.
-            if (scaffoldBody.book !== props.bookId || scaffoldBody.code !== props.code) return
-            // The page the act came from is open; this is the one signal that
-            // makes the reader remount this chapter's produced page.
-            if (typeof props.onArtifactWritten === 'function') props.onArtifactWritten()
-          }).catch(reason => {
-            warn(`the scaffold write failed: ${errorTextOf(reason)}`)
-          })
+          // T-120: the step fields go through Markdown + KaTeX on the page, so
+          // they must carry LaTeX with `$…$` / `$$…$$` — a Unicode `∑` or a
+          // bare `^{N+1}` can only print verbatim. Check before the POST: an
+          // invalid card never replaces the one the reader is looking at.
+          const mathIssue = scaffoldMathIssue(scaffoldBody.steps)
+          if (mathIssue !== null) {
+            const fieldName = mathIssue.field === 'title' ? '小标题' : mathIssue.field === 'statement' ? '题干' : '证明'
+            setScaffoldNotice(`拆解第 ${mathIssue.index + 1} 条的${fieldName}里还写着裸文本公式（${mathIssue.sample}）；公式要写成 $…$ 或 $$…$$。这张卡没有写入，请点卡片上的「重新生成」再试一次。`)
+          } else {
+            setScaffoldNotice('')
+            void postArtifactScaffold(scaffoldBody).then(() => {
+              if (!mounted.current) return
+              // Only a write to the chapter these panes show can be on screen: a
+              // conversation switched to another chapter has no page here to
+              // re-read, so it must not remount this chapter's html tab.
+              if (scaffoldBody.book !== props.bookId || scaffoldBody.code !== props.code) return
+              // The page the act came from is open; this is the one signal that
+              // makes the reader remount this chapter's produced page.
+              if (typeof props.onArtifactWritten === 'function') props.onArtifactWritten()
+            }).catch(reason => {
+              warn(`the scaffold write failed: ${errorTextOf(reason)}`)
+            })
+          }
         }
         const writeBlock = cardWriteBlockOf(parsed === null ? null : parsed.card)
         const address = writeBlock === null ? '' : addressIdOf(writeBlock.address)
@@ -4403,6 +4422,7 @@ import {
           sendingRef.current = true
           setSending(true)
           setSendError('')
+          setScaffoldNotice('')
           try {
             const kind = await classifyChatIntent(text)
             if (!mounted.current) return
@@ -4425,6 +4445,7 @@ import {
         sendingRef.current = true
         setSending(true)
         setSendError('')
+        setScaffoldNotice('')
         // boss 2026-12-11 11:5x: the list ends with a stopwatch from the moment
         // the prompt is accepted until this send's first stream/message arrives.
         // The baseline is captured first so an answer from an older turn can
@@ -5356,6 +5377,7 @@ import {
         actNotice === '' ? null : h('div', { style: MUTED_STYLE, role: 'status', 'data-act-notice': 'true' }, actNotice),
         shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
         shownSendError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatSendFailed', { message: shownSendError })),
+        scaffoldNotice === '' ? null : h('div', { style: ERROR_STYLE, role: 'status', 'data-scaffold-notice': 'true' }, scaffoldNotice),
         agentError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, agentError),
         view.hasMore ? h('div', { style: MUTED_STYLE }, format('chatLoadOlder')) : null,
         chatLog,

@@ -74,7 +74,10 @@ const modeDeclare = {
 const ladder = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
   + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题。'
   + '子题标题只写原题编号与这道小题目名：页面会把标题和题干原样显示，所以不要写「对应原题第几步」这类步骤标注。'
-  + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）。'
+  + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）；围栏里的 scaffold 字段也必须是 Markdown：'
+  + 'scaffold.steps 的 title / statement / proof 里，公式只能用 $…$（行内）或独占一行的 $$…$$，'
+  + '不要用 ∑、∫、≤、≃、ₙ、ⁿ 这类 Unicode 裸数学或上下标，也不要写没包在 $…$ 里的 LaTeX 命令；'
+  + 'JSON 字符串里的 LaTeX 反斜杠要双写，例如 "$\\\\sum_{n=0}^{\\\\infty}a_nw^n$"。'
 const modeRequest = mode => `【来自笔记 · 拆解】\n地址：thm-exr-2\n拆法：${modeName[mode]}\n`
   + `原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：${modeAsk[mode]}${ladder}${modeDeclare[mode]}`
 const scaffoldExpected = modeRequest('auto')
@@ -82,6 +85,11 @@ const checkExpected = `【来自笔记 · 检验】\n地址：thm-thm-1.2\n定�
 ok('the auto 拆解 request is the frozen template behind the marker',
   htmlActRequest(problem) === `\u2063${scaffoldExpected}`
   && htmlActRequest(problem).startsWith('\u2063'), htmlActRequest(problem))
+ok('the 拆解 request makes the scaffold fields Markdown+LaTeX, not Unicode maths',
+  htmlActRequest(problem).includes('scaffold.steps 的 title / statement / proof 里，公式只能用 $…$')
+  && htmlActRequest(problem).includes('不要用 ∑、∫、≤、≃、ₙ、ⁿ 这类 Unicode 裸数学')
+  && htmlActRequest(problem).includes('JSON 字符串里的 LaTeX 反斜杠要双写'),
+  htmlActRequest(problem).slice(-520))
 ok('each 拆解 mode is the same template with its own sentence and declaration line',
   ['same', 'steps', 'auto'].every(mode => htmlActRequest({ ...problem, action: `scaffold-${mode}` })
     === `\u2063${modeRequest(mode)}`),
@@ -361,6 +369,12 @@ ok('the pane listens for the page event the page layer dispatches',
   && /window\.addEventListener\(HTML_ACTION_EVENT, onHtmlAction\)/u.test(paneText)
   && /window\.removeEventListener\(HTML_ACTION_EVENT, onHtmlAction\)/u.test(paneText)
   && HTML_ACTION_EVENT === 'pdfdesk:html-action')
+ok('bare Unicode maths stops the scaffold write before the POST and leaves a readable notice',
+  paneText.indexOf('const mathIssue = scaffoldMathIssue(scaffoldBody.steps)') > 0
+  && paneText.indexOf('const mathIssue = scaffoldMathIssue(scaffoldBody.steps)')
+    < paneText.indexOf('void postArtifactScaffold(scaffoldBody)')
+  && paneText.includes('这张卡没有写入')
+  && paneText.includes("'data-scaffold-notice': 'true'"))
 ok('the cross-chapter act is warned about and not handled',
   /console\.warn\(`\[pdfdesk:html-action\] ignored act from/u.test(paneText)
   && paneText.indexOf('htmlActionInChapter(detail, chatChapter)') < paneText.indexOf('beginExerciseTurn(text'))

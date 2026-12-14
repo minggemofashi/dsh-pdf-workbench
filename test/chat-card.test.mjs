@@ -69,6 +69,7 @@ import {
   readAbsorbTask,
   readAnswerCardMemory,
   rememberAnswerCard,
+  scaffoldMathIssue,
   scaffoldOf,
   startAbsorbTask,
   startLocateTask,
@@ -331,6 +332,44 @@ ok('artifactScaffoldBody carries the six keys and drops anything else',
       && body.book === 'book' && body.steps.length === 2
       && JSON.stringify(Object.keys(body.steps[1]).sort()) === JSON.stringify(['proof', 'statement', 'title'])
   })())
+
+/* ------------------------------- 2026-12-14 T-120: scaffold math gate -- */
+// The real 拆解 fence wrote Unicode-only prose maths into the scaffold fields
+// (`H(w)=∑aₙwⁿ`, `O(|w|^{N+1})`), so the page could only print it verbatim.
+const unicodeIssue = scaffoldMathIssue([
+  {
+    title: '1.1 收敛幂级数的尾项估计',
+    statement: '设 H(w)=∑aₙwⁿ 在 |w|<ρ 内收敛。',
+    proof: '尾项为 O(|w|^{N+1})。',
+  },
+])
+ok('the scaffold math gate catches the real Unicode-only fields',
+  unicodeIssue !== null && unicodeIssue.index === 0 && unicodeIssue.field === 'statement'
+  && unicodeIssue.sample === '∑', unicodeIssue)
+ok('the gate reports the step, field and bare-maths sample of the first offender',
+  (() => {
+    const issue = scaffoldMathIssue([
+      { title: '1.1 尾项', statement: '正常的中文题干。', proof: '证明里写 O(|w|^{N+1})。' },
+    ])
+    return issue !== null && issue.index === 0 && issue.field === 'proof' && issue.sample === '^'
+  })(), scaffoldMathIssue([{ statement: '正常。', proof: 'O(|w|^{N+1})' }]))
+ok('scaffold fields written as $…$ / $$…$$ Markdown pass the gate',
+  scaffoldMathIssue([
+    {
+      title: '1.1 尾项估计',
+      statement: '设 $H(w)=\\sum_{n=0}^{\\infty}a_nw^n$ 在 $|w|<\\rho$ 内收敛。',
+      proof: '尾项为 $$O(|w|^{N+1}).$$',
+    },
+  ]) === null)
+ok('plain Chinese prose with no maths passes the gate',
+  scaffoldMathIssue([
+    { title: '1.1 结论', statement: '原题的三个小问同时成立。', proof: '由前面的引理立得。' },
+  ]) === null)
+ok('a code span inside a scaffold field is not mistaken for bare maths',
+  scaffoldMathIssue([{ statement: '命令行里写 `x^2` 即可。' }]) === null)
+ok('the gate also accepts the LaTeX-delimited forms the renderer now reads',
+  scaffoldMathIssue([{ statement: '设 \\(x^2\\) 成立。', proof: '\\[\\sum a_n\\]' }]) === null)
+ok('an empty or garbage step list has no issue', scaffoldMathIssue([]) === null && scaffoldMathIssue(null) === null)
 
 /* -------------------------------------------------------------- tokens -- */
 ok('the token estimate never goes below 10', cardTokenEstimate(null, null) === 10)
