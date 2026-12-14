@@ -5062,3 +5062,19 @@
 - 风险 / 未覆盖：①**未真机**：重启插件实例后看旧 c19 页的拆解卡片上有没有 ↻（renderer 14 会让旧 html 重渲一次）；②点 ↻ 与再点当前模式文字按钮同义，都会新建会话重做整组；③与三个文字按钮同处 `pdfdesk-act-group`，窄屏下靠 182px 预留避让标题（已用 760px 截图，更窄未测）；④`data-pdfdesk-action` 仍是 `scaffold-same/steps/auto`，所以旧缓存页面不会因为新按钮出现新协议。
 - 回退：单 commit `git revert`（renderer 14 → 13 回滚缓存版本）。
 - **CHANGELOG 草稿**：每张拆解卡片的右上角多了一颗 ↻「重新生成」按钮，按当前拆法重新生成整组拆解。
+
+## T-20261214-123 · 同一题节下 同逻辑 / 按逻辑 / 自动 各自保留拆解卡（不再互相覆盖）
+
+- 用户可感知：同一道题现在可以同时有「拆法：同逻辑」和「拆法：按逻辑」两张卡（「自动」也可各占一张），它们都在该题节之后按固定顺序（同逻辑 → 按逻辑 → 自动）叠放。再点另一个模式只会**多一张**，不再盖掉原来的；同一模式再点一次或点那张卡的 ↻「重新生成」只替换该模式自己那张卡。之前已经被覆盖掉的同模式卡找不回来——更新后点一次缺的模式即可和现有卡并存（当前真实 c19 的 `heading=0` 只剩 `steps`，同逻辑需要重新点一次）。
+- 入口：
+  - `src/host/artifact-scaffold.js`：`parseScaffold` 的去重键从 `headingIndex` 改为 `(headingIndex, mode)` —— 同 headingIndex 不同 mode 共存，重复的 `(headingIndex, mode)` 仍只保留第一条；JSDoc 同步。
+  - `src/host/routes/artifacts.js`：`/pdfdesk/artifact-scaffold` 合并时只删 `headingIndex === anchor.headingIndex && mode === mode` 的旧条目，再 push 当前 mode；排序 `headingIndex` → `SCAFFOLD_MODES.indexOf(mode)`（same, steps, auto）。注释从「One section keeps one entry」改为「one entry per mode」。
+  - `src/host/html-render.js`：`scaffoldTargets` 的值从单张 `{ mode, steps, address }` 改为数组（同 headingIndex 同 mode 的重复条目在渲染层也忽略）；`injectScaffolds` 遍历数组，把多张 `scaffoldRegionTokens` 依次插在题节末尾；每张卡仍用各自的 `mode` 生成标题、三个模式按钮和「重新生成」的 `data-pdfdesk-action`（`scaffold-same` / `-steps` / `-auto`）。`renderMarkdownFragment` 的 `scaffolded` 现在是插入的卡片数。
+  - 测试：`test/artifact-scaffold.test.mjs` **28→29**（bad headingIndex 的三条有效项包含 0/0/3 的 same+steps 共存；补重复 pair 只留第一条）；`test/artifact-html.test.mjs` **109→112**（写 steps 后 sidecar 有两项、渲染出两张卡且先同逻辑后按逻辑；同 mode 重写只换自己；第二题节 auto 后 headingIndex 为 0,0,1、页面 3 张卡）；`test/html-render.test.mjs` **490→493**（同一 heading 两 mode 渲成两张、各自 ↻ 的 action 对应自己的 mode、重复 mode 只画一张）。
+- 原因（用户 2026-12-14 20:2x：「同逻辑和按逻辑应该可以同时存在，现在点击另一个卡片会覆盖原先的卡片」）：旧规则在路由、sidecar 解析、渲染目标映射三层都按 headingIndex 唯一；真实 c19 sidecar 当时 `heading=0` 只剩 `mode=steps`，之前的 same 被覆盖。
+- 契约：`<stem>.scaffold.json` 的 `format` 仍为 1，字段仍 `headingIndex/mode/steps`；语义改为「同一 headingIndex 下每个 mode 最多一项」（旧文件仍可读）。无新路由/locale/存储键；不升 `HTML_RENDERER_VERSION`（仍 14，sidecar 写入后其 mtime 变化已让 `/artifact-html` 重渲）。`client.js` 不变（仍 2,474.0 KB）。
+- 验证（仓库根目录，exit 0）：`artifact-scaffold` **28→29**；`artifact-html` **109→112**；`html-render` **490→493**；`client-build` 16；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` `126/2/1503/1503/53/106`；`check-routes` ok。
+- 兼容复核（同日，DSH **0.3.0-rc.2**）：`cordis_inspect` 的 `Runtime.getVersion` 为 0.3.0-rc.2；安装 manifest 同为 0.3.0-rc.2；`plugin_manager list_bundles` 的 `dsh-pdf-workbench` 1.8.0 为 enabled/installed，`list_plugins` 的 `include:pdfdesk` 与 `include:preset-pdf-reader` 均 `enabled:true`、`fiberPhase:"active"`（未被兼容性检查拦）。官方 [dsh-v0.3.0-rc.2 Release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2) 只有：插件页内置插件配置开启 Computer Use；修 npm CUA helper 签名、旧 profile 的 `agents` 配置启动失败、会话面板展开异常；加 cua-mcp 官方模板。安装的升级指南在 `v0.3.0-rc.1` 仅列 `cua-bundle-retired`（CUA 从可选 bundle 移到内置 `ui-cua.enabled`）——本插件不使用该 bundle，无需迁移。`engines.dsh: ">=0.2.2-rc.5"` 仍接受 0.3.0-rc.2；Node 26.13.1 满足最低要求。**无需为 rc.2 改代码**。
+- 风险 / 未覆盖：①**未真机**：重启插件实例后点一次「同逻辑」（真实 c19 heading 0 现有「按逻辑」），两张卡应同时出现，顺序固定为同逻辑 → 按逻辑 → 自动；②旧覆盖丢的同 mode 卡不能自动恢复，要重新生成；③旧版程序读新 sidecar 只会取同 heading 的第一条（不报错但不显示第二张），回滚时需知；④同一 headingIndex 不同 mode 的固定排序以 `SCAFFOLD_MODES` 顺序为准（不按点击先后）；⑤`自动` 仍作为独立 mode 存一张卡；⑥升级后未做完整 UI 手测，只核对了运行时插件 active 与官方说明。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：同一道题的「同逻辑」和「按逻辑」拆解卡现在可以同时保留，不再点一个覆盖另一个；同一模式的重新生成只更新自己那张卡。

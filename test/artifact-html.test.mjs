@@ -699,39 +699,73 @@ try {
     && mountMeta.scaffold.mtimeMs === Math.round((await stat(scaffoldPath)).mtimeMs),
     mountMeta.scaffold)
 
-  // Re-拆解 the same exercise: one entry per section, and the cached document
-  // must be rendered again even though the Markdown did not move.
+  // T-123: writing another mode adds a second card for the same section; the
+  // cached document must be rendered again even though the Markdown did not move.
   await delay(15)
   const rewritten = await requestScaffold({
     book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.1', mode: 'steps',
     steps: [{ title: '3.1.1 换按逻辑拆', statement: '按逻辑的第一步。', proof: '' }],
   })
   const rewrittenSidecar = JSON.parse(await readFile(scaffoldPath, 'utf8'))
-  ok('re-拆解 the same exercise overwrites its entry instead of appending one',
-    rewritten.status === 200 && rewrittenSidecar.items.length === 1
-    && rewrittenSidecar.items[0].mode === 'steps' && rewrittenSidecar.items[0].steps.length === 1,
+  ok('another mode on the same exercise is appended instead of overwriting the first',
+    rewritten.status === 200 && rewrittenSidecar.items.length === 2
+    && rewrittenSidecar.items.map(entry => entry.mode).join(',') === 'same,steps'
+    && rewrittenSidecar.items[0].steps.length === 2
+    && rewrittenSidecar.items[1].steps.length === 1,
     rewrittenSidecar.items)
   const remounted = await requestHtml({ name: mountName })
   const remountedText = remounted.body.toString('utf8')
   ok('only the break-down changing is enough to re-render the cached document',
-    remounted.status === 200 && remountedText.includes('<summary>拆法：按逻辑 · 1 步</summary>')
-    && remountedText.includes('3.1.1 换按逻辑拆') && !remountedText.includes('先证更弱的命题'),
+    remounted.status === 200 && remountedText.includes('<summary>拆法：同逻辑 · 2 步</summary>')
+    && remountedText.includes('<summary>拆法：按逻辑 · 1 步</summary>')
+    && remountedText.includes('先证更弱的命题') && remountedText.includes('3.1.1 换按逻辑拆')
+    && (remountedText.match(/<div class="pdfdesk-scaffold">/gu) ?? []).length === 2,
     { status: remounted.status })
+  ok('two break-down cards of one section sit together before the next section',
+    remountedText.indexOf('<summary>拆法：同逻辑 · 2 步</summary>')
+      < remountedText.indexOf('<summary>拆法：按逻辑 · 1 步</summary>')
+    && remountedText.indexOf('<summary>拆法：按逻辑 · 1 步</summary>') < remountedText.indexOf('<h2 id="3-2'))
+
+  // Re-拆解 the same mode: only that mode's card is replaced; 同逻辑 keeps its words.
+  await delay(15)
+  const rewrittenAgain = await requestScaffold({
+    book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.1', mode: 'steps',
+    steps: [{ title: '3.1.1 按逻辑第二版', statement: '按逻辑重写。', proof: '' }],
+  })
+  const rewrittenAgainSidecar = JSON.parse(await readFile(scaffoldPath, 'utf8'))
+  ok('re-拆解 the same mode replaces only that mode\'s card',
+    rewrittenAgain.status === 200 && rewrittenAgainSidecar.items.length === 2
+    && rewrittenAgainSidecar.items.map(entry => entry.mode).join(',') === 'same,steps'
+    && rewrittenAgainSidecar.items[0].steps.length === 2
+    && rewrittenAgainSidecar.items[1].steps.length === 1
+    && rewrittenAgainSidecar.items[1].steps[0].title === '3.1.1 按逻辑第二版'
+    && rewrittenAgainSidecar.items[0].steps[0].title === '3.1.1 先证更弱的命题',
+    rewrittenAgainSidecar.items)
+  const afterModeRewrite = await requestHtml({ name: mountName })
+  const afterModeRewriteText = afterModeRewrite.body.toString('utf8')
+  ok('the rewritten mode changes while the other mode stays on the page',
+    afterModeRewrite.status === 200 && afterModeRewriteText.includes('3.1.1 按逻辑第二版')
+    && afterModeRewriteText.includes('3.1.1 先证更弱的命题')
+    && !afterModeRewriteText.includes('3.1.1 换按逻辑拆'),
+    { status: afterModeRewrite.status })
 
   const secondScaffold = await requestScaffold({
     book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.2', mode: 'auto',
     steps: [{ title: '3.2.1 投影到列空间', statement: '先算 $A^\\top A$。', proof: '' }],
   })
   const mergedSidecar = JSON.parse(await readFile(scaffoldPath, 'utf8'))
-  ok('a second section is appended and the first entry is kept',
-    secondScaffold.status === 200 && mergedSidecar.items.map(entry => entry.headingIndex).join(',') === '0,1'
-    && mergedSidecar.items[1].mode === 'auto', mergedSidecar.items)
+  ok('a second section is appended and the first section\'s two entries are kept',
+    secondScaffold.status === 200
+    && mergedSidecar.items.map(entry => entry.headingIndex).join(',') === '0,0,1'
+    && mergedSidecar.items.map(entry => entry.mode).join(',') === 'same,steps,auto',
+    mergedSidecar.items)
   await delay(15)
   const doubled = await requestHtml({ name: mountName })
   const doubledText = doubled.body.toString('utf8')
-  ok('each section renders its own break-down',
-    (doubledText.match(/<div class="pdfdesk-scaffold">/gu) ?? []).length === 2
-    && doubledText.includes('拆法：按逻辑 · 1 步') && doubledText.includes('拆法：自动 · 1 步')
+  ok('each section renders its own break-down, with both modes of the first section',
+    (doubledText.match(/<div class="pdfdesk-scaffold">/gu) ?? []).length === 3
+    && doubledText.includes('拆法：同逻辑 · 2 步') && doubledText.includes('拆法：按逻辑 · 1 步')
+    && doubledText.includes('拆法：自动 · 1 步')
     && doubledText.indexOf('拆法：按逻辑 · 1 步') < doubledText.indexOf('<h2 id="3-2')
     && doubledText.indexOf('<h2 id="3-2') < doubledText.indexOf('拆法：自动 · 1 步'),
     { status: doubled.status })

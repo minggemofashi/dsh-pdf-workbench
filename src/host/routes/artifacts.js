@@ -745,13 +745,14 @@ export function createArtifactRoutes(context) {
       },
     },
     {
-      // One 拆解 answer, stored for one exercise section (S4).
+      // One 拆解 answer, stored for one exercise section and one mode (S4).
       //
       // The browser names the product, the section's P4 address and the steps
       // the model wrote; the Host maps the address through the exercise address
       // sidecar and stores the break-down beside that Markdown, keyed by the
-      // same 0-based `##` position. One section keeps one entry, so a re-拆解
-      // of the same exercise overwrites it instead of stacking a second copy.
+      // same 0-based `##` position and its mode. 2026-12-14 (T-123): a heading
+      // keeps one entry per mode, so 同逻辑 and 按逻辑 (and 自动) coexist; a
+      // re-拆解 of the same mode overwrites only that mode's entry.
       // The page itself is not touched: the document sidecar records the
       // break-down sidecar's identity, so the next `/artifact-html` render
       // picks the new steps up.
@@ -820,9 +821,10 @@ export function createArtifactRoutes(context) {
         const kept = typeof existing === 'string'
           ? parseScaffold(existing, { book: match.book.id, code: match.chapter.code, source: identity })
           : []
-        const items = kept.filter(entry => entry.headingIndex !== anchor.headingIndex)
+        const items = kept.filter(entry => !(entry.headingIndex === anchor.headingIndex && entry.mode === mode))
         items.push({ headingIndex: anchor.headingIndex, mode, steps })
-        items.sort((left, right) => left.headingIndex - right.headingIndex)
+        items.sort((left, right) => left.headingIndex - right.headingIndex
+          || SCAFFOLD_MODES.indexOf(left.mode) - SCAFFOLD_MODES.indexOf(right.mode))
         const text = `${JSON.stringify({
           format: SCAFFOLD_FORMAT,
           book: match.book.id,

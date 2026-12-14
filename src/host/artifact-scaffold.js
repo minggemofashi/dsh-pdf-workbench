@@ -104,9 +104,11 @@ function stepsOf(steps) {
  * Anything that makes the map untrustworthy as a whole — bad JSON, another
  * format, another book/chapter, a missing or mismatched source identity, a
  * non-array `items` — reads as an empty list. Individual entries are filtered
- * one at a time (a negative/non-integer or repeated `headingIndex`, a mode
- * outside the three, an empty or over-long step list); one bad entry never
- * discards the rest.
+ * one at a time (a negative/non-integer `headingIndex`, a mode outside the
+ * three, an empty or over-long step list); one bad entry never discards the
+ * rest. A heading carries **one entry per mode** (2026-12-14, T-123): `same`
+ * and `steps` may both live under the same problem, while a repeated
+ * `(headingIndex, mode)` pair keeps the first entry.
  *
  * `headingIndex` is the 0-based position among the Markdown's `^##\s` lines
  * (fenced code skipped), exactly as the address sidecar counts it. The
@@ -131,15 +133,17 @@ export function parseScaffold(text, expected) {
   if (!sourceMatches(parsed.source, expected.source)) return []
   if (!Array.isArray(parsed.items)) return []
   const items = []
-  const positions = new Set()
+  const seen = new Set()
   for (const entry of parsed.items) {
     if (entry === null || typeof entry !== 'object') continue
     const index = entry.headingIndex
-    if (!Number.isInteger(index) || index < 0 || positions.has(index)) continue
+    if (!Number.isInteger(index) || index < 0) continue
     if (!SCAFFOLD_MODES.includes(entry.mode)) continue
     const steps = stepsOf(entry.steps)
     if (steps.length === 0) continue
-    positions.add(index)
+    const key = `${index}|${entry.mode}`
+    if (seen.has(key)) continue
+    seen.add(key)
     items.push({ headingIndex: index, mode: entry.mode, steps })
   }
   return items

@@ -6,9 +6,10 @@
  * Plain Node, no library: the file is a sidecar reader, so every case is a
  * string in and a list out. What is checked here is the name rule, the
  * whole-file refusals (bad JSON, foreign format/book/chapter, stale source,
- * non-array items) and the per-entry drops (bad or repeated `headingIndex`, an
- * unknown mode, empty/over-long steps, a missing statement, an over-long
- * title) — each one drops its own entry without taking the rest of the map.
+ * non-array items) and the per-entry drops (bad `headingIndex`, a repeated
+ * `(headingIndex, mode)`, an unknown mode, empty/over-long steps, a missing
+ * statement, an over-long title) — each one drops its own entry without taking
+ * the rest of the map. Different modes may share one heading (T-123).
  * `readScaffold` reads a real temp file and treats a missing one as "no
  * break-down".
  *
@@ -108,10 +109,21 @@ const badIndexes = parseScaffold(bodyOf({
   ],
 }), expected)
 ok('a negative, fractional or string headingIndex drops its own entry',
-  badIndexes.length === 2 && badIndexes.every(entry => entry.headingIndex === 0 || entry.headingIndex === 3),
+  badIndexes.length === 3 && badIndexes.every(entry => entry.headingIndex === 0 || entry.headingIndex === 3),
   badIndexes)
-ok('a repeated headingIndex keeps the first entry only',
-  badIndexes[0].headingIndex === 0 && badIndexes[0].mode === 'same' && badIndexes[1].headingIndex === 3)
+ok('two modes of one headingIndex coexist (same and steps both stay)',
+  badIndexes[0].headingIndex === 0 && badIndexes[0].mode === 'same'
+  && badIndexes[1].headingIndex === 0 && badIndexes[1].mode === 'steps'
+  && badIndexes[2].headingIndex === 3 && badIndexes[2].mode === 'same',
+  badIndexes.map(entry => `${entry.headingIndex}:${entry.mode}`))
+const repeatedPair = parseScaffold(bodyOf({
+  items: [
+    { headingIndex: 0, mode: 'same', steps: [{ statement: '第一条', proof: '' }] },
+    { headingIndex: 0, mode: 'same', steps: [{ statement: '第二条', proof: '' }] },
+  ],
+}), expected)
+ok('a repeated (headingIndex, mode) pair keeps the first entry only',
+  repeatedPair.length === 1 && repeatedPair[0].steps[0].statement === '第一条', repeatedPair)
 
 ok('an unknown mode drops its entry, each valid mode keeps its own',
   parseScaffold(bodyOf({ items: [{ headingIndex: 0, mode: 'auto2', steps: baseSteps }] }), expected).length === 0)

@@ -2773,6 +2773,39 @@ try {
       scaffolds: [{ headingIndex: 0, mode: 'same', steps: [{ title: '空', statement: '  ', proof: '' }] }],
     })).scaffolded === 0)
 
+  // 2026-12-14 (T-123): one heading may carry several modes at once.
+  const bothModes = await renderMarkdownFragment(scaffoldMarkdown, {
+    ...scaffoldOptions,
+    scaffolds: [
+      { headingIndex: 0, mode: 'same', steps: scaffolds[0].steps },
+      {
+        headingIndex: 0, mode: 'steps',
+        steps: [{ title: '3.1.2 按逻辑分步', statement: '按逻辑的题干。', proof: '按逻辑的证明。' }],
+      },
+    ],
+  })
+  const bothModesText = bothModes.body
+  ok('two modes of one heading render as two cards, in the listed order',
+    bothModes.scaffolded === 2
+    && (bothModesText.match(/<div class="pdfdesk-scaffold">/gu) ?? []).length === 2
+    && bothModesText.includes('<summary>拆法：同逻辑 · 2 步</summary>')
+    && bothModesText.includes('<summary>拆法：按逻辑 · 1 步</summary>')
+    && bothModesText.indexOf('<summary>拆法：同逻辑 · 2 步</summary>')
+      < bothModesText.indexOf('<summary>拆法：按逻辑 · 1 步</summary>')
+    && bothModesText.indexOf('<summary>拆法：按逻辑 · 1 步</summary>') < bothModesText.indexOf('<h2 id="3-2'),
+    bothModesText.slice(bothModesText.indexOf('pdfdesk-scaffold'), bothModesText.indexOf('pdfdesk-scaffold') + 900))
+  ok('each of the two cards\' 重新生成 repeats its own mode',
+    /class="pdfdesk-act pdfdesk-act-again"[^>]*data-pdfdesk-action="scaffold-same"/u.test(bothModesText)
+    && /class="pdfdesk-act pdfdesk-act-again"[^>]*data-pdfdesk-action="scaffold-steps"/u.test(bothModesText))
+  ok('a repeated mode for one heading is still drawn only once',
+    (await renderMarkdownFragment(scaffoldMarkdown, {
+      ...scaffoldOptions,
+      scaffolds: [
+        { headingIndex: 0, mode: 'same', steps: scaffolds[0].steps },
+        { headingIndex: 0, mode: 'same', steps: [{ title: '3.1.9 重复', statement: '不应出现。', proof: '' }] },
+      ],
+    })).scaffolded === 1)
+
   const scaffoldHtml = await renderMarkdownHtml(scaffoldMarkdown, { title: '拆解', ...scaffoldOptions, bridge: true, scaffolds })
   const plainHtml = await renderMarkdownHtml(scaffoldMarkdown, { title: '拆解', ...scaffoldOptions, bridge: true })
   ok('the icon-only 重新生成 circle and the wider summary reserve ship with the break-down stylesheet',

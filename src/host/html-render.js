@@ -3819,7 +3819,10 @@ function scaffoldRegionTokens(scaffold, address, statement, md, env) {
  * @param {object[]} tokens - its token list.
  * @param {unknown} scaffolds - the `scaffolds` option.
  * @param {Map<object, string>} anchors - heading open token → P4 address.
- * @returns {Map<object, { mode: string, steps: object[], address: string }>} heading-open token → break-down.
+ * Several entries may name the same heading when their modes differ (2026-12-14,
+ * T-123): one section carries one break-down per mode, in the order the
+ * sidecar lists them. A repeated mode for one heading is ignored here.
+ * @returns {Map<object, Array<{ mode: string, steps: object[], address: string }>>} heading-open token → break-downs.
  */
 function scaffoldTargets(source, tokens, scaffolds, anchors) {
   const targets = new Map()
@@ -3838,13 +3841,17 @@ function scaffoldTargets(source, tokens, scaffolds, anchors) {
     const index = record.headingIndex
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= lines.length) continue
     const token = headingAt.get(lines[index])
-    if (token === undefined || targets.has(token)) continue
+    if (token === undefined) continue
     const mode = typeof record.mode === 'string' ? record.mode : ''
     if (scaffoldModeLabel(mode) === '') continue
     const steps = scaffoldStepsOf(record.steps)
     if (steps.length === 0) continue
+    const list = targets.get(token)
+    if (list !== undefined && list.some(item => item.mode === mode)) continue
     const address = anchors instanceof Map ? anchors.get(token) : undefined
-    targets.set(token, { mode, steps, address: typeof address === 'string' ? address : '' })
+    const scaffold = { mode, steps, address: typeof address === 'string' ? address : '' }
+    if (list === undefined) targets.set(token, [scaffold])
+    else list.push(scaffold)
   }
   return targets
 }
@@ -3857,11 +3864,11 @@ function scaffoldTargets(source, tokens, scaffolds, anchors) {
  * next problem. The list is rebuilt in place, so the caller keeps rendering the
  * same array, and a document without a region is left byte for byte as it was.
  * @param {object[]} tokens - the document's token list.
- * @param {Map<object, { mode: string, steps: object[], address: string }>} regions - heading token → break-down.
+ * @param {Map<object, Array<{ mode: string, steps: object[], address: string }>>} regions - heading token → break-downs.
  * @param {string} source - the prepared source the tokens came from.
  * @param {object} md - markdown-it instance.
  * @param {object} env - render environment.
- * @returns {number} how many regions were injected.
+ * @returns {number} how many regions (cards) were injected.
  */
 function injectScaffolds(tokens, regions, source, md, env) {
   if (regions.size === 0) return 0
@@ -3877,7 +3884,7 @@ function injectScaffolds(tokens, regions, source, md, env) {
   }
   const inserts = new Map()
   let injected = 0
-  for (const [heading, scaffold] of regions) {
+  for (const [heading, scaffoldList] of regions) {
     const start = tokenAt.get(heading)
     if (start === undefined) continue
     let at = tokens.length
@@ -3889,11 +3896,13 @@ function injectScaffolds(tokens, regions, source, md, env) {
     const startLine = Array.isArray(heading.map) ? heading.map[0] : -1
     const endLine = startLine < 0 ? lines.length : nextSectionLine(lines, startLine + 1)
     const statement = startLine < 0 ? '' : sectionStatementOf(lines, startLine, endLine)
-    const regionTokens = scaffoldRegionTokens(scaffold, scaffold.address, statement, md, env)
-    const atRegion = inserts.get(at)
-    if (atRegion === undefined) inserts.set(at, [regionTokens])
-    else atRegion.push(regionTokens)
-    injected += 1
+    for (const scaffold of scaffoldList) {
+      const regionTokens = scaffoldRegionTokens(scaffold, scaffold.address, statement, md, env)
+      const atRegion = inserts.get(at)
+      if (atRegion === undefined) inserts.set(at, [regionTokens])
+      else atRegion.push(regionTokens)
+      injected += 1
+    }
   }
   if (injected === 0) return 0
   const rebuilt = []
@@ -5388,8 +5397,10 @@ function prepareDocumentSource(markdown) {
  * `[{ headingIndex, mode, steps }]`. Each entry whose `headingIndex` names an
  * addressed `##` section renders one collapsed region at the end of that
  * section — the steps as sub-problems with folded proofs, and the three
- * break-down buttons. Missing, out-of-range and invalid entries are dropped one
- * at a time; without the option the body is unchanged.
+ * break-down buttons. Several entries may name one heading with different
+ * modes (T-123), giving that section one card per mode; a repeated mode for
+ * the same heading is ignored. Missing, out-of-range and invalid entries are
+ * dropped one at a time; without the option the body is unchanged.
  *
  * The fragment never carries a script: the fixed print helper and the optional
  * iframe bridge belong to the complete document (`renderMarkdownHtml`).
