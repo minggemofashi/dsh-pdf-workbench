@@ -220,7 +220,7 @@ ok('the same fully pruned card is visible in full',
 /* ------------------------------------------------------------- rendering -- */
 
 ok('a theorem card uses the theorem callout', full.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页'))
-ok('a definition card uses the definition callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
+ok('a qa card on a definition uses the 答疑 callout', full.includes('> [!答疑] 定义 2.2 · 第 6 页'))
 ok('an example card uses the folded example callout', full.includes('> [!例子]- 例 1.1 例子 · 第 2 页'))
 ok('a gap card on a section uses the question callout', full.includes('> [!问题] §2 极限 · 第 5 页 · 已剪枝'))
 // 2026-12-14: 推导 and 解 are retired. A notebook that still stores them renders
@@ -228,7 +228,7 @@ ok('a gap card on a section uses the question callout', full.includes('> [!问�
 ok('a stored derivation renders nothing (retired)',
   !full.includes('> [!推导]') && !full.includes('推导过程'), full.slice(0, 400))
 ok('a gap block uses the question callout', full.includes('> [!问题] 证明（定理 2.1 基本定理） · 第 5 页'))
-ok('a qa block uses the note callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
+ok('a qa block uses the 答疑 callout', full.includes('> [!答疑] 定义 2.2 · 第 6 页'))
 ok('a stored exercise block renders nothing (retired)',
   !full.includes('> [!解]') && !full.includes('习题结果'), full.slice(0, 400))
 ok('a figure card uses the guide callout', full.includes('> [!说明] 图 1 示意图 · 第 2 页'))
@@ -260,13 +260,11 @@ ok('each labelled field is its own paragraph',
   theoremCard.includes('**条件**：条件一\n>\n> **结论**：结论一\n>\n> **触发**：触发一'), theoremCard)
 ok('a retired derivation contributes no line to the card', !full.includes('推导过程'))
 
-const qaCard = full.slice(at('> [!说明] 定义 2.2'), at('> [!说明] 表 1 数据'))
+const qaCard = full.slice(at('> [!答疑] 定义 2.2'), at('> [!说明] 表 1 数据'))
 ok('a qa block renders where the problem is, under 问题在哪', qaCard.includes('**问题在哪**：卡在定义'))
 ok('a qa block renders the one-sentence point, under 要点', qaCard.includes('**要点**：一句话答案'))
 ok('a qa block no longer prints 位置 / 检验', !qaCard.includes('**位置**') && !qaCard.includes('**检验**'), qaCard)
-ok('a qa card links back to the answer it was taken from',
-  qaCard.includes('[在答疑里看](#chat-thm-def-2.2)'), qaCard)
-ok('a legacy qa block prints no intent tag', qaCard.startsWith('> [!说明] 定义 2.2 · 第 6 页\n'), qaCard.slice(0, 120))
+ok('a legacy qa block prints no intent tag', qaCard.startsWith('> [!答疑] 定义 2.2 · 第 6 页\n'), qaCard.slice(0, 120))
 
 /* --------------------------------------------- the intent card (2026-12-13) -- */
 // 一个笔记卡不再固定叫「答疑卡」：block 顶层带 intent（只作标签，不影响排序）。
@@ -284,7 +282,7 @@ const intentGuide = projectNoteMarkdown({
 // 2026-12-14 (T-105): the question is the card's title — 「问题：…？」 — with no
 // page mark and no intent tag, and the body keeps only the two short lines.
 ok('a qa card with a question is titled 问题：…？ and carries no page or intent tag',
-  intentGuide.includes('> [!说明] 问题：为什么这一步成立？\n'), intentGuide)
+  intentGuide.includes('> [!答疑] 问题：为什么这一步成立？\n'), intentGuide)
 ok('a qa card prints only 要点 from the old field set',
   intentGuide.includes('> **要点**：一句话答案')
   && !intentGuide.includes('**定性**') && !intentGuide.includes('**具体疑问**')
@@ -297,17 +295,17 @@ const intentOrdered = projectNoteMarkdown({
   ])],
 }, SOURCE)
 ok('the intent tag never reorders a card\'s blocks',
-  intentOrdered.indexOf('> [!问题]') < intentOrdered.indexOf('> [!说明]'), intentOrdered)
+  intentOrdered.indexOf('> [!问题]') < intentOrdered.indexOf('> [!答疑]'), intentOrdered)
 const unknownIntentGuide = projectNoteMarkdown({
   cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'because', fields: { answer: '一句话答案' } })])],
 }, SOURCE)
 ok('an unknown intent tag prints nothing extra',
-  unknownIntentGuide.includes('> [!说明] 定义 2.2 · 第 6 页\n') && !unknownIntentGuide.includes('because'),
+  unknownIntentGuide.includes('> [!答疑] 定义 2.2 · 第 6 页\n') && !unknownIntentGuide.includes('because'),
   unknownIntentGuide)
 ok('a pruned intent card keeps the tag before the pruning mark',
   projectNoteMarkdown({
     cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'why', fields: { answer: '一句话答案' } })], { hidden: true })],
-  }, SOURCE, 'full').includes('> [!说明] 定义 2.2 · 第 6 页 · 为什么 · 已剪枝\n'))
+  }, SOURCE, 'full').includes('> [!答疑] 定义 2.2 · 第 6 页 · 为什么 · 已剪枝\n'))
 ok('a card whose second block was retired renders only the first',
   full.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页') && !full.includes('> [!推导]-'))
 

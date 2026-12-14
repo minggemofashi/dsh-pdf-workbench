@@ -945,7 +945,9 @@ function calloutKindOf(type, cardKind, sourceKind) {
   if (type === 'walk') return '按例子的证明'
   if (type === 'check') return '检验'
   if (type === 'guide-gap') return '问题'
-  if (type === 'qa') return '说明'
+  // 2026-12-14 (T-105): a Q&A card is its own type, so the page can hang its
+  // one 「跳到这条回答」 button on it without a marker in the text.
+  if (type === 'qa') return '答疑'
   if (type === 'exercise') return '解'
   return '说明'
 }
@@ -1803,16 +1805,6 @@ function renderCallout(block, context) {
   // 要点 written yet), so the title alone is enough to render (2026-12-14).
   const qaTitle = qaTitleOf(block)
   if (body === null && link === '' && qaTitle === '') return ''
-  // 2026-12-14 (T-105): a Q&A card links back to the answer it was taken from.
-  // The link names the card's P4 address, never a chat message id: the chat
-  // opens this chapter's 答疑 and brings the last answer at that address into
-  // view, which survives restarts, re-answers and a reopened conversation. It
-  // is its own paragraph, and print hides it (see the note stylesheet).
-  const bodyLines = body === null ? [] : body.slice()
-  if (textOf(block.type) === 'qa' && context.known === true && isNoteAddress(context.address)) {
-    if (bodyLines.length > 0) bodyLines.push('')
-    bodyLines.push(`[在答疑里看](#chat-${context.address})`)
-  }
   // 2026-12-14: an answer names itself instead of the passage it was generated
   // for (按例子的证明 / 检验理解); the page and pruning marks still follow.
   const facts = linkCardContext(block, context)
@@ -1820,12 +1812,12 @@ function renderCallout(block, context) {
   // A Q&A card's own question is its title (2026-12-14, T-105), and it carries
   // no page mark: the question is about the note, not about a passage.
   if (qaTitle !== '') {
-    return calloutMarkdown(textOf(block.type), { ...facts, label: qaTitle, page: 0 }, bodyLines, '')
+    return calloutMarkdown(textOf(block.type), { ...facts, label: qaTitle, page: 0 }, body === null ? [] : body, '')
   }
   return calloutMarkdown(
     textOf(block.type),
     title === undefined ? facts : { ...facts, label: title },
-    bodyLines,
+    body === null ? [] : body,
     intentLabelOf(block),
   )
 }

@@ -2346,6 +2346,40 @@ try {
   ok('the walk steps keep their own dashed boxes after the card gained a frame',
     /\.pdfdesk-doc \.pdfdesk-walk-step \{[^}]*border: 1px dashed var\(--note-border-strong\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-walk \{ margin: 12px 0; \}/u.test(styleText))
+  // ---- a Q&A card's one button back to its answer (2026-12-14, T-105) -------
+  // The card is a `答疑` callout (same grey `remark` colour), and the close hook
+  // puts one 「跳到这条回答」 button at its bottom-right; a page without the bridge
+  // draws none.
+  const qaSource = [
+    '# 笔记',
+    '',
+    '> [!答疑] 问题：例子有什么用？',
+    '> **问题在哪**：不明确例子的作用',
+    '>',
+    '> **要点**：例子是渐近展开的简单示范，是为后文做准备。',
+  ].join('\n')
+  const qaPage = await renderMarkdownFragment(qaSource, {
+    actions: true,
+    callouts: [{ address: 'thm-ex-1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
+  })
+  ok('a 答疑 card is the grey card with one 跳到这条回答 button at its end',
+    /<div class="pdfdesk-co pdfdesk-co--remark"[^>]*data-pdfdesk-address="thm-ex-1"/u.test(qaPage.body)
+    && qaPage.body.includes('class="pdfdesk-co-chat-row"')
+    && qaPage.body.includes('data-pdfdesk-action="open-chat"')
+    && qaPage.body.includes('data-pdfdesk-address="thm-ex-1"')
+    && qaPage.body.indexOf('pdfdesk-chat-jump') > qaPage.body.indexOf('例子是渐近展开的简单示范')
+    && qaPage.body.slice(qaPage.body.indexOf('pdfdesk-chat-jump')).includes('跳到这条回答'),
+    qaPage.body)
+  const qaPrint = await renderMarkdownFragment(qaSource, {
+    callouts: [{ address: 'thm-ex-1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
+  })
+  ok('without the bridge a 答疑 card draws no chat button',
+    !qaPrint.body.includes('pdfdesk-chat-jump') && qaPrint.body.includes('pdfdesk-co--remark'), qaPrint.body)
+  ok('the chat button is a quiet bordered word button at the card\'s bottom-right',
+    /\.pdfdesk-doc \.pdfdesk-co-chat-row \{ display: flex; justify-content: flex-end;/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-chat-jump \{[^}]*border: 1px solid color-mix\(in srgb, var\(--note-text\) 14%, transparent\);[^}]*color: var\(--note-link\);/u.test(styleText))
+  ok('paper drops the chat button row',
+    /@media print \{[\s\S]*\.pdfdesk-doc \.pdfdesk-co-chat-row \{ display: none; \}/u.test(styleText))
   const plainDetails = await renderMarkdownFragment('> [!答案]- 习题\n> 解答内容', {
     actions: true,
     callouts: [{ address: 'thm-exr-1.1', anchorId: true, block: 'blk-3' }],
@@ -2837,20 +2871,6 @@ try {
     guardHarness.click(badAddressButton)
     ok('an invalid action or address posts nothing', guardHarness.posted.length === 0, guardHarness.posted)
 
-    // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 is a link, not an action
-    // button. It reports the one pane act that focuses this chapter's chat.
-    const chatLink = fakeElement({ tag: 'a', attrs: { href: '#chat-thm-ex-1' }, text: '在答疑里看' })
-    const chatHarness = bridgeHarness(bridgeScript)
-    const chatEvent = chatHarness.click(chatLink)
-    ok('a 在答疑里看 link reports one open-chat act for its card address',
-      chatHarness.posted.length === 1 && chatHarness.posted[0].type === 'pdfdesk:act'
-      && chatHarness.posted[0].action === 'open-chat' && chatHarness.posted[0].address === 'thm-ex-1'
-      && chatEvent.prevented === 1, chatHarness.posted)
-    ok('the chat link is a quiet word link and paper drops its whole line',
-      /\.pdfdesk-doc a\[href\^="#chat-"\] \{[^}]*color: var\(--note-link\); font-size: 12px;[^}]*text-decoration: none;/u.test(styleText)
-      && /@media print \{[\s\S]*\.pdfdesk-doc p:has\(> a\[href\^="#chat-"\]\) \{ display: none; \}/u.test(styleText),
-      styleText.match(/a\[href\^="#chat-"\][^}]*\}/gu))
-
     // A note card is the other container the button can live in.
     const noteCard = fakeElement({
       tag: 'div',
@@ -2867,6 +2887,21 @@ try {
     ok('a note-card button reports the card text',
       noteCardHarness.posted.length === 1 && noteCardHarness.posted[0].type === 'pdfdesk:act'
       && noteCardHarness.posted[0].text === '定理 1.1 定理内容。', noteCardHarness.posted)
+    // 2026-12-14 (T-105): the Q&A card's 「跳到这条回答」 button is a plain action
+    // button (the link form had no working click), so it goes through the one
+    // act path and names its card address.
+    const chatButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-chat-jump', 'data-pdfdesk-action': 'open-chat', 'data-pdfdesk-address': 'thm-ex-1' },
+      parent: noteCard,
+      text: '跳到这条回答',
+    })
+    const chatHarness = bridgeHarness(bridgeScript)
+    const chatEvent = chatHarness.click(chatButton)
+    ok('the 跳到这条回答 button reports one open-chat act for its card address',
+      chatHarness.posted.length === 1 && chatHarness.posted[0].type === 'pdfdesk:act'
+      && chatHarness.posted[0].action === 'open-chat' && chatHarness.posted[0].address === 'thm-ex-1'
+      && chatEvent.prevented === 1, chatHarness.posted)
 
     // An exercise box draws three short-name buttons, so the text the pane
     // receives must lose all three labels — not only the one that was clicked.

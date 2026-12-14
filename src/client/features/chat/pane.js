@@ -3967,6 +3967,16 @@ import {
           if (rows[index].getAttribute('data-address') === address) target = rows[index]
         }
         takeChatFocus(chatChapter.bookId, chatChapter.code, address)
+        // A card written before the address was carried by its turn has no row
+        // to match; the newest answer is the best the click can honestly offer,
+        // and it is where the reader would look anyway.
+        if (target === null) {
+          const answers = node.querySelectorAll('li[data-role="assistant"]')
+          if (answers.length > 0) target = answers[answers.length - 1]
+        }
+        if (target === null && typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn(`[pdfdesk:chat-focus] no answer for ${address}`)
+        }
         if (target !== null && typeof target.scrollIntoView === 'function') {
           target.scrollIntoView({ block: 'center' })
         }

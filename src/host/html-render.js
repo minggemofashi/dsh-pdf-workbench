@@ -382,17 +382,6 @@ const BRIDGE_SCRIPT = `(function () {
     var target = event.target;
     if (target === null || typeof target.closest !== 'function') return;
     if (target.closest(ACT_CLICKABLE) !== null) return;
-    // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link is not an address jump.
-    // It asks the parent to show the answer that card was taken from, so it
-    // reports one act instead of opening a #addr-… target on this page.
-    var chatLink = target.closest('a[href^="#chat-"]');
-    if (chatLink !== null) {
-      var chatAddress = String(chatLink.getAttribute('href') || '').slice(6);
-      if (!isAddress(chatAddress)) return;
-      if (typeof event.preventDefault === 'function') event.preventDefault();
-      window.parent.postMessage({ type: ACT_TYPE, action: 'open-chat', address: chatAddress, text: '' }, '*');
-      return;
-    }
     if (target.closest(CLICKABLE) === null) return;
     var link = target.closest('a[href^="#addr-"]');
     var card = target.closest('[data-pdfdesk-address]');
@@ -1611,6 +1600,10 @@ const CALLOUT_STYLES = new Map([
   // the existing proof and answer slugs, so they need no colours of their own.
   ['按例子的证明', { slug: 'proof', label: '按例子的证明', prefix: '', mode: 'title' }],
   ['注意', { slug: 'note', label: '注意', prefix: '注意：', mode: 'prefix' }],
+  // 2026-12-14 (T-105): a Q&A card taken from one answer is its own kind, so
+  // the page can give it the one button back to that answer. It keeps the 说明
+  // colour (same `remark` slug); only the type name differs.
+  ['答疑', { slug: 'remark', label: '答疑', prefix: '', mode: 'title' }],
   ['问题', { slug: 'question', label: '问题', prefix: '问题：', mode: 'prefix' }],
   ['答案', { slug: 'answer', label: '答案', prefix: '答案：', mode: 'prefix', details: true }],
   ['检验', { slug: 'answer', label: '检验', prefix: '', mode: 'title' }],
@@ -2134,6 +2127,10 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const runAttribute = actions && callout.details && anchor.exampleGroup !== null && anchor.exampleGroup.key !== ''
     ? ` data-pdfdesk-run="${escapeAttr(anchor.exampleGroup.key)}"`
     : ''
+  // 2026-12-14 (T-105): a Q&A card's one button back to the chat sits at the
+  // card's bottom-right, drawn by the close hook. The address travels on the
+  // render env for exactly this open/close pair (callouts do not nest a 答疑).
+  if (callout.kind === '答疑') env.pdfdesk.chatStack.push(anchor.address)
   const attributes = `${anchor.attributes}${runAttribute}${actions ? linkCardAttributes(anchor) : ''}${quizBlockAttributes(anchor)}`
   if (callout.details) {
     const headLine = runCaption === '' ? '' : `${runCaption}\n`
@@ -2159,8 +2156,22 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
 function renderBlockquoteClose(tokens, index, options, env, renderer) {
   const callout = tokens[index].meta?.callout
   if (callout === undefined) return renderer.renderToken(tokens, index, options)
+  // 2026-12-14 (T-105): the Q&A card's 「跳到这条回答」 button. The address was
+  // stashed by the open hook; it is emitted here so the button is the card's
+  // last line, at its bottom-right. A print page has no bridge and no chat, so
+  // the button is not drawn there (the stylesheet also drops its row).
+  const chatAddress = callout.kind === '答疑' ? env.pdfdesk.chatStack.pop() ?? '' : ''
   if (callout.details) return '</details>\n'
-  return `${callout.qed ? '<p class="pdfdesk-co-qed">□</p>' : ''}</div>\n`
+  const chatRow = env.pdfdesk.actions === true && isNoteAddress(chatAddress)
+    ? '<div class="pdfdesk-co-chat-row">'
+      + `<button type="button" class="pdfdesk-chat-jump" data-pdfdesk-action="open-chat"`
+      + ` data-pdfdesk-address="${escapeAttr(chatAddress)}" title="跳到这条回答" aria-label="跳到这条回答">`
+      + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+      + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+      + '<path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>'
+      + '<span>跳到这条回答</span></button></div>'
+    : ''
+  return `${callout.qed ? '<p class="pdfdesk-co-qed">□</p>' : ''}${chatRow}</div>\n`
 }
 
 /**
@@ -4639,16 +4650,19 @@ body { color: var(--note-text);
 .pdfdesk-doc > :first-child, .pdfdesk-doc > .pdfdesk-toc + * { margin-top: 0; }
 .pdfdesk-doc p { margin: 0 0 .9em; }
 .pdfdesk-doc a { color: var(--note-link); text-decoration: underline; text-underline-offset: 2px; }
-/* 2026-12-14 (T-105): the one link a Q&A card carries — 「在答疑里看」, back to
-   the answer the card was taken from. It is a quiet word link, not a second
-   card, and paper drops the whole line (see the print block below). */
-.pdfdesk-doc a[href^="#chat-"] { display: inline-flex; align-items: center;
-  margin-top: 2px; padding: 1px 8px 1px 6px; border-radius: 6px;
-  color: var(--note-link); font-size: 12px; line-height: 1.7; text-decoration: none; }
-.pdfdesk-doc a[href^="#chat-"]::before { content: "↗"; margin-right: 4px; }
-.pdfdesk-doc a[href^="#chat-"]:hover { background: color-mix(in srgb, var(--note-text) 6%, transparent);
-  text-decoration: underline; }
-.pdfdesk-doc a[href^="#chat-"]:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+/* 2026-12-14 (T-105): the one button a Q&A card carries — 「跳到这条回答」, at the
+   card's bottom-right, back to the chat answer the card was taken from. It is a
+   quiet bordered word button, not a second card; paper has no chat, so print
+   drops its row (see the print block below). */
+.pdfdesk-doc .pdfdesk-co-chat-row { display: flex; justify-content: flex-end;
+  margin: 12px 0 0; }
+.pdfdesk-doc .pdfdesk-chat-jump { display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px 3px 8px; border: 1px solid color-mix(in srgb, var(--note-text) 14%, transparent);
+  border-radius: 6px; background: transparent; color: var(--note-link);
+  font: inherit; font-size: 12px; line-height: 1.6; cursor: pointer; }
+.pdfdesk-doc .pdfdesk-chat-jump:hover { background: color-mix(in srgb, var(--note-text) 6%, transparent); }
+.pdfdesk-doc .pdfdesk-chat-jump:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+.pdfdesk-doc .pdfdesk-chat-jump > svg { display: block; width: 14px; height: 14px; }
 .pdfdesk-doc strong { font-weight: 650; }
 .pdfdesk-doc hr { border: none; border-top: 1px solid var(--note-border); margin: 2em 0; }
 .pdfdesk-doc ul, .pdfdesk-doc ol { margin: .9em 0; padding-left: 1.6em; }
@@ -5176,8 +5190,8 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-act-group { display: none; }
   .pdfdesk-doc .pdfdesk-sec-act { display: none; }
   .pdfdesk-doc .pdfdesk-page-act { display: none; }
-  /* A card's 「在答疑里看」 is a screen affordance: paper drops its whole line. */
-  .pdfdesk-doc p:has(> a[href^="#chat-"]) { display: none; }
+  /* A card's 「跳到这条回答」 is a screen affordance: paper drops its row. */
+  .pdfdesk-doc .pdfdesk-co-chat-row { display: none; }
   /* The note page's cards keep their edge on paper but lose the screen wash;
      a 待写 row prints as a solid hairline, because a dashed edge breaks up. */
   .pdfdesk-note .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--example):not(.pdfdesk-co--proof):not(.pdfdesk-co--stmt):not(.pdfdesk-co--solution) {
@@ -5519,7 +5533,7 @@ function prepareDocumentSource(markdown) {
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
   const md = getMarkdown()
-  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean, pageStem: string } }} */
+  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean, pageStem: string, chatStack: string[] } }} */
   const env = {
     pdfdesk: {
       images: new Map(),
@@ -5532,6 +5546,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       headingAnchors: new Map(),
       actions: options.actions === true,
       pageStem: typeof options.pageStem === 'string' && LINK_STEM.test(options.pageStem) ? options.pageStem : '',
+      chatStack: [],
     },
   }
   const prepared = prepareDocumentSource(markdown)
