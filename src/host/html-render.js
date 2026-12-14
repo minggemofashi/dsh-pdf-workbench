@@ -186,6 +186,14 @@ const BRIDGE_ACTION_RESTORE_BLOCK = 'restore-block'
 const BRIDGE_ACTION_HIDE_EXAMPLE_GROUP = 'hide-example-group'
 const BRIDGE_ACTION_RESTORE_EXAMPLE_GROUP = 'restore-example-group'
 
+/**
+ * The one page action that never leaves the page (2026-12-14, 片 II): the head
+ * row of an example run folds the run's cards open or closed. It is a fold, not
+ * a notebook edit — nothing is written — so the bridge answers it itself and
+ * posts nothing, unlike every other `[data-pdfdesk-action]` button.
+ */
+const BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP = 'toggle-example-group'
+
 /** The page action a linked exercise card offers: open that exercise product. */
 const BRIDGE_ACTION_OPEN_EXERCISE = 'open-exercise'
 
@@ -258,14 +266,26 @@ const BRIDGE_PAGES_PATTERN = '^[0-9]{1,4}(,[0-9]{1,4}){0,19}$'
  */
 const BRIDGE_EXERCISES_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}(,[A-Za-z0-9][A-Za-z0-9._:-]{0,199}){0,59}$'
 
+/**
+ * The only run keys a page may carry (2026-12-14, 片 II): the projection names
+ * an example run by its first block id or its first address, so a key is one
+ * value of either shape. The page quotes it into an attribute selector, which is
+ * why the accepted alphabet is this narrow.
+ */
+const BRIDGE_RUN_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
+
 /** The compiled rules the renderer itself validates a descriptor's `block`/`link` with. */
 const BLOCK_ID = new RegExp(BRIDGE_BLOCK_PATTERN, 'u')
 const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
 const PAGE_LIST = new RegExp(BRIDGE_PAGES_PATTERN, 'u')
 const EXERCISE_LIST = new RegExp(BRIDGE_EXERCISES_PATTERN, 'u')
+const RUN_KEY = new RegExp(BRIDGE_RUN_PATTERN, 'u')
 
 /** The most blocks one example run's group action may carry (2026-12-14, 片 I). */
 const GROUP_BLOCKS_MAX = 50
+
+/** The longest head label one example run may carry (「例 1–3 · 第 1–2 页」 is 15). */
+const GROUP_LABEL_MAX = 80
 
 /** The positions one note example card may have inside its run (2026-12-14, 片 I). */
 const EXAMPLE_GROUP_POSITIONS = new Set(['first', 'mid', 'last', 'only'])
@@ -299,6 +319,11 @@ const EXAMPLE_GROUP_POSITIONS = new Set(['first', 'mid', 'last', 'only'])
  *     the whole run in one notebook request. A pressed button's default action
  *     and further bubbling are cancelled here, so a button that sits in a
  *     clickable card never reaches the `#addr-…` jump.
+ *   - The one exception (2026-12-14, 片 II): a `toggle-example-group` press is
+ *     answered **in the page**. It finds every `details[data-pdfdesk-run="…"]` of
+ *     the run, closes them all when they are all open and opens them all
+ *     otherwise, renames itself 全部展开 / 全部收起 and sends nothing — the run's
+ *     head row is a fold, not a notebook edit.
  *   - A click that lands inside ANY `[data-pdfdesk-action]` element is left to
  *     the action listener alone: a linked exercise card carries the action
  *     itself, so its title is part of the link and must not also report an
@@ -343,6 +368,8 @@ const BRIDGE_SCRIPT = `(function () {
   var LINK = /${BRIDGE_LINK_PATTERN}/;
   var PAGES = /${BRIDGE_PAGES_PATTERN}/;
   var EXERCISES = /${BRIDGE_EXERCISES_PATTERN}/;
+  var RUN = /${BRIDGE_RUN_PATTERN}/;
+  var TOGGLE_GROUP = '${BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP}';
   var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
@@ -372,12 +399,16 @@ const BRIDGE_SCRIPT = `(function () {
     // page action greys itself out below, and a browser would not fire this
     // handler for a disabled button anyway.
     if (button.disabled === true || button.getAttribute('data-pdfdesk-busy') === 'true') return;
+    var action = String(button.getAttribute('data-pdfdesk-action') || '');
+    // 2026-12-14 (片 II): an example run's 全部收起 / 全部展开 only folds or unfolds
+    // the run's own cards. It is answered by the listener below, so nothing is
+    // written and no message leaves the page.
+    if (action === TOGGLE_GROUP) return;
     var box = button.closest(BOX);
     var own = String(button.getAttribute('data-pdfdesk-text') || '');
     if (own === '' && box === null) return;
     if (typeof event.preventDefault === 'function') event.preventDefault();
     if (typeof event.stopPropagation === 'function') event.stopPropagation();
-    var action = String(button.getAttribute('data-pdfdesk-action') || '');
     if (!ACTION.test(action)) return;
     var address = String(button.getAttribute('data-pdfdesk-address') || '');
     var pages = String(button.getAttribute('data-pdfdesk-pages') || '');
@@ -430,6 +461,40 @@ const BRIDGE_SCRIPT = `(function () {
         button.removeAttribute('aria-busy');
       }, PAGE_ACTION_HEAL_MS);
     }
+  });
+  // 2026-12-14 (片 II): the head row of an example run folds the run. One press
+  // closes every card of the run when all of them are open and opens every one
+  // of them otherwise, so a partly opened run always ends up fully open. The
+  // press is answered here and nowhere else: it writes no notebook block and
+  // sends no message, and the button then names the state it left the run in.
+  function toggleExampleRun(button) {
+    var run = String(button.getAttribute('data-pdfdesk-run') || '');
+    if (!RUN.test(run)) return;
+    var folds = document.querySelectorAll('details[data-pdfdesk-run="' + run + '"]');
+    if (folds.length === 0) return;
+    var open = true;
+    var index = 0;
+    for (index = 0; index < folds.length; index += 1) {
+      if (folds[index].open !== true) { open = false; break; }
+    }
+    for (index = 0; index < folds.length; index += 1) folds[index].open = !open;
+    var label = open ? '全部展开' : '全部收起';
+    button.textContent = label;
+    button.setAttribute('title', label);
+    button.setAttribute('aria-label', label);
+  }
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    var button = target.closest('[data-pdfdesk-action]');
+    if (button === null) return;
+    if (String(button.getAttribute('data-pdfdesk-action') || '') !== TOGGLE_GROUP) return;
+    if (button.disabled === true) return;
+    // The row may sit inside a card's own summary; the press is about the run,
+    // not about the card it happens to start in.
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+    if (typeof event.stopPropagation === 'function') event.stopPropagation();
+    toggleExampleRun(button);
   });
   window.addEventListener('message', function (event) {
     var data = event.data;
@@ -1747,6 +1812,40 @@ function countTopLevelCallouts(tokens) {
 }
 
 /**
+ * The head label of one example run (2026-12-14, 片 II), or ''.
+ *
+ * The projection owns the words — 「例 1–3 · 第 1–2 页」 for a run, 「例 5 · 第 2 页」
+ * for a single example — because only it knows the numbers and the pages the
+ * cards were read from. The page only carries the string through as the head's
+ * text, so it first squashes every run of whitespace (and any line break in it)
+ * into one space, and a label that is empty or past {@link GROUP_LABEL_MAX} is
+ * no head at all instead of a row that could not fit the card.
+ * @param {unknown} value - the descriptor's `exampleGroup.label`.
+ * @returns {string} the label, or ''.
+ */
+function groupLabelOf(value) {
+  if (typeof value !== 'string') return ''
+  const label = value.replace(/\s+/gu, ' ').trim()
+  if (label === '' || label.length > GROUP_LABEL_MAX) return ''
+  return label
+}
+
+/**
+ * The identity of one example run (2026-12-14, 片 II), or ''.
+ *
+ * Every card of the run names the same key, and the head's fold control carries
+ * it too: the bridge finds the run's folds by that one value, and it is quoted
+ * into an attribute selector, so only {@link BRIDGE_RUN_PATTERN} is accepted.
+ * Anything else means the run cannot be folded as one, and the cards keep the
+ * markup they had.
+ * @param {unknown} value - the descriptor's `exampleGroup.key`.
+ * @returns {string} the key, or ''.
+ */
+function groupKeyOf(value) {
+  return typeof value === 'string' && RUN_KEY.test(value) ? value : ''
+}
+
+/**
  * The example run one note card belongs to, as the page validates it
  * (2026-12-14, 片 I).
  *
@@ -1756,12 +1855,18 @@ function countTopLevelCallouts(tokens) {
  * is {@link GROUP_BLOCKS_MAX}. Anything else — no list, no valid id, a list past
  * the ceiling — is no group at all, so the card keeps its exact old markup and
  * draws no control that could not work.
+ *
+ * `label` and `key` (2026-12-14, 片 II) are the run's own head line and the id
+ * the page hands its fold control: the projection prints 「例 1–3 · 第 1–2 页」 and
+ * names the run by its first block (or address). Each is validated on its own and
+ * dropped on its own — a card with a key but no label still joins the run and
+ * keeps the old control, it just draws no head.
  * @param {unknown} value - the descriptor's `exampleGroup`.
- * @returns {{ blocks: string[], hidden: boolean } | null} the validated group.
+ * @returns {{ blocks: string[], hidden: boolean, label: string, key: string } | null} the validated group.
  */
 function exampleGroupOf(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
-  const record = /** @type {{ blocks?: unknown, hidden?: unknown }} */ (value)
+  const record = /** @type {{ blocks?: unknown, hidden?: unknown, label?: unknown, key?: unknown }} */ (value)
   if (!Array.isArray(record.blocks)) return null
   /** @type {string[]} */
   const blocks = []
@@ -1773,7 +1878,7 @@ function exampleGroupOf(value) {
     if (blocks.length > GROUP_BLOCKS_MAX) return null
   }
   if (blocks.length === 0) return null
-  return { blocks, hidden: record.hidden === true }
+  return { blocks, hidden: record.hidden === true, label: groupLabelOf(record.label), key: groupKeyOf(record.key) }
 }
 
 /**
@@ -1866,12 +1971,12 @@ function anchorLabelOf(value) {
  * Every other callout gets null, and therefore no quiz markup at all.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I), the 习题 circle's scope and its row label (2026-12-14).
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I), the 习题 circle's scope and its row label (2026-12-14).
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} */
+  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} */
   const none = {
     attributes: '',
     address: '',
@@ -1964,9 +2069,18 @@ function calloutAnchorAttributes(token, env) {
  *
  * An example card that belongs to a run of consecutive examples (2026-12-14, 片 I)
  * additionally carries the run's class — `pdfdesk-example-group` plus the
- * position — and the run's first card draws the one 全部隐藏 / 全部恢复 circle right
- * after its title row, before the entry's own controls. Every card outside a run
- * keeps the exact markup it had.
+ * position. A run whose cards do **not** fold gets the one 全部隐藏 / 全部恢复
+ * circle on its first card, right after the title row, before the entry's own
+ * controls.
+ *
+ * A run whose cards do fold (2026-12-14, 片 II — `[!例子]-`, the projection's
+ * current shape) is one bigger card instead: every card of the run names the run
+ * in `data-pdfdesk-run`, and the first (or only) card opens with a head row —
+ * `<div class="pdfdesk-co-grouphead">`, the projection's 「例 1–3 · 第 1–2 页」 and
+ * one 全部收起 / 全部展开 button — before its title. The head is a sibling of
+ * `<summary>`, laid over the card's own padding: a fold may hide the card's body,
+ * never the row that says which run this is. Every card outside a run, and every
+ * run the projection named no head for, keeps the exact markup it had.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -1991,15 +2105,24 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const againButton = actions ? answerAgainButton(anchor) : ''
   const askButton = actions ? exerciseAskButton(callout, anchor) : ''
   const askGroup = askButton === '' ? '' : `<span class="pdfdesk-act-group">${askButton}</span>`
-  const groupButton = actions ? exampleGroupButton(anchor) : ''
+  // 2026-12-14 (片 II): a folded run draws one head row instead of the old
+  // whole-run eye, so the two never stand side by side on the same card. The eye
+  // still serves a run whose cards do not fold (no `<details>` to toggle) and a
+  // page rendered from a projection that names no head.
+  const head = actions && callout.details ? exampleGroupHead(anchor, callout.collapse === true) : ''
+  const groupButton = actions && head === '' ? exampleGroupButton(anchor) : ''
   const groupAct = groupButton === '' ? '' : `<span class="pdfdesk-act-group pdfdesk-example-group-act">${groupButton}</span>`
-  const attributes = `${anchor.attributes}${actions ? linkCardAttributes(anchor) : ''}${quizBlockAttributes(anchor)}`
+  const runAttribute = actions && callout.details && anchor.exampleGroup !== null && anchor.exampleGroup.key !== ''
+    ? ` data-pdfdesk-run="${escapeAttr(anchor.exampleGroup.key)}"`
+    : ''
+  const attributes = `${anchor.attributes}${runAttribute}${actions ? linkCardAttributes(anchor) : ''}${quizBlockAttributes(anchor)}`
   if (callout.details) {
+    const headLine = head === '' ? '' : `${head}\n`
     if (againButton !== '') {
       return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
         + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${askGroup}${button}`
     }
-    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${askGroup}${button}${blockButton}`
+    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${header}</summary>\n${askGroup}${button}${blockButton}`
   }
   return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${askGroup}${button}${blockButton}`
 }
@@ -2697,7 +2820,12 @@ function noteBlockButton(anchor) {
  * It is drawn only on the run's first card, only on a page that ships the bridge,
  * and only when the run names at least one block — a group with nothing to prune
  * would be a dead control.
- * @param {{ address: string, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: string }} anchor - the callout's validated facts.
+ *
+ * 2026-12-14 (片 II) moved this control off a folded run: the head row's own
+ * 全部收起 / 全部展开 took its seat, because pruning a run the reader had just
+ * folded away hid the very rows the fold was about. The eye still serves the
+ * runs this page cannot fold — see {@link exampleGroupHead}.
+ * @param {{ address: string, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: string }} anchor - the callout's validated facts.
  * @returns {string} the button HTML, or '' for every other card.
  */
 function exampleGroupButton(anchor) {
@@ -2712,6 +2840,38 @@ function exampleGroupButton(anchor) {
     + ` data-pdfdesk-blocks="${escapeAttr(group.blocks.join(','))}"`
     + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">`
     + `${actIconHtml(restore ? 'show' : 'hide')}</button>`
+}
+
+/**
+ * The head row of one example run (2026-12-14, 片 II).
+ *
+ * Consecutive examples are one bigger card, and the card's own head is what says
+ * which examples it holds and how much paper they came from — 「例 1–3 · 第 1–2 页」
+ * is the projection's label, printed as the row's text. The row's one control
+ * folds the run: it opens or closes every card of the run in place, so a folded
+ * card still shows its title and the head still shows its label. That is the
+ * difference from the run's old eye, which removed the cards from the page.
+ *
+ * The row is drawn on the run's first (or only) card, only on a page that ships
+ * the bridge (it is a page action), and only when the projection named both a
+ * label and the run's key: without them the run keeps the old markup exactly.
+ * The button's own sentence is the state it will leave the run in on the next
+ * press — 全部展开 while the cards render folded, 全部收起 while they render open.
+ * @param {{ exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: string }} anchor - the callout's validated facts.
+ * @param {boolean} folded - whether this card renders collapsed (the run does).
+ * @returns {string} the head HTML, or '' for every other card.
+ */
+function exampleGroupHead(anchor, folded) {
+  const group = anchor.exampleGroup
+  if (group === null || group.key === '' || group.label === '') return ''
+  if (anchor.exampleGroupPos !== 'first' && anchor.exampleGroupPos !== 'only') return ''
+  const text = folded ? '全部展开' : '全部收起'
+  return '<div class="pdfdesk-co-grouphead">'
+    + `<span class="pdfdesk-co-grouphead-label">${escapeHtml(group.label)}</span>`
+    + `<button type="button" class="pdfdesk-act" data-pdfdesk-action="${BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP}"`
+    + ` data-pdfdesk-run="${escapeAttr(group.key)}"`
+    + ` title="${escapeAttr(text)}" aria-label="${escapeAttr(text)}">${escapeHtml(text)}</button>`
+    + '</div>'
 }
 
 /**
@@ -4659,6 +4819,25 @@ body { color: var(--note-text);
 .pdfdesk-note .pdfdesk-co.pdfdesk-example-group--last {
   border-bottom-width: 1px;
   border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
+/* 2026-12-14 (片 II): the head row of a folded run — 「例 1–3 · 第 1–2 页」 on the
+   left, the one 全部收起 / 全部展开 pill on the right. It is the card's first
+   line, on the card's own padding and above the card's summary (its first
+   example), so it says which run this is and gives the way back when the run is
+   folded shut. 22px tall with a 6px gap: 28px is also the offset the card's own
+   circles take below it, so the two must move together. */
+.pdfdesk-note .pdfdesk-co-grouphead { display: flex; align-items: center; gap: 8px;
+  height: 22px; margin: 0 0 6px; color: var(--note-text-sub); font-size: 12px;
+  line-height: 22px; font-weight: 550; letter-spacing: .02em; }
+.pdfdesk-note .pdfdesk-co-grouphead-label { flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The row's one control is a word pill, not a circle: it says what the press
+   does, and both words have to fit inside it on one line. */
+.pdfdesk-note .pdfdesk-co-grouphead > .pdfdesk-act { position: static; flex: none;
+  width: auto; height: 22px; padding: 0 8px; border-radius: 6px;
+  font-size: 12px; font-weight: 550; line-height: 22px; white-space: nowrap; }
+/* Closing the run must never close the way back into it: the head stays on
+   screen while the card it belongs to is a shut fold. */
+.pdfdesk-note .pdfdesk-co--details:not([open]) > .pdfdesk-co-grouphead { display: flex; }
 .pdfdesk-note .pdfdesk-co--anchor { padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; --co-pad-y: 0px; --co-pad-x: 0px; }
 /* A 待写 row is a placeholder, not a written card: dashed edge, no wash, and a
@@ -4772,12 +4951,24 @@ body { color: var(--note-text);
   right: calc(var(--co-pad-x) + 4px); }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act)) > .pdfdesk-act-group.pdfdesk-example-group-act {
   right: calc(var(--co-pad-x) + 56px); }
-.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group.pdfdesk-example-group-act {
+/* The 82px seat is the one a card with BOTH the pair and the eye needs, and its
+   0,6,0 sibling above (the pair alone) used to win the cascade: the run's
+   circle then landed at 56px — inside the pair's own 30..78px span — and the
+   first card lost its eye to the overlap. Naming the pair in this selector as
+   well lifts it to 0,7,0, so the card that carries both keeps the far seat. */
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act)) > .pdfdesk-act-group.pdfdesk-example-group-act {
   right: calc(var(--co-pad-x) + 82px); }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act) > .pdfdesk-co-title {
   padding-right: 86px; }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block) > .pdfdesk-co-title {
   padding-right: 112px; }
+/* 2026-12-14 (片 II): a folded run's first card opens with the head row, so its
+   own circles take their seat one row lower — the same 1px inside the title row
+   every other card uses. 28px is the head's 22px line and its 6px gap, both
+   stated where the row is drawn; the two numbers move together. */
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-co-grouphead) > .pdfdesk-act-group,
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-co-grouphead) > .pdfdesk-act-block {
+  top: calc(var(--co-pad-y) + 1px + 28px); }
 /* A hidden block stays in the full view — the reader hid it, not deleted it —
    so it keeps its content and only its type and body go quiet. The card has no
    frame to dim, so the title row's bar turns dashed; its control is left at

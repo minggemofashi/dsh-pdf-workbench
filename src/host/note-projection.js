@@ -115,6 +115,13 @@
  * run keeps its exact old descriptor shape, and a run of one stays an ordinary
  * card with no group action.
  *
+ * Every example row is folded (`> [!例子]-`, 2026-12-14 片 II): the page opens as
+ * the run's title rows, and a press opens the one 怎么用 sentence under the row.
+ * The run's one card is named by the group's own descriptor — `label`
+ * (`例 1–3 · 第 1–2 页`, first and last example number and page) and a stable
+ * `key` — and the cards the reader wrote at the run's first address print below
+ * the whole run, never between two of its rows.
+ *
  * @module dsh-pdf-workbench/note-projection
  */
 import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES } from './note-cards.js'
@@ -449,10 +456,13 @@ function chineseNumberOf(value) {
  * @property {{ answers: number[], submitted: boolean }} [quiz] - the reader's
  *   answers on a `check` block (2026-12-14, 片 E); present only on a quiz
  *   callout, whose block carries them.
- * @property {{ blocks: string[], hidden: boolean }} [exampleGroup] - the run of
- *   consecutive example 条目 this row belongs to (2026-12-14, 片 I): every block
- *   the run renders, and whether all of them are hidden. Shared by every member
- *   of the run; missing on every card outside one.
+ * @property {{ blocks: string[], hidden: boolean, label: string, key: string }} [exampleGroup] -
+ *   the run of consecutive example 条目 this row belongs to (2026-12-14, 片 I):
+ *   every block the run renders, whether all of them are hidden, the run's
+ *   printed group label (`例 1–3 · 第 1–2 页`) and a key shared by the whole run —
+ *   its first block id, or its first address when it names no block
+ *   (2026-12-14, 片 II). Shared by every member of the run; missing on every
+ *   card outside one.
  * @property {'first' | 'mid' | 'last' | 'only'} [exampleGroupPos] - where this
  *   row sits in its example run; `only` for a run of one.
  * @property {string[]} [exercises] - the exercise addresses this row's 习题
@@ -1830,6 +1840,66 @@ function cardCallouts(card, context, view, output, hidden, keep = null) {
 }
 
 /**
+ * The printed word a run of consecutive examples is named by (2026-12-14, 片 II).
+ *
+ * The words of the note page belong to the document, not to the UI locale, and
+ * the group header is the same family word the rows themselves print.
+ */
+const EXAMPLE_GROUP_KIND = '例'
+
+/**
+ * The number an example 条目's printed title opens with (`例 1.2 …`).
+ *
+ * The number is read from the **title**, never counted here: the group header
+ * has to say what the book says, and an English chapter's localized title
+ * (`Example 1.2 …`, see {@link localizeIndexTitles}) carries the same one.
+ */
+const EXAMPLE_NUMBER = /^(?:例|Example)[ \t]*([0-9]+(?:\.[0-9]+)*)/u
+
+/**
+ * The number an example 条目's title carries, or '' when it carries none.
+ * @param {unknown} title - the entry's printed title (`例 1.2 迭代序列不收敛`).
+ * @returns {string} the number (`1.2`), or ''.
+ */
+function exampleNumberIn(title) {
+  const match = EXAMPLE_NUMBER.exec(oneLine(title))
+  return match === null ? '' : match[1]
+}
+
+/**
+ * The label of one example run's card (2026-12-14, 片 II).
+ *
+ * The run is one card on the page, and its header names the whole of it: the
+ * first and the last example number as their 条目 titles print them, and the
+ * smallest and largest page the run covers (`例 1–3 · 第 1–2 页`). A run of one —
+ * or a run whose examples share one page — prints one number and one page
+ * (`例 5 · 第 2 页`). An example whose title carries no number keeps the family
+ * word alone, and a run with no known page prints no page mark, exactly like
+ * {@link headlineOf}. The dash is an en dash in both places: the label is one
+ * short phrase in a card header, and a hyphen there would read as arithmetic.
+ * @param {Array<{ number: string, page: number }>} run - the run's spans, in render order.
+ * @returns {string} the label.
+ */
+function exampleGroupLabelOf(run) {
+  const first = run[0]
+  const last = run[run.length - 1]
+  const from = trimOf(first.number)
+  const to = trimOf(last.number)
+  const numbers = from !== '' && to !== '' && from !== to ? `${from}–${to}` : (from !== '' ? from : to)
+  let low = 0
+  let high = 0
+  for (const span of run) {
+    const page = pageOf(span.page)
+    if (page === 0) continue
+    if (low === 0 || page < low) low = page
+    if (page > high) high = page
+  }
+  const head = numbers === '' ? EXAMPLE_GROUP_KIND : `${EXAMPLE_GROUP_KIND} ${numbers}`
+  if (low === 0) return head
+  return `${head} · ${low === high ? `第 ${low} 页` : `第 ${low}–${high} 页`}`
+}
+
+/**
  * Whether one 条目 is an example, by the very rule its printed type uses.
  *
  * 2026-12-14: an example is one visible line plus the book's text folded below,
@@ -1865,10 +1935,17 @@ function isExampleEntry(cardKind, sourceKind) {
  * blocks it names is visible. A run that would name more than
  * {@link MAX_EXAMPLE_GROUP_BLOCKS} blocks stays ungrouped, because the page's
  * one group action could neither cover nor restore all of it.
+ *
+ * The group also carries the card's header text and a stable key (2026-12-14,
+ * 片 II): `label` is {@link exampleGroupLabelOf}`(run)` — the run's first and
+ * last example number and its page span — and `key` is the run's first block id
+ * (the run's first address when it names no block), so every row of one run can
+ * be addressed and drawn as the one card they are.
  * @param {Array<{ start: number, end: number, example: boolean, address: string,
- *   hiddenIds: Set<string> }>} spans - one per rendered node, in render order: the
- *   callout range it produced, whether it is an example 条目 with a written row,
- *   that row's address and the block ids its cards hid.
+ *   number: string, page: number, hiddenIds: Set<string> }>} spans - one per
+ *   rendered node, in render order: the callout range it produced, whether it is
+ *   an example 条目 with a written row, that row's address, the example number
+ *   its title prints, its page and the block ids its cards hid.
  * @param {CalloutDescriptor[]} callouts - the section's descriptors, in render order.
  * @returns {void}
  */
@@ -1896,7 +1973,14 @@ function markExampleGroups(spans, callouts) {
     }
     // A group the page could only partly act on is no group at all.
     if (blocks.length > 0 && blocks.length <= MAX_EXAMPLE_GROUP_BLOCKS) {
-      const group = { blocks, hidden: blocks.every(id => hiddenOf.get(id) === true) }
+      const group = {
+        blocks,
+        hidden: blocks.every(id => hiddenOf.get(id) === true),
+        label: exampleGroupLabelOf(run),
+        // A group this branch reaches always names a block; the address is the
+        // contract's fallback, kept so the key stays stable if that ever changes.
+        key: blocks.length > 0 ? blocks[0] : run[0].address,
+      }
       run.forEach((span, index) => {
         // The row is the entry's first callout — `entryCallouts` always pushes it
         // before any answer, and a span without one never joins a run.
@@ -1934,11 +2018,12 @@ function markExampleGroups(spans, callouts) {
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
  * @param {CalloutDescriptor[]} callouts - the section's descriptors, in render order.
  * @returns {{ start: number, end: number, example: boolean, address: string,
- *   hiddenIds: Set<string> }} the span.
+ *   number: string, page: number, hiddenIds: Set<string> }} the span.
  */
 function exampleSpanOf(node, start, end, index, layout, hidden, callouts) {
-  /** @type {{ start: number, end: number, example: boolean, address: string, hiddenIds: Set<string> }} */
-  const span = { start, end, example: false, address: '', hiddenIds: NO_HIDDEN_BLOCKS }
+  /** @type {{ start: number, end: number, example: boolean, address: string,
+   *   number: string, page: number, hiddenIds: Set<string> }} */
+  const span = { start, end, example: false, address: '', number: '', page: 0, hiddenIds: NO_HIDDEN_BLOCKS }
   if (node.type !== 'theorem') return span
   const entry = entryOf(index, node.theorem.id)
   if (entry === null) return span
@@ -1952,7 +2037,100 @@ function exampleSpanOf(node, start, end, index, layout, hidden, callouts) {
   for (const card of layout.theorem.get(address) ?? []) {
     for (const id of hidden(card)) hiddenIds.add(id)
   }
-  return { start, end, example: true, address, hiddenIds }
+  // The run's header names the example by the number its title prints and by
+  // its page, so both travel on the span (2026-12-14, 片 II).
+  return { start, end, example: true, address, number: exampleNumberIn(entry.title), page: pageOf(entry.page), hiddenIds }
+}
+
+/**
+ * Move the cards of an example run's first address below the whole run
+ * (2026-12-14, 片 II).
+ *
+ * A run of consecutive examples is one card on the page, and the address a chat
+ * round hangs on is the run's **first** one. A Q&A card written there — or the
+ * answer the page's own buttons generate — would otherwise print between the
+ * run's first and second example and split the very card it belongs to. The
+ * row keeps its place (its 怎么用 sentence is the first example's own body), and
+ * every other callout of that address moves below the run's last card: exactly
+ * the order {@link renderExerciseNode} gives a 习题 group row and the reader's
+ * blocks at its first problem.
+ *
+ * The move works on the two parallel arrays the section already keeps:
+ * `chunks[0]` is its `##` heading and every later chunk is one descriptor, in
+ * render order. A caller of another shape is left untouched — a page is never
+ * worth a mis-addressed card.
+ * @param {Array<{ start: number, end: number, example: boolean, address: string,
+ *   number: string, page: number, hiddenIds: Set<string> }>} spans - one per rendered node, in render order.
+ * @param {string[]} chunks - the section's chunks; `[0]` is its heading.
+ * @param {CalloutDescriptor[]} callouts - the section's descriptors, in render order.
+ * @returns {void}
+ */
+function deferExampleGroupReaderBlocks(spans, chunks, callouts) {
+  if (chunks.length !== callouts.length + 1) return
+  /** @type {Array<Array<{ start: number, end: number, address: string }>>} */
+  const runs = []
+  /** @type {Array<{ start: number, end: number, address: string }>} */
+  let run = []
+  for (const span of spans) {
+    const row = callouts[span.start]
+    const position = row === undefined ? '' : textOf(row.exampleGroupPos)
+    // A run of one (`only`) is no group card: its reader block keeps the place
+    // the entry always gave it.
+    if (position === 'first') {
+      run = [span]
+      continue
+    }
+    if (position === 'mid' || position === 'last') {
+      if (run.length === 0) continue
+      run.push(span)
+      if (position === 'last') {
+        runs.push(run)
+        run = []
+      }
+      continue
+    }
+    run = []
+  }
+  if (runs.length === 0) return
+  const pairs = callouts.map((descriptor, index) => ({ descriptor, chunk: chunks[index + 1] }))
+  /** @type {Set<number>} */
+  const moving = new Set()
+  /** @type {Map<number, Array<{ descriptor: CalloutDescriptor, chunk: string }>>} */
+  const after = new Map()
+  for (const members of runs) {
+    const first = members[0]
+    const last = members[members.length - 1]
+    /** @type {Array<{ descriptor: CalloutDescriptor, chunk: string }>} */
+    const items = []
+    for (let index = first.start + 1; index < first.end; index += 1) {
+      const descriptor = callouts[index]
+      // The row itself is the example's own body (its 怎么用 sentence), so the
+      // scan starts after it. A callout with no block or another address is not
+      // this address's card: the pending placeholder owns no address, and a
+      // proof's cards are already below the run.
+      if (descriptor === undefined) continue
+      if (descriptor.address !== first.address || descriptor.block === '') continue
+      items.push(pairs[index])
+      moving.add(index)
+    }
+    if (items.length === 0) continue
+    const target = last.end - 1
+    const list = after.get(target)
+    if (list === undefined) after.set(target, items)
+    else list.push(...items)
+  }
+  if (moving.size === 0) return
+  /** @type {Array<{ descriptor: CalloutDescriptor, chunk: string }>} */
+  const ordered = []
+  pairs.forEach((pair, index) => {
+    if (!moving.has(index)) ordered.push(pair)
+    const extra = after.get(index)
+    if (extra !== undefined) ordered.push(...extra)
+  })
+  callouts.length = 0
+  for (const pair of ordered) callouts.push(pair.descriptor)
+  chunks.length = 1
+  for (const pair of ordered) chunks.push(pair.chunk)
 }
 
 /**
@@ -1998,13 +2176,14 @@ function exampleBodyOf(guides) {
 /**
  * The callout of an example 条目 (2026-12-14).
  *
- * An example is body content, not a one-line index row: the headline is the
- * label, page, intent tag and pruning mark, and the body is the card's own
- * `example` sentence — one or two paragraphs, formulas kept — printed as the
- * card's text. Nothing is ever folded here: a `-` would hide the very sentence
- * the example exists for. An old-shape card writes no such sentence, so its card
- * is the headline row alone. The card type comes from {@link calloutKindOf},
- * never from a literal here.
+ * An example is one title row plus the card's own `example` sentence, and since
+ * 2026-12-14 (片 II) the sentence is **folded** (`> [!例子]-`): a section of
+ * examples opens as its rows — what the reader needs to scan a run — and a press
+ * on a row opens that example's 怎么用. The body is still the card's sentence
+ * alone — one or two paragraphs, formulas kept, never the book's text and never
+ * a field row. An old-shape card writes no such sentence, so its card is the
+ * title row alone. The card type comes from {@link calloutKindOf}, never from a
+ * literal here.
  * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
  * @param {string[]} body - the body lines.
  * @param {string} tag - the block's printed intent tag, '' for none.
@@ -2013,7 +2192,7 @@ function exampleBodyOf(guides) {
 function exampleCalloutMarkdown(context, body, tag) {
   const kind = calloutKindOf('guide-card', context.kind, context.sourceKind)
   const headline = headlineOf(context.label, context.page, context.pruned, tag)
-  const lines = [`> [!${kind}] ${headline}`]
+  const lines = [`> [!${kind}]- ${headline}`]
   for (const line of body) lines.push(quoteLine(line))
   return lines.join('\n')
 }
@@ -2041,9 +2220,10 @@ function exampleCalloutMarkdown(context, body, tag) {
  *
  * An example is the exception (2026-12-14, 片 H): its card prints the headline
  * and, for a new-shape card, the card's own `example` sentence as the body — one
- * or two paragraphs, never folded, never the book's text, and no field row ever
- * reaching the page ({@link exampleCalloutMarkdown}). An old-shape card writes no
- * sentence and is the headline row alone.
+ * or two paragraphs, folded under the row (2026-12-14, 片 II: 片 H 之后它先常驻，
+ * 现在恢复折叠), never the book's text, and no field row ever reaching the page
+ * ({@link exampleCalloutMarkdown}). An old-shape card writes no sentence and is
+ * the headline row alone.
  *
  * A theorem-like entry is listed in the index as soon as it renders its
  * skeleton: the skeleton exists exactly when the entry has any content, and an
@@ -2927,6 +3107,10 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
   // Consecutive examples are one visual card with one group action; only their
   // own rows carry the fields, so every other descriptor keeps its old shape.
   markExampleGroups(spans, collected.callouts)
+  // 2026-12-14 (片 II): the run is one card, so the cards written at its first
+  // address follow it instead of splitting it (the order `renderExerciseNode`
+  // gives a 习题 group and its reader's blocks).
+  deferExampleGroupReaderBlocks(spans, chunks, collected.callouts)
   // 2026-12-14: a section whose run a product only partly covers keeps one 待写
   // row per leftover problem. Those rows are the same 习题 circle, so they get
   // the section's run too — a press on 「习题 5」 must not fall back to the whole

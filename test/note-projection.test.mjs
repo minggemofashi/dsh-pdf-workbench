@@ -221,7 +221,7 @@ ok('the same fully pruned card is visible in full',
 
 ok('a theorem card uses the theorem callout', full.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页'))
 ok('a definition card uses the definition callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
-ok('an example card uses the example callout', full.includes('> [!例子] 例 1.1 例子 · 第 2 页'))
+ok('an example card uses the folded example callout', full.includes('> [!例子]- 例 1.1 例子 · 第 2 页'))
 ok('a gap card on a section uses the question callout', full.includes('> [!问题] §2 极限 · 第 5 页 · 已剪枝'))
 // 2026-12-14: 推导 and 解 are retired. A notebook that still stores them renders
 // nothing — the page looks exactly like one generated under the new contract.
@@ -1623,10 +1623,11 @@ same('a fully pruned polished notebook has no TOC',
 {
   // The real 袁荣常微分方程/c05 例 5.2 (handoff 2026-12-14): the statement opens
   // with a display formula whose `,\;` was read as a sentence stop, so the row
-  // printed a lone `$$`. An example is now body content (片 H): the headline plus
-  // the card's own `example` sentence and nothing else — never folded, never the
-  // book's text, never a field row. An old-shape card writes no such sentence, so
-  // its example is the headline row alone.
+  // printed a lone `$$`. An example is the headline plus the card's own `example`
+  // sentence and nothing else — never the book's text, never a field row — and
+  // since 片 II the sentence is folded under the row (`> [!例子]-`), so a section
+  // of examples opens as its title rows. An old-shape card writes no such
+  // sentence, so its example is the folded headline row alone.
   const EXAMPLE_STATEMENT = '研究初值问题\n'
     + '$$ y^{\\prime}=2x-2\\sqrt{y_{+}},\\quad y(0)=0,\\;y_{+}=\\max\\{y,0\\}. $$\n'
     + '记  $f(x,y)=2x-2\\sqrt{y_{+}}$，易见它是连续的且关于 y 是单调递减的，所以初值问题的解存在且唯一（见习题）。'
@@ -1662,10 +1663,10 @@ same('a fully pruned polished notebook has no TOC',
   const realMarkdown = realExample.markdown
   /** The 例子 callout of a page: its tag line plus its body lines. */
   function exampleCalloutOf(markdown) {
-    return markdown.split('\n\n').find(chunk => chunk.startsWith('> [!例子]')) ?? ''
+    return markdown.split('\n\n').find(chunk => chunk.startsWith('> [!例子]-')) ?? ''
   }
-  same('an old-shape example is its title row alone, never folded',
-    exampleCalloutOf(realMarkdown), '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页')
+  same('an old-shape example is its folded title row alone',
+    exampleCalloutOf(realMarkdown), '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页')
   ok('an old-shape example never prints the book statement',
     !realMarkdown.includes('研究初值问题')
     && !realMarkdown.includes('记  $f(x,y)=2x-2\\sqrt{y_{+}}$'), realMarkdown)
@@ -1678,7 +1679,10 @@ same('a fully pruned polished notebook has no TOC',
     realExample.callouts.filter(item => item.address === 'thm-ex-5.2'),
     [{
       address: 'thm-ex-5.2', anchorId: true, block: oldBlock.id, hidden: false, link: '',
-      exampleGroup: { blocks: [oldBlock.id], hidden: false }, exampleGroupPos: 'only',
+      exampleGroup: {
+        blocks: [oldBlock.id], hidden: false, label: '例 5.2 · 第 9 页', key: oldBlock.id,
+      },
+      exampleGroupPos: 'only',
     }])
   same('an example keeps its index entry', realExample.toc.filter(entry => entry.anchor === 'addr-thm-ex-5.2'),
     [{ level: 2, label: '例 5.2 迭代序列不收敛', anchor: 'addr-thm-ex-5.2' }])
@@ -1688,8 +1692,8 @@ same('a fully pruned polished notebook has no TOC',
   const textOnlyExample = projectNoteMarkdown({
     cards: [card('thm-ex-5.2', 'example', [block('guide-card', { text: '书上原文第一段\n\n第二段' })])],
   }, EXAMPLE_SOURCE, 'full')
-  same('an example card that only quotes the book is its title row alone',
-    exampleCalloutOf(textOnlyExample), '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页')
+  same('an example card that only quotes the book is its folded title row alone',
+    exampleCalloutOf(textOnlyExample), '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页')
   ok('that card never prints the quoted book text',
     !textOnlyExample.includes('书上原文第一段') && !textOnlyExample.includes('第二段'), textOnlyExample)
 
@@ -1700,7 +1704,7 @@ same('a fully pruned polished notebook has no TOC',
     prune: [{ cardId: 'card-thm-ex-5.2', blockId: oldBlock.id, at: 1_768_000_000_600, action: 'hide' }],
   }, EXAMPLE_SOURCE, 'polished')
   ok('a hidden guide card leaves the example row alone, with no body',
-    exampleCalloutOf(hiddenExample) === '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页'
+    exampleCalloutOf(hiddenExample) === '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页'
     && !hiddenExample.includes('**条件**'), hiddenExample)
 
   // The same statement on a 定理 entry still goes through the excerpt rule: the
@@ -1721,21 +1725,22 @@ same('a fully pruned polished notebook has no TOC',
     && !summaryLine.endsWith('y(0)=0,\\;'), { summaryLine })
 
   // A new-shape card (name + example only) supplies the body: its `example`
-  // sentence, printed as written under the headline and never folded.
+  // sentence, printed as written and folded under the headline.
   const newExample = projectNoteMarkdown({
     cards: [card('thm-ex-5.2', 'example', [block('guide-card', { fields: NEW_FIELDS })])],
   }, EXAMPLE_SOURCE, 'full')
-  same('a new-shape example prints its sentence as the body, never folded',
+  same('a new-shape example folds its sentence under the title row',
     exampleCalloutOf(newExample),
-    '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页\n> 用 $\\phi_0=0$ 迭代，'
+    '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n> 用 $\\phi_0=0$ 迭代，'
       + '奇偶项在 $0$ 与 $x^2$ 之间跳，说明解唯一但迭代不收敛。')
-  ok('a new-shape example carries no fold marker anywhere',
-    !newExample.includes('> [!例子]-'), newExample)
+  ok('no example callout is left unfolded',
+    !/^> \[!例子\](?:[^-\n]|$)/mu.test(newExample), newExample)
   ok('the body is the card\'s sentence, not the book statement',
     newExample.split('用 $\\phi_0=0$ 迭代').length - 1 === 1
     && !newExample.includes('研究初值问题') && !newExample.includes('记  $f(x,y)'), newExample)
-  ok('an example page has no folded callout at all',
-    newExample.split('\n').filter(line => /^> \[![^\]]+\]-/mu.test(line)).length === 0, newExample)
+  same('the example row is the only folded callout of its page',
+    newExample.split('\n').filter(line => /^> \[![^\]]+\]-/mu.test(line)),
+    ['> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页'])
 
   // The body keeps the card's paragraph split: a second paragraph is its own
   // blockquote paragraph, never a soft-wrapped continuation.
@@ -1747,7 +1752,7 @@ same('a fully pruned polished notebook has no TOC',
     exampleCalloutOf(projectNoteMarkdown({
       cards: [card('thm-ex-5.2', 'example', [block('guide-card', { fields: TWO_PARAGRAPH })])],
     }, EXAMPLE_SOURCE, 'full')),
-    '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页\n> 第一段：用 $\\phi_0=0$ 迭代。\n>\n'
+    '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n> 第一段：用 $\\phi_0=0$ 迭代。\n>\n'
       + '> 第二段：奇偶项在 $0$ 与 $x^2$ 之间跳。')
 
   // A short sentence keeps its paired display formula in full (no 80-char cut).
@@ -1846,9 +1851,37 @@ same('a fully pruned polished notebook has no TOC',
     runRows.map(row => row.exampleGroup))
   same('the run positions are first, mid and last',
     runRows.map(row => row.exampleGroupPos), ['first', 'mid', 'last'])
+  // 片 II: the run is one card with one header, and every row of it carries the
+  // same label and the same key, so the page can draw and act on the run as one.
+  same('every row of the run shares one label and one key',
+    runRows.map(row => [row.exampleGroup.label, row.exampleGroup.key]),
+    [['例 1.1–1.3 · 第 1 页', exampleA.id], ['例 1.1–1.3 · 第 1 页', exampleA.id],
+      ['例 1.1–1.3 · 第 1 页', exampleA.id]])
   const theoremRow = documentFull.callouts.find(item => item.address === 'thm-thm-2.1' && item.anchorId === true)
   ok('a non-example 条目 carries neither group field',
     !('exampleGroup' in theoremRow) && !('exampleGroupPos' in theoremRow), theoremRow)
+
+  // The header names the run's first and last example number as their titles
+  // print them, and the smallest and largest page the run covers.
+  const spannedRun = projectNoteDocument({
+    format: 1,
+    cards: [
+      card('thm-ex-2.1', 'example', [exampleA]),
+      card('thm-ex-2.2', 'example', [exampleB]),
+      card('thm-ex-2.3', 'example', [exampleC]),
+    ],
+  }, exampleSource([
+    exampleTheorem('thm-ex-2.1', '1', 1, '甲'),
+    exampleTheorem('thm-ex-2.2', '2', 1, '乙'),
+    exampleTheorem('thm-ex-2.3', '3', 2, '丙'),
+  ]), 'full')
+  same('the group label is the first–last number and the page span',
+    rowOf(spannedRun, 'thm-ex-2.1').exampleGroup.label, '例 1–3 · 第 1–2 页')
+  same('the group key is the run\'s first block id',
+    rowOf(spannedRun, 'thm-ex-2.2').exampleGroup.key, exampleA.id)
+  same('every example row of a run is folded',
+    spannedRun.markdown.split('\n').filter(line => /^> \[!例子\]/u.test(line)),
+    ['> [!例子]- 例 1 甲 · 第 1 页', '> [!例子]- 例 2 乙 · 第 1 页', '> [!例子]- 例 3 丙 · 第 2 页'])
 
   // A non-example 条目 between two examples breaks the run: the first two stay
   // one pair, the third is a run of its own.
@@ -1887,14 +1920,22 @@ same('a fully pruned polished notebook has no TOC',
   }, exampleSource([exampleTheorem('thm-ex-1.1', '1.1', 1, '甲')]), 'full')
   same('a single example is a run of one, not shown yet',
     rowOf(singleRun, 'thm-ex-1.1').exampleGroup,
-    { blocks: [exampleA.id], hidden: false })
+    { blocks: [exampleA.id], hidden: false, label: '例 1.1 · 第 1 页', key: exampleA.id })
+  // The single form of the header: `例 5 · 第 2 页` — one number and one page.
+  const fiveExample = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-ex-5.1', 'example', [exampleA])],
+  }, exampleSource([exampleTheorem('thm-ex-5.1', '5', 2)]), 'full')
+  same('a run of one labels itself 例 5 · 第 2 页',
+    rowOf(fiveExample, 'thm-ex-5.1').exampleGroup.label, '例 5 · 第 2 页')
   const hiddenSingle = projectNoteDocument({
     format: 1,
     cards: [card('thm-ex-1.1', 'example', [exampleA])],
     prune: [{ cardId: 'card-thm-ex-1.1', blockId: exampleA.id, at: 1_768_000_000_900, action: 'hide' }],
   }, exampleSource([exampleTheorem('thm-ex-1.1', '1.1', 1, '甲')]), 'full')
   same('a fully hidden single example still says its group is hidden',
-    rowOf(hiddenSingle, 'thm-ex-1.1').exampleGroup, { blocks: [exampleA.id], hidden: true })
+    rowOf(hiddenSingle, 'thm-ex-1.1').exampleGroup,
+    { blocks: [exampleA.id], hidden: true, label: '例 1.1 · 第 1 页', key: exampleA.id })
   // The known limit of a hidden block in the 精品 view: it renders no callout, so
   // it contributes no block id and the row names no group. Such a card is
   // restored from the 全程 view, where the block still renders and the group
@@ -1923,6 +1964,45 @@ same('a fully pruned polished notebook has no TOC',
     withAnswer.callouts.filter(item => item.block === runWalk.id)
       .every(item => !('exampleGroup' in item) && !('exampleGroupPos' in item)),
     withAnswer.callouts.filter(item => item.block === runWalk.id))
+
+  // 片 II: the run is one card, and the address a chat round hangs on is the
+  // run's first one. The cards written there follow the whole run — exactly the
+  // order `renderExerciseNode` gives a 习题 group and its reader's blocks — so a
+  // Q&A card can never split the run it belongs to.
+  const groupQa = block('qa', { fields: { answer: '组首的疑问' } })
+  const groupReader = projectNoteDocument({
+    format: 1,
+    cards: [
+      card('thm-ex-2.1', 'example', [exampleA, groupQa]),
+      card('thm-ex-2.2', 'example', [exampleB]),
+      card('thm-ex-2.3', 'example', [exampleC]),
+    ],
+  }, exampleSource([
+    exampleTheorem('thm-ex-2.1', '1', 1, '甲'),
+    exampleTheorem('thm-ex-2.2', '2', 1, '乙'),
+    exampleTheorem('thm-ex-2.3', '3', 2, '丙'),
+  ]), 'full')
+  ok('a reader card at the run\'s first address prints below the whole run',
+    groupReader.markdown.indexOf('> [!例子]- 例 3 丙') < groupReader.markdown.indexOf('组首的疑问')
+    && groupReader.markdown.indexOf('> [!例子]- 例 1 甲') < groupReader.markdown.indexOf('组首的疑问'),
+    groupReader.markdown)
+  same('its descriptor follows the run\'s rows too',
+    groupReader.callouts.filter(item => item.address.startsWith('thm-ex-2.')).map(item => item.address),
+    ['thm-ex-2.1', 'thm-ex-2.2', 'thm-ex-2.3', 'thm-ex-2.1'])
+  same('the moved card is a block descriptor, not the run\'s anchored row',
+    groupReader.callouts.filter(item => item.block === groupQa.id).map(item => item.anchorId), [false])
+  same('the run still names every block it renders',
+    rowOf(groupReader, 'thm-ex-2.1').exampleGroup.blocks,
+    [exampleA.id, groupQa.id, exampleB.id, exampleC.id])
+  // A run of one is no group card: the reader's card keeps the place the entry
+  // always gave it, right after the row.
+  const singleReader = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-ex-1.1', 'example', [exampleA, groupQa])],
+  }, exampleSource([exampleTheorem('thm-ex-1.1', '1.1', 1, '甲')]), 'full')
+  ok('a run of one leaves the reader card right after its row',
+    singleReader.markdown.indexOf('> [!例子]- 例 1.1 甲') < singleReader.markdown.indexOf('组首的疑问'),
+    singleReader.markdown)
 }
 
 /* ---------------------------------------- the two answer blocks (2026-12-14) -- */

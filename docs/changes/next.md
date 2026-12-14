@@ -4755,3 +4755,18 @@
 - 风险 / 未覆盖：①**未真机**：重启后看这三枚是否与「打开AI聊天」同高同色、悬停只变淡底；②`zen` 主题下宿主按钮自带的外阴影是否已被 `box-shadow: none` 覆盖——规则里已写，但只能真机确认；③若宿主后续给 `Button` 加内嵌描边，这条规则仍能压住（特异性 0,4,0），但需要再核对一次。
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：「笔记」里的三枚按钮去掉了多余的外框，和同一行其它按钮完全一样的样式。
+
+## T-20261214-101 · 一段例子并成一张大卡（卡头「全部收起/展开」）、例子恢复折叠、修组钮重合、例 N–M 的答疑落到组首
+
+- 用户可感知：①**一段连续的例子现在是一张更大的卡**，卡头一行写「例 1–5 · 第 1–2 页」，右边一颗「全部收起 / 全部展开」圆钮（只折正文，卡片和标题都在）；②**每条例子的正文恢复折叠**——默认收起，点标题展开那句「怎么用」（正文仍是一句话，不抄原文）；③每条例子保留自己的眼睛（单条隐藏）与各自折叠；④**修好图标重合**：段首那张卡上的组钮不再压在「按例子的证明 / 生成习题」上面（组钮移到标题行下方 28px 的独立一行）；⑤针对「一段连续例子」的答疑，收入笔记时能落到这段例子的**第一条地址**。
+- 入口：
+  - `src/host/note-projection.js`（`exampleCalloutMarkdown` 改发 `> [!例子]-`，正文仍只有那一句；`markExampleGroups` 给 `exampleGroup` 加 `label`（`exampleGroupLabelOf`：起止例号 + 页码区间）与 `key`（组首 block id），`exampleSpanOf` 把编号/页码带进 span；新增 `deferExampleGroupReaderBlocks`：组首地址上的读者卡（qa/walk/check/guide-gap）连同 Markdown 块移到整组末卡之后，单例组不动）。
+  - `src/host/html-render.js`（`groupLabelOf` / `groupKeyOf` 校验后由 `exampleGroupOf` 挂到描述符；`exampleGroupHead` 在 `actions && 折叠卡 && pos ∈ {first, only}` 时于 `<summary>` 之前插入 `<div class="pdfdesk-co-grouphead">`；折叠卡不再画旧的 `hide/restore-example-group` 圆钮；`BRIDGE_SCRIPT` 新增 `toggle-example-group`，**纯页面行为**（不发消息、不 POST）：`[data-pdfdesk-run]` 的 `<details>` 全开则全收、否则全开，并按状态改写按钮文案；CSS 加组头行、首卡圆钮下移与「大卡」边框衔接；`:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act))` 把 82px 那条提到 0,7,0，修掉重合）。
+  - `src/host/answer-card.js`（`resolveReferences` 多地址分支前新增 `consecutiveExampleRun`：命中全是 `例`、编号同前缀且连号、索引内不夹别的条目 → 取编号最小那条的地址；跳号 / 混 kind / 单条完全走原逻辑）。
+- 原因（用户 2026-12-14 10:3x 两张截图：「例子不能展开收起了，也不能整体展开收起」「有一个例子的右上角的图标还有重合」「我问的那个问题就应该由模型识别之后挂到整体的例子卡片的下面」，并用问询确认了三条口径：恢复折叠 / 组本身是一张大卡且卡头一颗「全部收起-展开」/ 回答挂到组首地址并显示在整组之后）：T-93 把例子改成了常驻展开、T-95 只做了「视觉并卡 + 整组隐藏」，所以既没有可折的正文，也没有「展开/收起」；重合则是 `.pdfdesk-example-group-act` 的 82px 规则（0,5,0）被 56px 那条（0,6,0）压掉。
+- 行为：组头只出现在**折叠卡**上（`actions` 且 `details`），非折叠卡仍用旧的整组隐藏圆钮；`toggle-example-group` 永不写笔记本，因此「收起」不会改数据；「收入笔记」只对**同一类、连号、索引相邻**的多条例子收敛，其它一律维持原有歧义判定（宁可不落，不猜）。
+- 契约：无路由 / 端点 / locale 键 / 存储键 / 事件名变化；`pdfdesk:act` 只多一个**纯页面**动作值 `toggle-example-group`（不发消息）；投影描述符 `exampleGroup` 增加 `label`/`key`（加法）。`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node --check` 三个改动文件 + `src/host/**` 全量；`note-projection` 322→**332**；`html-render` 454→**471**；`answer-card` 85→**92**；`note-html` **112**（两条「例子永不折叠」的旧断言改成折叠 + 组头）；`note-task` 248；全套 **150/150 FILES, FAILED 0**；T1 **0/0** / T2 **0/0**；`arch` 0；`check-routes` 0；`client-build` 0（16，本片没改客户端）。真数据（`.dsh-scratch/note-example-probe/probe-render-after.mjs` 渲染 `卓里奇数分二/c19`）：折叠例子卡 **24**、非折叠例子 **0**、组头 **8**、`toggle-example-group` **8**、`data-pdfdesk-run` **32**、旧的 `hide-example-group` **0**，组头实测为「例 1–5 · 第 1–2 页 / 全部展开」。
+- 风险 / 未覆盖：①**未真机**（沙箱打不开界面）：要重启后看——例 1–5 是一张带卡头的大卡、点卡头能整组收起/展开、单条点标题能展开、段首那三个圆钮不再重叠；②组头是 `<summary>` 的兄弟，收起时可见依赖 Chromium 对 `<details>` 内非 summary 兄弟的渲染（已加兜底规则，Firefox 需另测）；③**c19 的真实会话仍会 no-address**：该章 `例 1/2/3/5` 在 §18.1 与 §18.2 各出现一次（`thm-ex-1` 与 `thm-ex-1-s2`），`referenceEntries` 在「命中不唯一」处就先判歧义，收敛规则到不了——需要单独决定「重复编号怎么落」（按页序取最先 / 让回答带地址 / 用读者当前所在节），本片未动；④英文书条目印 `Example N`，组头文案固定印「例」（未做英文组头）；⑤`build:host-ui` 仍未跑（沙箱 `spawn EPERM`，本片没动 host-ui 入口与 vendor）。
+- 回退：单 commit `git revert`；`toggle-example-group` 在旧页面不存在，旧客户端不受影响。
+- **CHANGELOG 草稿**：一段连续的例子现在是一张带卡头的大卡，卡头一颗「全部收起 / 全部展开」；每条例子的正文恢复折叠，点标题展开；单条的眼睛还在；段首那几个圆钮也不再挤在一起了。针对一组例子提问的回答，收入笔记时会落在这一组的第一条下面。

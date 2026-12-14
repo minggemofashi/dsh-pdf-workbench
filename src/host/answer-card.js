@@ -186,6 +186,86 @@ function referenceEntries(index, kind, number) {
   return hits
 }
 
+/** The one kind a run of printed examples carries in the chapter source. */
+const EXAMPLE_KIND = 'ex'
+
+/**
+ * The numeric components of one printed number (5.1 gives 5 and 1), or an empty
+ * list when a component is not a plain integer: a decorated number such as 1'
+ * is never part of a run, so it keeps the older refusal.
+ * @param {string} number - the comparable number.
+ * @returns {string[]} the components.
+ */
+function referenceParts(number) {
+  if (number === '') return []
+  const parts = number.split('.')
+  for (const part of parts) {
+    if (!/^[0-9]+$/u.test(part)) return []
+  }
+  return parts
+}
+
+/**
+ * The first example of one run of consecutive printed examples, or null.
+ *
+ * A reader who asks about 「例 1–5」 gets one answer that covers the whole run,
+ * and that answer hangs on the first example of the run (the smallest printed
+ * number): the note page then lists the group after that example's card. The
+ * narrowing only answers when all three hold:
+ *
+ *   - every hit is an example (source kind ex), never a mix of kinds;
+ *   - the numbers agree on every component but the last, and those last
+ *     components are consecutive (1,2,3,4,5 or 5.1,5.2,5.3);
+ *   - no other example of the chapter sits between the hits.
+ *
+ * A skipped number (例 1 and 例 3), a broken run in the index order or any
+ * other kind is null, so the caller still reports ambiguous instead of guessing.
+ * @param {Map<string, { kind: string, number: string, label: string }>} found - the hits by address.
+ * @param {{ byAddress: Map<string, object> }} index - the chapter index.
+ * @returns {{ address: string, label: string } | null} the first example of the run, or null.
+ */
+function consecutiveExampleRun(found, index) {
+  if (found.size < 2) return null
+  let depth = 0
+  let head = ''
+  const tails = []
+  for (const entry of found.values()) {
+    if (entry.kind !== EXAMPLE_KIND) return null
+    const parts = referenceParts(entry.number)
+    if (parts.length === 0) return null
+    if (tails.length === 0) {
+      depth = parts.length
+      head = parts.slice(0, -1).join('.')
+    } else if (parts.length !== depth || parts.slice(0, -1).join('.') !== head) {
+      return null
+    }
+    tails.push(Number(parts[depth - 1]))
+  }
+  tails.sort((left, right) => left - right)
+  if (tails[tails.length - 1] - tails[0] + 1 !== tails.length) return null
+  // No other example between them: the run is one unbroken stretch of the chapter.
+  const slots = new Map()
+  for (const [address, entry] of index.byAddress) {
+    const theorem = entry.family === 'theorem' ? entry.record : null
+    if (!isRecord(theorem) || theorem.kind !== EXAMPLE_KIND) continue
+    slots.set(address, slots.size)
+  }
+  const placed = []
+  for (const address of found.keys()) {
+    const slot = slots.get(address)
+    if (slot === undefined) return null
+    placed.push(slot)
+  }
+  placed.sort((left, right) => left - right)
+  if (placed[placed.length - 1] - placed[0] + 1 !== placed.length) return null
+  let first = null
+  for (const [address, entry] of found) {
+    const tail = Number(referenceParts(entry.number)[depth - 1])
+    if (first === null || tail < first.tail) first = { address, label: entry.label, tail }
+  }
+  return first === null ? null : { address: first.address, label: first.label }
+}
+
 /**
  * One field's references resolved to one address.
  *
@@ -193,6 +273,12 @@ function referenceEntries(index, kind, number) {
  * lands on the same entry, and `ambiguous` means an unknown or duplicated
  * reference (or two different entries in one field) — the one outcome that
  * must never be turned into an address.
+ *
+ * One narrower outcome is `ok` too: a field that names a whole run of
+ * consecutive examples (例 1, 例 2, 例 3, or 例 5.1 与 例 5.2) resolves to the
+ * first example of that run, because one answer about the run belongs to the
+ * first of the examples it covers. Every other multi-address field stays
+ * ambiguous exactly as before.
  * @param {unknown} value - the text to scan.
  * @param {{ byAddress: Map<string, object> }} index - the chapter index.
  * @returns {{ status: 'none' | 'ok' | 'ambiguous', address: string, label: string }} the result.
@@ -204,14 +290,19 @@ function resolveReferences(value, index) {
   for (const match of field.matchAll(NOTE_REFERENCE)) {
     const kind = NOTE_REFERENCE_KINDS.get(match[1])
     if (kind === undefined) continue
-    const hits = referenceEntries(index, kind, referenceNumber(match[2]))
+    const number = referenceNumber(match[2])
+    const hits = referenceEntries(index, kind, number)
     if (hits.length !== 1) return { status: 'ambiguous', address: '', label: '' }
-    found.set(hits[0].address, hits[0].label)
+    found.set(hits[0].address, { kind, number, label: hits[0].label })
   }
   if (found.size === 0) return { status: 'none', address: '', label: '' }
-  if (found.size > 1) return { status: 'ambiguous', address: '', label: '' }
-  const [address, label] = found.entries().next().value
-  return { status: 'ok', address, label }
+  if (found.size > 1) {
+    const run = consecutiveExampleRun(found, index)
+    if (run === null) return { status: 'ambiguous', address: '', label: '' }
+    return { status: 'ok', address: run.address, label: run.label }
+  }
+  const [address, entry] = found.entries().next().value
+  return { status: 'ok', address, label: entry.label }
 }
 
 /**
@@ -245,7 +336,10 @@ function fencePositionOf(source) {
  * already knows the address that print maps to, so the Host can resolve it
  * instead of failing. A reference that is unknown, or that the chapter prints
  * more than once (`习题 1` in §2.1 and again in §2.3), is never guessed: the
- * caller reports `no-address` and the reader opens the item first.
+ * caller reports `no-address` and the reader opens the item first. The one
+ * multi-reference shape that does resolve is a whole run of consecutive
+ * examples (「例 1」to「例 5」): one answer about that run hangs on its first
+ * example.
  * @param {{ text?: unknown, position?: unknown, source?: object | null }} input - the answer, an explicit position and the chapter source.
  * @returns {{ address: string, label: string }} the address ('' when none) and its printed label.
  */

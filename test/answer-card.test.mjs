@@ -165,6 +165,36 @@ const RESOLVE_SOURCE = {
     { id: 'thm-def-4.3.1', kind: 'def', number: '4.3.1', title: '某定义', page: 2 },
     { id: 'thm-exr-1-s2.1', kind: 'exr', number: '1', title: '第一题', page: 3 },
     { id: 'thm-exr-1-s2.3', kind: 'exr', number: '1', title: '第二题', page: 4 },
+    // 章首的一串连续例子: one run, numbered 1 to 5, adjacent in chapter order.
+    { id: 'thm-ex-1', kind: 'ex', number: '1', title: '第一个例子', page: 1 },
+    { id: 'thm-ex-2', kind: 'ex', number: '2', title: '第二个例子', page: 1 },
+    { id: 'thm-ex-3', kind: 'ex', number: '3', title: '第三个例子', page: 1 },
+    { id: 'thm-ex-4', kind: 'ex', number: '4', title: '第四个例子', page: 2 },
+    { id: 'thm-ex-5', kind: 'ex', number: '5', title: '第五个例子', page: 2 },
+  ],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+
+/** A chapter that numbers its examples per section: 例 5.1, 例 5.2, 例 5.3. */
+const DOTTED_EXAMPLE_SOURCE = {
+  theorems: [
+    { id: 'thm-ex-5.1', kind: 'ex', number: '5.1', title: '初值问题', page: 5 },
+    { id: 'thm-ex-5.2', kind: 'ex', number: '5.2', title: '迭代不收敛', page: 5 },
+    { id: 'thm-ex-5.3', kind: 'ex', number: '5.3', title: '解的存在性', page: 6 },
+  ],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+
+/** 例 8 and 例 9 are consecutive numbers printed out of chapter order. */
+const OUT_OF_ORDER_SOURCE = {
+  theorems: [
+    { id: 'thm-ex-8', kind: 'ex', number: '8', title: '甲', page: 1 },
+    { id: 'thm-ex-10', kind: 'ex', number: '10', title: '乙', page: 2 },
+    { id: 'thm-ex-9', kind: 'ex', number: '9', title: '丙', page: 3 },
   ],
   proofs: [],
   figures: [],
@@ -206,6 +236,38 @@ function resolvePosition(position) {
     resolveNoteAddress({
       text: '定理 4.1.1 与 引理 4.1.2 都用到了。',
       source: RESOLVE_SOURCE,
+    }).address === '')
+  ok('a run of consecutive examples resolves to its first example',
+    resolveNoteAddress({
+      text: '章首的 例 1、例 2、例 3、例 4、例 5 都在说明同一件事。',
+      source: RESOLVE_SOURCE,
+    }).address === 'thm-ex-1')
+  ok('... and the label is the first example printed label',
+    resolveNoteAddress({
+      text: '例 1 与 例 2 各在哪个参数趋零时把式子换成主项。',
+      source: RESOLVE_SOURCE,
+    }).label.includes('例 1'))
+  ok('a single example reference keeps its own address, not the run start',
+    resolvePosition('例 2').address === 'thm-ex-2')
+  ok('a skipped example number inside one run is still ambiguous',
+    resolveNoteAddress({
+      text: '例 1 与 例 3 是两回事。',
+      source: RESOLVE_SOURCE,
+    }).address === '')
+  ok('a run that mixes kinds is still ambiguous',
+    resolveNoteAddress({
+      text: '定理 4.1.1 与 例 2 都要用。',
+      source: RESOLVE_SOURCE,
+    }).address === '')
+  ok('a run of section-numbered examples resolves to its first example',
+    resolveNoteAddress({
+      text: '例 5.1 与 例 5.2 都在讲初值问题。',
+      source: DOTTED_EXAMPLE_SOURCE,
+    }).address === 'thm-ex-5.1')
+  ok('consecutive numbers printed out of chapter order stay ambiguous',
+    resolveNoteAddress({
+      text: '例 8 与 例 9 都用到了。',
+      source: OUT_OF_ORDER_SOURCE,
     }).address === '')
   ok('the fence position is read when no explicit position is given',
     resolveNoteAddress({

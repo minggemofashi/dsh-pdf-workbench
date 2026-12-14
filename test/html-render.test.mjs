@@ -228,6 +228,12 @@ function bridgeHarness(script, setup = {}) {
     getElementById(id) {
       return byId.get(id) ?? null
     },
+    // The one document-wide query the bridge makes is an example run's fold
+    // list (`details[data-pdfdesk-run="…"]`). The fake DOM matches it the same
+    // way every other selector is matched here.
+    querySelectorAll(selector) {
+      return fakeNodes.filter(candidate => selector.split(',').some(rule => fakeMatches(candidate, rule.trim())))
+    },
   }
   vm.runInNewContext(script, { window: windowObject, document: documentObject, Date: { now: () => clock.now } })
   return {
@@ -1968,10 +1974,135 @@ try {
     && /\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--last \{\n  border-bottom-width: 1px;\n  border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; \}/u.test(styleText))
   ok('the run control takes a seat of its own, left of the entry\'s circles',
     /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-act-group:not\(\.pdfdesk-example-group-act\)\) > \.pdfdesk-act-group\.pdfdesk-example-group-act \{\n  right: calc\(var\(--co-pad-x\) \+ 56px\); \}/u.test(styleText)
-    && /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group\.pdfdesk-example-group-act \{\n  right: calc\(var\(--co-pad-x\) \+ 82px\); \}/u.test(styleText))
+    // 2026-12-14 (片 II): the 82px seat belongs to a card that carries BOTH the
+    // pair and the eye, so its selector has to name the pair as well — at 0,6,0
+    // the pair-alone rule above won the cascade and the run's circle landed on
+    // the pair (30..78px) instead of beside it.
+    && /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group:not\(\.pdfdesk-example-group-act\)\) > \.pdfdesk-act-group\.pdfdesk-example-group-act \{\n  right: calc\(var\(--co-pad-x\) \+ 82px\); \}/u.test(styleText)
+    && !/\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group\.pdfdesk-example-group-act/u.test(styleText))
   ok('the first card\'s title reserves the run control\'s width',
     /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-example-group-act\) > \.pdfdesk-co-title \{\n  padding-right: 86px; \}/u.test(styleText)
     && /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-example-group-act\):has\(> \.pdfdesk-act-block\) > \.pdfdesk-co-title \{\n  padding-right: 112px; \}/u.test(styleText))
+
+  // ---- one bigger card for a folded run (2026-12-14, 片 II) ------------------
+  // A folded example (`[!例子]-`) is a `<details>`, so the run can no longer
+  // carry the whole-run eye: hiding the cards would take away the rows the
+  // reader just folded. The first card instead opens with a head row — the
+  // projection's 「例 1–3 · 第 1–2 页」 and one 全部收起 / 全部展开 pill — and every
+  // card of the run names the run in `data-pdfdesk-run`, which is how that one
+  // press reaches all of them. Every card keeps its own eye and its own fold.
+  const foldedSource = [
+    '# 笔记',
+    '',
+    '> [!例子]- 例 1.1 甲',
+    '> 怎么用甲。',
+    '',
+    '> [!例子]- 例 1.2 乙',
+    '> 怎么用乙。',
+    '',
+    '> [!例子]- 例 1.3 丙',
+    '> 怎么用丙。',
+  ].join('\n')
+  const runLabel = '例 1–3 · 第 1–2 页'
+  /** A key the page must refuse: it would break out of the attribute selector. */
+  const badRunKey = 'blk-1" onmouseover="x'
+  /** One folded-run descriptor; `group` overrides the run's name or label. */
+  function foldedDescriptor(index, position, group = {}) {
+    return {
+      address: `thm-ex-1.${index + 1}`,
+      anchorId: true,
+      block: `blk-${index + 1}`,
+      hidden: false,
+      link: '',
+      exampleGroup: { blocks: runBlocks, hidden: false, label: runLabel, key: 'blk-1', ...group },
+      exampleGroupPos: position,
+    }
+  }
+  const foldedRun = await renderMarkdownFragment(foldedSource, {
+    actions: true,
+    callouts: [foldedDescriptor(0, 'first'), foldedDescriptor(1, 'mid'), foldedDescriptor(2, 'last')],
+  })
+  const headToggle = '<button type="button" class="pdfdesk-act"'
+    + ' data-pdfdesk-action="toggle-example-group" data-pdfdesk-run="blk-1"'
+    + ' title="全部展开" aria-label="全部展开">全部展开</button>'
+  const headRow = '<div class="pdfdesk-co-grouphead">'
+    + `<span class="pdfdesk-co-grouphead-label">${runLabel}</span>${headToggle}</div>`
+  ok('a folded run opens with a head row naming the run, before its title',
+    foldedRun.body.includes('data-pdfdesk-run="blk-1">\n' + headRow + '\n<summary class="pdfdesk-co-title">例 1.1 甲</summary>'),
+    foldedRun.body.slice(0, 1200))
+  ok('the head\'s one control names the run every card of it carries',
+    (foldedRun.body.match(/data-pdfdesk-action="toggle-example-group"/gu) ?? []).length === 1
+    && (foldedRun.body.match(/data-pdfdesk-run="blk-1"/gu) ?? []).length === 4,
+    (foldedRun.body.match(/data-pdfdesk-run="blk-1"/gu) ?? []).length)
+  ok('a folded run draws no whole-run eye: the head took its seat',
+    !foldedRun.body.includes('hide-example-group') && !foldedRun.body.includes('restore-example-group')
+    && !foldedRun.body.includes('pdfdesk-example-group-act'), foldedRun.body.slice(0, 1200))
+  ok('every card of the run keeps its own eye and its own two circles',
+    (foldedRun.body.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 3
+    && (foldedRun.body.match(/data-pdfdesk-action="walk"/gu) ?? []).length === 3
+    && (foldedRun.body.match(/data-pdfdesk-action="check"/gu) ?? []).length === 3, foldedRun.body)
+  ok('the head is drawn once, on the first card only',
+    (foldedRun.body.match(/class="pdfdesk-co-grouphead"/gu) ?? []).length === 1
+    && foldedRun.body.indexOf('pdfdesk-example-group--mid') > foldedRun.body.indexOf('pdfdesk-co-grouphead'))
+
+  // The projection owns the words and the key; the page drops what it cannot
+  // carry instead of drawing a head that would reach nothing.
+  const noLabelRun = await renderMarkdownFragment(foldedSource, {
+    actions: true,
+    callouts: [foldedDescriptor(0, 'first', { label: '' }), foldedDescriptor(1, 'mid', { label: '' }),
+      foldedDescriptor(2, 'last', { label: '' })],
+  })
+  ok('a run the projection named no label for draws no head row',
+    !noLabelRun.body.includes('pdfdesk-co-grouphead') && !noLabelRun.body.includes('toggle-example-group'),
+    noLabelRun.body.slice(0, 900))
+  const longLabelRun = await renderMarkdownFragment(foldedSource, {
+    actions: true,
+    callouts: [foldedDescriptor(0, 'first', { label: `例 ${'1'.repeat(80)} · 第 1 页` }), foldedDescriptor(1, 'mid'), foldedDescriptor(2, 'last')],
+  })
+  ok('a label past the one-line ceiling draws no head row',
+    !longLabelRun.body.includes('pdfdesk-co-grouphead'), longLabelRun.body.slice(0, 900))
+  const badKeyRun = await renderMarkdownFragment(foldedSource, {
+    actions: true,
+    callouts: [foldedDescriptor(0, 'first', { key: badRunKey }), foldedDescriptor(1, 'mid', { key: badRunKey }),
+      foldedDescriptor(2, 'last', { key: badRunKey })],
+  })
+  ok('a run key outside the accepted shape draws no head and no run attribute',
+    !badKeyRun.body.includes('pdfdesk-co-grouphead') && !badKeyRun.body.includes('data-pdfdesk-run')
+    && !badKeyRun.body.includes('onmouseover'), badKeyRun.body.slice(0, 900))
+  const wrappedLabelRun = await renderMarkdownFragment(foldedSource, {
+    actions: true,
+    callouts: [foldedDescriptor(0, 'first', { label: '例 1–3\n·  第 1–2 页' }), foldedDescriptor(1, 'mid'), foldedDescriptor(2, 'last')],
+  })
+  ok('a label\'s line breaks and runs of space become one space',
+    wrappedLabelRun.body.includes('<span class="pdfdesk-co-grouphead-label">例 1–3 · 第 1–2 页</span>'),
+    wrappedLabelRun.body.slice(0, 900))
+  const plainFoldedRun = await renderMarkdownFragment(foldedSource, {
+    callouts: [foldedDescriptor(0, 'first'), foldedDescriptor(1, 'mid'), foldedDescriptor(2, 'last')],
+  })
+  ok('without the bridge a folded run draws no head and no run attribute',
+    !plainFoldedRun.body.includes('pdfdesk-co-grouphead')
+    && !plainFoldedRun.body.includes('data-pdfdesk-run'), plainFoldedRun.body.slice(0, 900))
+  // A card that does not fold has no `<details>` to open, so its run keeps the
+  // eye it always had instead of a head whose press could fold nothing.
+  const unfoldedHeadRun = await renderMarkdownFragment([
+    '# 笔记',
+    '',
+    '> [!例子] 例 1.1 甲',
+    '> 怎么用甲。',
+  ].join('\n'), { actions: true, callouts: [foldedDescriptor(0, 'first')] })
+  ok('a run whose cards do not fold keeps the old whole-run eye',
+    unfoldedHeadRun.body.includes('data-pdfdesk-action="hide-example-group"')
+    && !unfoldedHeadRun.body.includes('pdfdesk-co-grouphead'), unfoldedHeadRun.body)
+
+  // The stylesheet: the head row, its pill control, the extra row the card's own
+  // circles give up for it, and the head staying on screen while the fold is shut.
+  ok('the head row is the run\'s first line, with the pill at its right end',
+    /\.pdfdesk-note \.pdfdesk-co-grouphead \{ display: flex; align-items: center; gap: 8px;\n  height: 22px; margin: 0 0 6px;/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co-grouphead > \.pdfdesk-act \{ position: static; flex: none;\n  width: auto; height: 22px;/u.test(styleText))
+  ok('a shut fold still shows the head that opens it',
+    /\.pdfdesk-note \.pdfdesk-co--details:not\(\[open\]\) > \.pdfdesk-co-grouphead \{ display: flex; \}/u.test(styleText))
+  ok('the first card\'s own circles give the head row their seat',
+    /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-co-grouphead\) > \.pdfdesk-act-group,\n\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-co-grouphead\) > \.pdfdesk-act-block \{\n  top: calc\(var\(--co-pad-y\) \+ 1px \+ 28px\); \}/u.test(styleText))
 
   // ---- 去习题会话生成: the second way out of a linked exercise card (2026-12-14)
   // A linked card is the control that opens the produced product; the round that
@@ -2808,6 +2939,52 @@ try {
     ok('a malformed block list is dropped from the message',
       badGroupHarness.posted.length === 1 && !('blocks' in badGroupHarness.posted[0]),
       badGroupHarness.posted)
+
+    // 2026-12-14 (片 II): a folded run's head row only folds it. The press finds
+    // the run's own `<details>` by the shared key, closes them all when all of
+    // them are open and opens them all otherwise — and it is the one page action
+    // that posts nothing at all, because a fold writes no notebook block.
+    const runFolds = [0, 1, 2].map(() => {
+      const fold = fakeElement({ tag: 'details', attrs: { class: 'pdfdesk-co pdfdesk-co--example', 'data-pdfdesk-run': 'blk-1' } })
+      fold.open = false
+      return fold
+    })
+    const runHeadButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'toggle-example-group', 'data-pdfdesk-run': 'blk-1' },
+      text: '全部展开',
+    })
+    const runHeadHarness = bridgeHarness(bridgeScript)
+    const runHeadEvent = runHeadHarness.click(runHeadButton)
+    ok('an example run\'s head press opens every card of the run and posts nothing',
+      runHeadHarness.posted.length === 0
+      && runFolds.every(fold => fold.open === true)
+      && runHeadButton.textContent === '全部收起'
+      && runHeadEvent.prevented === 1, runHeadHarness.posted)
+    runHeadHarness.click(runHeadButton)
+    ok('a second press closes the whole run again and names it so',
+      runHeadHarness.posted.length === 0
+      && runFolds.every(fold => fold.open === false)
+      && runHeadButton.textContent === '全部展开'
+      && runHeadButton.attrs.title === '全部展开', runHeadHarness.posted)
+    // A run the page cannot reach must not be renamed: the press is a no-op.
+    const strayHeadButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'toggle-example-group', 'data-pdfdesk-run': 'blk-9' },
+      text: '全部展开',
+    })
+    const strayHarness = bridgeHarness(bridgeScript)
+    strayHarness.click(strayHeadButton)
+    const badRunHead = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'toggle-example-group', 'data-pdfdesk-run': 'blk-1" onmouseover="x' },
+      text: '全部展开',
+    })
+    strayHarness.click(badRunHead)
+    ok('a head whose run names nothing, or names it in the wrong shape, does nothing',
+      strayHarness.posted.length === 0 && strayHeadButton.textContent === undefined
+      && badRunHead.textContent === undefined && runFolds.every(fold => fold.open === false),
+      strayHarness.posted)
 
     // 2026-12-14: the answer block's 重新生成 repeats one of the two generating
     // actions; the press carries which one, and only those two values travel.
