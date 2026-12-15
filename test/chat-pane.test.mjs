@@ -156,8 +156,8 @@ ok('a replace window renders user then assistant', initial.messages.length === 2
 ok('the user role and text survive', initial.messages[0].role === 'user' && initial.messages[0].text === '第一问', initial.messages[0])
 ok('the assistant role and text survive', initial.messages[1].role === 'assistant' && initial.messages[1].text === '第一答', initial.messages[1])
 ok('a settled window is not streaming', initial.streaming === false, initial)
-ok('the view carries only messages, streaming and hasMore',
-  JSON.stringify(Object.keys(initial).sort()) === '["hasMore","messages","streaming"]', Object.keys(initial))
+ok('the view carries the three message keys plus the last turn/end marker',
+  JSON.stringify(Object.keys(initial).sort()) === '["hasMore","lastTurnEndKind","lastTurnEndSeq","messages","streaming"]', Object.keys(initial))
 
 const appended = chatMessages(windowOf([
   userEvent(1, '第一问'),

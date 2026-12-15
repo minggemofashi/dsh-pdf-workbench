@@ -40,12 +40,14 @@
     const LONGFORM_DETAIL_HINT = [
       '（这是系统自动发来的后续指令，不是读者新问的问题；直接作答，不要复述这段。）',
       '读者已确认要一份备考用的长文。上一轮已给出脉络；本轮只写「细节」，不要重写脉络。',
-      '按不同的节依次讲述（沿着书里的节序，不要按题型归堆），覆盖这一章或读者点名的那一部分。',
-      '总长不超过 2000 字（不算重点公式与独立成行引用的定理原文）。写不下就删枝节，留考点，不要压段。',
-      '可以用小标题、编号段落和列表，分点要清楚；沿用答疑的语感，用「我们」，平实、直接、书面。',
-      '完全为备考而写：每一节讲清定义或定理的准确表述（定理原文照抄可独立成行并标 p.N）、重点公式、条件与适用范围、与相邻概念的区别；重点公式用 $$…$$ 独立成行，行内公式用 $…$。',
-      '易错点单独提醒，写成「易错：……」。',
-      '例子不展开推演，只写一行：可以看到 PDF 里的 [例 x.y（p.N）](pdfdesk-page:N) 去锻炼能力。例子编号、书上页码和 PDF 物理页以本章原文或已经取到的文本为准；不确定编号就只写 p.N。pdfdesk-page: 后的 N 是 PDF 物理页（与 pdf_page / pdf_text 用的页码一致，不是书上印的页码），必须写成这个链接格式。',
+      '【怎么排】按不同的节依次讲述（沿着书里的节序，不要按题型归堆），覆盖这一章或读者点名的那一部分；每节以 `### 17-1 节标题` 这样的三级小标题开头（节号照书上的写法）。每节内部固定分点分行，用短标签开头，像这样：',
+      '- **主线**：一句话说清这一节解决什么问题、思路是什么（≤50 字）。',
+      '- **公式/定理**：重点公式用 $$…$$ 独立成行（行内公式用 $…$）；定理或定义原文照抄独立成行，写清条件与结论，标 p.N。',
+      '- **易错**：写成「易错：……」一句一条。',
+      '- **例题**：不展开推演，只写一行：可以看到 PDF 里的 [例 x.y（p.N）](pdfdesk-page:N) 去锻炼能力。',
+      '每节至少要有「主线」和一条「公式/定理」或「易错」；字号层级要清楚、能扫读，不要写成没有小标题的大段散文，也不要空泛的泛谈。沿用答疑语感，用「我们」，平实、直接、书面。完全为备考而写。',
+      '总长不超过 2000 字（不算重点公式、独立成行引用的定理原文和例题链接）。写不下就删枝节，留考点，不要压段；同一节不要重复主线里的话。',
+      '例号、书上页码和 PDF 物理页以本章原文或已经取到的文本为准；不确定例号就只写 p.N。`pdfdesk-page:N` 里的 N 是 PDF 物理页（与 pdf_page / pdf_text 用的页码一致，不是书上印的页码），必须写成这个链接格式。',
       '本轮不要输出任何 pdfdesk-card / pdfdesk-solutions 围栏，不要调用 article_pdf，不要写文件；只在对话里回答。',
     ].join('\n')
 
@@ -115,19 +117,22 @@
      * Whether the outline turn has settled (its assistant row landed and the
      * turn is no longer running), given the baseline captured before the send.
      *
-     * A send's baseline is `{ count, key }` from `chatPendingBaseline` (the
-     * number of assistant rows and the last one's key). Any later assistant
-     * row with a different key, while nothing streams and the session is
-     * idle, is the outline answer. Missing or malformed input says false, so
-     * a broken snapshot never fires a follow-up.
-     * @param {{ messages?: unknown[], streaming?: unknown } | null | undefined} view - the reduced chat window.
-     * @param {{ count?: unknown, key?: unknown } | null | undefined} baseline - the pre-send baseline.
+     * A send's baseline is `{ count, key, turnEndSeq }` from the pre-send view
+     * (the number of assistant rows, the last one's key, and the last turn/end
+     * sequence). Any later assistant row with a different key, while nothing
+     * streams and a completed `turn/end` has arrived after the baseline, is the
+     * outline answer — even if the live `running` flag still says true. Without
+     * such an end, the older idle/running check stays as the fallback. Missing
+     * or malformed input says false, so a broken snapshot never fires a
+     * follow-up.
+     * @param {{ messages?: unknown[], streaming?: unknown, lastTurnEndSeq?: unknown, lastTurnEndKind?: unknown } | null | undefined} view - the reduced chat window.
+     * @param {{ count?: unknown, key?: unknown, turnEndSeq?: unknown } | null | undefined} baseline - the pre-send baseline.
      * @param {{ running?: unknown, sending?: unknown, failed?: unknown }} [state] - live turn flags.
      * @returns {boolean} true when the follow-up may be sent now.
      */
     function longformOutlineSettled(view, baseline, state) {
       const flags = state !== null && typeof state === 'object' ? state : {}
-      if (flags.running === true || flags.sending === true || flags.failed === true) return false
+      if (flags.sending === true) return false
       if (view === null || typeof view !== 'object' || view.streaming === true) return false
       /** @type {Array<Record<string, any>>} */
       const messages = Array.isArray(view.messages) ? /** @type {any} */ (view.messages) : []
@@ -135,12 +140,22 @@
       const base = baseline
       const count = typeof base.count === 'number' && Number.isFinite(base.count) ? base.count : 0
       const key = typeof base.key === 'string' ? base.key : ''
+      const endSeq = typeof base.turnEndSeq === 'number' && Number.isFinite(base.turnEndSeq) ? base.turnEndSeq : 0
       const assistants = messages.filter(message => message !== null && typeof message === 'object'
         && message.role === 'assistant')
       const last = assistants.length === 0 ? null : assistants[assistants.length - 1]
       if (last === null || last === undefined || last.streaming === true) return false
-      if (assistants.length > count) return true
-      return key !== '' && String(last.key ?? '') !== key
+      const grew = assistants.length > count || (key !== '' && String(last.key ?? '') !== key)
+      if (!grew) return false
+      // An explicit completed turn/end is durable proof the outline answer
+      // finished. It outranks the live `running` flag and the face's error
+      // field: on the first real session (2026-12-15) the outline answer ended
+      // at turn/end completed, yet the second message never fired. The baseline
+      // end sequence keeps an older turn's end from counting as this answer's.
+      const endedSeq = typeof view.lastTurnEndSeq === 'number' ? view.lastTurnEndSeq : 0
+      if (endedSeq > endSeq) return view.lastTurnEndKind === 'completed'
+      if (flags.running === true || flags.failed === true) return false
+      return true
     }
 
     /**
@@ -161,13 +176,22 @@
       if (flow.phase !== 'outline' || flow.accepted !== true) return { flow, send: false }
       const state = snapshot !== null && typeof snapshot === 'object' ? snapshot : {}
       if (state.matches !== true) return { flow: null, send: false }
-      if (state.busy === true || state.prefixLocked === true || state.running === true) return { flow, send: false }
-      if (state.failed === true) return { flow: null, send: false }
-      if (!longformOutlineSettled(state.view, { count: flow.baselineCount, key: flow.baselineKey }, {
+      if (state.busy === true || state.prefixLocked === true) return { flow, send: false }
+      // A completed turn/end after the baseline is authoritative; only the
+      // older fallback (no turn/end in the window) still consults `running`.
+      const settled = longformOutlineSettled(state.view, {
+        count: flow.baselineCount,
+        key: flow.baselineKey,
+        turnEndSeq: flow.baselineTurnEnd,
+      }, {
         running: state.running,
         sending: state.sending,
         failed: state.failed,
-      })) return { flow, send: false }
+      })
+      if (!settled) {
+        if (state.failed === true) return { flow: null, send: false }
+        return { flow, send: false }
+      }
       return { flow: { ...flow, phase: 'sending' }, send: true }
     }
 

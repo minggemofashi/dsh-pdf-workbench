@@ -152,6 +152,51 @@ const CARD_FENCE = '\n```pdfdesk-card\n{"address":"s-1.1","blocks":[{"type":"qa"
   ok('a failed turn clears the flow, no retry', longformFollowupDecision({ ...armed, accepted: true }, { ...snap, failed: true }).flow === null)
 }
 
+/* ---------------------------------- the real-session turn/end settle -- */
+{
+  // 2026-12-15 真机：c17 的脉絡答案以 turn/end completed 收尾（seq 22），但
+  // 组件里的 running 标记只停到 turn/end 之后才翻回 false —— 只等 running 的
+  // 判断把第二条「细节」永远留在了 outline。完成的 turn/end 才是硬证据。
+  const baseline = { count: 2, key: 'b', turnEndSeq: 10 }
+  const view = (seq, kind) => ({
+    messages: [{ key: 'a', role: 'assistant' }, { key: 'b', role: 'assistant' }, { key: 'c', role: 'assistant' }],
+    streaming: false,
+    lastTurnEndSeq: seq,
+    lastTurnEndKind: kind,
+  })
+  ok('a completed turn/end after the baseline settles even while running still says true',
+    longformOutlineSettled(view(12, 'completed'), baseline, { running: true }) === true)
+  ok('a turn/end at or before the baseline does not count as this answer\'s end (still running)',
+    longformOutlineSettled(view(10, 'completed'), baseline, { running: true }) === false
+    && longformOutlineSettled(view(4, 'completed'), baseline, { running: true }) === false)
+  ok('a failed/aborted turn end does not settle',
+    longformOutlineSettled(view(12, 'error'), baseline, { running: false }) === false
+    && longformOutlineSettled(view(12, 'aborted'), baseline, { running: true }) === false)
+  ok('a turn end without a new assistant row does not settle',
+    longformOutlineSettled({
+      ...view(12, 'completed'),
+      messages: [{ key: 'a', role: 'assistant' }, { key: 'b', role: 'assistant' }],
+    }, baseline, {}) === false)
+  const doneFlow = {
+    chatKey: 'k', slot: 'qa', session: 's', baselineCount: 2, baselineKey: 'b',
+    baselineTurnEnd: 10, phase: 'outline', accepted: true,
+  }
+  const snap = { matches: true, busy: false, running: true, sending: false, prefixLocked: false, failed: false, view: view(12, 'completed') }
+  const d = longformFollowupDecision(doneFlow, snap)
+  ok('the follow-up decision fires on a completed turn/end despite a lagging running flag',
+    d.send === true && d.flow.phase === 'sending')
+  ok('a turn end that is not completed still does not send',
+    longformFollowupDecision(doneFlow, { ...snap, view: view(12, 'error') }).send === false)
+  const v = chatMessages(windowOf([
+    assistantEntry(1, '答案'), assistantEntry(2, '结尾'),
+    { type: 'event', event: { type: 'turn/end', seq: 3, time: 3, data: { reason: { kind: 'completed' } } } },
+  ]))
+  ok('chatMessages exposes the last turn/end sequence and kind',
+    v.lastTurnEndSeq === 3 && v.lastTurnEndKind === 'completed', v)
+  ok('empty views expose a zero turn-end baseline',
+    chatMessages(undefined).lastTurnEndSeq === 0 && chatMessages(undefined).lastTurnEndKind === '')
+}
+
 /* ------------------------------------------- hidden rows + card gate -- */
 {
   const visibleAsk = '帮我准备考试，复习整章'

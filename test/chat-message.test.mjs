@@ -122,8 +122,8 @@ const hiddenMid = chatMessages(windowOf([
 ]))
 ok('filtering one row does not reorder or drop the neighbours',
   hiddenMid.messages.map(item => item.text).join('|') === '第一问|第一答', hiddenMid.messages)
-ok('the filtered view still carries only the three documented keys',
-  JSON.stringify(Object.keys(hiddenMid).sort()) === '["hasMore","messages","streaming"]', Object.keys(hiddenMid))
+ok('the filtered view carries the message keys plus the last turn/end marker',
+  JSON.stringify(Object.keys(hiddenMid).sort()) === '["hasMore","lastTurnEndKind","lastTurnEndSeq","messages","streaming"]', Object.keys(hiddenMid))
 
 /* ----------------------------------------------------------- 2. formulas -- */
 const inlineMath = chatInlineParts('面积是 $a^2+b^2$ 吗')

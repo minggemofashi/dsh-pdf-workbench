@@ -145,6 +145,14 @@ import {
     const chatTurnStarts = new Map()
 
     /**
+     * sessionId → the one-shot 长文 flow waiting for its outline answer.
+     * Module-level (like chatTurnStarts) so a ChatPane remount in the same
+     * session still sends the detail follow-up: the component ref alone was
+     * gone on the first real session (2026-12-15: only the outline went out).
+     */
+    const longformFlows = new Map()
+
+    /**
      * Whether a message list is close enough to its end to follow new text.
      * @param {number} scrollHeight - the list's full content height.
      * @param {number} scrollTop - the list's scrolled offset.
@@ -249,10 +257,10 @@ import {
 
     /**
      * An empty reducer result, also the initial render state.
-     * @returns {{ messages: Array<object>, streaming: boolean, hasMore: boolean }} the view.
+     * @returns {{ messages: Array<object>, streaming: boolean, hasMore: boolean, lastTurnEndSeq: number, lastTurnEndKind: string }} the view.
      */
     function emptyChatView() {
-      return { messages: [], streaming: false, hasMore: false }
+      return { messages: [], streaming: false, hasMore: false, lastTurnEndSeq: 0, lastTurnEndKind: '' }
     }
 
     /**
@@ -285,6 +293,11 @@ import {
       // assistant rows of that same hidden turn are tagged so the pane can
       // suppress the card / 收入笔记 rows even if the model wrote a fence.
       let longformDetail = false
+      // The latest durable turn end in this window: the settled outline answer
+      // of a 长文 flow is proven by a completed one after the baseline (a live
+      // `running` flag can lag behind the durable events on a real session).
+      let lastTurnEndSeq = 0
+      let lastTurnEndKind = ''
 
       /** Remember one durable event exactly once (seq may repeat across a re-render). */
       const markSeen = event => {
@@ -364,6 +377,14 @@ import {
         if (typeof event.type !== 'string') continue
         if (entry.type === 'event') {
           if (event.type === 'user/message' || event.type === 'assistant/message') pushMessage(event)
+          else if (event.type === 'turn/end') {
+            const endSeq = typeof event.seq === 'number' ? event.seq : (typeof event.seq === 'string' ? Number(event.seq) : 0)
+            if (Number.isFinite(endSeq) && endSeq >= lastTurnEndSeq) {
+              lastTurnEndSeq = endSeq
+              const reason = event.data !== null && typeof event.data === 'object' ? event.data.reason : null
+              lastTurnEndKind = reason !== null && typeof reason === 'object' && typeof reason.kind === 'string' ? reason.kind : ''
+            }
+          }
         } else if (entry.type === 'transient' && event.type === 'assistant/live-chunk') {
           pushLive(event, index)
         }
@@ -405,6 +426,8 @@ import {
 
       view.messages = messages
       view.streaming = messages.some(message => message.streaming === true)
+      view.lastTurnEndSeq = lastTurnEndSeq
+      view.lastTurnEndKind = lastTurnEndKind
       return view
     }
 
@@ -1994,8 +2017,8 @@ import {
      * in the window and which one is last. It is captured right before
      * `prompt()`, so only rows beyond this baseline can replace the stopwatch
      * row of the new send.
-     * @param {{ messages?: Array<object>, streaming?: boolean }} view - the event window before sending.
-     * @returns {{ count: number, key: string, streaming: boolean }} the baseline.
+     * @param {{ messages?: Array<object>, streaming?: boolean, lastTurnEndSeq?: number, lastTurnEndKind?: string }} view - the event window before sending.
+     * @returns {{ count: number, key: string, streaming: boolean, turnEndSeq: number }} the baseline.
      */
     function chatPendingBaseline(view) {
       const messages = view !== null && typeof view === 'object' && Array.isArray(view.messages) ? view.messages : []
@@ -2005,6 +2028,7 @@ import {
         count: assistants.length,
         key: assistants.length === 0 ? '' : String(assistants[assistants.length - 1].key ?? ''),
         streaming: view !== null && typeof view === 'object' && view.streaming === true,
+        turnEndSeq: view !== null && typeof view === 'object' && typeof view.lastTurnEndSeq === 'number' ? view.lastTurnEndSeq : 0,
       }
     }
 
@@ -3141,12 +3165,23 @@ import {
       // the fence exactly once.
       const pendingSolutions = useRef(null)
       // The one-shot 长文 follow-up: `{ chatKey, slot, session, baselineKey,
-      // baselineCount, phase, accepted }`. Armed just before a confirmed
+      // baselineCount, baselineTurnEnd, phase, accepted }`. Armed just before a confirmed
       // outline send; after that answer settles the effect below sends ONE
       // hidden detail prompt and moves the phase to `done`. A manual send, a
       // stop, a failed turn, a session/slot/chapter switch or an unmount drops
       // it, so a stale flow can never fire later or twice.
       const longformFlow = useRef(null)
+      // Keep the module-level record in step so a remount of this pane (same
+      // session) adopts the pending flow instead of losing it with the ref.
+      const setLongformFlow = next => {
+        const previous = longformFlow.current
+        if (previous !== null && previous !== undefined
+          && (next === null || next === undefined || next.session !== previous.session)) {
+          longformFlows.delete(previous.session)
+        }
+        longformFlow.current = next
+        if (next !== null && next !== undefined) longformFlows.set(next.session, next)
+      }
       // The revision only wakes the follow-up effect after the send was
       // accepted or its state changed; the flow itself lives in the ref.
       const [longformRevision, setLongformRevision] = useState(0)
@@ -3704,6 +3739,13 @@ import {
       // The newest session of the slot is the default; an explicit pick wins.
       // Nothing is created here: an empty slot says so instead.
       const effectiveId = rows.some(row => row.id === pickedId) ? pickedId : (rows.length === 0 ? '' : rows[0].id)
+      // Re-adopt a pending 长文 flow after a remount in the same session; the
+      // module-level map outlives this component instance (a fresh component
+      // would start with an empty ref and never send the detail).
+      if (longformFlow.current === null && effectiveId !== '') {
+        const savedLongform = longformFlows.get(effectiveId)
+        if (savedLongform !== undefined) longformFlow.current = savedLongform
+      }
       const sessionRow = rows.find(row => row.id === effectiveId) ?? null
       const target = targets.find(item => chatTargetKey(item) === targetKey) ?? targets[0]
       const draft = draftValues[activeSlot] ?? ''
@@ -4481,7 +4523,7 @@ import {
         // Any new reader send ends a pending 长文 follow-up: the next answer
         // after it is not the outline answer the flow was waiting for. The
         // hidden detail follow-up itself is `internal` and keeps the flow.
-        if (!internal) longformFlow.current = null
+        if (!internal) setLongformFlow(null)
         // The chips are visible only in the composer. Their addresses ride
         // ahead of the prompt; `chatMessages` strips the block from the user
         // row and keeps the parsed list for its quote line, so the bubble body
@@ -4556,10 +4598,11 @@ import {
             session: effectiveId,
             baselineKey: pendingBase.key,
             baselineCount: pendingBase.count,
+            baselineTurnEnd: pendingBase.turnEndSeq,
             phase: 'outline',
             accepted: false,
           }
-          longformFlow.current = flowStarted
+          setLongformFlow(flowStarted)
         }
         // The start also lives at module level: a tab switch unmounts this body,
         // and the next mount adopts this very instant for the streaming row.
@@ -4574,8 +4617,8 @@ import {
           if (!mounted.current) return
           if (result === null || result === undefined || result.ok !== true) {
             clearPending()
-            if (flowStarted !== null && longformFlow.current === flowStarted) longformFlow.current = null
-            if (internal && longformFlow.current !== null) longformFlow.current = null
+            if (flowStarted !== null && longformFlow.current === flowStarted) setLongformFlow(null)
+            if (internal && longformFlow.current !== null) setLongformFlow(null)
             setSendError(errorTextOf(result === null || result === undefined ? 'no prompt result' : result.error))
             return
           }
@@ -4602,8 +4645,8 @@ import {
           return true
         } catch (reason) {
           clearPending()
-          if (flowStarted !== null && longformFlow.current === flowStarted) longformFlow.current = null
-          if (internal && longformFlow.current !== null) longformFlow.current = null
+          if (flowStarted !== null && longformFlow.current === flowStarted) setLongformFlow(null)
+          if (internal && longformFlow.current !== null) setLongformFlow(null)
           if (mounted.current) setSendError(errorTextOf(reason))
         } finally {
           sendingRef.current = false
@@ -4648,21 +4691,36 @@ import {
           failed,
           view,
         })
-        if (decision.flow !== flow) longformFlow.current = decision.flow
+        if (decision.flow !== flow) setLongformFlow(decision.flow)
         if (decision.send !== true) return
         const sendingFlow = decision.flow
         void sendDraft({ bypass: true, internal: true, text: longformDetailPrompt() }).then(ok => {
           if (longformFlow.current !== sendingFlow) return
-          longformFlow.current = ok === true ? { ...sendingFlow, phase: 'done' } : null
+          setLongformFlow(ok === true ? { ...sendingFlow, phase: 'done' } : null)
         })
       }, [longformRevision, chatKey, activeSlot, effectiveId, face, running, sending, view, prefixLocked])
+
+      // A missed render must not strand the flow: while one is pending (and
+      // for one tick after the `done` record), bump the revision on a timer so
+      // the decision above re-runs against fresh live state. The decision is
+      // one-shot (`phase` moves to `sending`/`done`), so re-checking cannot
+      // send the detail twice. This is the belt to the effect's braces: the
+      // first real session ended at turn/end completed but only ever produced
+      // the outline answer.
+      useEffect(() => {
+        const flow = longformFlow.current
+        if (flow === null || flow === undefined) return undefined
+        if (flow.phase === 'done') return undefined
+        const timer = setInterval(() => setLongformRevision(value => value + 1), 700)
+        return () => clearInterval(timer)
+      }, [longformRevision])
 
       // A flow belongs to one conversation: switching chapter, slot or
       // session retires it instead of letting it fire into a different one.
       useEffect(() => {
         const flow = longformFlow.current
         if (flow !== null && (flow.chatKey !== chatKey || flow.slot !== activeSlot || flow.session !== effectiveId)) {
-          longformFlow.current = null
+          setLongformFlow(null)
         }
       }, [chatKey, activeSlot, effectiveId])
 
@@ -4713,7 +4771,7 @@ import {
         if (session === null || session === undefined || typeof session.cancel !== 'function') return
         // A stopped 脉络 answer must not be followed by the automatic detail
         // turn: the reader interrupted this flow.
-        longformFlow.current = null
+        setLongformFlow(null)
         setSendError('')
         clearPending()
         try {
