@@ -414,7 +414,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [6, 6])
+  [enOcr.parserVersion, PARSER_VERSION], [7, 7])
 
 /* --------------------------- parser v4: one printed section, one entry -- */
 // The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed
@@ -481,6 +481,209 @@ ok('parser v5: a starred sign with no marked heading still opens a section',
   parseChapterSource({ text: '## 第 1 页\n\n*§1.2 选读节\n\n定理 1.2 甲.\n', provider: 'ocr' })
     .sections.map(section => [section.number, section.title].join('|'))
     .join(',') === '1.2|选读节')
+
+/* ---------- parser v7: numbered run-in concept definitions (c17 §1) -------- */
+// 卓里奇《数学分析》第二卷 c17 §1 (p1) prints its definition as a numbered
+// run-in heading instead of `定义 N`:
+//   `1. 含参变量的积分的概念. 含参变量的积分是形如 …`
+// Parser v6 only knew `定义 N`, so p1 carried no address at all: the note
+// projection enumerates source addresses, so the definition could never become
+// a card. Parser v7 reads that explicit `…的概念` / `…的定义` heading as an
+// unnumbered `def` row (`def-s1-n1`, title 含参变量的积分), leaving `定义 1`'s
+// `thm-def-1` and every other id alone. Shrunk from the real OCR text; the
+// dotted page number and repeated running chapter line reproduce the p1→p2
+// boundary that must not become definition text.
+const C17_CONCEPT = [
+  '## 第 1 页',
+  '',
+  '# 第十七章 含参变量的积分',
+  '',
+  '## § 1. 含参变量的常义积分',
+  '',
+  '1. 含参变量的积分的概念. 含参变量的积分是形如',
+  '$$F(t) = \\int_{E_t} f(x, t) \\, dx \\tag{1}$$',
+  '的积分，其中 $t$ 是参变量.',
+  '',
+  '如果积分 (1) 对于每个 $t \\in T$ 都是常义积分，就称 $F$ 为含参变量的常义积分.',
+  '',
+  '## 第 2 页',
+  '',
+  '· 336 ·',
+  '',
+  '第十七章 含参变量的积分',
+  '',
+  '### 2. 含参变量的积分的连续性',
+  '',
+  '命题 1. 设 $f$ 在矩形 $P$ 上连续，则 $F$ 在 $[c, d]$ 上连续.',
+  '',
+  '证明 由一致连续性推出.',
+  '',
+  '□',
+  '',
+  '## 第 3 页',
+  '',
+  '第十七章 含参变量的积分',
+  '',
+  '命题 2. 设 $f$ 在矩形 $P$ 上连续，则 $F$ 在 $[c, d]$ 上可积.',
+].join('\n')
+const c17Concept = buildSourceRecord({ book: '卓里奇数分二', code: 'c17', text: C17_CONCEPT, provider: 'ocr' })
+same('parser v7: the numbered run-in definition becomes a def row in the section it is printed in',
+  c17Concept.theorems.map(theorem => [theorem.id, theorem.kind, theorem.number, theorem.title]),
+  [['def-s1-n1', 'def', '', '含参变量的积分'], ['thm-thm-1', 'thm', '1', ''], ['thm-thm-2', 'thm', '2', '']])
+same('parser v7: the definition keeps the original formula and the page-1 paragraphs',
+  c17Concept.theorems[0].statement,
+  '含参变量的积分是形如\n$$F(t) = \\int_{E_t} f(x, t) \\, dx \\tag{1}$$\n的积分，其中 $t$ 是参变量.\n'
+  + '如果积分 (1) 对于每个 $t \\in T$ 都是常义积分，就称 $F$ 为含参变量的常义积分.')
+same('parser v7: the definition stays on the page it is printed on',
+  [c17Concept.theorems[0].page, c17Concept.theorems[0].pageEnd], [1, 1])
+ok('parser v7: the next page’s dotted page number and running chapter line are not definition text',
+  !/·\s*336\s*·|第十七章|###/u.test(c17Concept.theorems[0].statement), c17Concept.theorems[0].statement)
+same('parser v7: the definition is in the chapter’s address list',
+  sourceIds(c17Concept).theorems, ['def-s1-n1', 'thm-thm-1', 'thm-thm-2'])
+same('parser v7: the chapter title and §1 keep their ids',
+  c17Concept.sections.map(section => [section.id, section.page]),
+  [['s-p1-1', 1], ['s-1', 1]])
+
+// Boundary: a short term + the explicit marker, closed by a period, colon,
+// whitespace or the line end; `、` as the item separator; a term that contains
+// 若尔当 / 对偶 keeps working (the prose guard is made of multi-character words).
+/** Parse one numbered line under a §1 heading; returns its theorem rows. */
+function numberedLine(line) {
+  return parseChapterSource({ text: `## 第 1 页\n\n## § 1. 节\n\n${line}\n` }).theorems
+}
+const acceptedConceptLines = [
+  ['1. 含参变量的积分的概念. 含参变量的积分是形如', '含参变量的积分', '含参变量的积分是形如'],
+  ['2. 极限的定义', '极限', ''],
+  ['3、集合的并的定义：设 $A, B$ 为集合.', '集合的并', '设 $A, B$ 为集合.'],
+  ['4. 连续函数的定义如下. 设 $f$ 在点 $x_0$ 连续.', '连续函数', '设 $f$ 在点 $x_0$ 连续.'],
+  ['13. 若尔当标准形的定义. 设 $J$ 是若尔当标准形.', '若尔当标准形', '设 $J$ 是若尔当标准形.'],
+  ['14. 对偶空间的定义. 设 $V$ 是线性空间.', '对偶空间', '设 $V$ 是线性空间.'],
+  ['15. 测试函数的定义. 设 $f$ 是测试函数.', '测试函数', '设 $f$ 是测试函数.'],
+  ['16. 对称矩阵的定义. 设 $A$ 为实对称矩阵.', '对称矩阵', '设 $A$ 为实对称矩阵.'],
+]
+same('parser v7: a numbered term + 概念/定义 marker is a def (separator and body variants)',
+  acceptedConceptLines.map(([line]) => {
+    const rows = numberedLine(line)
+    return [rows.length, rows[0]?.kind, rows[0]?.title, rows[0]?.statement]
+  }),
+  acceptedConceptLines.map(([, title, body]) => [1, 'def', title, body]))
+
+// Negative: ordinary numbered paragraphs, prose that only mentions a concept,
+// sentences whose 定义 is part of a longer phrase, and task-like numbered items
+// outside an exercise block. Two of these are real lines from 卓里奇 c19.
+const rejectedConceptLines = [
+  '1. 设 $f$ 在区间 $I$ 上连续.',
+  '2. 定积分的概念是微积分的基础.',
+  '3. 极限的定义与性质是本章重点.',
+  '4. 方向导数与热容. 大家都知道函数沿向量的导数的概念:',
+  '5. 欧拉积分 ($\\Gamma$ 函数和 $\\beta$ 函数), 它们的定义域很广.',
+  '6. 请写出函数的连续的概念，并举一例.',
+  '7. 矩阵的秩的定义域为空.',
+  '8. 我们称这个性质为函数的定义. 这只是一个说法.',
+  '9. 下面给出极限的定义. 在历史上，这一概念经过多次修改.',
+  '10. 本节讨论含参变量的积分的概念. 这里不再展开.',
+  '11. 复述极限的定义. 设 $x_n$ 是数列.',
+  '12. 1.5 版的定义. 这是版本号.',
+]
+same('parser v7: ordinary numbered prose, mentions and task items never become a def',
+  rejectedConceptLines.map(line => numberedLine(line).filter(theorem => theorem.kind === 'def').length),
+  rejectedConceptLines.map(() => 0))
+
+// A chapter with no explicit 概念/定义 marker keeps every existing item list
+// and statement: numbered prose stays prose, ordinary numbered list items stay
+// in the statement they belong to, exercise items stay exr, proof numbering
+// stays in the proof, and an explicit `定义 1` stays `thm-def-1`.
+const NO_CONCEPT_MARKERS = [
+  '## 第 1 页',
+  '',
+  '## § 1. 预备',
+  '',
+  '1. 本节讨论极限的概念是如何在微积分中逐步形成的.',
+  '',
+  '2. 设 $f$ 在区间 $I$ 上连续. 证明 $f$ 在 $I$ 上有界.',
+  '',
+  '3. 方向导数与热容. 大家都知道函数沿向量的导数的概念:',
+  '',
+  '4. 极限的定义与性质是本章的重点，这里只作简述.',
+  '',
+  '5. 下面给出极限的定义. 在历史上，这一概念经过多次修改.',
+  '',
+  '6. 我们称这个性质为函数的定义. 这只是一个说法.',
+  '',
+  '定义 1. 设 $A$ 是数集. 若存在 $M$，使得对一切 $x \\in A$ 有 $x \\le M$，则称 $A$ 有上界.',
+  '',
+  '定理 1. 设 $f$ 连续. 以下两条等价:',
+  '1. $f$ 在 $I$ 上有界.',
+  '2. $f$ 在 $I$ 上一致连续.',
+  '',
+  '## 习题一',
+  '',
+  '1. 复述极限的定义. 说明它与邻域的关系.',
+  '',
+  '2. 请写出函数的连续的概念，并举一例.',
+  '',
+  '## 第 2 页',
+  '',
+  '定理 2. 设 $f$ 连续，则 $f$ 有界.',
+  '',
+  '证明 (i) 先证有界性.',
+  '',
+  '1. 请记住连续函数的定义. 这不是证明步骤.',
+  '',
+  '第一步 取 $M$.',
+  '',
+  '□',
+].join('\n')
+const noConceptMarkers = parseChapterSource({ text: NO_CONCEPT_MARKERS, provider: 'text' })
+same('parser v7: a chapter without a 概念/定义 heading keeps the same theorem list',
+  sourceIds(noConceptMarkers).theorems,
+  ['thm-def-1', 'thm-thm-1', 'thm-exr-1', 'thm-exr-2', 'thm-thm-2'])
+same('parser v7: an explicit 定义 1 is still the only def of that chapter',
+  noConceptMarkers.theorems.filter(theorem => theorem.kind === 'def').map(theorem => theorem.id), ['thm-def-1'])
+ok('parser v7: numbered list items inside a statement stay statement text',
+  noConceptMarkers.theorems[1].statement.includes('1. $f$ 在 $I$ 上有界.'),
+  noConceptMarkers.theorems[1].statement)
+same('parser v7: exercise numbers stay exr and proof steps stay steps',
+  [noConceptMarkers.theorems.filter(theorem => theorem.kind === 'exr').length,
+    noConceptMarkers.proofs[0].steps.map(step => step.text)],
+  [2, ['先证有界性.', '取 $M$.']])
+same('parser v7: no numbered run-in definition is invented for the marker-less chapter',
+  sourceIds(noConceptMarkers).theorems.filter(id => id.startsWith('def-')), [])
+
+// Repeated numbering: two `1.` concept headings in §1 are two unnumbered defs
+// (`def-s1-n1`, `def-s1-n2`), §2's `1.` gets its own section (`def-s2-n1`), and
+// a real `定义 1` keeps `thm-def-1` — the printed subsection numbers never
+// collide with the 定义 N numbering.
+const CONCEPT_DUPLICATES = [
+  '## 第 1 页',
+  '',
+  '## § 1. 极限',
+  '',
+  '1. 极限的概念. 设 $x_n$ 是数列，若对任意 $\\varepsilon > 0$ 存在 $N$，则称其收敛.',
+  '',
+  '1. 连续的概念. 设 $f$ 在点 $x_0$ 附近有定义，若 $\\lim_{x \\to x_0} f(x) = f(x_0)$，则称 $f$ 在 $x_0$ 连续.',
+  '',
+  '定义 1. 设 $E \\subset \\mathbb{R}$. 如果存在 $M$ 使得对一切 $x \\in E$ 有 $x \\le M$，则称 $E$ 有上界.',
+  '',
+  '## § 2. 导数',
+  '',
+  '1. 导数的概念. 设 $f$ 在点 $x_0$ 的邻域内有定义，若差商极限存在，则称该极限为 $f$ 在 $x_0$ 的导数.',
+].join('\n')
+const conceptDuplicates = parseChapterSource({ text: CONCEPT_DUPLICATES, provider: 'text' })
+same('parser v7: repeated `1.` concept headings get section-scoped n-ids, not a collision',
+  conceptDuplicates.theorems.map(theorem => [theorem.id, theorem.kind, theorem.number, theorem.title]),
+  [['def-s1-n1', 'def', '', '极限'], ['def-s1-n2', 'def', '', '连续'],
+    ['thm-def-1', 'def', '1', ''], ['def-s2-n1', 'def', '', '导数']])
+ok('parser v7: the repeated concept headings keep their own statements',
+  conceptDuplicates.theorems[0].statement.startsWith('设 $x_n$ 是数列')
+  && conceptDuplicates.theorems[1].statement.includes('\\lim_{x \\to x_0}')
+  && conceptDuplicates.theorems[3].statement.includes('差商极限存在'),
+  conceptDuplicates.theorems.map(theorem => theorem.statement))
+same('parser v7: the concept ids are deterministic across two parses',
+  sourceIds(parseChapterSource({ text: CONCEPT_DUPLICATES, provider: 'text' })), sourceIds(conceptDuplicates))
+ok('parser v7: every id in the duplicated-number chapter is unique',
+  new Set(sourceIds(conceptDuplicates).theorems).size === conceptDuplicates.theorems.length,
+  sourceIds(conceptDuplicates).theorems)
 
 /* ---------------------------------------------------------- degradation -- */
 

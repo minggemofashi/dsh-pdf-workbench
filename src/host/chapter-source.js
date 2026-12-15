@@ -43,7 +43,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 6
+export const PARSER_VERSION = 7
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -59,6 +59,14 @@ const PAGE_MARKER = /^#{1,3}\s*第\s*(\d+)\s*页\s*$/u
 
 /** The extractor's marker for a page it could not read. */
 const SCAN_MARKER = /^[（(]\s*本页无文本[^）)]*[）)]$/u
+
+/**
+ * A page number framed by dots (`· 336 ·`), alone or with the running chapter
+ * line (`· 342 · 第十七章 含参变量的积分`). `isNoiseLine` cannot see the dotted
+ * form; a numbered definition is the one statement that starts on a page whose
+ * last paragraph can be followed by it, so `appendStatement` drops it there.
+ */
+const DOT_PAGE_NUMBER = /^[·•∙]\s*\d{1,4}\s*[·•∙](?:\s|$)/u
 
 /** Private-use glyphs: a font whose ToUnicode table is broken. */
 const PRIVATE_USE = /[\uE000-\uF8FF]/gu
@@ -157,6 +165,26 @@ const EN_STEP = /^step\s+\d{1,3}\s*[:：.、]?\s*(.*)$/iu
 
 /** A numbered item inside an exercise block: `1. 验证公式`, `11*. 设 …`. */
 const EXERCISE_ITEM = /^(\d{1,2})\s*([*]?)\s*[.、)）](?!\d)\s*(\S.*)$/u
+
+/**
+ * A numbered run-in definition heading, the shape 卓里奇's Chinese translation
+ * prints a concept in instead of a `定义 N` label (c17 §1, p1):
+ * `1. 含参变量的积分的概念. 含参变量的积分是形如 …`.
+ *
+ * The marker is an explicit `的概念` / `的定义` right after a short term, closed
+ * by a period, colon, whitespace or the line end. A numbered paragraph at large
+ * (`1. 设 …`), an exercise item, a proof step, or prose that merely mentions
+ * `…的概念` inside a sentence (`…的定义域`, `…的概念是…`) has no such marker.
+ */
+const CONCEPT_DEFINITION = /^(\d{1,2})\s*[.、．](?!\d)\s*([^。；;，,、！？!?：:.．\r\n]{1,30}?)(?:的概念|的定义)(?:如下)?(?:\s*[.．。:：]\s*|\s+|$)(.*)$/u
+
+/**
+ * A term heading starts with the term itself; `本节讨论…的概念。` / `下面给出…
+ * 的定义.` starts with a sentence word and is prose. The list is anchored at the
+ * start, so a real term that merely contains or starts beside one of these
+ * words — 一般线性群, 对称矩阵, 测试函数, 若尔当标准形 — stays usable.
+ */
+const CONCEPT_PROSE = /^(?:我们|大家|本节|本章|这里|下面|上面|上述|以下|现在|因此|所以|但是|然而|如果|那么|请|试|证明|计算|验证|讨论|介绍|说明|给出|叙述|复述|简述|写出|记住|描述|列举|解释|回答|判断|选择|填空|研究|探讨|称|如何|什么|为什么|是否|可以|需要|应该|已经|曾经|这个|那个|这些|那些|关于)/u
 
 /** A heading or divider that is not content. */
 const DIVIDER = /^(?:[-*_]{3,}|\$\$)$/u
@@ -366,6 +394,21 @@ function matchLabel(line) {
 }
 
 /**
+ * Match a numbered run-in definition heading (`1. 含参变量的积分的概念. …`).
+ * @param {string} line - the line.
+ * @returns {{ title: string, body: string } | null} the term and the body.
+ */
+function matchConceptDefinition(line) {
+  const text = stripDecoration(line)
+  if (text === '') return null
+  const match = CONCEPT_DEFINITION.exec(text)
+  if (match === null) return null
+  const title = cleanTitle(match[2])
+  if (title === '' || CONCEPT_PROSE.test(title)) return null
+  return { title, body: stripLabelTail(match[3].trim()) }
+}
+
+/**
  * Match a `证明` / `Proof` line, including the "proof omitted" spelling.
  * @param {string} line - the raw line.
  * @returns {{ body: string, omitted: boolean } | null} the proof line.
@@ -498,6 +541,8 @@ function createState(labelLoss) {
     section: null,
     openTheorem: null,
     lastTheorem: null,
+    /** The open run-in definition (`1. …的概念.`), for its page-furniture guard. */
+    conceptDefinition: null,
     proof: null,
     exerciseMode: false,
     titleTaken: false,
@@ -545,6 +590,11 @@ function closeProof(state) {
 function appendStatement(state, text, page) {
   const theorem = state.openTheorem
   if (theorem === null || text === '') return
+  // A definition that starts on a page whose last paragraph runs to the page
+  // break must not take the next page's dot-framed page number as its text
+  // (卓里奇 c17 §1: the definition ends on p1, `· 336 ·` opens p2). Other
+  // statements keep their old, unchanged handling of that furniture.
+  if (theorem === state.conceptDefinition && DOT_PAGE_NUMBER.test(text)) return
   if (theorem.statement.length >= MAX_STATEMENT) {
     state.truncated = true
     return
@@ -741,6 +791,24 @@ function startTheorem(state, label, page, keepExercise = false) {
   state.openTheorem = theorem
   state.lastTheorem = theorem
   if (title.body !== '') appendStatement(state, title.body, page)
+  return theorem
+}
+
+/**
+ * Start one numbered run-in definition (`1. 含参变量的积分的概念. …`) as a
+ * `def` row. The printed item number is the book's local subsection numbering,
+ * not a `定义 N` number: it stays out of `number`, so the id is the unnumbered
+ * `<kind>-s<section>-n<i>` form and an explicit `定义 1` keeps `thm-def-1`.
+ * @param {object} state - the parse state.
+ * @param {{ title: string, body: string }} concept - the matched heading.
+ * @param {number} page - the page.
+ * @returns {object} the new theorem.
+ */
+function startConceptDefinition(state, concept, page) {
+  const theorem = startTheorem(state, { kind: 'def', number: '', body: '' }, page)
+  state.conceptDefinition = theorem
+  theorem.title = cleanTitle(concept.title)
+  if (concept.body !== '') appendStatement(state, concept.body, page)
   return theorem
 }
 
@@ -959,7 +1027,17 @@ function parseLine(state, raw, page) {
     return
   }
 
-  // 8. A statement line. A trailing `□` is a proof mark, not prose.
+  // 8. A numbered run-in definition (`1. 含参变量的积分的概念. …`, 卓里奇 c17
+  //    §1). An exercise item was claimed by step 6, a proof line by step 7, so
+  //    this only sees a top-level numbered line; the explicit 概念/定义 marker
+  //    is what separates it from an ordinary numbered paragraph.
+  const concept = matchConceptDefinition(text)
+  if (concept !== null) {
+    startConceptDefinition(state, concept, page)
+    return
+  }
+
+  // 9. A statement line. A trailing `□` is a proof mark, not prose.
   if (state.openTheorem !== null) {
     const line = raw.replace(END_MARKER, '').trim()
     if (line !== '') appendStatement(state, line, page)

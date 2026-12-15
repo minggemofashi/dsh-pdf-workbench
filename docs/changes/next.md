@@ -39,3 +39,12 @@
 - 验证：`node --check src/host/html-render.js` → 退出码 0；`node test/illustration-extensions.test.mjs` → 退出码 0，18 项（新增 4 项，其中 1 项执行真实 bridge 脚本）；`node test/html-render.test.mjs` → 503 项通过（退出码 0）；`node test/act-bridge.test.mjs` → 71 项通过（退出码 0）；`node test/note-html.test.mjs` → 121/121 通过（退出码 0）。
 - 风险：Node 行为回归用最小 fake DOM 执行真实脚本与真实渲染按钮属性，不替代 DSH 真机；需重启后手测笔记页点「本章思维导图」能打开工作台，且不会再自动生图（与后续后台任务单元一起验）。已有旧缓存页面未变。
 - 用户可见：笔记页上的「本章思维导图」按钮现在能正常打开插图工作台。
+
+## T-20261215-20 · 编号「…的概念 / …的定义」段落成为定义地址，c17 §1 的「含参变量的积分」不再漏卡
+
+- 入口：章节来源解析 `src/host/chapter-source.js`（`CONCEPT_DEFINITION` / `matchConceptDefinition` / `startConceptDefinition` / `parseLine` 第 8 步；`PARSER_VERSION` 6→7）；`buildNoteIndex`、`noteTaskPrompt`、`projectNoteMarkdown` 自动沿用既有地址链。
+- 原因：c17 §1 第 1 页把定义写成带编号的叙述标题「`1. 含参变量的积分的概念. 含参变量的积分是形如 …`」，没有「定义 N」字样。旧解析只认 `定义 N`，该行在 `openTheorem=null` 时被静默丢掉，`source` 里 p1 没有任何 def 地址；而笔记投影只枚举 source 已有地址，模型没有可写地址，所以「概念」里缺定义。现识别「单级编号 + 1–30 字术语 + 的概念/的定义（可带如下）+ 句号/冒号/空白/行尾」这种 run-in 定义，产出未编号 `def` 地址（c17 为 `def-s1-n1`，标题「含参变量的积分」，第 1 页），并在解析完前保留跨页的「· 336 ·」页码栏不计入定义正文。规则由 `CONCEPT_PROSE` 与既有习题/证明/标题分支防护，普通编号段落、句中出现「…的概念/定义」、习题/证明编号与无标记章不会改变；`PARSER_VERSION` 升到 7 后旧缓存记录下次请求自动重建（不改 schema、不新增字段；不写真实书库缓存）。
+- 契约：无新字段/路由/事件/存储键。沿用既有 `source.theorems` 与未编号定义 `def-s<section>-n<i>` 约定；旧章节输出除 c17 新增 1 条定义外逐条不变（真实 60 章只读扫描仅 c17 命中）。
+- 验证：`node --check src/host/chapter-source.js` → 退出码 0；`node test/chapter-source.test.mjs` → 154/154、退出码 0；`node test/chapter-source-concept-defs.test.mjs` → 13/13、退出码 0（新增，覆盖 note index → §1 页窗 → 生成提示地址行 → 投影 → source 存储往返）；`node test/chapter-source-route.test.mjs` → 47/47；`node test/chapter-index.test.mjs` → 18/18；`note-task` 313/313、`note-cards` 271/271、`note-projection` 334/334、`note-html` 121/121、`note-preview` 44/44、`chapter-open` 32、`chapter-prefix` 60/60、`address` 78/78、`address-jump` 40/40、`exercise-page` 118、`reading-units` 19/19 全部退出码 0；`node scripts/check-routes.mjs` → 退出码 0。只读真实 c17 重建得到 157 条（旧 156 条逐字节一致，新增 `def-s1-n1`），`noteTaskPrompt` §1 索引包含 `def-s1-n1 | definition | 定义 含参变量的积分 | p.1`。
+- 风险：属于词形启发式（带「的概念/定义」的编号短标题）；当前 60 章缓存文本只命中 c17 一处，但未做全量真书回归。c17 §2 还有一处无编号「`定义. …`」仍不被旧 `CN_LABEL` 识别，属既有、另行处理。旧笔记已有 43 张卡不会自动冒出定义卡，需重新生成或之后用单卡重载；c17 新 source 为下次请求自动重建。`test/client-build.test.mjs` 当时因另一并行单元正在重建 `client.js` 暂时失败，最终状态由集成 unittest 重跑确认。
+- 用户可见：c17 §1「含参变量的积分」这个定义现在会进入笔记地址与生成提示，不再从概念区消失。
