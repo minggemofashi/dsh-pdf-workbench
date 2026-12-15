@@ -397,7 +397,9 @@ try {
   const generated = await call(service, {
     method: 'POST',
     path: '/math-figure/generate',
-    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1' },
+    // The legacy synchronous contract stays available via mode:'sync'; the
+    // default 202 background-job contract is covered by the workbench-jobs test.
+    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1', mode: 'sync' },
   })
   ok('generate parses fenced JSON and stores a draft', generated.status === 200 && generated.json?.ok === true
     && generated.json.figure.status === 'draft' && generated.json.figure.kind === 'argument'
@@ -424,7 +426,7 @@ try {
   llm = createFakeLlm(['{"schema":"bad"}', JSON.stringify(retryGood)])
   const retried = await call(service, {
     method: 'POST', path: '/math-figure/generate',
-    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1' },
+    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1', mode: 'sync' },
   })
   const prompt2 = llm.calls[1]?.messages?.[0]?.content?.[0]?.text ?? ''
   ok('one validation failure retries once with the error described in the prompt',
@@ -437,7 +439,7 @@ try {
   llm = createFakeLlm([])
   const emptyGen = await call(service, {
     method: 'POST', path: '/math-figure/generate',
-    body: { book: 'book-a', code: 'c02', kind: 'argument', address: 'thm-1.1' },
+    body: { book: 'book-a', code: 'c02', kind: 'argument', address: 'thm-1.1', mode: 'sync' },
   })
   ok('empty card with no instruction is refused without calling the model',
     emptyGen.status === 400 && emptyGen.json?.error?.code === 'no-input' && llm.calls.length === 0)
@@ -446,7 +448,7 @@ try {
   llm = createFakeLlm(['{"schema":"bad"}', 'not json at all'])
   const doubleBad = await call(service, {
     method: 'POST', path: '/math-figure/generate',
-    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1' },
+    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1', mode: 'sync' },
   })
   const afterFail = (await readdir(dir)).sort()
   const afterFailList = await call(service, { path: '/math-figure/figures', query: { book: 'book-a', code: 'c01' } })
@@ -463,7 +465,7 @@ try {
   llm = createFakeLlm([JSON.stringify(instructionDoc)])
   const fromInstruction = await call(service, {
     method: 'POST', path: '/math-figure/generate',
-    body: { book: 'book-a', code: 'c02', kind: 'argument', address: 'thm-1.1', instruction: '依据下面的说明画一张论证图。' },
+    body: { book: 'book-a', code: 'c02', kind: 'argument', address: 'thm-1.1', instruction: '依据下面的说明画一张论证图。', mode: 'sync' },
   })
   const instructionPrompt = llm.calls[0]?.messages?.[0]?.content?.[0]?.text ?? ''
   ok('empty notebook cards can fall back to the supplied instruction',
@@ -478,7 +480,7 @@ try {
   llm = createFakeLlm([`前缀文字 ${JSON.stringify(revisedDoc)} 后缀文字`])
   const revised = await call(service, {
     method: 'POST', path: '/math-figure/generate',
-    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1', instruction: '请让结论更直接', current: prior.id },
+    body: { book: 'book-a', code: 'c01', kind: 'argument', address: 'thm-1.1', instruction: '请让结论更直接', current: prior.id, mode: 'sync' },
   })
   const revisionPrompt = llm.calls[0]?.messages?.[0]?.content?.[0]?.text ?? ''
   ok('revision preserves the prior id even if the model changes it',

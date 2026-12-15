@@ -308,6 +308,8 @@
       white-space: nowrap;
     }
     .pill.is-confirmed { background: #e4e7ea; color: var(--text); font-weight: 600; }
+    .pill.is-generating { background: #eef1f5; color: var(--text); }
+    .pill.is-failed { background: #e9eaec; color: var(--text); font-weight: 600; }
 
     /* Preview stage */
     .stage { display: flex; flex-direction: column; overflow: hidden; }
@@ -342,6 +344,7 @@
     .empty-mark { margin-bottom: 4px; color: var(--text-faint); font-size: 28px; line-height: 1; user-select: none; }
     .empty-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.45; }
     .empty-text { max-width: 390px; margin: 0; color: var(--text-sub); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
+    .empty-state .btn { margin-top: 8px; }
     .loading-state {
       flex: 1 1 auto;
       display: flex;
@@ -537,6 +540,12 @@
             <p class="loading-elapsed" id="elapsedRow">已等待 <span id="elapsedText">0 秒</span></p>
             <p class="loading-note" id="loadingNote"></p>
           </div>
+          <div class="empty-state" id="stageFailed" hidden>
+            <div class="empty-mark" aria-hidden="true">!</div>
+            <p class="empty-title" id="stageFailedTitle">生成失败</p>
+            <p class="empty-text" id="stageFailedText"></p>
+            <button type="button" class="btn btn-primary" id="btnRetryJob">重试</button>
+          </div>
           <div class="preview-wrap" id="previewWrap" hidden>
             <div class="preview" id="preview" aria-label="插图预览"></div>
           </div>
@@ -598,6 +607,7 @@
       var ENDPOINTS = Object.freeze({
         figures: '/math-figure/figures',
         figure: '/math-figure/figure',
+        job: '/math-figure/job',
         generate: '/math-figure/generate',
         save: '/math-figure/save',
         notebook: '/pdfdesk/notebook',
@@ -612,12 +622,20 @@
         commutative: '正在生成交换图',
         mindmap: '正在生成本章思维导图',
       });
-      var STATUS_LABELS = Object.freeze({ draft: '草稿', confirmed: '已确认' });
+      var STATUS_LABELS = Object.freeze({
+        draft: '草稿',
+        confirmed: '已确认',
+        generating: '生成中',
+        failed: '生成失败',
+      });
       var ACTION_KINDS = Object.freeze({
         'ext-math-figure-logic': 'argument',
         'ext-math-figure-commutative': 'commutative',
         'ext-math-figure-mindmap': 'mindmap',
       });
+      var JOB_POLL_INTERVAL_MS = 1200;
+      var JOB_NOTE = 'AI 正在整理结构，通常需要几十秒；可以关闭工作台，生成会在后台继续。';
+      var REVISE_NOTE = 'AI 正在重画这张图，通常需要几十秒；可以关闭工作台，生成会在后台继续。';
       var NO_CONTEXT_TEXT = '请从笔记页的按钮打开';
       var MINDMAP_INSERT_NOTE = '章导图保存在本章图库，从笔记页顶部按钮打开';
       var INSERTED_TEXT = '已插入到笔记卡片下方';
@@ -654,6 +672,10 @@
         elapsedRow: byId('elapsedRow'),
         elapsedText: byId('elapsedText'),
         loadingNote: byId('loadingNote'),
+        stageFailed: byId('stageFailed'),
+        stageFailedTitle: byId('stageFailedTitle'),
+        stageFailedText: byId('stageFailedText'),
+        btnRetryJob: byId('btnRetryJob'),
         previewWrap: byId('previewWrap'),
         preview: byId('preview'),
         editorState: byId('editorState'),
@@ -699,6 +721,12 @@
         // Set only when add-block succeeded but the follow-up confirmed save failed.
         pendingConfirm: null, // { figureId, doc, address } | null
         lastSvg: null,
+        // Background generation/revision: survives overlay hide and re-open.
+        activeJob: null, // { id, kind, address, mode, startedAt, label, note, instruction } | null
+        jobFailure: null, // { id, kind, address, mode, message, code, instruction } | null
+        pollTimer: null,
+        pollInFlight: false,
+        resumeChecked: false,
       };
 
       function emptyContext() {
@@ -726,7 +754,102 @@
       }
 
       function statusLabel(status) {
-        return status === 'confirmed' ? '已确认' : '草稿';
+        return STATUS_LABELS[status] || '草稿';
+      }
+
+      function statusPillClass(status) {
+        if (status === 'confirmed') return 'pill is-confirmed';
+        if (status === 'generating') return 'pill is-generating';
+        if (status === 'failed') return 'pill is-failed';
+        return 'pill';
+      }
+
+      /** Same chapter + card is the same workbench context; a different action alone is a replay. */
+      function sameContext(left, right) {
+        return !!(left && right && left.bookId && right.bookId
+          && left.bookId === right.bookId && left.code === right.code
+          && left.address === right.address);
+      }
+
+      function numberOr(value, fallback) {
+        return typeof value === 'number' && isFinite(value) && value > 0 ? value : fallback;
+      }
+
+      /** Normalize a job returned by GET /job or POST /generate into the page's active-job shape. */
+      function activeJobFromServer(job) {
+        if (!job || typeof job !== 'object' || typeof job.id !== 'string' || job.id === '') return null;
+        var mode = job.mode === 'revise' ? 'revise' : 'new';
+        var kind = typeof job.kind === 'string' && job.kind !== '' ? job.kind : 'argument';
+        return {
+          id: job.id,
+          kind: kind,
+          address: typeof job.address === 'string' ? job.address : '',
+          mode: mode,
+          startedAt: numberOr(job.startedAt, Date.now()),
+          label: mode === 'revise' ? '正在按你的要求修改' : (GENERATING_LABELS[kind] || '正在生成'),
+          note: mode === 'revise' ? REVISE_NOTE : JOB_NOTE,
+          instruction: typeof job.instruction === 'string' ? job.instruction : '',
+        };
+      }
+
+      /** An in-progress job represented by a gallery row or full figure. */
+      function activeJobFromRow(row) {
+        if (!row || typeof row !== 'object') return null;
+        if (row.status === 'generating') {
+          return {
+            id: row.id,
+            kind: row.kind,
+            address: typeof row.address === 'string' ? row.address : '',
+            mode: 'new',
+            startedAt: numberOr(row.createdAt, Date.now()),
+            label: GENERATING_LABELS[row.kind] || '正在生成',
+            note: JOB_NOTE,
+            instruction: '',
+          };
+        }
+        if (row.job && row.job.state === 'generating') {
+          return {
+            id: row.id,
+            kind: row.kind,
+            address: typeof row.address === 'string' ? row.address : '',
+            mode: 'revise',
+            startedAt: numberOr(row.job.startedAt, numberOr(row.createdAt, Date.now())),
+            label: '正在按你的要求修改',
+            note: REVISE_NOTE,
+            instruction: typeof row.job.instruction === 'string' ? row.job.instruction : '',
+          };
+        }
+        return null;
+      }
+
+      /** A durable failure represented by a gallery row or full figure. */
+      function failureFromRow(row) {
+        if (!row || typeof row !== 'object') return null;
+        if (row.status === 'failed') {
+          var error = row.error && typeof row.error === 'object' ? row.error : {};
+          return {
+            id: row.id,
+            kind: row.kind,
+            address: typeof row.address === 'string' ? row.address : '',
+            mode: 'new',
+            message: typeof error.message === 'string' && error.message !== '' ? error.message : '生成失败，请稍后重试。',
+            code: typeof error.code === 'string' ? error.code : '',
+            instruction: '',
+          };
+        }
+        if (row.job && row.job.state === 'failed') {
+          var jobError = row.job.error && typeof row.job.error === 'object' ? row.job.error : {};
+          return {
+            id: row.id,
+            kind: row.kind,
+            address: typeof row.address === 'string' ? row.address : '',
+            mode: 'revise',
+            message: typeof jobError.message === 'string' && jobError.message !== '' ? jobError.message : 'AI 修改失败，请稍后重试。',
+            code: typeof jobError.code === 'string' ? jobError.code : '',
+            instruction: typeof row.job.instruction === 'string' ? row.job.instruction : '',
+          };
+        }
+        return null;
       }
 
       /** The address a card-scoped figure belongs to, with context as fallback. */
@@ -926,6 +1049,8 @@
         state.gallery.forEach(function (meta) {
           if (!meta || typeof meta !== 'object') return;
           var id = typeof meta.id === 'string' ? meta.id : '';
+          var rowJob = activeJobFromRow(meta);
+          var rowFailure = failureFromRow(meta);
           var button = document.createElement('button');
           button.type = 'button';
           button.className = 'gallery-item';
@@ -935,10 +1060,14 @@
             button.setAttribute('aria-current', 'true');
           }
           button.disabled = !!state.busy || id === '';
+          if (rowFailure && rowFailure.message !== '') button.title = rowFailure.message;
 
           var title = document.createElement('span');
           title.className = 'gallery-item-title';
-          title.textContent = typeof meta.title === 'string' && meta.title !== '' ? meta.title : '未命名插图';
+          var fallbackTitle = '未命名插图';
+          if (meta.status === 'generating') fallbackTitle = GENERATING_LABELS[meta.kind] || '正在生成';
+          else if (meta.status === 'failed') fallbackTitle = kindLabel(meta.kind) + '（未生成）';
+          title.textContent = typeof meta.title === 'string' && meta.title !== '' ? meta.title : fallbackTitle;
 
           var metaLine = document.createElement('span');
           metaLine.className = 'gallery-item-meta';
@@ -946,10 +1075,21 @@
           kind.className = 'pill';
           kind.textContent = kindLabel(meta.kind);
           var status = document.createElement('span');
-          status.className = 'pill' + (meta.status === 'confirmed' ? ' is-confirmed' : '');
+          status.className = statusPillClass(meta.status);
           status.textContent = statusLabel(meta.status);
           metaLine.appendChild(kind);
           metaLine.appendChild(status);
+          if (rowJob && meta.status !== 'generating') {
+            var busyPill = document.createElement('span');
+            busyPill.className = 'pill is-generating';
+            busyPill.textContent = '正在修改';
+            metaLine.appendChild(busyPill);
+          } else if (rowFailure && rowFailure.mode === 'revise') {
+            var failedPill = document.createElement('span');
+            failedPill.className = 'pill is-failed';
+            failedPill.textContent = '修改失败';
+            metaLine.appendChild(failedPill);
+          }
 
           button.appendChild(title);
           button.appendChild(metaLine);
@@ -978,6 +1118,7 @@
 
         if (loading) {
           els.stageEmpty.hidden = true;
+          els.stageFailed.hidden = true;
           els.previewWrap.hidden = true;
           els.stageLoading.hidden = false;
           els.stageEyebrow.textContent = '请稍候';
@@ -991,6 +1132,18 @@
         }
 
         els.stageLoading.hidden = true;
+        if (state.jobFailure && state.jobFailure.mode !== 'revise') {
+          els.stageEmpty.hidden = true;
+          els.previewWrap.hidden = true;
+          els.stageFailed.hidden = false;
+          els.stageEyebrow.textContent = '生成失败';
+          els.figureTitle.textContent = kindLabel(state.jobFailure.kind) + '没有生成出来';
+          els.figureBadges.replaceChildren();
+          els.stageFailedTitle.textContent = kindLabel(state.jobFailure.kind) + '生成失败';
+          els.stageFailedText.textContent = state.jobFailure.message + ' 可以点下方“重试”再生成一次。';
+          return;
+        }
+        els.stageFailed.hidden = true;
         if (figure) {
           els.stageEmpty.hidden = true;
           els.previewWrap.hidden = false;
@@ -1002,10 +1155,16 @@
           kindBadge.className = 'pill';
           kindBadge.textContent = kindLabel(figure.kind);
           var statusBadge = document.createElement('span');
-          statusBadge.className = 'pill' + (figure.status === 'confirmed' ? ' is-confirmed' : '');
+          statusBadge.className = statusPillClass(figure.status);
           statusBadge.textContent = statusLabel(figure.status);
           badges.appendChild(kindBadge);
           badges.appendChild(statusBadge);
+          if (figure.job && figure.job.state === 'failed') {
+            var reviseBadge = document.createElement('span');
+            reviseBadge.className = 'pill is-failed';
+            reviseBadge.textContent = '修改失败';
+            badges.appendChild(reviseBadge);
+          }
           els.figureBadges.replaceChildren(badges);
 
           var svg = typeof figure.svg === 'string' ? figure.svg : '';
@@ -1054,13 +1213,14 @@
         els.editorForm.hidden = !figure;
         if (!figure) {
           els.editorState.textContent = '';
-          els.editorEmpty.textContent = ready
-            ? '选中左侧图稿后，可在这里改标题、让 AI 修改，或直接编辑图的数据。'
-            : NO_CONTEXT_TEXT;
+          if (!ready) els.editorEmpty.textContent = NO_CONTEXT_TEXT;
+          else if (state.jobFailure) els.editorEmpty.textContent = '生成失败后可以点中间的“重试”，或选中左侧已保存的图稿继续编辑。';
+          else els.editorEmpty.textContent = '选中左侧图稿后，可在这里改标题、让 AI 修改，或直接编辑图的数据。';
           return;
         }
 
-        els.editorState.textContent = statusLabel(figure.status) + ' · ' + kindLabel(figure.kind);
+        els.editorState.textContent = statusLabel(figure.status) + ' · ' + kindLabel(figure.kind)
+          + (figure.job && figure.job.state === 'failed' ? ' · 修改失败' : '');
         els.titleInput.disabled = busy;
         els.instructionInput.disabled = busy;
         els.btnRevise.disabled = busy;
@@ -1124,11 +1284,13 @@
         var opts = options || {};
         state.figure = figure && typeof figure === 'object' ? figure : null;
         state.selectedId = state.figure && typeof state.figure.id === 'string' ? state.figure.id : '';
+        state.jobFailure = null;
         state.fieldErrors = { title: '', edit: '', revise: '' };
         state.editorFeedback = typeof opts.feedback === 'string' ? opts.feedback : '';
         els.titleInput.value = figureInputTitle(state.figure);
         els.docInput.value = state.figure ? prettyDoc(state.figure.doc) : '';
-        els.instructionInput.value = '';
+        els.instructionInput.value = state.figure && state.figure.job && state.figure.job.state === 'failed'
+          && typeof state.figure.job.instruction === 'string' ? state.figure.job.instruction : '';
 
         // Keep the one partial-insertion record in sync with this figure's latest doc.
         if (state.pendingConfirm) {
@@ -1149,6 +1311,8 @@
 
       function invalidateRequests() {
         state.epoch += 1;
+        stopJobPolling();
+        state.pollInFlight = false;
         if (state.controller) {
           try { state.controller.abort(); } catch (_) { /* already settled */ }
         }
@@ -1157,6 +1321,8 @@
         state.gallerySeq += 1;
         state.busy = null;
         state.loading = null;
+        state.activeJob = null;
+        state.jobFailure = null;
       }
 
       /** Reset every piece of per-open state, without touching anything outside this frame. */
@@ -1174,12 +1340,213 @@
         state.editorFeedback = '';
         state.pendingConfirm = null;
         state.lastSvg = null;
+        state.resumeChecked = false;
         els.preview.replaceChildren();
         els.titleInput.value = '';
         els.docInput.value = '';
         els.instructionInput.value = '';
         els.advancedPanel.open = false;
         renderAll();
+      }
+
+      /** Stop the pending poll timer (an in-flight request and the server job are untouched). */
+      function stopJobPolling() {
+        if (state.pollTimer !== null) {
+          window.clearTimeout(state.pollTimer);
+          state.pollTimer = null;
+        }
+      }
+
+      function scheduleJobPoll(epoch) {
+        stopJobPolling();
+        if (epoch !== state.epoch || !state.activeJob) return;
+        state.pollTimer = window.setTimeout(function () {
+          state.pollTimer = null;
+          void pollJob(epoch);
+        }, JOB_POLL_INTERVAL_MS);
+      }
+
+      /** Adopt a background job: durable start time, loader, polling. Never resets or aborts. */
+      function adoptJob(active) {
+        if (!active) return;
+        stopJobPolling();
+        state.activeJob = active;
+        state.jobFailure = null;
+        state.busy = active.mode === 'revise' ? 'revise' : 'generate';
+        state.selectedId = active.id;
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        startLoading(active.label, active.note, active.startedAt);
+        renderAll();
+        scheduleJobPoll(state.epoch);
+      }
+
+      /** Poll one accepted job. Transient failures keep retrying; a terminal state refreshes the stage. */
+      async function pollJob(epoch) {
+        var active = state.activeJob;
+        if (!active || epoch !== state.epoch || !contextReady() || state.pollInFlight) return;
+        state.pollInFlight = true;
+        var jobId = active.id;
+        var context = state.context;
+        try {
+          var query = new URLSearchParams({ book: context.bookId, code: context.code, id: jobId }).toString();
+          var data = await requestJson(ENDPOINTS.job + '?' + query, { signal: state.controller.signal });
+          if (epoch !== state.epoch || !state.activeJob || state.activeJob.id !== jobId) return;
+          var job = data && data.job && typeof data.job === 'object' ? data.job : null;
+          if (!job) throw new Error('服务没有返回任务状态。');
+          if (job.state === 'generating') {
+            scheduleJobPoll(epoch);
+            return;
+          }
+          if (job.state === 'failed') {
+            finishJobFailure(epoch, active, job);
+            return;
+          }
+          await finishJobSuccess(epoch, active);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          if (!state.activeJob || state.activeJob.id !== jobId) return;
+          if (error.status === 404 || error.status === 400 || error.status === 403) {
+            stopJobPolling();
+            clearBusy();
+            state.activeJob = null;
+            state.banner = sentence('查询生成进度失败：' + error.message)
+              + '可以关闭后重新打开工作台查看任务状态。';
+            renderAll();
+            return;
+          }
+          if (state.loading) {
+            state.loading.note = '连接暂时中断，正在重试查询生成进度…';
+            renderAll();
+          }
+          scheduleJobPoll(epoch);
+        } finally {
+          if (epoch === state.epoch) state.pollInFlight = false;
+        }
+      }
+
+      async function finishJobSuccess(epoch, active) {
+        stopJobPolling();
+        var context = state.context;
+        try {
+          var query = new URLSearchParams({ book: context.bookId, code: context.code, id: active.id }).toString();
+          var data = await requestJson(ENDPOINTS.figure + '?' + query, { signal: state.controller.signal });
+          if (epoch !== state.epoch || !state.activeJob || state.activeJob.id !== active.id) return;
+          var figure = expectFigure(data);
+          clearBusy();
+          state.activeJob = null;
+          state.jobFailure = null;
+          state.banner = '';
+          showFigure(figure, { feedback: active.mode === 'revise' ? '已按修改要求生成新版本。' : '' });
+          void loadGallery(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.activeJob = null;
+          state.banner = sentence('图稿已生成，但载入预览失败：' + error.message) + '可刷新图库后重新选择。';
+          renderAll();
+          void loadGallery(epoch);
+        }
+      }
+
+      function finishJobFailure(epoch, active, job) {
+        stopJobPolling();
+        var error = job && job.error && typeof job.error === 'object' ? job.error : {};
+        var message = typeof error.message === 'string' && error.message !== ''
+          ? error.message : '生成失败，请稍后重试。';
+        var failure = {
+          id: active.id,
+          kind: active.kind,
+          address: active.address,
+          mode: active.mode,
+          message: message,
+          code: typeof error.code === 'string' ? error.code : '',
+          instruction: active.instruction || '',
+        };
+        clearBusy();
+        state.activeJob = null;
+        state.banner = '';
+        if (active.mode === 'revise') {
+          if (state.figure && state.figure.id === active.id) {
+            state.jobFailure = failure;
+            state.banner = sentence('AI 修改失败：' + message) + '原来的图稿仍保留，可以稍后重试。';
+            renderAll();
+            void loadGallery(epoch);
+            return;
+          }
+          // Refreshed mid-revision: re-open the untouched figure; its failed job
+          // metadata makes selectFigure show the old preview, error and instruction.
+          void selectFigure(active.id);
+          return;
+        }
+        state.jobFailure = failure;
+        state.figure = null;
+        state.selectedId = active.id;
+        renderAll();
+        void loadGallery(epoch);
+      }
+
+      /** The latest gallery row matching the opened context (no generation, no network). */
+      function resumeCandidate(items) {
+        var context = state.context;
+        if (!context || !Array.isArray(items)) return null;
+        var wantedKind = ACTION_KINDS[context.action] || '';
+        for (var index = 0; index < items.length; index += 1) {
+          var row = items[index];
+          if (!row || typeof row !== 'object') continue;
+          if (wantedKind === 'mindmap') {
+            if (row.kind === 'mindmap') return row;
+            continue;
+          }
+          if (context.address !== '') {
+            if (row.address === context.address && (wantedKind === '' || row.kind === wantedKind)) return row;
+            continue;
+          }
+          if (wantedKind !== '') {
+            if (row.kind === wantedKind && (!row.address || row.address === '')) return row;
+          } else if (row.kind === 'mindmap' && context.address === '') {
+            return row;
+          }
+        }
+        return null;
+      }
+
+      /** First gallery load for a context: show any running job, failure, or latest result. */
+      function resumeFromGallery(epoch) {
+        if (epoch !== state.epoch || state.busy || state.activeJob || state.figure || state.jobFailure) return;
+        var candidate = resumeCandidate(state.gallery);
+        if (!candidate) return;
+        var running = activeJobFromRow(candidate);
+        if (running) { adoptJob(running); return; }
+        var failure = failureFromRow(candidate);
+        if (failure && failure.mode === 'new') {
+          state.jobFailure = failure;
+          state.selectedId = candidate.id;
+          state.figure = null;
+          state.banner = '';
+          renderAll();
+          return;
+        }
+        // Draft/confirmed result, or an old figure whose last revision failed.
+        void selectFigure(candidate.id);
+      }
+
+      function afterGalleryLoaded(epoch) {
+        if (epoch !== state.epoch) return;
+        var firstLook = !state.resumeChecked;
+        state.resumeChecked = true;
+        if (firstLook) {
+          resumeFromGallery(epoch);
+          return;
+        }
+        // A reopen/replay only attaches to a job that is still running; it
+        // never starts a second generation nor overrides the current preview.
+        if (!state.activeJob && !state.busy) {
+          var candidate = resumeCandidate(state.gallery);
+          var running = candidate ? activeJobFromRow(candidate) : null;
+          if (running) adoptJob(running);
+        }
       }
 
       async function loadGallery(epoch) {
@@ -1198,6 +1565,10 @@
           state.gallery = Array.isArray(data.items) ? data.items : [];
           state.galleryLoaded = true;
           state.galleryError = '';
+          if (epoch === state.epoch && seq === state.gallerySeq) {
+            renderGallery();
+            afterGalleryLoaded(epoch);
+          }
         } catch (error) {
           if (epoch !== state.epoch || seq !== state.gallerySeq || isAbortError(error)) return;
           state.galleryError = error.message || '请求失败，请稍后重试。';
@@ -1209,22 +1580,31 @@
         }
       }
 
-      /** Create a brand-new figure of one kind. A second click during a request is ignored. */
-      async function generateNew(kind) {
+      /**
+       * Ask the server to start a background generation job. The POST only
+       * returns the job id/placeholder; progress is polled and the server keeps
+       * working even if this overlay is closed or reloaded.
+       */
+      async function generateNew(kind, retryOf, retryAddress) {
         var context = state.context;
         var epoch = state.epoch;
-        if (!contextReady() || state.busy || !GENERATING_LABELS[kind]) return;
-        if (kind !== 'mindmap' && !context.address) return;
+        if (!contextReady() || state.busy || state.activeJob || !GENERATING_LABELS[kind]) return;
+        var address = context.address;
+        if (typeof retryAddress === 'string' && retryAddress !== '') address = retryAddress;
+        if (kind === 'mindmap') address = '';
+        if (kind !== 'mindmap' && !address) return;
 
         state.busy = 'generate';
+        state.jobFailure = null;
         state.banner = '';
         state.fieldErrors = { title: '', edit: '', revise: '' };
         state.editorFeedback = '';
-        startLoading(GENERATING_LABELS[kind], 'AI 正在整理结构，通常需要几十秒。', Date.now());
+        startLoading(GENERATING_LABELS[kind], JOB_NOTE, Date.now());
         renderAll();
 
         var body = { book: context.bookId, code: context.code, kind: kind };
-        if (kind !== 'mindmap') body.address = context.address;
+        if (kind !== 'mindmap') body.address = address;
+        if (typeof retryOf === 'string' && retryOf !== '') body.retryOf = retryOf;
         try {
           var data = await requestJson(ENDPOINTS.generate, {
             method: 'POST',
@@ -1232,6 +1612,13 @@
             signal: state.controller.signal,
           });
           if (epoch !== state.epoch) return;
+          if (data && data.job && typeof data.job === 'object') {
+            var job = activeJobFromServer(data.job);
+            if (job === null) throw new Error('服务返回的任务信息不完整，请稍后重试。');
+            adoptJob(job);
+            return;
+          }
+          // Compatibility with an older synchronous server: 200 {figure}.
           var figure = expectFigure(data);
           clearBusy();
           state.banner = '';
@@ -1254,6 +1641,7 @@
 
         state.busy = 'select';
         state.banner = '';
+        state.jobFailure = null;
         state.fieldErrors = { title: '', edit: '', revise: '' };
         state.editorFeedback = '';
         startLoading('正在载入图稿', '正在读取已保存的插图。', null);
@@ -1265,8 +1653,27 @@
           });
           if (epoch !== state.epoch) return;
           var figure = expectFigure(data);
+          var running = activeJobFromRow(figure);
           clearBusy();
+          if (running) {
+            adoptJob(running);
+            return;
+          }
+          var failure = failureFromRow(figure);
+          if (failure && failure.mode === 'new') {
+            state.figure = null;
+            state.selectedId = typeof figure.id === 'string' ? figure.id : id;
+            state.jobFailure = failure;
+            state.banner = '';
+            renderAll();
+            return;
+          }
           showFigure(figure, { feedback: '' });
+          if (failure && failure.mode === 'revise') {
+            state.jobFailure = failure;
+            state.banner = sentence('上次修改失败：' + failure.message) + '原来的图稿仍保留，可以修改要求后再试。';
+            renderAll();
+          }
         } catch (error) {
           if (epoch !== state.epoch || isAbortError(error)) return;
           clearBusy();
@@ -1275,12 +1682,12 @@
         }
       }
 
-      /** Send the current doc plus a natural-language change request to the AI endpoint. */
+      /** Send the current doc plus a natural-language change request as a background job. */
       async function reviseFigure() {
         var figure = state.figure;
         var context = state.context;
         var epoch = state.epoch;
-        if (!figure || !contextReady() || state.busy) return;
+        if (!figure || !contextReady() || state.busy || state.activeJob) return;
         var instruction = els.instructionInput.value.trim();
         if (instruction === '') {
           setFieldError('revise', '请先填写修改要求。');
@@ -1299,10 +1706,11 @@
         if (address !== '') body.address = address;
 
         state.busy = 'revise';
+        state.jobFailure = null;
         state.banner = '';
         state.fieldErrors = { title: '', edit: '', revise: '' };
         state.editorFeedback = '';
-        startLoading('正在按你的要求修改', 'AI 正在重画这张图，通常需要几十秒。', Date.now());
+        startLoading('正在按你的要求修改', REVISE_NOTE, Date.now());
         renderAll();
         try {
           var data = await requestJson(ENDPOINTS.generate, {
@@ -1311,6 +1719,13 @@
             signal: state.controller.signal,
           });
           if (epoch !== state.epoch) return;
+          if (data && data.job && typeof data.job === 'object') {
+            var job = activeJobFromServer(data.job);
+            if (job === null) throw new Error('服务返回的任务信息不完整，请稍后重试。');
+            adoptJob(job);
+            return;
+          }
+          // Compatibility with an older synchronous server: 200 {figure}.
           var next = expectFigure(data);
           clearBusy();
           state.banner = '';
@@ -1323,6 +1738,13 @@
             + (state.figure ? '原来的图稿仍保留，可以稍后重试。' : '');
           renderAll();
         }
+      }
+
+      /** Retry the failed generation placeholder shown in the stage, reusing its row. */
+      function retryFailedJob() {
+        var failure = state.jobFailure;
+        if (!failure || failure.mode !== 'new' || state.busy || state.activeJob) return;
+        void generateNew(failure.kind, failure.id, failure.address);
       }
 
       /** Parse the advanced JSON, put the title input into doc.title, then save as draft. */
@@ -1511,20 +1933,35 @@
 
       function handleOpen(payload) {
         var context = normalizeOpenPayload(payload);
+        if (!context.bookId || !context.code) {
+          resetForContext(context);
+          return;
+        }
+        if (sameContext(state.context, context)) {
+          // Replay/reopen: keep the frame's state, the poll timer and the
+          // in-flight job. Query the same job again instead of starting (and
+          // paying for) a new one. A different action alone is still a replay.
+          if (state.activeJob) {
+            if (!state.pollInFlight) {
+              stopJobPolling();
+              void pollJob(state.epoch);
+            }
+          } else if (!state.busy) {
+            void loadGallery(state.epoch);
+          }
+          return;
+        }
         resetForContext(context);
-        if (!contextReady()) return;
-
         var epoch = state.epoch;
         void loadGallery(epoch);
-
-        var autoKind = ACTION_KINDS[context.action] || null;
-        if (autoKind === 'mindmap' || (autoKind !== null && context.address !== '')) {
-          void generateNew(autoKind); // opening this action is the user's consent
-        }
+        // Opening only prepares the context and gallery. Generation is started
+        // exclusively by the workbench's own toolbar buttons.
       }
 
       function handleParentClose() {
-        resetForContext(emptyContext());
+        // Closing the overlay only hides it in the parent. Deliberately keep
+        // the context, figure, poll timer and in-flight job untouched so a
+        // reopen can pick the same job back up without aborting it or paying twice.
       }
 
       // ---- Event wiring -------------------------------------------------------
@@ -1543,6 +1980,10 @@
       });
       els.btnClose.addEventListener('click', function () {
         window.parent.postMessage({ type: 'pdfdesk-ext:close' }, '*');
+      });
+      els.btnRetryJob.addEventListener('click', function () {
+        if (state.busy) return;
+        retryFailedJob();
       });
       els.btnBannerDismiss.addEventListener('click', function () {
         setBanner('');

@@ -16,8 +16,13 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 /** On-disk metadata format. */
 export const ILLUSTRATION_FORMAT = 1
 
-/** Statuses a stored figure may carry. */
-export const ILLUSTRATION_STATUSES = Object.freeze(['draft', 'confirmed'])
+/**
+ * Statuses a stored figure may carry. `generating` and `failed` are durable
+ * job placeholders: they carry no rendered document yet (and are never written
+ * by `writeFigure`, which only stores complete drafts/confirmations). Existing
+ * `draft`/`confirmed` records are read exactly as before.
+ */
+export const ILLUSTRATION_STATUSES = Object.freeze(['draft', 'confirmed', 'generating', 'failed'])
 
 /** The same short-id shape the illustration schema enforces. */
 const FIGURE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/u
@@ -143,10 +148,41 @@ function dimensionOf(value) {
 
 /**
  * @param {unknown} value - candidate status.
- * @returns {'draft'|'confirmed'} a known status, draft by default.
+ * @returns {'draft'|'confirmed'|'generating'|'failed'} a known status, draft by default.
  */
 function statusOf(value) {
-  return value === 'confirmed' ? 'confirmed' : 'draft'
+  return value === 'confirmed' || value === 'generating' || value === 'failed' ? value : 'draft'
+}
+
+/**
+ * @param {unknown} value - candidate error details.
+ * @returns {{code: string, message: string}|null} bounded error, or null.
+ */
+function errorOf(value) {
+  if (!isRecord(value)) return null
+  const message = textOf(value.message, 600)
+  if (message === '') return null
+  return { code: textOf(value.code, 60) || 'failed', message }
+}
+
+/**
+ * @param {unknown} value - candidate revision job metadata.
+ * @returns {object|null} normalized job metadata, or null when unusable.
+ */
+function jobOf(value) {
+  if (!isRecord(value) || (value.state !== 'generating' && value.state !== 'failed')) return null
+  const error = errorOf(value.error)
+  const startedAt = stampOf(value.startedAt)
+  const finishedAt = stampOf(value.finishedAt)
+  const instruction = textOf(value.instruction, 2000)
+  return {
+    mode: value.mode === 'revise' ? 'revise' : 'new',
+    state: value.state,
+    startedAt,
+    ...(finishedAt > 0 ? { finishedAt } : {}),
+    ...(error === null ? {} : { error }),
+    ...(instruction === '' ? {} : { instruction }),
+  }
 }
 
 /**
@@ -163,10 +199,12 @@ export function figureMeta(record) {
     address: record.address,
     book: record.book,
     code: record.code,
-    width: record.width,
-    height: record.height,
+    width: record.width === undefined ? 0 : record.width,
+    height: record.height === undefined ? 0 : record.height,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    ...(record.error === undefined ? {} : { error: record.error }),
+    ...(record.job === undefined ? {} : { job: record.job }),
   }
 }
 
@@ -180,23 +218,31 @@ export function figureMeta(record) {
  */
 function recordOf(parsed, book, code, id) {
   if (!isRecord(parsed) || parsed.format !== ILLUSTRATION_FORMAT) return null
-  if (parsed.id !== id || typeof parsed.kind !== 'string' || !isRecord(parsed.doc)) return null
+  if (parsed.id !== id || typeof parsed.kind !== 'string') return null
+  const status = statusOf(parsed.status)
+  const hasDoc = isRecord(parsed.doc)
   const width = dimensionOf(parsed.width)
   const height = dimensionOf(parsed.height)
-  if (width === 0 || height === 0) return null
+  if (status === 'draft' || status === 'confirmed') {
+    if (!hasDoc || width === 0 || height === 0) return null
+  }
+  const error = errorOf(parsed.error)
+  const job = jobOf(parsed.job)
   return {
     id,
     kind: parsed.kind,
     title: textOf(parsed.title, 200),
-    status: statusOf(parsed.status),
+    status,
     address: textOf(parsed.address, 200),
     book,
     code,
-    doc: parsed.doc,
+    ...(hasDoc ? { doc: parsed.doc } : {}),
     width,
     height,
     createdAt: stampOf(parsed.createdAt),
     updatedAt: stampOf(parsed.updatedAt),
+    ...(error === null ? {} : { error }),
+    ...(job === null ? {} : { job }),
   }
 }
 
@@ -212,16 +258,22 @@ export async function readFigure(target, book, code, id) {
   const paths = figurePaths(target, book, code, id)
   if (paths === null) return null
   let parsed
-  let svg
   try {
-    const [rawJson, rawSvg] = await Promise.all([readFile(paths.json, 'utf8'), readFile(paths.svg, 'utf8')])
-    parsed = JSON.parse(rawJson)
-    svg = rawSvg
+    parsed = JSON.parse(await readFile(paths.json, 'utf8'))
   } catch {
     return null
   }
   const record = recordOf(parsed, book, code, id)
-  if (record === null || typeof svg !== 'string' || svg.trim() === '') return null
+  if (record === null) return null
+  // Job placeholders deliberately have no rendered document/SVG yet.
+  if (record.status === 'generating' || record.status === 'failed') return { ...record, svg: '' }
+  let svg
+  try {
+    svg = await readFile(paths.svg, 'utf8')
+  } catch {
+    return null
+  }
+  if (typeof svg !== 'string' || svg.trim() === '') return null
   return { ...record, svg }
 }
 
@@ -287,7 +339,8 @@ export async function writeFigure(target, book, code, input) {
     id: input.id,
     kind: typeof input.doc.kind === 'string' ? input.doc.kind : '',
     title: textOf(input.doc.title, 200),
-    status: statusOf(input.status),
+    // A complete figure never carries a job placeholder status or stale error.
+    status: input.status === 'confirmed' ? 'confirmed' : 'draft',
     address: textOf(input.address, 200),
     book,
     code,
@@ -312,6 +365,154 @@ export async function writeFigure(target, book, code, input) {
     throw error
   }
   return { ...figureMeta(record), doc: record.doc, svg: input.svg }
+}
+
+/**
+ * Write one JSON file atomically (temp file in the same folder + rename).
+ * @param {{json: string, svg: string}} paths - the figure's paths.
+ * @param {object} record - JSON-serializable record.
+ * @returns {Promise<void>} resolves after the rename.
+ */
+async function writeJsonRecord(paths, record) {
+  const json = `${JSON.stringify(record, null, 2)}\n`
+  await mkdir(dirname(paths.json), { recursive: true })
+  const temp = `${paths.json}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temp, json, 'utf8')
+    await rename(temp, paths.json)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+/**
+ * Read a raw JSON record that passes the same shape rules as listing.
+ * @param {{json: string, svg: string}} paths - the figure's paths.
+ * @param {string} book - canonical book id.
+ * @param {string} code - canonical chapter code.
+ * @param {string} id - figure id.
+ * @returns {Promise<object|null>} the raw JSON object, or null.
+ */
+async function readRawRecord(paths, book, code, id) {
+  try {
+    const parsed = JSON.parse(await readFile(paths.json, 'utf8'))
+    return recordOf(parsed, book, code, id) === null ? null : parsed
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Persist a generation job's placeholder as a figure row (no doc or SVG yet).
+ * Used for `status: 'generating'` and, when the job fails, `status: 'failed'`.
+ * Reusing the same id for a retry keeps the gallery free of duplicates.
+ *
+ * @param {{libraryDir: string}|string} target - library entry or root.
+ * @param {string} book - canonical book id.
+ * @param {string} code - canonical chapter code.
+ * @param {{id: string, kind: string, title?: string, address?: string, status?: 'generating'|'failed', error?: object, createdAt?: number, updatedAt?: number}} input - placeholder content.
+ * @returns {Promise<object>} the stored placeholder metadata.
+ */
+export async function writeFigurePlaceholder(target, book, code, input) {
+  if (!isRecord(input) || !isFigureId(input.id)) {
+    throw Object.assign(new Error('图 id 不合法'), { code: 'invalid-id' })
+  }
+  if (typeof input.kind !== 'string' || input.kind === '') {
+    throw Object.assign(new Error('图类型不合法'), { code: 'invalid-figure' })
+  }
+  const paths = figurePaths(target, book, code, input.id)
+  if (paths === null) throw Object.assign(new Error('图路径不合法'), { code: 'invalid-path' })
+  const raw = await readRawRecord(paths, book, code, input.id)
+  const now = Date.now()
+  const createdAt = stampOf(input.createdAt) || stampOf(raw?.createdAt) || now
+  const updatedAt = stampOf(input.updatedAt) || now
+  const error = errorOf(input.error)
+  const record = {
+    format: ILLUSTRATION_FORMAT,
+    id: input.id,
+    kind: input.kind,
+    title: textOf(input.title, 200),
+    status: input.status === 'failed' ? 'failed' : 'generating',
+    address: textOf(input.address, 200),
+    book,
+    code,
+    createdAt,
+    updatedAt,
+    ...(error === null ? {} : { error }),
+  }
+  await writeJsonRecord(paths, record)
+  const written = await readRawRecord(paths, book, code, input.id)
+  const parsed = written === null ? null : recordOf(written, book, code, input.id)
+  if (parsed === null) throw Object.assign(new Error('生成任务占位写入后无法读回'), { code: 'store-failed' })
+  return figureMeta(parsed)
+}
+
+/**
+ * Attach, update, or clear the background revision job metadata on a complete
+ * figure without touching its document, SVG, or draft/confirmed status.
+ *
+ * @param {{libraryDir: string}|string} target - library entry or root.
+ * @param {string} book - canonical book id.
+ * @param {string} code - canonical chapter code.
+ * @param {string} id - figure id.
+ * @param {object|null} job - job metadata, or null to clear it.
+ * @returns {Promise<object|null>} updated metadata, or null when no complete figure exists.
+ */
+export async function setFigureJob(target, book, code, id, job) {
+  if (!isFigureId(id)) throw Object.assign(new Error('图 id 不合法'), { code: 'invalid-id' })
+  const paths = figurePaths(target, book, code, id)
+  if (paths === null) throw Object.assign(new Error('图路径不合法'), { code: 'invalid-path' })
+  const raw = await readRawRecord(paths, book, code, id)
+  if (raw === null) return null
+  const record = recordOf(raw, book, code, id)
+  if (record === null || !isRecord(record.doc)) return null
+  const next = { ...raw }
+  if (job === null || job === undefined) {
+    delete next.job
+  } else {
+    const normalized = jobOf(job)
+    if (normalized === null) throw Object.assign(new Error('任务状态不合法'), { code: 'invalid-job' })
+    next.job = normalized
+  }
+  await writeJsonRecord(paths, next)
+  const written = await readRawRecord(paths, book, code, id)
+  const parsed = written === null ? null : recordOf(written, book, code, id)
+  if (parsed === null) throw Object.assign(new Error('任务状态写入后无法读回'), { code: 'store-failed' })
+  return figureMeta(parsed)
+}
+
+/**
+ * Mark one still-`generating` placeholder as failed. Used when a persisted
+ * job has no live worker in this process (for example after a DSH restart).
+ * If the record is no longer `generating`, nothing is changed.
+ *
+ * @param {{libraryDir: string}|string} target - library entry or root.
+ * @param {string} book - canonical book id.
+ * @param {string} code - canonical chapter code.
+ * @param {string} id - figure id.
+ * @param {{code?: string, message?: string}} error - failure details.
+ * @returns {Promise<object|null>} updated metadata, or null when nothing changed.
+ */
+export async function failFigurePlaceholder(target, book, code, id, error) {
+  if (!isFigureId(id)) return null
+  const paths = figurePaths(target, book, code, id)
+  if (paths === null) return null
+  const raw = await readRawRecord(paths, book, code, id)
+  if (raw === null) return null
+  const record = recordOf(raw, book, code, id)
+  if (record === null || record.status !== 'generating') return null
+  const normalizedError = errorOf(error) || { code: 'failed', message: '生成失败，请重试' }
+  const next = {
+    ...raw,
+    status: 'failed',
+    error: normalizedError,
+    updatedAt: Date.now(),
+  }
+  await writeJsonRecord(paths, next)
+  const written = await readRawRecord(paths, book, code, id)
+  const parsed = written === null ? null : recordOf(written, book, code, id)
+  return parsed === null ? null : figureMeta(parsed)
 }
 
 /**

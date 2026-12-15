@@ -22,11 +22,15 @@ import {
 } from './illustration/index.js'
 import {
   deleteFigure,
+  failFigurePlaceholder,
+  figureMeta,
   isFigureId,
   listFigures as listStoredFigures,
   newFigureId,
   readFigure as readStoredFigure,
+  setFigureJob,
   writeFigure,
+  writeFigurePlaceholder,
 } from './illustration-store.js'
 
 /** The routes the companion registers on the Host web server. */
@@ -49,6 +53,12 @@ export const ILLUSTRATION_EXTENSION = Object.freeze({
 /** Largest JSON body a mutation route reads. */
 export const ILLUSTRATION_BODY_LIMIT = 512 * 1024
 
+/**
+ * Most generation jobs one service runs at the same time. A duplicate request
+ * for the same context reuses its job and never counts against this cap.
+ */
+export const ILLUSTRATION_MAX_JOBS = 3
+
 const MAX_INSTRUCTION_CHARS = 2000
 const MAX_CURRENT_CHARS = 12000
 const MAX_NOTES_CHARS = 14000
@@ -61,6 +71,8 @@ const MAX_ERROR_LINES = 8
 const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
 const REASONING_ORDER = ['high', 'medium', 'low', 'minimal', 'none', 'off']
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+const JOB_INTERRUPTED_NEW = Object.freeze({ code: 'interrupted', message: '上次生成被中断（服务可能已重启），请重试。' })
+const JOB_INTERRUPTED_REVISE = Object.freeze({ code: 'interrupted', message: '上次修改被中断（服务可能已重启），原图稿仍保留，可重试。' })
 
 /** The package directory (for the request-time `ui.html` read). */
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
@@ -179,6 +191,28 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   const connectionOf = dependency('connection', 'connection')
 
   /**
+   * Background jobs owned by this service instance. Persisted placeholders are
+   * the durable source of truth across a restart; these maps only track the
+   * workers that are actually running here right now.
+   * @type {Map<string, object>}
+   */
+  const activeJobs = new Map()
+  /** @type {Map<string, object>} */
+  const activeByContext = new Map()
+
+  /**
+   * One chapter/kind/address is the single-flight unit: double clicks, a second
+   * tab or a reopened workbench ask for the same job instead of paying twice.
+   * @param {{book: string, code: string}} context - canonical chapter.
+   * @param {string} kind - illustration kind.
+   * @param {string} address - canonical card address ('' for mindmaps).
+   * @returns {string} map key.
+   */
+  function contextKeyOf(context, kind, address) {
+    return [context.book, context.code, kind, address].join('\u0000')
+  }
+
+  /**
    * Resolve one canonical chapter through the workbench seam.
    * @param {unknown} book - requested book id.
    * @param {unknown} code - requested chapter code.
@@ -229,7 +263,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
    */
   async function listFigures(book, code) {
     const context = await chapterOf(book, code)
-    return await listStoredFigures(context.library, context.book, context.code)
+    return await listChapterFigures(context)
   }
 
   /**
@@ -242,9 +276,87 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   async function readFigure(book, code, id) {
     if (!isFigureId(id)) fail(400, 'invalid-id', '图 id 不合法')
     const context = await chapterOf(book, code)
-    const figure = await readStoredFigure(context.library, context.book, context.code, id)
+    let figure = await readStoredFigure(context.library, context.book, context.code, id)
     if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    if (needsReconcile(figure)) {
+      figure = await reconcileFigure(context, figure)
+      if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    }
     return figure
+  }
+
+  /**
+   * A persisted `generating` marker whose worker is not running in this
+   * process was left behind by a crash/restart. The next read turns it into a
+   * visible, retryable failure instead of an eternal spinner or empty result.
+   * @param {object} figure - stored figure or placeholder.
+   * @returns {boolean} whether this row needs reconciliation.
+   */
+  function needsReconcile(figure) {
+    if (figure === null || activeJobs.has(figure.id)) return false
+    return figure.status === 'generating' || (isRecord(figure.job) && figure.job.state === 'generating')
+  }
+
+  /**
+   * Replace a stale `generating` marker with a durable failure placeholder.
+   * @param {object} context - canonical chapter context.
+   * @param {object} figure - stored figure or placeholder.
+   * @returns {Promise<object|null>} the re-read figure.
+   */
+  async function reconcileFigure(context, figure) {
+    if (figure.status === 'generating') {
+      await failFigurePlaceholder(context.library, context.book, context.code, figure.id, JOB_INTERRUPTED_NEW).catch(() => null)
+    } else if (isRecord(figure.job) && figure.job.state === 'generating') {
+      await setFigureJob(context.library, context.book, context.code, figure.id, {
+        ...figure.job,
+        mode: figure.job.mode === 'revise' ? 'revise' : 'new',
+        state: 'failed',
+        finishedAt: Date.now(),
+        error: JOB_INTERRUPTED_REVISE,
+      }).catch(() => null)
+    }
+    return await readStoredFigure(context.library, context.book, context.code, figure.id)
+  }
+
+  /**
+   * List a chapter and reconcile any stale job placeholders first.
+   * @param {object} context - canonical chapter context.
+   * @returns {Promise<object[]>} metadata rows.
+   */
+  async function listChapterFigures(context) {
+    const rows = await listStoredFigures(context.library, context.book, context.code)
+    let touched = false
+    for (const row of rows) {
+      if (!needsReconcile(row)) continue
+      const stored = await readStoredFigure(context.library, context.book, context.code, row.id)
+      if (stored === null) continue
+      await reconcileFigure(context, stored)
+      touched = true
+    }
+    return touched ? await listStoredFigures(context.library, context.book, context.code) : rows
+  }
+
+  /**
+   * Public job state for one figure id (used by the workbench poll loop).
+   * @param {string} book - canonical book id.
+   * @param {string} code - canonical chapter code.
+   * @param {string} id - figure/job id.
+   * @returns {Promise<{job: object, figure: object|null}>} job and metadata.
+   */
+  async function getJob(book, code, id) {
+    if (!isFigureId(id)) fail(400, 'invalid-id', '图 id 不合法')
+    const context = await chapterOf(book, code)
+    const active = activeJobs.get(id)
+    if (active !== undefined && active.book === context.book && active.code === context.code) {
+      return { job: jobView(active), figure: active.placeholderMeta || null }
+    }
+    let figure = await readStoredFigure(context.library, context.book, context.code, id)
+    if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    if (needsReconcile(figure)) {
+      figure = await reconcileFigure(context, figure)
+      if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    }
+    return { job: persistedJobView(figure), figure: figureMeta(figure) }
   }
 
   /**
@@ -352,7 +464,11 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     }
     if (!isFigureId(doc.id)) fail(400, 'invalid-document', '图的 id 必须是以字母开头的短字符串')
     const context = await chapterOf(input.book, input.code)
+    if (activeJobs.has(doc.id)) fail(409, 'job-in-progress', '这张图正在后台生成或修改，请等待任务结束后再保存')
     const existing = await readStoredFigure(context.library, context.book, context.code, doc.id)
+    if (existing !== null && existing.status === 'generating') {
+      fail(409, 'job-in-progress', '这张图正在后台生成，请等待任务结束后再保存')
+    }
     const finalStatus = status === null ? (existing === null ? 'draft' : existing.status) : status
     const checked = checkDoc(doc)
     if (!checked.verdict.ok) fail(400, 'invalid-document', `图文档不合法：${errorsText(checked.verdict.errors)}`)
@@ -610,11 +726,14 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   }
 
   /**
-   * Generate one draft document synchronously and store it with its SVG.
-   * @param {object} raw - `{book,code,kind,address?,instruction?,current?}`.
-   * @returns {Promise<object>} the stored figure.
+   * Validate one generation/revision request and resolve everything needed to
+   * run it: trusted chapter context, bounded notes, and the selected model.
+   * No model call and no write happen here, so both the synchronous legacy path
+   * and the background job path share one contract.
+   * @param {object} raw - `{book,code,kind,address?,instruction?,current?,retryOf?}`.
+   * @returns {Promise<object>} the resolved generation input.
    */
-  async function generateFigure(raw) {
+  async function resolveGeneration(raw) {
     if (!isRecord(raw)) fail(400, 'invalid-body', '请求体必须是 JSON 对象')
     const kind = typeof raw.kind === 'string' ? raw.kind : ''
     if (!ILLUSTRATION_KINDS.includes(kind)) {
@@ -672,7 +791,6 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     }
     const reasoningEffort = cappedReasoningEffort(info)
     const routingId = `session-math-figure-${randomUUID()}`
-    const id = current !== null ? current.id : newFigureId()
     let guide = ''
     try {
       guide = illustrationPromptGuide(kind)
@@ -680,6 +798,19 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
       fail(500, 'guide-failed', `图格式说明不可用：${safeMessage(error)}`)
     }
     if (typeof guide !== 'string' || guide.trim() === '') fail(500, 'guide-failed', '图格式说明为空')
+    return { kind, instruction, address, context, current, notes, llm, selection, reasoningEffort, routingId, guide }
+  }
+
+  /**
+   * Run the existing generate → validate → one retry → write SVG/draft logic
+   * for a resolved input under a fixed figure id. Identity and scope always
+   * come from the trusted request, never from the model.
+   * @param {object} input - resolved generation input.
+   * @param {string} id - figure id to write.
+   * @returns {Promise<object>} the stored figure.
+   */
+  async function runGeneration(input, id) {
+    const { kind, instruction, address, context, current, notes, llm, selection, reasoningEffort, routingId, guide } = input
     let prompt = generationPrompt({
       context,
       kind,
@@ -719,7 +850,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
         const checked = checkDoc(candidate)
         if (checked.verdict.ok && checked.rendered !== undefined) {
           const savedAddress = kind === 'mindmap' ? '' : (address || scopeAddressOf(candidate) || scopeAddressOf(current))
-          await writeFigure(context.library, context.book, context.code, {
+          return await writeFigure(context.library, context.book, context.code, {
             id,
             doc: candidate,
             svg: checked.rendered.svg,
@@ -728,15 +859,300 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
             status: 'draft',
             address: savedAddress,
           })
-          const stored = await readStoredFigure(context.library, context.book, context.code, id)
-          if (stored === null) fail(500, 'store-failed', '图已写入但无法读回')
-          return stored
         }
         lastProblem = errorsText(checked.verdict.errors)
       }
       if (attempt === 0) prompt = retryPrompt(prompt, lastProblem)
     }
     fail(422, 'invalid-document', `模型两次生成的图文档都未通过校验：${lastProblem}`)
+  }
+
+  /**
+   * Generate one draft document synchronously and store it with its SVG.
+   * Kept as the legacy synchronous contract (`mode: 'sync'` on the route and
+   * the exported service method).
+   * @param {object} raw - `{book,code,kind,address?,instruction?,current?}`.
+   * @returns {Promise<object>} the stored figure.
+   */
+  async function generateFigure(raw) {
+    const input = await resolveGeneration(raw)
+    const id = input.current !== null ? input.current.id : newFigureId()
+    return await runGeneration(input, id)
+  }
+
+  /**
+   * Public metadata of one active job.
+   * @param {object} job - internal job object.
+   * @returns {object} JSON-serializable job view.
+   */
+  function jobView(job) {
+    return {
+      id: job.id,
+      jobId: job.id,
+      figureId: job.id,
+      state: job.state,
+      mode: job.mode,
+      kind: job.kind,
+      address: job.address,
+      book: job.book,
+      code: job.code,
+      startedAt: job.startedAt,
+      ...(typeof job.finishedAt === 'number' && job.finishedAt > 0 ? { finishedAt: job.finishedAt } : {}),
+      ...(isRecord(job.error) ? { error: job.error } : {}),
+      ...(job.mode === 'revise' && typeof job.instruction === 'string' && job.instruction !== ''
+        ? { instruction: job.instruction }
+        : {}),
+    }
+  }
+
+  /**
+   * Job view derived from a persisted row (used by `GET /job`).
+   * @param {object} figure - stored figure or placeholder.
+   * @returns {object} JSON-serializable job view.
+   */
+  function persistedJobView(figure) {
+    const base = {
+      id: figure.id,
+      jobId: figure.id,
+      figureId: figure.id,
+      kind: figure.kind,
+      address: figure.address || '',
+      book: figure.book,
+      code: figure.code,
+    }
+    const startedAt = Number(figure.createdAt) || Number(figure.updatedAt) || Date.now()
+    if (figure.status === 'generating') {
+      return { ...base, state: 'generating', mode: 'new', startedAt }
+    }
+    if (isRecord(figure.job) && figure.job.state === 'generating') {
+      return {
+        ...base,
+        state: 'generating',
+        mode: figure.job.mode === 'revise' ? 'revise' : 'new',
+        startedAt: Number(figure.job.startedAt) || startedAt,
+        ...(typeof figure.job.instruction === 'string' && figure.job.instruction !== ''
+          ? { instruction: figure.job.instruction }
+          : {}),
+      }
+    }
+    if (figure.status === 'failed') {
+      return {
+        ...base,
+        state: 'failed',
+        mode: 'new',
+        startedAt,
+        ...(Number(figure.updatedAt) > 0 ? { finishedAt: Number(figure.updatedAt) } : {}),
+        error: isRecord(figure.error) ? figure.error : { code: 'failed', message: '生成失败，请重试。' },
+      }
+    }
+    if (isRecord(figure.job) && figure.job.state === 'failed') {
+      return {
+        ...base,
+        state: 'failed',
+        mode: figure.job.mode === 'revise' ? 'revise' : 'new',
+        startedAt: Number(figure.job.startedAt) || startedAt,
+        ...(Number(figure.job.finishedAt) > 0 ? { finishedAt: Number(figure.job.finishedAt) } : {}),
+        error: isRecord(figure.job.error) ? figure.job.error : { code: 'failed', message: '修改失败，请重试。' },
+        ...(typeof figure.job.instruction === 'string' && figure.job.instruction !== ''
+          ? { instruction: figure.job.instruction }
+          : {}),
+      }
+    }
+    return {
+      ...base,
+      state: 'done',
+      mode: 'new',
+      startedAt,
+      ...(Number(figure.updatedAt) > 0 ? { finishedAt: Number(figure.updatedAt) } : {}),
+    }
+  }
+
+  /**
+   * Bound one thrown background error into the persisted failure shape.
+   * @param {unknown} error - thrown error.
+   * @returns {{code: string, message: string}} failure details.
+   */
+  function jobFailureOf(error) {
+    if (error instanceof IllustrationServiceError) {
+      return { code: error.code, message: String(error.message).slice(0, 600) }
+    }
+    return { code: 'internal-error', message: '生成任务失败，请稍后重试' }
+  }
+
+  /**
+   * Start one background job (or return the already-running job for the same
+   * context). Validation/model-resolution errors still fail the POST directly;
+   * once accepted, all model/validation/save work runs detached from the HTTP
+   * response and its result or failure is persisted.
+   *
+   * @param {object} raw - `{book,code,kind,address?,instruction?,current?,retryOf?}`.
+   * @returns {Promise<{job: object, figure: object|null, deduplicated: boolean}>} accepted job.
+   */
+  async function startGenerateJob(raw) {
+    const input = await resolveGeneration(raw)
+    const { context, kind, address, instruction, current } = input
+    const key = contextKeyOf(context, kind, address)
+    const running = activeByContext.get(key)
+    if (running !== undefined) {
+      return { job: jobView(running), figure: running.placeholderMeta || null, deduplicated: true }
+    }
+    if (activeByContext.size >= ILLUSTRATION_MAX_JOBS) {
+      fail(429, 'too-many-jobs', '同时生成的任务太多，请等前面的图生成完再试')
+    }
+
+    const mode = current !== null ? 'revise' : 'new'
+    let id = ''
+    if (mode === 'revise') {
+      id = current.id
+    } else {
+      const rows = await listChapterFigures(context)
+      const raced = activeByContext.get(key)
+      if (raced !== undefined) {
+        return { job: jobView(raced), figure: raced.placeholderMeta || null, deduplicated: true }
+      }
+      if (activeByContext.size >= ILLUSTRATION_MAX_JOBS) {
+        fail(429, 'too-many-jobs', '同时生成的任务太多，请等前面的图生成完再试')
+      }
+      const retryRaw = raw.retryOf
+      const retryOf = typeof retryRaw === 'string' ? retryRaw.trim() : ''
+      if (retryRaw !== undefined && retryRaw !== null && retryRaw !== '' && typeof retryRaw !== 'string') {
+        fail(400, 'invalid-retry', '要重试的图 id 不合法')
+      }
+      if (retryOf !== '') {
+        if (!isFigureId(retryOf)) fail(400, 'invalid-retry', '要重试的图 id 不合法')
+        const row = rows.find(item => item.id === retryOf)
+        if (row === undefined) fail(404, 'figure-not-found', '要重试的图稿不存在')
+        const rowAddress = kind === 'mindmap' ? '' : (typeof row.address === 'string' ? row.address : '')
+        if (row.status !== 'failed' || row.kind !== kind || rowAddress !== address) {
+          fail(400, 'invalid-retry', '只能重试同一上下文里生成失败的任务')
+        }
+        id = retryOf
+      } else {
+        const failed = rows.find(item => item.status === 'failed' && item.kind === kind
+          && (kind === 'mindmap' || (item.address || '') === address))
+        id = failed === undefined ? newFigureId() : failed.id
+      }
+    }
+
+    const raced = activeByContext.get(key)
+    if (raced !== undefined) {
+      return { job: jobView(raced), figure: raced.placeholderMeta || null, deduplicated: true }
+    }
+    const sameFigure = activeJobs.get(id)
+    if (sameFigure !== undefined) {
+      return { job: jobView(sameFigure), figure: sameFigure.placeholderMeta || null, deduplicated: true }
+    }
+    if (activeByContext.size >= ILLUSTRATION_MAX_JOBS) {
+      fail(429, 'too-many-jobs', '同时生成的任务太多，请等前面的图生成完再试')
+    }
+
+    const now = Date.now()
+    const job = {
+      id,
+      mode,
+      kind,
+      address,
+      book: context.book,
+      code: context.code,
+      startedAt: now,
+      state: 'generating',
+      instruction: mode === 'revise' ? instruction : '',
+      key,
+      placeholderMeta: null,
+    }
+    // Reserve synchronously before awaiting the placeholder write so that a
+    // concurrent duplicate can only attach to this job, never start another.
+    activeByContext.set(key, job)
+    activeJobs.set(id, job)
+    try {
+      if (mode === 'revise') {
+        const stored = await readStoredFigure(context.library, context.book, context.code, id)
+        if (stored !== null) {
+          job.placeholderMeta = await setFigureJob(context.library, context.book, context.code, id, {
+            mode: 'revise',
+            state: 'generating',
+            startedAt: now,
+            instruction,
+          })
+        }
+      } else {
+        job.placeholderMeta = await writeFigurePlaceholder(context.library, context.book, context.code, {
+          id,
+          kind,
+          title: '',
+          address,
+          status: 'generating',
+          createdAt: now,
+          updatedAt: now,
+        })
+      }
+    } catch (error) {
+      if (activeByContext.get(key) === job) activeByContext.delete(key)
+      if (activeJobs.get(id) === job) activeJobs.delete(id)
+      if (error instanceof IllustrationServiceError) throw error
+      fail(500, 'job-start-failed', `无法创建生成任务：${safeMessage(error)}`)
+    }
+    void runJob(job, input)
+    return { job: jobView(job), figure: job.placeholderMeta, deduplicated: false }
+  }
+
+  /**
+   * Detached worker for one accepted job. Never rejects: success writes the
+   * draft/updated figure, failure writes a durable failed placeholder (new
+   * generation) or failed job metadata while preserving the previous figure
+   * (revision), then the job always leaves the active maps.
+   * @param {object} job - internal job object.
+   * @param {object} input - resolved generation input.
+   * @returns {Promise<void>} resolves when done/failed state is persisted.
+   */
+  async function runJob(job, input) {
+    const context = input.context
+    try {
+      const figure = await runGeneration(input, job.id)
+      job.state = 'done'
+      job.finishedAt = Date.now()
+      job.figure = figure
+    } catch (error) {
+      const failure = jobFailureOf(error)
+      const finishedAt = Date.now()
+      // Persist before publishing the failed state: a poll that observes
+      // `failed` must also see the failed row/figure metadata on disk.
+      try {
+        if (job.mode === 'revise') {
+          const stored = await readStoredFigure(context.library, context.book, context.code, job.id)
+          if (stored !== null && (stored.status === 'draft' || stored.status === 'confirmed')) {
+            job.placeholderMeta = await setFigureJob(context.library, context.book, context.code, job.id, {
+              mode: 'revise',
+              state: 'failed',
+              startedAt: job.startedAt,
+              finishedAt,
+              error: failure,
+              instruction: job.instruction,
+            })
+          }
+        } else {
+          job.placeholderMeta = await writeFigurePlaceholder(context.library, context.book, context.code, {
+            id: job.id,
+            kind: job.kind,
+            address: job.address,
+            status: 'failed',
+            error: failure,
+            createdAt: job.startedAt,
+            updatedAt: finishedAt,
+          })
+        }
+      } catch {
+        // The in-memory job view still reports this failure right now; if the
+        // disk write failed too, the next read turns the generating marker into
+        // an interrupted failure instead of an empty result.
+      }
+      job.state = 'failed'
+      job.finishedAt = finishedAt
+      job.error = failure
+    } finally {
+      if (activeByContext.get(job.key) === job) activeByContext.delete(job.key)
+      if (activeJobs.get(job.id) === job) activeJobs.delete(job.id)
+    }
   }
 
   /**
@@ -858,6 +1274,27 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   }
 
   /**
+   * The route now accepts jobs by default. Old callers can keep the previous
+   * synchronous response (HTTP 200 `{ok:true, figure}`) by asking for it:
+   * `mode: 'sync'` in the body, `?mode=sync` / `?wait=1` / `?sync=1`, or a
+   * `Prefer: wait=…` header. No marker means the new 202 job contract.
+   * @param {object} request - Node IncomingMessage.
+   * @param {URL} url - parsed request URL.
+   * @param {unknown} body - parsed JSON body.
+   * @returns {boolean} whether to run the legacy synchronous path.
+   */
+  function wantsSyncGeneration(request, url, body) {
+    if (isRecord(body) && body.mode === 'sync') return true
+    for (const key of ['mode', 'sync']) {
+      if (url.searchParams.get(key) === 'sync' || url.searchParams.get(key) === '1') return true
+    }
+    if (url.searchParams.get('wait') === '1') return true
+    const headers = isRecord(request?.headers) ? request.headers : {}
+    const prefer = typeof headers.prefer === 'string' ? headers.prefer.toLowerCase() : ''
+    return prefer.split(',').some(part => part.trim().startsWith('wait'))
+  }
+
+  /**
    * Prefix handler. When wired via `webServer`, `request.url` is still the full
    * `/math-figure/...` path; trailing slashes are ignored.
    * @param {object} request - Node IncomingMessage.
@@ -923,12 +1360,33 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
         sendJson(response, 200, { ok: true, figure })
         return
       }
+      if (path === `${base}/job`) {
+        if (!allowsMethod(response, method, 'GET')) return
+        const result = await getJob(
+          url.searchParams.get('book') ?? '',
+          url.searchParams.get('code') ?? '',
+          url.searchParams.get('id') ?? '',
+        )
+        sendJson(response, 200, { ok: true, job: result.job, figure: result.figure })
+        return
+      }
       if (path === `${base}/generate`) {
         if (!allowsMethod(response, method, 'POST')) return
         if (!isSameOriginRequest(request)) fail(403, 'cross-origin', '拒绝跨站写入')
         const body = await readBody(request)
-        const figure = await generateFigure(body)
-        sendJson(response, 200, { ok: true, figure })
+        if (wantsSyncGeneration(request, url, body)) {
+          const figure = await generateFigure(body)
+          sendJson(response, 200, { ok: true, figure })
+          return
+        }
+        const started = await startGenerateJob(body)
+        sendJson(response, started.deduplicated ? 200 : 202, {
+          ok: true,
+          jobId: started.job.id,
+          job: started.job,
+          figure: started.figure,
+          ...(started.deduplicated ? { deduplicated: true } : {}),
+        })
         return
       }
       if (path === `${base}/save`) {
@@ -957,8 +1415,10 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     handle,
     listFigures,
     readFigure,
+    getJob,
     saveFigure,
     generateFigure,
+    startGenerateJob,
     deleteFigure: removeFigure,
     extension: ILLUSTRATION_EXTENSION,
   }
