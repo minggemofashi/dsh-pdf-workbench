@@ -12,6 +12,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import vm from 'node:vm'
 
 import { BRIDGE_ACT_TYPE, isBridgeExtensionAct, readActMessage, registerAddressFrame, resetAddressFrames } from '../src/client/features/workspace/address-bridge.js'
 import { createExtensionRegistry } from '../src/host/extensions.js'
@@ -33,6 +34,88 @@ function ok(name, condition, detail) {
 function articleOf(html) {
   const match = /<article[^>]*>([\s\S]*)<\/article>/u.exec(html)
   return match === null ? html : match[1]
+}
+function lastScriptOf(html) {
+  const open = html.lastIndexOf('<script>')
+  const close = html.lastIndexOf('</script>')
+  return open < 0 || close < open ? '' : html.slice(open + '<script>'.length, close)
+}
+
+/**
+ * The real attributes of one shipped button, read back from the rendered page.
+ * A button's label is already plain text in the fixture; only its HTML entities
+ * need turning back for the fake DOM to give the bridge the same strings.
+ * @param {string} html - the rendered page.
+ * @param {string} action - the button's `data-pdfdesk-action`.
+ * @returns {{ attrs: object, disabled: boolean } | null} the button shape, or null when it was not rendered.
+ */
+function shippedButton(html, action) {
+  const tag = new RegExp(`<button[^>]*data-pdfdesk-action="${action}"[^>]*>`, 'u').exec(html)
+  if (tag === null) return null
+  const attrs = {}
+  for (const match of tag[0].matchAll(/([a-z0-9-]+)="([^"]*)"/gu)) {
+    attrs[match[1]] = match[2].replace(/&quot;/gu, '"').replace(/&amp;/gu, '&')
+  }
+  return { attrs, disabled: /\sdisabled(?:\s|>)/u.test(tag[0]) }
+}
+
+/**
+ * Run the shipped bridge body against one fake button and report the messages
+ * it posted and whether it consumed the click. Only the handful of selector
+ * shapes the bridge asks a button during a click are understood; the point is
+ * to execute the real script and its address gate, not to emulate a browser.
+ * @param {string} html - the complete bridge document.
+ * @param {object} attrs - the button's real attributes.
+ * @param {boolean} [disabled] - whether the button is disabled.
+ * @returns {{ posted: object[], prevented: number, stopped: number, button: object }} the observed click.
+ */
+function clickBridgeButton(html, attrs, disabled = false) {
+  const posted = []
+  const listeners = { click: [] }
+  const parent = { postMessage(message) { posted.push(message) } }
+  const windowObject = {
+    parent,
+    addEventListener() {},
+    setTimeout() { return 1 },
+    requestAnimationFrame(callback) { callback(); return 1 },
+  }
+  const documentObject = {
+    scrollingElement: null,
+    addEventListener(type, handler) {
+      if (Array.isArray(listeners[type])) listeners[type].push(handler)
+    },
+    getElementById() { return null },
+    querySelectorAll() { return [] },
+  }
+  vm.runInNewContext(lastScriptOf(html), { window: windowObject, document: documentObject })
+  const button = {
+    attrs: { ...attrs },
+    parent: null,
+    disabled,
+    innerText: '',
+    getAttribute(name) {
+      return button.attrs[name] === undefined ? null : String(button.attrs[name])
+    },
+    setAttribute(name, value) { button.attrs[name] = String(value) },
+    closest(selector) {
+      for (const rule of selector.split(',').map(item => item.trim())) {
+        if (rule === '[data-pdfdesk-action]' && button.attrs['data-pdfdesk-action'] !== undefined) return button
+        if (rule === '[data-pdfdesk-address]' && button.attrs['data-pdfdesk-address'] !== undefined) return button
+        if (rule === '.pdfdesk-ext-btn' && String(button.attrs.class ?? '').split(/\s+/u).includes('pdfdesk-ext-btn')) return button
+      }
+      return null
+    },
+    querySelectorAll() { return [] },
+  }
+  const event = {
+    target: button,
+    prevented: 0,
+    stopped: 0,
+    preventDefault() { event.prevented += 1 },
+    stopPropagation() { event.stopped += 1 },
+  }
+  for (const handler of listeners.click) handler(event)
+  return { posted, prevented: event.prevented, stopped: event.stopped, button }
 }
 
 /* --------------------------------------------------------- registry -- */
@@ -93,6 +176,40 @@ function articleOf(html) {
   const printPage = await renderMarkdownHtml(markdown, { ...common, bridge: false, entryActions: registry.noteActions(), extensionPageActions: registry.pageActions() })
   const printBody = articleOf(printPage)
   ok('a print page shows no companion button or bar', !printBody.includes('ext-demo-logic') && !printBody.includes('pdfdesk-ext-bar'))
+
+  // Run the script the page actually shipped, against the attributes the page
+  // actually rendered: a page action has no address and no pages, so the old
+  // address gate dropped its click before postMessage. This is the regression
+  // that a text-only assertion on the button markup could not catch.
+  const pageButton = shippedButton(withExt, 'ext-demo-map')
+  ok('the shipped page action has no address or pages (its ext- id is the contract)',
+    pageButton !== null && pageButton.attrs['data-pdfdesk-address'] === undefined
+    && pageButton.attrs['data-pdfdesk-pages'] === undefined
+    && pageButton.attrs['data-pdfdesk-text'] === '本章导图', pageButton)
+  const clicked = pageButton === null
+    ? { posted: [], prevented: 0, stopped: 0 }
+    : clickBridgeButton(withExt, pageButton.attrs, pageButton.disabled)
+  ok('note page page-action actually posts: the bridge accepts a no-address ext act and consumes the click',
+    clicked.posted.length === 1
+    && clicked.posted[0].type === BRIDGE_ACT_TYPE
+    && clicked.posted[0].action === 'ext-demo-map'
+    && clicked.posted[0].address === ''
+    && clicked.posted[0].text === '本章导图'
+    && clicked.prevented === 1 && clicked.stopped === 1,
+    clicked)
+  const ordinaryNoAddress = clickBridgeButton(withExt, {
+    class: 'pdfdesk-ext-btn',
+    'data-pdfdesk-action': 'open-note',
+    'data-pdfdesk-text': '没有地址的普通动作',
+  })
+  ok('the address gate still drops a no-address ordinary action (no over-broad relay)',
+    ordinaryNoAddress.posted.length === 0, ordinaryNoAddress.posted)
+  const malformedExt = clickBridgeButton(withExt, {
+    class: 'pdfdesk-ext-btn',
+    'data-pdfdesk-action': 'ext-',
+    'data-pdfdesk-text': '不是合法扩展动作',
+  })
+  ok('a malformed ext- id without an address stays dropped', malformedExt.posted.length === 0, malformedExt.posted)
 }
 
 /* -------------------------------------------------- bridge act gate -- */

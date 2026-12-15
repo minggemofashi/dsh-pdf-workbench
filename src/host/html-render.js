@@ -417,7 +417,10 @@ const BRIDGE_SCRIPT = `(function () {
     if (!PAGES.test(pages)) pages = '';
     // A page action names pages, not an address: it sits on the page that
     // explains why this chapter has no address space yet (2026-12-13).
-    if (!isAddress(address) && pages === '' && action !== ALLOW_OCR) return;
+    // A companion bundle's page action (2026-12-15) names neither: its ext-
+    // action id is the whole contract, and the parent routes it to the bundle.
+    var extensionAction = /^ext-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(action);
+    if (!isAddress(address) && pages === '' && action !== ALLOW_OCR && !extensionAction) return;
     var text = own;
     if (text === '') {
       text = typeof box.innerText === 'string' ? box.innerText : '';

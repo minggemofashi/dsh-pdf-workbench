@@ -30,3 +30,12 @@
 - 验证：`node test/math-figure-illustration.test.mjs` → 退出码 0，101 项；`node test/math-figure-service.test.mjs` → 退出码 0，49 项；`node test/illustration-extensions.test.mjs` → 退出码 0，14 项；新 SVG 已用本机 Typst 栅格化抽查，三种图均可读。`node scripts/build-client.mjs --out client.js` → 成功；`node scripts/arch-snapshot.mjs`、`node scripts/check-routes.mjs`、`node test/client-build.test.mjs`、`test/client-modules.test.mjs`、`test/hook-bindings.test.mjs` 等均退出码 0。重新跑完全部 `test/*.test.mjs`：160 个文件全部退出码 0；收尾对后端作用域归一化改动后又重跑 `math-figure-service` 49 项通过。`node scripts/build-host-ui.mjs` 在当前受限沙箱仍因 esbuild JS API `spawn EPERM` 退出 1，直接运行同一 esbuild 二进制成功且 `vendor/host-ui.cjs`、`vendor/host-ui.css` 无 diff。
 - 风险：真实桌面端重启后会加载新路由和按钮；尚未在本轮做真实模型调用、浏览器截图与用户手测，实际生成质量和耗时要看下一次点击。标签目前是纯文本/Unicode 数学符号，不渲染 KaTeX/LaTeX；章导图只在图库与本章顶部按钮打开，不插入某张卡片；首版没有跨书图谱、删除按钮、版本历史或自动更新已插入块（改图后需重新加载笔记）。便携 SVG 内联仅做 `<img>` 展示，不做交互脚本。
 - 用户可见：笔记有了可选的手动数学插图工作台——可给卡片生成逻辑图/交换图或给整章生成思维导图，先在图页签预览、编辑、让 AI 修改，确认后插入到笔记；不启用附属包时阅读本体完全照旧。
+
+## T-20261215-17 · 修复笔记页「本章思维导图」点了没反应（bridge 丢弃无地址扩展动作）
+
+- 入口：笔记页顶部页面动作栏的「本章思维导图」（`src/host/html-render.js` 的 `BRIDGE_SCRIPT`；由 `extensionPageActionsHtml` 渲染 `ext-math-figure-mindmap`）；行为回归在 `test/illustration-extensions.test.mjs`。
+- 原因：页面动作按钮按设计只有 `data-pdfdesk-action` 与 `data-pdfdesk-text`，没有地址和页码；inline bridge 的地址门 `if (!isAddress(address) && pages === '' && action !== ALLOW_OCR) return;` 在 `postMessage` 之前把这唯一合法的无地址扩展动作丢掉了。Host 的 `readActMessage`、`isBridgeExtensionAct` 与 reader 的 `ext-` 转发早已支持，所以只需让 bridge 认出 `ext-…` 动作。新增/扩充回归直接执行页面实际发运的 bridge 脚本，点击从渲染结果读回的真实按钮，断言 `postMessage` 收到 `{type:'pdfdesk:act', action:'ext-math-figure-mindmap', address:'', text:'本章思维导图'}` 且点击被 `preventDefault/stopPropagation`；同时负向钉住无地址的普通动作与畸形 `ext-` id 仍被丢弃，避免过宽放行。
+- 契约：无新增接口/事件/存储键；只收紧为 bridge 与既有 Host/客户端扩展动作契约一致；页面动作按钮 markup 未变。
+- 验证：`node --check src/host/html-render.js` → 退出码 0；`node test/illustration-extensions.test.mjs` → 退出码 0，18 项（新增 4 项，其中 1 项执行真实 bridge 脚本）；`node test/html-render.test.mjs` → 503 项通过（退出码 0）；`node test/act-bridge.test.mjs` → 71 项通过（退出码 0）；`node test/note-html.test.mjs` → 121/121 通过（退出码 0）。
+- 风险：Node 行为回归用最小 fake DOM 执行真实脚本与真实渲染按钮属性，不替代 DSH 真机；需重启后手测笔记页点「本章思维导图」能打开工作台，且不会再自动生图（与后续后台任务单元一起验）。已有旧缓存页面未变。
+- 用户可见：笔记页上的「本章思维导图」按钮现在能正常打开插图工作台。
