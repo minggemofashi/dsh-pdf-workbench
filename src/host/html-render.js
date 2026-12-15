@@ -1638,17 +1638,20 @@ function nextQuizNumber(env) {
 /**
  * Render one quiz text field as inline Markdown.
  *
- * The text is escaped **before** the parser sees it, so `<script>` in a stem is
- * text and can never become a tag, while `$…$` still goes through the same
- * inline math rule every other paragraph uses (the KaTeX style sheet is already
- * shipped with the page whenever the body draws a formula).
+ * The text is parsed as written, like a walk body: the page's parser has
+ * `html: false`, so `<script>` in a stem is still text and can never become a
+ * tag. Pre-escaping would reach the math rule first and feed `&lt;` / `&amp;`
+ * to KaTeX for `$0<x<1$` or an aligned `&`, so it is left to the parser, which
+ * escapes raw HTML itself. `$…$` goes through the same inline math rule every
+ * other paragraph uses (the KaTeX style sheet is already shipped with the page
+ * whenever the body draws a formula).
  * @param {object} md - markdown-it instance.
  * @param {string} text - the raw field text.
  * @param {object} env - render environment.
  * @returns {string} inline HTML.
  */
 function quizInline(md, text, env) {
-  return md.renderInline(escapeHtml(text), env)
+  return md.renderInline(text, env)
 }
 
 /**
@@ -1744,8 +1747,12 @@ const WALK_MAX_STEPS = 8
 /** Longest step title kept, in characters; the prompt asks for 12. */
 const WALK_TITLE_LIMIT = 24
 
-/** Longest step body kept, in characters; the prompt asks for 200 across all steps. */
-const WALK_BODY_LIMIT = 240
+/**
+ * Longest step body kept, in characters. The prompt caps the Chinese
+ * characters at 200 with formulas excluded, so a compliant body can be longer
+ * than that once its `$…$` markup is counted; leave room for it.
+ */
+const WALK_BODY_LIMIT = 600
 
 /**
  * One trimmed walk text field, cut to `limit` characters.
@@ -1753,8 +1760,7 @@ const WALK_BODY_LIMIT = 240
  * The prompt asks for a 12-character title and 1–3 sentences per body, but a model
  * that overshoots still wrote a step, not a broken fence: the text is cut instead
  * of the block being dropped. The cut counts code points so a surrogate pair is
- * never split, and it ends with an ellipsis. A cut body may lose half a formula,
- * and KaTeX then shows the `$…$` source, which is what a cut sentence deserves.
+ * never split, and it ends with an ellipsis.
  * @param {unknown} value - the field from the JSON.
  * @param {number} limit - most code points to keep.
  * @returns {string} the text, or '' for anything that is not a non-empty string.
@@ -1765,6 +1771,88 @@ function walkText(value, limit) {
   if (text === '') return ''
   const chars = Array.from(text)
   return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : text
+}
+
+/**
+ * One walk body, cut to `limit` characters without cutting a formula in half.
+ *
+ * A body is inline Markdown: when it is too long, the cut must not land inside
+ * `$…$` or `$$…$$`. Leaving an opening `$` behind turns every following
+ * formula into plain text (and a `$` the reader never wrote into the printed
+ * proof). So the cut stops at the last complete formula that fits, or takes
+ * the next complete formula when the cut lands inside one; only an unclosed
+ * formula is dropped. The helper counts code points and ends with an ellipsis
+ * exactly like {@link walkText}.
+ * @param {unknown} value - the body from the JSON.
+ * @param {number} limit - most code points to keep, before any complete formula may extend the cut.
+ * @returns {string} the text, or '' for anything that is not a non-empty string.
+ */
+function walkBodyText(value, limit) {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  if (text === '') return ''
+  const chars = Array.from(text)
+  if (chars.length <= limit) return text
+  const atLimit = cut => {
+    let safe = cut
+    // Do not leave half of a backslash escape at the end.
+    let slashes = 0
+    for (let index = safe - 1; index >= 0 && chars[index] === '\\'; index -= 1) slashes += 1
+    if (slashes % 2 === 1) safe -= 1
+    while (safe > 0 && /\s/u.test(chars[safe - 1])) safe -= 1
+    return safe > 0 ? `${chars.slice(0, safe).join('')}…` : `${chars.slice(0, limit).join('')}…`
+  }
+  // Which math delimiter is open where the limit lands, and where it opened?
+  let open = -1
+  let delimiter = 1
+  let at = 0
+  while (at < limit) {
+    const char = chars[at]
+    if (char === '\\') {
+      at += 2
+      continue
+    }
+    if (char === '$') {
+      const width = chars[at + 1] === '$' ? 2 : 1
+      if (open < 0) {
+        open = at
+        delimiter = width
+      } else if (width === delimiter) {
+        open = -1
+      }
+      at += width
+      continue
+    }
+    at += 1
+  }
+  // Close the formula the limit fell into when its closing delimiter is there;
+  // an unclosed formula is dropped rather than printed as raw `$…$` source.
+  let cut = limit
+  if (open >= 0) {
+    let close = -1
+    let cursor = limit
+    while (cursor < chars.length) {
+      const char = chars[cursor]
+      if (char === '\\') {
+        cursor += 2
+        continue
+      }
+      if (char === '$') {
+        const width = chars[cursor + 1] === '$' ? 2 : 1
+        if (delimiter === 2 && width === 2) {
+          close = cursor + 2
+          break
+        }
+        if (delimiter === 1 && width === 1) {
+          close = cursor + 1
+          break
+        }
+      }
+      cursor += 1
+    }
+    cut = close >= 0 ? close : open
+  }
+  return atLimit(cut)
 }
 
 /**
@@ -1792,7 +1880,7 @@ function parseWalkSteps(content) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null
     const record = /** @type {Record<string, unknown>} */ (entry)
     const title = walkText(record.title, WALK_TITLE_LIMIT)
-    const body = walkText(record.body, WALK_BODY_LIMIT)
+    const body = walkBodyText(record.body, WALK_BODY_LIMIT)
     if (title === '' || body === '') return null
     steps.push({ title, body })
   }
@@ -5584,9 +5672,9 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-quiz-q:last-of-type { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-quiz-stem { margin: 0 0 6px; font-weight: 550; }
 .pdfdesk-doc .pdfdesk-quiz-no { margin-right: .35em; font-weight: 650; color: var(--note-text-sub); }
-.pdfdesk-doc .pdfdesk-quiz-opt { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0;
+.pdfdesk-doc .pdfdesk-quiz-opt { display: block; position: relative; padding: 2px 0 2px 24px;
   cursor: pointer; }
-.pdfdesk-doc .pdfdesk-quiz-opt > input { margin: 3px 0 0; }
+.pdfdesk-doc .pdfdesk-quiz-opt > input { position: absolute; left: 0; top: 5px; margin: 0; }
 .pdfdesk-doc .pdfdesk-quiz-opt[data-correct="1"] { color: var(--note-quiz-right); font-weight: 550; }
 .pdfdesk-doc .pdfdesk-quiz-opt[data-wrong="1"] { color: var(--note-quiz-wrong); font-weight: 550; }
 .pdfdesk-doc .pdfdesk-quiz-submit { margin-top: 12px; padding: 6px 14px; border: 1px solid var(--note-border);

@@ -1358,7 +1358,15 @@ export function createNoteRoutes(context) {
             ? prepared.source
             : await readSource(library, match.book.id, match.chapter.code)
           const exercises = await exerciseProductsOf(library, match)
-          const projected = projectNoteDocument(notebook, source, { view, exercises, skeleton: true })
+          const projected = projectNoteDocument(notebook, source, {
+            view,
+            exercises,
+            skeleton: true,
+            // The saved page is what the 按例子的证明 / 生成习题 press re-reads
+            // while its answer task runs; draw the same 「正在生成…」 card the
+            // live preview does, so the wait has a face here too.
+            pendingAnswers: pendingAnswers(match.book.id, match.chapter.code),
+          })
           // A chapter with nothing to address and no way to get one keeps the
           // fixed empty state today, and every press before it was a silent
           // no-op (2026-12-13): the entry starts no task on a chapter with no

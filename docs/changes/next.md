@@ -180,3 +180,37 @@
 
 - 全量 `test/*.test.mjs`：**167 个文件，167 通过，0 失败**（`math-figure-workbench-client` 175→190）；`arch-snapshot` / `check-routes` 不变（UI 包内改动）；根 `client.js` 未变（`client-build` 16 仍过）；`git diff --check` 干净。
 - 真实 Chromium：`wheel.png` 覆盖 Ctrl+滚轮 5 档到 250%、滚轮纵向、Shift+滚轮横向；`open-figure.png` / `c17-fixed-cards.png` 见前；尚未重启真实 DSH 手测。
+
+## T-20261216-01 · 按例子的证明尾部公式未渲染、答案占位缺失、walk/生成习题不能并行、检验理解选项错排
+
+- 入口：
+  - `src/host/html-render.js`：`WALK_BODY_LIMIT` 240→600，新增 `walkBodyText`（`parseWalkSteps` 的 body 改用它；标题仍走 `walkText`，24 字上限不变）；`quizInline` 去掉 `escapeHtml` 预转义（改 `md.renderInline(text, env)`，与 walk 一致，`html:false` 仍转义原始 HTML）；`.pdfdesk-quiz-opt` 从 `display:flex` 改 `display:block; position:relative; padding:2px 0 2px 24px`，`> input` 改 `position:absolute; left:0; top:5px; margin:0`（不改 DOM、JS、按钮）。
+  - `src/host/note-task.js`：新增 `activeAnswers`（每章 Set）、`addActiveAnswer` / `removeActiveAnswer`、`withAnswerWrite`；`liveStartOf` 同时收集 `activeTasks` 与 `activeAnswers` 的 live 任务，允许不同 answer 同时跑、同按钮+地址仍 join，generate/absorb/locate 与 answer 仍互斥且彼此单飞；`startNoteTask` 的 `startingKey` 对 answer 细分到 `action|address`；`runAnswerTask` 的「读 notebook → 合并 → 写」放进每章写队列；`beginAnswerTask` 注册改 `addActiveAnswer`；`resetNoteTasks` 同时清 `activeAnswers` / `answerWriteChains`。
+  - `src/host/routes/notes.js`：`note-html` 的 `projectNoteDocument` 增 `pendingAnswers: pendingAnswers(book, code)`（此前只有 `note-preview` 传；客户端在 POST 成功后已经立即 `refresh()` 并期望 Host 画占位）。
+  - 测试：`test/html-render.test.mjs`、`test/note-task.test.mjs`（测试 harness 增 `sessionAgents` 按 sessionId 返回 agent，另加 `chapterFromQuery`；并发用例同时跑 walk+check+另一地址 walk，并断言占位、合并后的两块答案、写完占位消失）。
+- 原因：
+  1. walk 每步正文按原始字符硬截 240，而提示词按「中文字数 ≤200，公式不计」让模型写；真实 c17 第 3/4 步为 296/283 字符，截断点落在 `$…$` 内部，未闭合的 `$` 之后变成源码（截图里前两步正常、尾部原样显示）。
+  2. `note-html` 没传 `pendingAnswers`，所以保存页的 `refresh()` 拿不到占位；只有实时预览 `note-preview` 会画「正在生成…」。
+  3. 一章只有一个 `activeTasks` 槽；`liveStartOf` 见到任何别的 answer 就 409 `busy`。同时放开并行后，两答案各自读取旧 notebook 再写会互相覆盖。
+  4. 检验理解的 `label.pdfdesk-quiz-opt` 是 `display:flex`，其直接子节点是文字节点和每个 KaTeX span，全部成为独立 flex 项并各自换行 → 选项被拆成竖列；另外 `quizInline` 先 `escapeHtml` 会把 `$a<b$` / `$x\&y$` 的 `<`、`&` 变成 `&lt;`/`&amp;` 交给 KaTeX，产生红色解析错误。
+- 方案/行为：
+  - 正文上限放宽到 600 字；超长时 `walkBodyText` 扫描 `$…$` / `$$…$$`（跳过 `\` 转义），若截断点落在公式内则取到该公式的闭合定界符之后（完整保留公式，可能略超 600），找不到闭合则退到公式开头前；不留下半个 `$`。已存正文完整（截断只发生在渲染时），真实 c17 无需重建。
+  - 检验理解选项改回普通块级 inline 流式排版，单选圆点在左、文字正常折行；`quizInline` 不再预转义，原始 HTML 仍由 Markdown 解析器 `html:false` 转义。旧 `<label>` 结构与 quiz 脚本选择器不变。
+  - 已保存笔记页现在也会画出现有投影设计的「正在生成…」占位卡（每按钮一张；现有 `note-projection` 无需改）；答案落盘后下一次刷新换成真答案。
+  - 同章可同时运行多个不同 answer（walk/check、不同地址均可；同按钮+地址重复点击仍复用同一任务）；整章生成、收入笔记、定位落点仍与 answer 互斥且自身单飞。答案最终写入按章排队，第二个写入重新读取第一块已写入的 notebook，walk 与 check 两块都保留。
+- 契约：无新增/修改 `/pdfdesk/*` 路由、事件名、locale 键、localStorage 键、notebook/schema 或 package 配置；`pendingAnswers` 只是 `note-html` 已有投影选项；无根 `client.js` 重建（客户端行为未改）；Host 模块有变，需重启 DSH 生效；`HTML_RENDERER_VERSION` 不需动（本页 no-store，artifact 缓存不涉及 walk/quiz 笔记）。
+- 验证：
+  - `test/html-render.test.mjs` **563→569 checks**（新增：240–600 字含公式正文完整渲染且无 `$`、截断落在 inline/`$$` 公式内保留完整公式、未闭合公式被丢弃、超过 600 仍截断；检验理解 `<`/`&` 不等式无 `katex-error`、选项块级 CSS/无 flex）。
+  - `test/note-task.test.mjs` **317→321 checks**（同按钮同地址 join 只建 1 个分支；walk+check 同地址、另一地址 walk 各自 202 并建 3 个分支；`note-html` 返回占位卡 ≥2；三任务完成 3 个答案块，walk/check 同卡共存、另一地址 walk 也落盘；占位在完成后消失；generate 仍 409 busy；同一 harness 的 `events` 统一返回 WALK_OUTPUT 供三任务完成）。
+  - 关联测试全 0：`note-html` 121、`routes-notes` 151、`note-projection` 343、`note-preview` 44、`note-task-client` 222、`answer-card` 97、`act-bridge` 76、`html-act-kinds` 39、`note-absorb` 56；全仓 **167/167 文件通过**。
+  - 守门全 0：`arch-snapshot`（routes=127 / zh=en=1509 / localStorage=53 / endpoints=107 不变）、`check-routes`、`client-build` 16、`client-modules` 9、`hook-bindings` 33、`settings-tabs` 27、`events` 23、全部 `node --check`、外层 `check-keys` / `check-deps` / `release-guard-test`、`git diff --check`。
+  - 真实 c17 渲染（只读）：walk `blk-133` 修复前 step3/4 尾部共 2 个裸 `$`、0 个 `katex-error`；修复后 **31 个 KaTeX、0 裸 `$`、0 `katex-error`、无省略号**，并出现结尾「例子里的定点和函数、一致压小全区间误差、积分后取极限，在一般情形中逐一照做即可」；quiz `blk-134` 修复前选项被拆竖列，修复后 8 个选项均为 `display:block`（高度 30/57px，正常 1–2 行），`katex-error`=0，含 `<`/`&` 的合成用例也通过。真实无头 Chrome 截图（静态渲染真实 c17 + 真实投影）：`.dsh-scratch/r4-preview/walk-full-1280.png`、`quiz-fixed-1280.png`、`quiz-fixed-1600.png`、`quiz-fixed-1920.png`、`quiz-fixed-dark-1280.png`（`data-theme=dark`）；`.dsh-scratch/r4-preview/pending-1280.png`（`thm-thm-1` 同时传 walk/check `pendingAnswers` 时的两张「正在生成…」占位）；**尚未在真实 DSH 里点击/重启手测**。
+- 风险：真实 DSH 中的点击、占位出现、双任务并行与刷新时序待手测；同一任务队列不限制每章 answer 并发数（每次点击一个模型调用，由用户触发；同按钮+地址重复点击合并）；`generate/absorb/locate` 在任一 answer 存活期间仍 409，需等所有 answer 结束；`withAnswerWrite` 只串行 answer 的最终写入，不覆盖并发的 `/notebook` 路由写（hide/quiz submit 等，既有未串行风险）；并行答案中的「重新生成」占位会在旧答案旁再加一张「正在生成…」；找不到闭合定界符的公式会被丢弃，闭合在 600 字之后的公式会令正文略超上限；`walkBodyText` 不解析 code span，反引号里的 `$` 可能被当公式定界；`quizInline` 未预转义后 Markdown 语法仍生效（与旧行为一致），安全性依赖 `html:false` 并有 hostile 用例；`note-html` 的占位依赖进程内任务表，Host 重启后活跃 answer 丢失（既有）。`/note-html` 响应现在可能含占位卡；无任务时与原输出一致（`pendingAnswers=[]`）。
+- 设置审计（只读，未改）：结论与候选清理记录在交接文件 §8；用户已选「下一轮清理」，本轮未动设置。主要候选：`模式 → 数学`（仅单栏 `＋` 菜单一个残留效果）、`笔压测试`（纯诊断，不是真实笔宽设置）、死掉的 `pdfdesk:question-inject` 旧偏好链，以及关于/数据/附属功能页的过期文案。
+- 用户可见：按例子的证明不再在尾部露出未渲染的 `$…$`，长证明完整显示；点击「按例子的证明」/「生成习题」后，笔记页立即出现「正在生成…」占位卡，两者可同时生成，完成后各自答案都在；「生成习题」（检验理解）的题干/选项不再被拆成竖列，含不等号的公式也能正常渲染。
+
+## 集成验证（第四轮，2026-12-16 00:45）
+
+- 全量 `test/*.test.mjs` → **167 个文件，167 通过，0 失败**（`html-render` 563→569、`note-task` 317→321；其余同前）。`arch-snapshot` / `check-routes` / `client-build`（16）/ `client-modules` / `hook-bindings` / `settings-tabs` / `events` / 全部 `node --check` / 外层 `check-keys`、`check-deps`、`release-guard-test` 全 0；`git diff --check` 干净。
+- 真实 c17（只读投影+无头 Chrome 静态页）：walk 0 裸 `$`、31 KaTeX、0 `katex-error`；quiz 8 选项 block、0 error、含不等式合成渲染通过；占位投影 2 张「正在生成…」。截图见 T-20261216-01。
+- 未重启正在运行的 DSH、未真实调用模型、未在真实 DSH 点击验证；Host 代码生效需重启。

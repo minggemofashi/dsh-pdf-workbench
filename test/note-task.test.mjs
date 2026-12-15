@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
+import { resolveChapter } from '../src/host/artifacts.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
   answerTaskPrompt, cancelNoteTask, locateTaskPrompt, noteTaskFromLog, noteTaskPrompt, noteUsageFacts, noteUsagePrompt,
@@ -557,6 +558,10 @@ function makeHarness(options = {}) {
       return delivered
     },
   }
+  // One fake agent per created task, so two answer tasks may be in flight at
+  // once (walk + check) and each one's `agents.get(sessionId)` still finds its
+  // own handle. A single task sees exactly the old behavior.
+  const sessionAgents = new Map()
   const agent = {
     id: '',
     ctx: {
@@ -609,11 +614,12 @@ function makeHarness(options = {}) {
       state.created.push(createOptions)
       state.sessionId = createOptions.sessionId
       agent.id = createOptions.sessionId
+      sessionAgents.set(id, agent)
       if (typeof createOptions.setup === 'function') await createOptions.setup(agent.ctx)
       return { agent }
     },
     get(sessionId) {
-      return sessionId === state.sessionId ? agent : null
+      return sessionAgents.get(sessionId) ?? (sessionId === state.sessionId ? agent : null)
     },
   }
   const query = {
@@ -676,6 +682,11 @@ function makeHarness(options = {}) {
     options: options.noServices === true ? {} : { sessionServices: () => services },
     catalog: async () => catalog,
     activeLibrary: async () => library,
+    chapterFromQuery: async url => {
+      const match = resolveChapter(catalog, url.searchParams.get('book') ?? '', (url.searchParams.get('code') ?? '').toLowerCase())
+      if (match.ok) return match
+      return { ...match, status: match.code === 'unknown-chapter' ? 404 : 400 }
+    },
     chapterPdf: async (activeLibrary, book, code) => pdfPaths[code] ?? null,
     pending: pendingStore,
     mutationBody: async (request, response, limit) => {
@@ -2486,7 +2497,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     walks[0].fields === undefined && walks[0].title === undefined, walks[0])
 }
 
-/* ------------------------------- answer: one flight per button+address -- */
+/* --------------------- answer: parallel questions, one write queue -- */
 {
   await seedAnswerNotebook()
   let release = null
@@ -2502,22 +2513,43 @@ ok('a rerun fills missing classes without duplicating the first block',
     joined.ok === true && joined.taskId === first.taskId, joined)
   ok('joining a live answer starts no second branch', harness.state.created.length === 1, harness.state.created.length)
   const otherAction = await startAnswer(harness, 'c19', { action: 'check', address: 'thm-thm-1.1' })
-  ok('the other button on the same address is 409 busy',
-    otherAction.ok === false && otherAction.status === 409 && otherAction.code === 'busy', otherAction)
-  const otherAddress = await startAnswer(harness, 'c19', { action: 'walk', address: 's-1.1' })
-  ok('the same button on another address is 409 busy',
-    otherAddress.ok === false && otherAddress.status === 409 && otherAddress.code === 'busy', otherAddress)
+  ok('the other button on the same address starts its own parallel answer',
+    otherAction.ok === true && otherAction.taskId !== first.taskId, otherAction)
+  const otherAddress = await startAnswer(harness, 'c19', { action: 'walk', address: 'thm-ex-1' })
+  ok('the same button on another address also starts its own parallel answer',
+    otherAddress.ok === true && otherAddress.taskId !== first.taskId && otherAddress.taskId !== otherAction.taskId,
+    otherAddress)
+  await waitForTask(harness, otherAction.taskId, task => task.state === 'running')
+  await waitForTask(harness, otherAddress.taskId, task => task.state === 'running')
+  ok('three different answer questions start three branches',
+    harness.state.created.length === 3, harness.state.created.length)
   const generate = await startTask(harness, 'book1', 'c19', { kind: 'generate' })
-  ok('a generation waits for a live answer (409 busy)',
+  ok('a generation still waits for live answers (409 busy)',
     generate.statusCode === 409 && generate.json.error.code === 'busy', generate.json)
+  const noteHtmlRoute = harness.routes.find(route => route.path === '/pdfdesk/note-html')
+  const waitingPage = await call(harness, noteHtmlRoute, 'GET', '/pdfdesk/note-html?book=book1&code=c19')
+  ok('the saved note page draws a 「正在生成…」 card for each live answer',
+    waitingPage.statusCode === 200 && waitingPage.text.includes('正在生成…')
+    && (waitingPage.text.match(/正在生成…/gu) ?? []).length >= 3,
+    { status: waitingPage.statusCode, placeholders: (waitingPage.text.match(/正在生成…/gu) ?? []).length })
   harness.state.events = () => eventsFor(WALK_OUTPUT)
   release()
   await waitTask(harness, first.taskId, 'done')
-  ok('the joined task still runs exactly one answer turn', harness.state.messages.length === 1,
-    harness.state.messages.length)
-  const walks = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1').blocks
-    .filter(block => block.type === 'walk')
-  ok('the joined task writes one answer, not two', walks.length === 1, walks)
+  await waitTask(harness, otherAction.taskId, 'done')
+  await waitTask(harness, otherAddress.taskId, 'done')
+  ok('the joined click adds no turn: three answer questions run three turns',
+    harness.state.messages.length === 3, harness.state.messages.length)
+  const card = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1')
+  ok('walk and check both land on the same card without overwriting each other',
+    card.blocks.filter(block => block.type === 'walk').length === 1
+    && card.blocks.filter(block => block.type === 'check').length === 1,
+    card.blocks.map(block => block.type))
+  ok('the walk at the other address also lands',
+    cardOf(await readChapterNotebook(null, 'c19'), 'thm-ex-1')
+      .blocks.filter(block => block.type === 'walk').length === 1)
+  const settledPage = await call(harness, noteHtmlRoute, 'GET', '/pdfdesk/note-html?book=book1&code=c19')
+  ok('the settled note page replaces every placeholder with the written answers',
+    settledPage.statusCode === 200 && !settledPage.text.includes('正在生成…'), settledPage.statusCode)
 }
 
 /* ------------------------------------------- answer: already answered -- */

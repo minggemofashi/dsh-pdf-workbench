@@ -4742,7 +4742,7 @@ async function findExerciseSamples() {
     && quizHtml.includes('data-pdfdesk-quiz-submitted="1"'), quizHtml.slice(0, 500))
 
   // Nothing a model writes may become markup: the stem, the options and the
-  // reason are escaped before the inline parser sees them.
+  // reason are escaped by the parser (`html: false`), never emitted raw.
   const HOSTILE = {
     questions: [
       { type: 'judge', stem: '<script>alert(1)</script> 是标签吗？', answer: 0, why: '<img src=x onerror=1>' },
@@ -4755,6 +4755,31 @@ async function findExerciseSamples() {
     && hostile.body.includes('&lt;b&gt;粗&lt;/b&gt;')
     && !hostile.body.includes('<script>') && !hostile.body.includes('<b>粗')
     && !hostile.body.includes('<img'), hostile.body.slice(0, 900))
+
+  // A proof / choice is full of inequalities. The quiz fields are parsed as
+  // written (no pre-escape), so `<`, `>` and `&` reach KaTeX rather than
+  // `&lt;` / `&amp;` — the parser still escapes raw HTML as text above.
+  const INEQUALITY = {
+    questions: [
+      {
+        type: 'choice',
+        stem: '当 $|y-y_0|<\\delta$ 且 $0<x<1$ 时，哪项成立？',
+        options: [
+          '对每个 $y$，函数 $x\\mapsto f(x,y)$ 在 $[a,b]$ 上连续，因此 $f(x,y)\\le M$ 且 $x\\ne y$',
+          '当 $a<b$ 时，$a\\le b$',
+        ],
+        answer: 0,
+        why: '由 $|F(y)-F(y_0)|<\\varepsilon$ 可知。',
+      },
+    ],
+  }
+  const inequality = await renderMarkdownFragment(fenceOf(INEQUALITY))
+  ok('inequalities inside quiz math render instead of becoming KaTeX errors',
+    !inequality.body.includes('katex-error')
+    && !inequality.body.includes('&amp;lt;')
+    && (inequality.body.match(/class="katex"/gu) ?? []).length === 15
+    && /<label class="pdfdesk-quiz-opt"><input type="radio" name="pdfdesk-quiz-1-q0" value="0"> 对每个 <span class="katex"/u.test(inequality.body),
+    inequality.body.slice(0, 1600))
 
   // The script ships only into a page that draws a quiz; every other page keeps
   // its old bytes (one print helper, no quiz script).
@@ -4798,6 +4823,10 @@ async function findExerciseSamples() {
   ok('a right and a wrong choice carry their own colour',
     /\.pdfdesk-doc \.pdfdesk-quiz-opt\[data-correct="1"\] \{ color: var\(--note-quiz-right\)/u.test(quizCss)
     && /\.pdfdesk-doc \.pdfdesk-quiz-opt\[data-wrong="1"\] \{ color: var\(--note-quiz-wrong\)/u.test(quizCss))
+  ok('a quiz option is ordinary inline flow with its radio out of the text, never a flex row of math fragments',
+    /\.pdfdesk-doc \.pdfdesk-quiz-opt \{ display: block; position: relative; padding: 2px 0 2px 24px;/u.test(quizCss)
+    && /\.pdfdesk-doc \.pdfdesk-quiz-opt > input \{ position: absolute; left: 0; top: 5px; margin: 0; \}/u.test(quizCss)
+    && !/\.pdfdesk-doc \.pdfdesk-quiz-opt \{[^}]*display: flex/u.test(quizCss))
   ok('print hides the submit button and still prints the answers',
     quizPrint !== null
     && /\.pdfdesk-doc \.pdfdesk-quiz-submit \{ display: none; \}/u.test(quizPrint.body)
@@ -4927,13 +4956,68 @@ async function findExerciseSamples() {
 
   // A model that overshoots writes a long step, not a broken fence: the title and
   // the body are cut (with an ellipsis) instead of the whole block being rejected.
-  const longSource = `${MARK}pdfdesk-walk\n${JSON.stringify({ steps: [{ title: '一'.repeat(60), body: '二'.repeat(600) }] })}\n${MARK}\n`
+  const longSource = `${MARK}pdfdesk-walk\n${JSON.stringify({ steps: [{ title: '一'.repeat(60), body: '二'.repeat(1200) }] })}\n${MARK}\n`
   const long = await renderMarkdownFragment(longSource)
   ok('an over-long title and body are cut, not rejected',
     long.body.includes('<div class="pdfdesk-walk">')
-    && long.body.includes(`${'一'.repeat(24)}…`) && long.body.includes(`${'二'.repeat(240)}…`)
-    && !long.body.includes('一'.repeat(25)) && !long.body.includes('二'.repeat(241)),
+    && long.body.includes(`${'一'.repeat(24)}…`) && long.body.includes(`${'二'.repeat(600)}…`)
+    && !long.body.includes('一'.repeat(25)) && !long.body.includes('二'.repeat(601)),
     long.body.slice(0, 200))
+
+  // The prompt excludes formulas from its 200-character budget, so a compliant
+  // body can exceed the old 240-character raw cut once its `$…$` markup is
+  // counted. That cut could land inside a formula and print the rest of the
+  // proof as raw `$…$` source (the real c17 按例子的证明 did exactly this).
+  const formulaBody = '先取 $x=1$，这时 $|F(y)-\\frac14|<\\frac1{10}$；'
+    + '对每个 $x\\in[0,1]$ 都有 $|\\varphi_y(x)-\\varphi_{1/2}(x)|=|y-\\tfrac12|$；'
+    + '每个 $\\varphi_y$ 在 $[0,1]$ 上连续，故可积。'
+    + '由 $|F(y)-F(\\tfrac12)|\\le\\int_0^1 x|y-\\tfrac12|dx=\\frac12|y-\\tfrac12|$ 积分后得 $F(\\tfrac12)=\\frac14$；'
+    + '所以 $\\lim_{y\\to1/2}F(y)=\\frac14=F(\\tfrac12)$，证明完毕。'
+  const formulaWalk = await renderMarkdownFragment(`${MARK}pdfdesk-walk\n${JSON.stringify({
+    steps: [{ title: '完整证明', body: formulaBody }],
+  })}\n${MARK}\n`)
+  ok('a 240–600-character step body is kept whole and every formula still renders',
+    formulaBody.length > 240 && formulaBody.length < 600
+    && formulaWalk.body.includes('证明完毕。') && !formulaWalk.body.includes('…')
+    && !formulaWalk.body.includes('katex-error')
+    && (formulaWalk.body.match(/class="katex"/gu) ?? []).length === 9
+    && !formulaWalk.body.includes('$'),
+    formulaWalk.body.slice(-500))
+
+  // A body longer than the generous limit is still cut, but the cut may land
+  // inside a formula. It must include that whole formula rather than print an
+  // opening `$` and turn the rest into source.
+  const cutInside = '甲'.repeat(597) + '$x<1$' + '乙'.repeat(50)
+  const cutInsideWalk = await renderMarkdownFragment(`${MARK}pdfdesk-walk\n${JSON.stringify({
+    steps: [{ title: '超长', body: cutInside }],
+  })}\n${MARK}\n`)
+  ok('a cut that lands inside inline math carries the whole formula and ends with an ellipsis',
+    cutInsideWalk.body.includes(`${'甲'.repeat(597)}<span class="katex"`)
+    && !cutInsideWalk.body.includes('katex-error')
+    && !cutInsideWalk.body.includes('$') && !cutInsideWalk.body.includes('乙')
+    && (cutInsideWalk.body.match(/<div class="pdfdesk-walk-body">/gu) ?? []).length === 1
+    && cutInsideWalk.body.includes('</span>…</div>'),
+    cutInsideWalk.body.slice(-500))
+
+  // An unclosed formula that starts before the cut is dropped, never printed
+  // as a raw opening `$`.
+  const cutOpen = '丙'.repeat(597) + '$x<1'
+  const cutOpenWalk = await renderMarkdownFragment(`${MARK}pdfdesk-walk\n${JSON.stringify({
+    steps: [{ title: '未闭合', body: cutOpen }],
+  })}\n${MARK}\n`)
+  ok('a cut inside an unclosed formula drops that formula and leaves no raw dollar',
+    cutOpenWalk.body.includes(`${'丙'.repeat(597)}…`)
+    && !cutOpenWalk.body.includes('$') && !cutOpenWalk.body.includes('x&lt;1')
+    && !cutOpenWalk.body.includes('katex-error'), cutOpenWalk.body.slice(-300))
+
+  const cutDisplay = '丁'.repeat(595) + '$$x<1$$' + '戊'.repeat(40)
+  const cutDisplayWalk = await renderMarkdownFragment(`${MARK}pdfdesk-walk\n${JSON.stringify({
+    steps: [{ title: '行内独立式子', body: cutDisplay }],
+  })}\n${MARK}\n`)
+  ok('a cut that lands inside inline display math carries the whole display formula',
+    cutDisplayWalk.body.includes('pdfdesk-math-inline-display')
+    && !cutDisplayWalk.body.includes('katex-error') && !cutDisplayWalk.body.includes('$')
+    && !cutDisplayWalk.body.includes('戊'), cutDisplayWalk.body.slice(-500))
   const manySource = `${MARK}pdfdesk-walk\n${JSON.stringify({
     steps: Array.from({ length: 10 }, (_, index) => ({ title: `第 ${index + 1} 步`, body: '一句话。' })),
   })}\n${MARK}\n`

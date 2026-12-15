@@ -233,8 +233,21 @@ const tasks = new Map()
 let usageFailureStreak = 0
 let usageCooldownUntil = 0
 
-/** `${library}|${book}|${code}` → the id of the chapter's waiting/running task. */
+/** `${library}|${book}|${code}` → the id of the chapter's waiting/running generate, absorb or locate task. */
 const activeTasks = new Map()
+
+/**
+ * `${library}|${book}|${code}` → the ids of the chapter's live `answer` tasks.
+ *
+ * Two answer buttons at one address are two questions, so both may run at once
+ * (and the same button at two addresses too). They append different block
+ * types to the same cards, never rewrite the notebook; a generation, an absorb
+ * or a locate still owns `activeTasks` alone and refuses while any answer runs.
+ */
+const activeAnswers = new Map()
+
+/** `${library}|${book}|${code}` → the tail of that chapter's serialized answer writes. */
+const answerWriteChains = new Map()
 
 /** `${library}|${book}|${code}` → the promise of a start request still in its preflight. */
 const startingTasks = new Map()
@@ -252,6 +265,53 @@ function noteTaskKey(library, book, code) {
     ? String(library.id ?? library.libraryDir ?? '')
     : ''
   return `${scope}|${book}|${code}`
+}
+
+/**
+ * Remember one live answer task. Called again for the same task is harmless.
+ * @param {string} key - the chapter's single-flight key.
+ * @param {string} taskId - the registered answer task.
+ * @returns {void}
+ */
+function addActiveAnswer(key, taskId) {
+  const ids = activeAnswers.get(key)
+  if (ids === undefined) activeAnswers.set(key, new Set([taskId]))
+  else ids.add(taskId)
+}
+
+/**
+ * Drop one answer task from the live set, pruning the chapter entry when empty.
+ * @param {string} key - the chapter's single-flight key.
+ * @param {string} taskId - the answer task to forget.
+ * @returns {void}
+ */
+function removeActiveAnswer(key, taskId) {
+  const ids = activeAnswers.get(key)
+  if (ids === undefined) return
+  ids.delete(taskId)
+  if (ids.size === 0) activeAnswers.delete(key)
+}
+
+/**
+ * Run one answer write after every earlier answer write of the chapter.
+ *
+ * Two answers finishing together each read the notebook and merge their block
+ * into the copy they read; without this queue the second write would be based
+ * on the copy from before the first and silently drop the other block. The
+ * queue covers only the short read-merge-write tail of an answer run, not the
+ * model turn. A failed write does not poison the chain for the next answer.
+ * @param {string} key - the chapter's single-flight key.
+ * @param {() => Promise<void>} run - the critical section.
+ * @returns {Promise<void>} settles when this write (and any it waits for) is done.
+ */
+function withAnswerWrite(key, run) {
+  const previous = answerWriteChains.get(key) ?? Promise.resolve()
+  const current = previous.catch(() => {}).then(run)
+  const tail = current.catch(() => {})
+  answerWriteChains.set(key, tail)
+  return current.finally(() => {
+    if (answerWriteChains.get(key) === tail) answerWriteChains.delete(key)
+  })
 }
 
 /**
@@ -3029,51 +3089,57 @@ async function runAnswerTask(task) {
     const text = answerTextOf(output)
     if (text === '') throw taskFailure('empty-output', '模型没有输出答案，请重试')
 
-    // One write at the end: the answer belongs under the 条目's card.
-    const now = Date.now()
-    const notebook = await readNotebook(library, book, code)
-    const meta = buildNoteIndex(task.source).byAddress.get(task.address)
-    const card = cardOf(notebook, task.address)
-    const blocks = card !== null && Array.isArray(card.blocks) ? card.blocks : []
-    const block = { type: task.action, text }
-    if (task.replace === true) {
-      // 「重新生成」 swaps the one block the page still shows: same id, same
-      // position, nothing appended. A block the reader deleted meanwhile is not
-      // recreated under a new id — that would read as a second answer.
-      const blockId = task.blockId
-      const known = blockId !== '' && blocks.some(item => isRecord(item) && item.id === blockId)
-      if (!known) throw taskFailure('bad-block', '要重新生成的答案已经不存在了，刷新后再试')
-      const next = replaceBlock(notebook, task.address, blockId, block, now)
-      if (next !== notebook) {
+    // One write at the end: the answer belongs under the 条目's card. Several
+    // answers may be in flight for one chapter (walk + check), so serialize
+    // this short tail and re-read inside it; otherwise the second writer
+    // would merge into a notebook copy from before the first writer.
+    const writeKey = noteTaskKey(library, book, code)
+    await withAnswerWrite(writeKey, async () => {
+      const now = Date.now()
+      const notebook = await readNotebook(library, book, code)
+      const meta = buildNoteIndex(task.source).byAddress.get(task.address)
+      const card = cardOf(notebook, task.address)
+      const blocks = card !== null && Array.isArray(card.blocks) ? card.blocks : []
+      const block = { type: task.action, text }
+      if (task.replace === true) {
+        // 「重新生成」 swaps the one block the page still shows: same id, same
+        // position, nothing appended. A block the reader deleted meanwhile is not
+        // recreated under a new id — that would read as a second answer.
+        const blockId = task.blockId
+        const known = blockId !== '' && blocks.some(item => isRecord(item) && item.id === blockId)
+        if (!known) throw taskFailure('bad-block', '要重新生成的答案已经不存在了，刷新后再试')
+        const next = replaceBlock(notebook, task.address, blockId, block, now)
+        if (next !== notebook) {
+          throwIfCancelled(task)
+          await writeNotebook(library, book, code, next)
+          written = 1
+          const after = cardOf(next, task.address)
+          writtenBlocks = (after !== null && Array.isArray(after.blocks) ? after.blocks : [])
+            .filter(item => isRecord(item) && item.id === blockId)
+        }
+      } else if (!blocks.some(item => isRecord(item) && item.type === task.action)) {
+        const kind = meta === undefined || meta === null ? (card === null ? '' : card.kind) : meta.kind
+        if (kind === '') throw taskFailure('bad-cards', '这个地址在 source 里没有卡片类型')
+        const next = upsertCard(notebook, {
+          address: task.address,
+          kind,
+          ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
+          blocks: [block],
+        }, now)
         throwIfCancelled(task)
         await writeNotebook(library, book, code, next)
         written = 1
         const after = cardOf(next, task.address)
         writtenBlocks = (after !== null && Array.isArray(after.blocks) ? after.blocks : [])
-          .filter(item => isRecord(item) && item.id === blockId)
+          .filter(item => isRecord(item) && item.type === task.action)
+          .slice(-1)
+      } else {
+        // The answer landed between the preflight guard and this read: the run is
+        // done and nothing is written twice.
+        skipped = true
       }
-    } else if (!blocks.some(item => isRecord(item) && item.type === task.action)) {
-      const kind = meta === undefined || meta === null ? (card === null ? '' : card.kind) : meta.kind
-      if (kind === '') throw taskFailure('bad-cards', '这个地址在 source 里没有卡片类型')
-      const next = upsertCard(notebook, {
-        address: task.address,
-        kind,
-        ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
-        blocks: [block],
-      }, now)
-      throwIfCancelled(task)
-      await writeNotebook(library, book, code, next)
-      written = 1
-      const after = cardOf(next, task.address)
-      writtenBlocks = (after !== null && Array.isArray(after.blocks) ? after.blocks : [])
-        .filter(item => isRecord(item) && item.type === task.action)
-        .slice(-1)
-    } else {
-      // The answer landed between the preflight guard and this read: the run is
-      // done and nothing is written twice.
-      skipped = true
-    }
-    if (written > 0) task.cards = [{ address: task.address, blocks: writtenBlocks }]
+      if (written > 0) task.cards = [{ address: task.address, blocks: writtenBlocks }]
+    })
     task.endedAt = Date.now()
     task.state = 'done'
   } catch (error) {
@@ -3113,10 +3179,10 @@ async function runAnswerTask(task) {
       card: { address: task.address, blocks: written },
     })
     const key = noteTaskKey(library, book, code)
-    if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    removeActiveAnswer(key, task.id)
     const prune = setTimeout(() => {
       tasks.delete(task.id)
-      if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+      removeActiveAnswer(key, task.id)
     }, NOTE_TASK_TTL_MS)
     if (typeof prune.unref === 'function') prune.unref()
   }
@@ -3631,6 +3697,8 @@ export function cancelNoteTask(taskId) {
 export function resetNoteTasks() {
   tasks.clear()
   activeTasks.clear()
+  activeAnswers.clear()
+  answerWriteChains.clear()
   startingTasks.clear()
 }
 
@@ -3646,19 +3714,21 @@ export function resetUsageSummaryBreaker() {
 }
 
 /**
- * The live task of one chapter, when it should answer this start.
+ * The live task(s) of one chapter, when they should answer this start.
  *
  * generate + generate keeps N2's single-flight (the second POST gets the same
  * `taskId`). An answer click is the same question only when it names the same
  * button at the same address: that repeat joins the live task, so a double click
- * costs one turn, not two (2026-12-14, 片 B). A locate request is the same
- * question only when it carries the same answer and the same reader's words, so
- * a repeated 「收入」 of one exchange joins the live task (2026-12-14). Every
- * other combination (absorb while anything runs, generate while an absorb, an
- * answer or a locate runs, absorb + absorb, answer while anything else runs,
- * locate for another exchange) is refused with 409 `busy`: an absorb turn
- * rewrites one card while a generation rewrites the whole notebook, and an
- * answer or a locate writes at one address, so the kinds must not interleave.
+ * costs one turn, not two (2026-12-14, 片 B). Two *different* answer questions —
+ * walk and check at one address, or an answer at two addresses — are independent
+ * and run together; their final writes are serialized by {@link withAnswerWrite}.
+ * A locate request is the same question only when it carries the same answer and
+ * the same reader's words, so a repeated 「收入」 of one exchange joins the live
+ * task (2026-12-14). A generate, an absorb or a locate is still refused while any
+ * answer runs (and an answer is refused while one of those runs): an absorb
+ * rewrites one card while a generation rewrites the whole notebook, so those
+ * kinds must not interleave with each other or with answers. A locate for
+ * another exchange is refused as before.
  * @param {object | null | undefined} library - the active library.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
@@ -3668,33 +3738,48 @@ export function resetUsageSummaryBreaker() {
  */
 function liveStartOf(library, book, code, kind, request = null) {
   const key = noteTaskKey(library, book, code)
-  const live = activeTasks.get(key)
-  if (live === undefined) return null
-  const task = tasks.get(live)
-  if (task === undefined || (task.state !== 'waiting' && task.state !== 'running')) {
-    activeTasks.delete(key)
-    return null
+  /** @type {object[]} */
+  const live = []
+  const primary = activeTasks.get(key)
+  if (primary !== undefined) {
+    const task = tasks.get(primary)
+    if (task !== undefined && (task.state === 'waiting' || task.state === 'running')) live.push(task)
+    else activeTasks.delete(key)
   }
+  const answerIds = activeAnswers.get(key)
+  if (answerIds !== undefined) {
+    for (const id of [...answerIds]) {
+      const task = tasks.get(id)
+      if (task !== undefined && (task.state === 'waiting' || task.state === 'running')) live.push(task)
+      else answerIds.delete(id)
+    }
+    if (answerIds.size === 0) activeAnswers.delete(key)
+  }
+  if (live.length === 0) return null
   if (kind === 'answer') {
     const wanted = isRecord(request) ? request : {}
-    const same = task.kind === 'answer'
-      && typeof task.action === 'string' && task.action === wanted.action
-      && typeof task.address === 'string' && task.address === wanted.address
-    if (same) return { taskId: live }
-    return { refusal: refuse(409, 'busy', '这一章正在生成笔记、收入笔记或回答别的条目，等它完成后再试') }
+    const action = answerActionOf(wanted.action)
+    const address = typeof wanted.address === 'string' ? wanted.address.trim() : ''
+    if (live.some(task => task.kind !== 'answer')) {
+      return { refusal: refuse(409, 'busy', '这一章正在生成笔记、收入笔记或定位落点，等它完成后再试') }
+    }
+    const same = live.find(task => task.kind === 'answer'
+      && typeof task.action === 'string' && task.action === action
+      && typeof task.address === 'string' && task.address === address)
+    return same === undefined ? null : { taskId: same.id }
   }
   if (kind === 'locate') {
     const wanted = isRecord(request) ? request : {}
     const hint = typeof wanted.hint === 'string' ? wanted.hint.trim() : ''
     const answer = typeof wanted.text === 'string' ? wanted.text.trim() : ''
-    const same = task.kind === 'locate'
+    const same = live.find(task => task.kind === 'locate'
       && typeof task.hint === 'string' && task.hint === hint
-      && typeof task.text === 'string' && task.text === answer
-    if (same) return { taskId: live }
+      && typeof task.text === 'string' && task.text === answer)
+    if (same !== undefined) return { taskId: same.id }
     return { refusal: refuse(409, 'busy', '这一章正在生成笔记、收入笔记或定位另一个落点，等它完成后再试') }
   }
-  if (kind === 'generate' && task.kind !== 'absorb' && task.kind !== 'answer' && task.kind !== 'locate') {
-    return { taskId: live }
+  if (kind === 'generate' && live.every(task => task.kind === 'generate')) {
+    return { taskId: live[0].id }
   }
   return { refusal: refuse(409, 'busy', '这一章正在生成或收入笔记，等它完成后再试') }
 }
@@ -3706,9 +3791,11 @@ function liveStartOf(library, book, code, kind, request = null) {
  * the first is still checking preconditions shares its promise, and a POST for
  * a chapter that already waits/runs gets the same `taskId` back (single-flight)
  * for a generation, for the same answer click and for the same locate request.
- * An absorb start, an answer for another button or address, and a locate for
- * another exchange, are refused with 409 `busy` while anything of the chapter
- * runs (see {@link liveStartOf}).
+ * A different answer click (another button or address) is its own question and
+ * starts its own answer task; the two run together and their final writes are
+ * serialized. An absorb start, a locate for another exchange, a generate or a
+ * locate while an answer runs, and an answer while a generate/absorb/locate
+ * runs, are refused with 409 `busy` (see {@link liveStartOf}).
  *
  * A `generate` start may carry `replace: true`: the run swaps the stored
  * `guide-card` / `guide-derivation` classes this answer writes instead of only
@@ -3777,13 +3864,16 @@ export async function startNoteTask(input) {
     return live.refusal
   }
   const chapterKey = noteTaskKey(input.library, book, code)
-  // A locate preflight is per request, not per chapter: two different answers
-  // locating at once are two questions, so the second must not join the first
-  // one's in-flight preflight (the single-flight rule is settled by
-  // `liveStartOf` on the exact hint + answer).
+  // Answer and locate preflights are per question, not per chapter: two
+  // different answers (walk vs check, or two addresses) locating at once are
+  // two questions, so the second must not join the first one's in-flight
+  // preflight. `liveStartOf` settles the same-question join, and answer tasks
+  // may coexist; the write queue merges their final notebook writes.
   const startingKey = kind === 'locate'
     ? `${chapterKey}|locate|${typeof input.hint === 'string' ? input.hint.trim() : ''}`
-    : `${chapterKey}|${kind}`
+    : kind === 'answer'
+      ? `${chapterKey}|answer|${answerActionOf(input.action)}|${typeof input.address === 'string' ? input.address.trim() : ''}`
+      : `${chapterKey}|${kind}`
   const starting = startingTasks.get(startingKey)
   if (starting !== undefined) return starting
   const promise = (async () => {
@@ -4271,7 +4361,7 @@ async function beginAnswerTask(input) {
     return liveNow.refusal
   }
   tasks.set(task.id, task)
-  activeTasks.set(noteTaskKey(library, book, code), task.id)
+  addActiveAnswer(noteTaskKey(library, book, code), task.id)
   void runAnswerTask(task).catch(() => {})
   return { ok: true, taskId: task.id }
 }
