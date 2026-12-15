@@ -299,7 +299,7 @@ ok('the chat switches to 答疑, scrolls to the answer row and spends the focus'
   focusBlock.slice(0, 400))
 ok('an already-lit chat is nudged to run the focus again',
   /detail\.action === 'open-chat'[\s\S]{0,160}setFocusRevision\(value => value \+ 1\)/u.test(paneText)
-  && /focusRevision, listRef\]\)/u.test(paneText),
+  && /focusRevision, notebook, listRef\]\)/u.test(paneText),
   paneText.slice(paneText.indexOf("detail.action === 'open-chat'"), paneText.indexOf("detail.action === 'open-chat'") + 200))
 
 const queueEffect = paneText.slice(

@@ -798,6 +798,88 @@ try {
       groupOfUnknownBlocks.json)
     ok('a refused group write writes nothing', (await readFile(notebookFile, 'utf8')) === beforeBadBlocks)
 
+    // ------------------------------------------------ delete-block (2026-12-15) --
+    // 「重新插入」 physically removes exactly one qa block: other blocks on the
+    // same card stay, a card left with no blocks disappears, and no hide
+    // tombstone is written (so the next locate can insert the answer again).
+    await seedNotebook([
+      {
+        id: 'card-thm-ex-1',
+        address: 'thm-ex-1',
+        kind: 'example',
+        blocks: [
+          { id: 'blk-1', type: 'qa', fields: { question: '问', answer: '要重新插入的答疑' } },
+          { id: 'blk-2', type: 'guide-card', fields: { name: '同卡别的笔记' } },
+        ],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+      {
+        id: 'card-thm-ex-2',
+        address: 'thm-ex-2',
+        kind: 'example',
+        blocks: [{ id: 'blk-3', type: 'qa', fields: { question: '问2', answer: '只有这一块' } }],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+    ])
+    const deletion = await call('POST', '/pdfdesk/notebook', {
+      action: 'delete-block', book: 'book1', code: 'c01', address: 'thm-ex-1', blockId: 'blk-1',
+    })
+    ok('POST delete-block answers 200 with the unchanged { ok, notebook } shape',
+      deletion.status === 200 && deletion.json?.ok === true
+      && JSON.stringify(Object.keys(deletion.json ?? {})) === '["ok","notebook"]', deletion.json)
+    same('delete-block physically removes that one block and keeps the other blocks of the card',
+      deletion.json?.notebook?.cards?.map(card => [card.address, card.blocks.map(block => block.id)]),
+      [['thm-ex-1', ['blk-2']], ['thm-ex-2', ['blk-3']]])
+    same('delete-block records no hide tombstone and keeps the rest of the card',
+      [deletion.json?.notebook?.prune, deletion.json?.notebook?.cards?.[0]?.kind,
+        deletion.json?.notebook?.cards?.[0]?.blocks?.[0]?.fields?.name],
+      [[], 'example', '同卡别的笔记'])
+    same('delete-block writes the physical removal to disk',
+      JSON.parse(await readFile(notebookFile, 'utf8')).cards.map(card => card.blocks.map(block => block.id)),
+      [['blk-2'], ['blk-3']])
+    const deletionLast = await call('POST', '/pdfdesk/notebook', {
+      action: 'delete-block', book: 'book1', code: 'c01', address: 'thm-ex-2', blockId: 'blk-3',
+    })
+    same('delete-block on the last block removes the whole card with no tombstone',
+      [deletionLast.status, deletionLast.json?.notebook?.cards?.map(card => card.address),
+        deletionLast.json?.notebook?.prune],
+      [200, ['thm-ex-1'], []])
+    same('the emptied card is gone from disk too',
+      JSON.parse(await readFile(notebookFile, 'utf8')).cards.map(card => card.address), ['thm-ex-1'])
+
+    const beforeBadDelete = await readFile(notebookFile, 'utf8')
+    const missingDeleteAddress = await call('POST', '/pdfdesk/notebook', {
+      action: 'delete-block', book: 'book1', code: 'c01', blockId: 'blk-2',
+    })
+    ok('delete-block without an address is a 400 bad-address',
+      missingDeleteAddress.status === 400 && missingDeleteAddress.json?.error?.code === 'bad-address',
+      missingDeleteAddress.json)
+    const malformedDeleteBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'delete-block', book: 'book1', code: 'c01', address: 'thm-ex-1', blockId: 'blk bad!',
+    })
+    ok('delete-block with a malformed blockId is a 400 bad-block',
+      malformedDeleteBlock.status === 400 && malformedDeleteBlock.json?.error?.code === 'bad-block',
+      malformedDeleteBlock.json)
+    const missingDeleteCard = await call('POST', '/pdfdesk/notebook', {
+      action: 'delete-block', book: 'book1', code: 'c01', address: 'thm-nope-1', blockId: 'blk-2',
+    })
+    ok('delete-block for a card the notebook does not have is a 404 no-card',
+      missingDeleteCard.status === 404 && missingDeleteCard.json?.error?.code === 'no-card',
+      missingDeleteCard.json)
+    const missingDeleteBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'delete-block', book: 'book1', code: 'c01', address: 'thm-ex-1', blockId: 'blk-999',
+    })
+    ok('delete-block for a block this card does not carry is a 404 no-block',
+      missingDeleteBlock.status === 404 && missingDeleteBlock.json?.error?.code === 'no-block',
+      missingDeleteBlock.json)
+    ok('a refused delete-block writes nothing and never falls back to a hide tombstone',
+      (await readFile(notebookFile, 'utf8')) === beforeBadDelete
+      && JSON.parse(beforeBadDelete).prune.length === 0)
+
 
     // ---------------------------------------- N7e scope/section passthrough --
     // `/pdfdesk/note-task` only forwards `scope`/`section`; `startNoteTask` owns

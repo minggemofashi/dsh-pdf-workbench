@@ -1765,6 +1765,40 @@ ok('a write to another chapter never remounts this pane\'s note page',
 ok('the answer and income rows both receive the note-page report',
   (paneText.match(/onNoteWritten: markNoteWritten,/gu) ?? []).length === 2)
 
+/* -------------- linked answer: jump to card, reinsert, precise chat focus (2026-12-15) -- */
+const linkedRowAt = paneText.indexOf('if (linked !== null) {')
+const linkedRowEnd = linkedRowAt < 0 ? -1 : paneText.indexOf('if (placed !== null) {', linkedRowAt)
+const linkedRowBlock = linkedRowAt < 0 || linkedRowEnd < linkedRowAt ? '' : paneText.slice(linkedRowAt, linkedRowEnd)
+ok('a stored qa match replaces 识别条目并生成 with enabled 跳转到该卡片 and 重新插入',
+  linkedRowBlock.includes("'data-card': 'linked'")
+  && linkedRowBlock.includes('跳转到该卡片') && linkedRowBlock.includes('重新插入')
+  && linkedRowBlock.includes('onClick: jumpToCard')
+  && !linkedRowBlock.includes('识别条目并生成'), linkedRowBlock.slice(0, 600))
+ok('重新插入 physically deletes the exact matched qa block, clears the settled row state and re-runs identify',
+  /const reinsert = async \(\) => \{[\s\S]{0,2400}deleteNotebookBlock\(bookId, code, target\.address, target\.blockId\)[\s\S]{0,500}forgetAnswerCard\(memoryKey\)[\s\S]{0,900}setResolvedAddress\(''\)[\s\S]{0,500}setCard\(null\)[\s\S]{0,500}setLoaded\(false\)[\s\S]{0,500}setPlaced\(null\)[\s\S]{0,500}setLocate\(null\)[\s\S]{0,900}setPosition\(previousHint\)[\s\S]{0,800}refresh\(stored\)[\s\S]{0,300}props\.onNoteWritten\(bookId, code\)[\s\S]{0,700}generateAddress\.current = ''[\s\S]{0,200}await generate\(\)/u.test(paneText),
+  paneText.slice(paneText.indexOf('const reinsert = async () => {'), paneText.indexOf('const reinsert = async () => {') + 2400))
+ok('a failed delete keeps the row and shows the existing error style, never a fake removal',
+  /const reinsert = async[\s\S]{0,2800}catch \(reason\) \{[\s\S]{0,300}setError\(errorTextOf\(reason\)\)[\s\S]{0,200}setPhase\(answerCardPhaseAfter\('loading', 'fail'\)\)/u.test(paneText))
+const openCardAt = paneText.indexOf('const openAnswerCard = useCallback(address => {')
+const openCardEnd = openCardAt < 0 ? -1 : paneText.indexOf('const sessions = useMemo(', openCardAt)
+const openCardBlock = openCardAt < 0 || openCardEnd < openCardAt ? '' : paneText.slice(openCardAt, openCardEnd)
+ok('跳转到该卡片 opens/focuses the chapter note tab and asks its frame for the existing addr anchor',
+  /notebookOpenActions\(chapter, key, pane\)\) dispatchWorkspace\(step\)[\s\S]{0,160}requestFrameFocus\('note', chatChapter\.bookId, chatChapter\.code, target\)/u.test(openCardBlock)
+  && openCardBlock.includes('tab.kind === \'notebook\'') && !openCardBlock.includes('onOpenAddress'), openCardBlock.slice(0, 900))
+ok('the chat row hands the note-card jump to ChatAnswerCard and derives data-address from the exact match',
+  /onNoteWritten: markNoteWritten,\s*onOpenCard: openAnswerCard,/u.test(paneText)
+  && /const linkedAnswer = linkedAnswerBlock\(notebook, message\.text\)/u.test(paneText)
+  && /return cardAddress !== '' \? cardAddress : \(linkedAnswer === null \? '' : linkedAnswer\.address\)/u.test(paneText))
+const focusAtNow = paneText.indexOf('const address = peekChatFocus(')
+const focusEndNow = focusAtNow < 0 ? -1 : paneText.indexOf('// B: only a settled message with a formula needs KaTeX', focusAtNow)
+const focusBlockNow = focusAtNow < 0 || focusEndNow < focusAtNow ? '' : paneText.slice(focusAtNow, focusEndNow)
+ok('a focus miss stays parked for the notebook probe and never falls back to the last assistant row',
+  focusBlockNow.includes('if (target === null) return')
+  && focusBlockNow.indexOf('if (target === null) return') < focusBlockNow.indexOf('takeChatFocus(')
+  && !focusBlockNow.includes('li[data-role="assistant"]')
+  && !paneText.includes('li[data-role="assistant"]')
+  && focusBlockNow.includes('scrollIntoView'), focusBlockNow.slice(-700))
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`CHAT PANE FAILED (${failures})`)

@@ -1148,6 +1148,49 @@ export function addBlock(notebook, handle, input, now) {
 }
 
 /**
+ * Physically remove one block from a card (2026-12-15).
+ *
+ * Unlike `hideBlock` (a `prune` tombstone that leaves the block in `cards`),
+ * this is the one destructive block verb: the matching block leaves the card,
+ * and a card with no blocks left leaves `cards` too — no tombstone remains to
+ * make a later `upsertCard` / 「重新插入」 invisible. Other blocks on the same
+ * card stay untouched, in order, with their ids and fields. Prune records that
+ * named the removed block (or the whole removed card) are dropped with it, so
+ * the history has no dangling target. A missing card/block or malformed id
+ * returns the very same notebook; nothing else in the document is rewritten
+ * except `updatedAt` on a real removal.
+ * @param {Notebook} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {unknown} blockId - the stored block to remove (`blk-…`).
+ * @param {number} [now] - action time.
+ * @returns {Notebook} the new notebook (the same one when nothing matches).
+ */
+export function removeBlock(notebook, handle, blockId, now) {
+  if (!isRecord(notebook)) return notebook
+  const wanted = blockIdOf(blockId)
+  if (wanted === '') return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const cards = cardsOf(notebook)
+  const card = cards[index]
+  const blocks = Array.isArray(card.blocks) ? card.blocks : []
+  if (!blocks.some(block => isRecord(block) && blockIdOf(block.id) === wanted)) return notebook
+  const at = nowOf(now)
+  const remaining = blocks.filter(block => !(isRecord(block) && blockIdOf(block.id) === wanted))
+  if (remaining.length === 0) {
+    const keptCards = cards.filter((_, position) => position !== index)
+    const keptPrune = pruneOf(notebook).filter(entry => textOf(entry.cardId) !== card.id)
+    return { ...notebook, updatedAt: at, cards: keptCards, prune: keptPrune }
+  }
+  const nextCard = { ...card, blocks: remaining }
+  const nextCards = cards.map((item, position) => (position === index ? nextCard : item))
+  const nextPrune = pruneOf(notebook).filter(entry => !(
+    textOf(entry.cardId) === card.id && blockIdOf(entry.blockId) === wanted
+  ))
+  return { ...notebook, updatedAt: at, cards: nextCards, prune: nextPrune }
+}
+
+/**
  * Replace one stored block in place (2026-12-14, 片 B).
  *
  * 「重新生成」 asks the same question again and the answer belongs where the

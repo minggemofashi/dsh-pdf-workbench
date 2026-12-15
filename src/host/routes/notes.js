@@ -20,7 +20,7 @@ import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseHeadingCount, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, inferredExerciseAnchors, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
-import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -75,7 +75,7 @@ const EXERCISE_PAGE_ACTIONS = new Set(['ensure', 'solutions', 'rebuild'])
  * are chapter-level (N7c): the first clears every 导读 block and archives the
  * chapter's 导读 branch, the second groups and de-duplicates each card's blocks.
  */
-const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize', 'answer-quiz', 'hide-blocks', 'restore-blocks'])
+const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize', 'answer-quiz', 'hide-blocks', 'restore-blocks', 'delete-block'])
 
 /**
  * A `blockId` a `hide` / `restore` body may name: `blk-` plus at most 40 safe
@@ -654,7 +654,7 @@ export function createNoteRoutes(context) {
         const record = bodyRecord(body)
         const action = String(record.action ?? '')
         if (!NOTEBOOK_ACTIONS.has(action)) {
-          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore、review、reset-guide、organize、answer-quiz、hide-blocks 或 restore-blocks')
+          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore、review、reset-guide、organize、answer-quiz、hide-blocks、restore-blocks 或 delete-block')
           return
         }
         const book = typeof record.book === 'string' ? record.book : ''
@@ -813,6 +813,46 @@ export function createNoteRoutes(context) {
                 match.book.id,
                 match.chapter.code,
                 setBlocksHidden(notebook, blockIds, action === 'hide-blocks', at),
+              ),
+            })
+            return
+          }
+          // 2026-12-15 (T-20261215-09): 「重新插入」 physically removes the one
+          // qa block a chat answer was inserted as. This is not `hide`: the
+          // block leaves `cards` (and a card left empty leaves the notebook),
+          // so locate's duplicate check can write the answer again instead of
+          // answering `skipped`. Address + block id is the exact identity; a
+          // missing card or block is the same 404 the other block verbs use.
+          if (action === 'delete-block') {
+            const address = typeof record.address === 'string' ? record.address.trim() : ''
+            const blockId = typeof record.blockId === 'string' && BLOCK_TARGET.test(record.blockId)
+              ? record.blockId
+              : ''
+            if (address === '') {
+              fail(response, 400, 'bad-address', 'delete-block 需要 address')
+              return
+            }
+            if (blockId === '') {
+              fail(response, 400, 'bad-block', 'blockId 必须是 blk- 开头的块编号')
+              return
+            }
+            const target = cardOf(notebook, address)
+            if (target === null) {
+              fail(response, 404, 'no-card', '这张卡还没有收入笔记')
+              return
+            }
+            const targetBlocks = Array.isArray(target.blocks) ? target.blocks : []
+            if (!targetBlocks.some(block => block !== null && typeof block === 'object' && block.id === blockId)) {
+              fail(response, 404, 'no-block', '这张卡上没有这个块')
+              return
+            }
+            sendJson(response, 200, {
+              ok: true,
+              notebook: await writeNotebook(
+                library,
+                match.book.id,
+                match.chapter.code,
+                removeBlock(notebook, address, blockId, at),
               ),
             })
             return

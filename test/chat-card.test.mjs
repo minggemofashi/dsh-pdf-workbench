@@ -46,11 +46,14 @@ import {
   cardHasAddress,
   cardTokenEstimate,
   cardWriteBlockOf,
+  deleteBlockBody,
+  deleteNotebookBlock,
   extractCard,
   exerciseBlockOf,
   exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
@@ -58,6 +61,7 @@ import {
   locateTaskBody,
   locateTaskError,
   locateTaskTitle,
+  linkedAnswerBlock,
   markAnswerCardLoaded,
   nextAbsorbDelay,
   nextLocateDelay,
@@ -481,6 +485,85 @@ ok('a garbage stored-block lookup is false',
   notebookHasBlock(null, 's-1.1', CARD.blocks[0]) === false
   && notebookHasBlock(BLOCK_NOTEBOOK, '', CARD.blocks[0]) === false
   && notebookHasBlock(BLOCK_NOTEBOOK, 's-1.1', null) === false)
+
+/* ------------------------------- linked answer: exact stored qa block (2026-12-15) -- */
+const LINK_VISIBLE = ['第一段：这就是读者看到的回答。', '', '第二段：公式 $A\\subseteq A$ 收尾。'].join('\n')
+const LINK_MESSAGE = [
+  ...LINK_VISIBLE.split('\n'),
+  '',
+  '```pdfdesk-card',
+  JSON.stringify(EMPTY_ADDRESS_CARD),
+  '```',
+].join('\n')
+const LINKED_NOTEBOOK = {
+  book: 'book-1',
+  code: 'c01',
+  cards: [{
+    id: 'card-thm-ex-1',
+    address: 'thm-ex-1',
+    kind: 'example',
+    hidden: false,
+    deletedAt: null,
+    blocks: [
+      { id: 'blk-1', type: 'qa', fields: { question: ' 放到「例 1」那里 ', answer: LINK_VISIBLE }, createdAt: 1 },
+      { id: 'blk-2', type: 'guide-card', fields: { name: '同卡的别的笔记' }, createdAt: 2 },
+    ],
+  }],
+  prune: [],
+}
+const linkedHit = linkedAnswerBlock(LINKED_NOTEBOOK, LINK_MESSAGE)
+ok('the unique stored qa block whose answer equals the visible text is the link',
+  linkedHit !== null && linkedHit.address === 'thm-ex-1' && linkedHit.blockId === 'blk-1'
+  && linkedHit.question === '放到「例 1」那里', linkedHit)
+ok('the visible text is trimmed before the exact comparison',
+  linkedAnswerBlock(LINKED_NOTEBOOK, `\n  ${LINK_MESSAGE}  \n`)?.blockId === 'blk-1')
+ok('a different answer text never links (no fuzzy matching)',
+  linkedAnswerBlock(LINKED_NOTEBOOK, `${LINK_MESSAGE}\n多一句`) === null)
+ok('only qa blocks participate in the match',
+  linkedAnswerBlock({
+    cards: [{ id: 'card-x', address: 'thm-x-1', deletedAt: null, blocks: [
+      { id: 'blk-1', type: 'guide-card', fields: { answer: LINK_VISIBLE } },
+    ] }],
+    prune: [],
+  }, LINK_MESSAGE) === null)
+ok('an empty message or a missing notebook has no link',
+  linkedAnswerBlock(LINKED_NOTEBOOK, '') === null && linkedAnswerBlock(null, LINK_MESSAGE) === null)
+const hiddenLinkedBlock = {
+  ...LINKED_NOTEBOOK,
+  prune: [{ cardId: 'card-thm-ex-1', blockId: 'blk-1', at: 10, action: 'hide' }],
+}
+ok('a block hidden by a block-level hide prune is not a link',
+  linkedAnswerBlock(hiddenLinkedBlock, LINK_MESSAGE) === null)
+ok('a later restore makes the same block a link again',
+  linkedAnswerBlock({
+    ...LINKED_NOTEBOOK,
+    prune: [...hiddenLinkedBlock.prune, { cardId: 'card-thm-ex-1', blockId: 'blk-1', at: 11, action: 'restore' }],
+  }, LINK_MESSAGE)?.blockId === 'blk-1')
+ok('a deleted (deletedAt) card is not a link',
+  linkedAnswerBlock({
+    ...LINKED_NOTEBOOK,
+    cards: LINKED_NOTEBOOK.cards.map(card => ({ ...card, deletedAt: 123 })),
+  }, LINK_MESSAGE) === null)
+ok('the same answer stored twice is ambiguous and returns no link',
+  linkedAnswerBlock({
+    ...LINKED_NOTEBOOK,
+    cards: [LINKED_NOTEBOOK.cards[0], {
+      id: 'card-thm-ex-2',
+      address: 'thm-ex-2',
+      kind: 'example',
+      deletedAt: null,
+      blocks: [{ id: 'blk-9', type: 'qa', fields: { question: '另一个', answer: LINK_VISIBLE } }],
+    }],
+  }, LINK_MESSAGE) === null)
+const longMatchAnswer = '长'.repeat(9000)
+ok('the match uses the Host locate cap: the first 8000 visible characters',
+  linkedAnswerBlock({
+    cards: [{ id: 'card-long-1', address: 'thm-long-1', kind: 'example', deletedAt: null, blocks: [
+      { id: 'blk-7', type: 'qa', fields: { question: '长回答', answer: longMatchAnswer.slice(0, 8000) } },
+    ] }],
+    prune: [],
+  }, longMatchAnswer)?.blockId === 'blk-7')
+
 ok('a generated card already carrying its block is loaded',
   answerCardState({ address: 's-1.1', card: CARD, notebook: BLOCK_NOTEBOOK, notebookReady: true, notebookHasAddress: true }) === 'loaded')
 const alreadyBlockedButton = answerCardButton({
@@ -633,6 +716,11 @@ ok('marking loaded flips only that entry',
   && readAnswerCardMemory(MEMORY_KEY)?.loaded === true
   && readAnswerCardMemory('memory-test|msg:2') === null)
 ok('marking a missing entry is a no-op', markAnswerCardLoaded('memory-test|msg:9') === false)
+ok('forgetting a remembered card removes only that entry and is idempotent',
+  forgetAnswerCard(MEMORY_KEY) === true
+  && readAnswerCardMemory(MEMORY_KEY) === null
+  && forgetAnswerCard(MEMORY_KEY) === false
+  && forgetAnswerCard('') === false)
 
 /* ------------------------------------------------- answer-card bodies -- */
 const answerBody = answerCardBody({ book: 'book-1', code: 'c01', address: 's-1.1', text: FENCE })
@@ -688,6 +776,14 @@ ok('the direct insert body is an add-block action',
 ok('the direct insert body carries the qa block', insertBody.block.type === 'qa', insertBody.block)
 ok('a garbage insert still has the agreed shape',
   addBlockBody(null).action === 'add-block' && addBlockBody(null).address === '', addBlockBody(null))
+const deleteBody = deleteBlockBody({ book: 'book-1', code: 'c01', address: 'thm-ex-1', blockId: 'blk-3' })
+ok('the reinsert body is a delete-block action with the exact address and block id',
+  deleteBody.action === 'delete-block' && deleteBody.book === 'book-1'
+  && deleteBody.code === 'c01' && deleteBody.address === 'thm-ex-1' && deleteBody.blockId === 'blk-3', deleteBody)
+ok('a garbage delete body keeps the agreed shape and trims its fields',
+  deleteBlockBody(null).action === 'delete-block' && deleteBlockBody(null).address === ''
+  && deleteBlockBody({ address: ' thm-ex-1 ', blockId: ' blk-3 ' }).address === 'thm-ex-1'
+  && deleteBlockBody({ blockId: ' blk-3 ' }).blockId === 'blk-3', deleteBlockBody(null))
 const absorbStart = absorbBody({ book: 'book-1', code: 'c01', card: CARD })
 ok('the absorb body is kind absorb with the card',
   absorbStart.kind === 'absorb' && absorbStart.book === 'book-1' && absorbStart.card.address === 's-1.1', absorbStart)
@@ -731,6 +827,24 @@ try {
     insertCall.body.action === 'add-block' && insertCall.body.address === 's-1.1'
     && insertCall.body.block.type === 'qa', insertCall.body)
   ok('addNotebookBlock returns the stored notebook', stored.cards.length === 1, stored)
+  const removedNotebook = await deleteNotebookBlock('book-1', 'c01', 'thm-ex-1', 'blk-3')
+  const deleteCall = calls[calls.length - 1]
+  ok('deleteNotebookBlock POSTs the notebook route',
+    deleteCall.method === 'POST' && deleteCall.url === 'pdfdesk/notebook', deleteCall)
+  ok('the delete request is action delete-block with address + blockId',
+    deleteCall.body.action === 'delete-block' && deleteCall.body.book === 'book-1'
+    && deleteCall.body.code === 'c01' && deleteCall.body.address === 'thm-ex-1'
+    && deleteCall.body.blockId === 'blk-3', deleteCall.body)
+  ok('deleteNotebookBlock returns the stored notebook', removedNotebook.cards.length === 1, removedNotebook)
+  const beforeBlankDelete = calls.length
+  let blankDelete = null
+  try {
+    await deleteNotebookBlock('book-1', 'c01', '', 'blk-3')
+  } catch (reason) {
+    blankDelete = reason
+  }
+  ok('a delete without an address or block id never reaches the network',
+    blankDelete !== null && calls.length === beforeBlankDelete, blankDelete)
 
   const started = await startAbsorbTask('book-1', 'c01', CARD)
   const absorbCall = calls[calls.length - 1]
@@ -1178,6 +1292,20 @@ if (renderToStaticMarkup !== null) {
   }))
   ok('an address-less qa card renders 识别条目并生成 instead of hiding',
     identifyRow.includes('data-card="generate"') && identifyRow.includes('识别条目并生成'), identifyRow)
+  const linkedRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:linked',
+    text: LINK_MESSAGE,
+    card: EMPTY_ADDRESS_CARD,
+    notebook: LINKED_NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('an address-less answer whose exact qa block is already stored offers 跳转到该卡片 and 重新插入',
+    linkedRow.includes('data-card="linked"') && linkedRow.includes('跳转到该卡片')
+    && linkedRow.includes('重新插入') && !linkedRow.includes('识别条目并生成')
+    && !/<button[^>]*disabled=""[^>]*跳转到该卡片/u.test(linkedRow)
+    && !/<button[^>]*disabled=""[^>]*重新插入/u.test(linkedRow), linkedRow)
   const identifyNoQaRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
     conversationId: 'ssr',
     messageKey: 'msg:identify-noqa',

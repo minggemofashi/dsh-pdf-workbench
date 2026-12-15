@@ -37,6 +37,7 @@ import {
   organizeNotebook,
   projectNotebook,
   readNotebook,
+  removeBlock,
   replaceBlock,
   restoreBlock,
   restoreCard,
@@ -957,6 +958,60 @@ same('a future card is not due yet', dueCards(due, NOW - 3 * DAY).map(card => ca
 same('an unscheduled card never comes due', dueCards(due, NOW).some(card => card.address === 'thm-f'), false)
 same('hidden and deleted cards stay out of the review queue',
   dueCards(due, NOW).every(card => !card.hidden && card.deletedAt === null), true)
+
+/* ------------------------------------------------------------ removeBlock -- */
+{
+  const twoBlockCard = upsertCard(emptyNotebook(BOOK, CODE), {
+    address: 'thm-rm-1',
+    kind: 'theorem',
+    title: '原卡',
+    page: 3,
+    blocks: [
+      { id: 'blk-1', type: 'guide-card', fields: { name: '留下的一句话' } },
+      { id: 'blk-2', type: 'qa', fields: { question: '问', answer: '要删的答疑' } },
+    ],
+  }, NOW)
+  const oneBlockCard = upsertCard(twoBlockCard, {
+    address: 'thm-rm-2',
+    kind: 'definition',
+    blocks: [{ id: 'blk-3', type: 'qa', fields: { question: '问2', answer: '只有这一块' } }],
+  }, NOW)
+  const beforeRemove = JSON.stringify(oneBlockCard)
+  const removedOne = removeBlock(oneBlockCard, 'thm-rm-1', 'blk-2', NOW + 1000)
+  same('removeBlock physically removes only the named block from its card',
+    removedOne.cards[0].blocks.map(block => block.id), ['blk-1'])
+  same('removeBlock keeps the other blocks content, the card title and page untouched',
+    [removedOne.cards[0].blocks[0].fields.name, removedOne.cards[0].title, removedOne.cards[0].page],
+    ['留下的一句话', '原卡', 3])
+  same('removeBlock leaves every other card as it was', removedOne.cards[1], oneBlockCard.cards[1])
+  ok('removeBlock moves updatedAt and records no hide prune',
+    removedOne.updatedAt === NOW + 1000 && removedOne.prune.length === 0, removedOne)
+  same('removeBlock never mutates its input', JSON.stringify(oneBlockCard), beforeRemove)
+  const removedLast = removeBlock(oneBlockCard, 'thm-rm-2', 'blk-3', NOW + 2000)
+  same('removing the last block physically removes the whole card',
+    removedLast.cards.map(card => card.address), ['thm-rm-1'])
+  same('removing the last block leaves no tombstone', removedLast.prune, [])
+  ok('a missing block, missing card or malformed id returns the same notebook',
+    removeBlock(oneBlockCard, 'thm-rm-1', 'blk-999') === oneBlockCard
+    && removeBlock(oneBlockCard, 'thm-nope', 'blk-1') === oneBlockCard
+    && removeBlock(oneBlockCard, 'thm-rm-1', 'not-a-block') === oneBlockCard
+    && removeBlock(null, 'thm-rm-1', 'blk-1') === null)
+  const hidden = hideBlock(oneBlockCard, 'thm-rm-1', 'blk-2', NOW + 300)
+  const removedHidden = removeBlock(hidden, 'thm-rm-1', 'blk-2', NOW + 3000)
+  same('removing a pruned block also drops its block-level prune history', removedHidden.prune, [])
+  const tombstoned = deleteCard(oneBlockCard, 'thm-rm-2', NOW + 400)
+  const removedTombstoned = removeBlock(tombstoned, 'thm-rm-2', 'blk-3', NOW + 4000)
+  same('removing the last block of a tombstoned card drops the card and its prune history',
+    [removedTombstoned.cards.map(card => card.address), removedTombstoned.prune], [['thm-rm-1'], []])
+  const readded = upsertCard(removedLast, {
+    address: 'thm-rm-2',
+    kind: 'definition',
+    blocks: [{ type: 'qa', fields: { question: '重新问', answer: '重新插入的答疑' } }],
+  }, NOW + 5000)
+  ok('the physically removed address can be created again without inheriting a tombstone',
+    cardOf(readded, 'thm-rm-2') !== null && cardOf(readded, 'thm-rm-2').deletedAt === null
+    && cardOf(readded, 'thm-rm-2').blocks.length === 1)
+}
 
 /* --------------------------------------------------------- persistence -- */
 const secondLibrary = join(root, '库-2')

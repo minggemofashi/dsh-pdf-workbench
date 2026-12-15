@@ -88,6 +88,9 @@ import { noteTaskNextDelay } from '../notes/task.js'
       return typeof value === 'string' ? value.trim() : ''
     }
 
+    /** Characters of one stored `qa.fields.answer` (the Host's `NOTE_FIELD_LIMIT`). */
+    const ANSWER_MATCH_ANSWER_CHARS = 8000
+
     /** Whether a value is a plain object. */
     function isRecord(value) {
       return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -551,6 +554,53 @@ import { noteTaskNextDelay } from '../notes/task.js'
     }
 
     /**
+     * The one stored qa block an answer is already filed as (2026-12-15).
+     *
+     * A locate write may give an address-less answer a printed item without
+     * changing its chat message, so the durable link is the stored block:
+     * `qa.fields.answer` must equal the visible, trimmed answer text the Host
+     * kept (`stripCardFence(text).trim().slice(0, 8000)`, the same trim and cap
+     * as `runLocateTask`). Only a single exact hit is a link: zero or several
+     * matching blocks return null and nothing is guessed. Deleted cards
+     * (`deletedAt`) and blocks hidden by a block-level `hide` prune are not
+     * links; an ordinary `restore` after a hide makes the block matchable again.
+     * @param {unknown} notebook - the chapter's notebook.
+     * @param {unknown} text - the chat message text (its protocol fence included).
+     * @returns {{ address: string, blockId: string, question: string } | null} the unique stored qa block, or null.
+     */
+    function linkedAnswerBlock(notebook, text) {
+      const visible = stripCardFence(typeof text === 'string' ? text : '').trim().slice(0, ANSWER_MATCH_ANSWER_CHARS)
+      if (visible === '') return null
+      const prune = isRecord(notebook) && Array.isArray(notebook.prune) ? notebook.prune : []
+      const hits = []
+      for (const card of cardsOf(notebook)) {
+        if (!isRecord(card)) continue
+        if (card.deletedAt !== null && card.deletedAt !== undefined) continue
+        const address = textOf(card.address)
+        if (address === '') continue
+        const cardId = rawTextOf(card.id)
+        /** @type {Map<string, string>} */
+        const lastAction = new Map()
+        for (const entry of prune) {
+          if (!isRecord(entry) || rawTextOf(entry.cardId) !== cardId) continue
+          const prunedId = textOf(entry.blockId)
+          if (prunedId === '') continue
+          lastAction.set(prunedId, textOf(entry.action))
+        }
+        const blocks = Array.isArray(card.blocks) ? card.blocks : []
+        for (const block of blocks) {
+          if (!isRecord(block) || textOf(block.type) !== 'qa') continue
+          const blockId = textOf(block.id)
+          if (blockId === '' || lastAction.get(blockId) === 'hide') continue
+          const fields = isRecord(block.fields) ? block.fields : {}
+          if (rawTextOf(fields.answer) !== visible) continue
+          hits.push({ address, blockId, question: textOf(fields.question) })
+        }
+      }
+      return hits.length === 1 ? hits[0] : null
+    }
+
+    /**
      * The button state one message shows.
      *
      * Hidden unless the chapter has notes **and** the message carries a usable
@@ -966,6 +1016,17 @@ import { noteTaskNextDelay } from '../notes/task.js'
       return true
     }
 
+    /**
+     * Drop one remembered card (after its stored block was physically removed
+     * for 「重新插入」, so a remount does not pretend the old insertion is loaded).
+     * @param {string} key - {@link answerCardKey}.
+     * @returns {boolean} true when an entry existed.
+     */
+    function forgetAnswerCard(key) {
+      const id = textOf(key)
+      return id === '' ? false : ANSWER_CARD_MEMORY.delete(id)
+    }
+
     /** The query string of one chapter's notebook read. */
     function notebookQuery(bookId, code) {
       return `book=${encodeURIComponent(textOf(bookId))}&code=${encodeURIComponent(textOf(code))}`
@@ -984,6 +1045,25 @@ import { noteTaskNextDelay } from '../notes/task.js'
         code: textOf(record.code),
         address: textOf(record.address),
         block: isRecord(record.block) ? record.block : {},
+      }
+    }
+
+    /**
+     * The body of one physical block removal (2026-12-15). Address plus block
+     * id is the precise identity: the Host never removes a block by content or
+     * by merely hiding it, and a card left empty disappears rather than
+     * leaving a tombstone that would block 「重新插入」.
+     * @param {{ book?: unknown, code?: unknown, address?: unknown, blockId?: unknown }} input - the target block.
+     * @returns {{ action: string, book: string, code: string, address: string, blockId: string }} the request body.
+     */
+    function deleteBlockBody(input) {
+      const record = isRecord(input) ? input : {}
+      return {
+        action: 'delete-block',
+        book: textOf(record.book),
+        code: textOf(record.code),
+        address: textOf(record.address),
+        blockId: textOf(record.blockId),
       }
     }
 
@@ -1066,6 +1146,27 @@ import { noteTaskNextDelay } from '../notes/task.js'
     async function addNotebookBlock(bookId, code, address, block) {
       const body = addBlockBody({ book: bookId, code, address, block })
       if (body.book === '' || body.code === '' || body.address === '') throw new Error('missing chapter or address')
+      const payload = await request('POST', 'notebook', body)
+      return isRecord(payload) && isRecord(payload.notebook)
+        ? payload.notebook
+        : { book: body.book, code: body.code, cards: [] }
+    }
+
+    /**
+     * Physically remove one block from a card the notebook already has
+     * (2026-12-15). The server returns the stored notebook; the caller replaces
+     * its probe state with it exactly like {@link addNotebookBlock}.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} address - the card's P4 address.
+     * @param {string} blockId - the exact stored block id (`blk-…`).
+     * @returns {Promise<object>} the stored notebook.
+     */
+    async function deleteNotebookBlock(bookId, code, address, blockId) {
+      const body = deleteBlockBody({ book: bookId, code, address, blockId })
+      if (body.book === '' || body.code === '' || body.address === '' || body.blockId === '') {
+        throw new Error('missing chapter, address or block id')
+      }
       const payload = await request('POST', 'notebook', body)
       return isRecord(payload) && isRecord(payload.notebook)
         ? payload.notebook
@@ -1273,6 +1374,7 @@ export {
   absorbTaskState,
   addBlockBody,
   addNotebookBlock,
+  ANSWER_MATCH_ANSWER_CHARS,
   answerCardBody,
   answerCardButton,
   answerCardFailureCode,
@@ -1286,17 +1388,21 @@ export {
   cardHasAddress,
   cardTokenEstimate,
   cardWriteBlockOf,
+  deleteBlockBody,
+  deleteNotebookBlock,
   extractCard,
   exerciseBlockOf,
   exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
   locateTaskBody,
   locateTaskError,
   locateTaskTitle,
+  linkedAnswerBlock,
   markAnswerCardLoaded,
   nextAbsorbDelay,
   nextLocateDelay,

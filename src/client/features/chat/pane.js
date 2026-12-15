@@ -17,8 +17,8 @@
 
 import { sessionService } from '../sessions/state.js'
 import { useChapterLayout } from '../workspace/tabs.js'
-import { chapterLayout, dispatchWorkspace, documentOpenActions, getWorkspace, layoutKey } from '../workspace/layout.js'
-import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX, isBridgeAddress } from '../workspace/address-bridge.js'
+import { chapterLayout, dispatchWorkspace, documentOpenActions, getWorkspace, layoutKey, notebookOpenActions } from '../workspace/layout.js'
+import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX, isBridgeAddress, requestFrameFocus } from '../workspace/address-bridge.js'
 import { addressIdOf } from '../reader/address.js'
 import { setChapterPage } from '../reader/state.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
@@ -89,16 +89,19 @@ import {
   cardHasAddress,
   cardTokenEstimate,
   cardWriteBlockOf,
+  deleteNotebookBlock,
   extractCard,
   exerciseBlockOf,
   exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
   locateTaskError,
   locateTaskTitle,
+  linkedAnswerBlock,
   markAnswerCardLoaded,
   nextAbsorbDelay,
   nextLocateDelay,
@@ -2335,7 +2338,7 @@ import {
      * 「放在五个例子后面」 is a judgement call, so the Host, not this client,
      * turns it into an address. A second miss keeps the box and its text and
      * says so; nothing here opens a session or appends to the conversation.
-     * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function, onNoteWritten?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook, and the two refreshes (this chat's probe, and the chapter's open note page).
+     * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function, onNoteWritten?: Function, onOpenCard?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook, the two refreshes (this chat's probe, and the chapter's open note page), and the note card jump.
      * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
     function ChatAnswerCard(props) {
@@ -2350,6 +2353,10 @@ import {
       const text = typeof props.text === 'string' ? props.text : ''
       const bookId = typeof props.bookId === 'string' ? props.bookId : ''
       const code = typeof props.code === 'string' ? props.code : ''
+      // A locate-inserted answer had an empty fence address. Its durable link is
+      // the one stored qa block whose answer is exactly this message's visible
+      // text; with a non-empty fence/turn address the original loaded path stays.
+      const linked = propsAddress === '' ? linkedAnswerBlock(props.notebook, text) : null
       const memoryKey = answerCardKey(props.conversationId, props.messageKey)
       const remembered = readAnswerCardMemory(memoryKey)
       const rememberedCard = remembered !== null && remembered.card !== null
@@ -2372,6 +2379,9 @@ import {
       const [placed, setPlaced] = useState(null)
       const alive = useRef(true)
       const busy = useRef(false)
+      // Reinsert deletes the old block and then runs the same identify call with
+      // an empty address, even before React has committed the cleared state.
+      const generateAddress = useRef(null)
       const locateStarted = useRef(0)
       const locateHint = useRef('')
       const address = resolvedAddress !== '' ? resolvedAddress : propsAddress
@@ -2407,6 +2417,8 @@ import {
               stopped = true
               setPlaced({ label, address: target })
               if (target !== '') setResolvedAddress(target)
+              setError('')
+              setPhase('idle')
               setLocate(null)
               setPosition('')
               setLocateTaskId('')
@@ -2457,14 +2469,6 @@ import {
         notebookHasAddress,
         error,
       })
-      // A finished locate is the row's whole answer: the Host wrote the note,
-      // so there is no button left to press — only where it went.
-      if (placed !== null) {
-        return h('div', { className: 'md-chat-answer-card', 'data-card': 'placed', style: INCOME_ROW_STYLE },
-          h('span', { style: INCOME_ASK_STYLE, role: 'status' }, `已收入 · 放到「${placed.label}」下面`))
-      }
-      if (button === null) return null
-
       const refresh = payload => {
         if (typeof props.onRefresh === 'function') props.onRefresh(payload)
       }
@@ -2503,12 +2507,14 @@ import {
        * the Host's one short model turn.
        */
       const generate = async () => {
+        const targetAddress = generateAddress.current === null ? address : generateAddress.current
+        generateAddress.current = null
         if (busy.current || bookId === '' || code === '') return
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'generate'))
         try {
-          const result = await fetchAnswerCard(bookId, code, address, text)
+          const result = await fetchAnswerCard(bookId, code, targetAddress, text)
           rememberAnswerCard(memoryKey, result.card, result.source)
           if (!alive.current) return
           if (typeof result.address === 'string' && result.address !== '') {
@@ -2521,7 +2527,7 @@ import {
           // A short card call is never the chat's problem: log it, keep the row
           // in its retryable error state and let the next question go through.
           if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-            console.warn(`[pdfdesk:answer-card] no card for ${address}: ${errorTextOf(reason)}`)
+            console.warn(`[pdfdesk:answer-card] no card for ${targetAddress}: ${errorTextOf(reason)}`)
           }
           if (!alive.current) return
           const failure = answerCardFailureCode(reason)
@@ -2560,6 +2566,54 @@ import {
         })
       }
 
+      /** Go to the note tab and scroll its existing `addr-<address>` anchor. */
+      const jumpToCard = () => {
+        if (linked === null) return
+        if (typeof props.onOpenCard === 'function') props.onOpenCard(linked.address)
+      }
+
+      /**
+       * 「重新插入」: physically remove this answer's stored qa block, then run
+       * the identify call again. The row's linked state comes from the notebook,
+       * so the fresh notebook from the Host is what removes it; a delete that
+       * fails keeps the block and shows the Host message in the row's existing
+       * error line. The previous locate hint rides along so the form it may
+       * open again already has the reader's words.
+       */
+      const reinsert = async () => {
+        if (busy.current || linked === null || bookId === '' || code === '') return
+        const target = linked
+        const previousHint = locateHint.current !== '' ? locateHint.current : target.question
+        busy.current = true
+        setError('')
+        setPhase(answerCardPhaseAfter(phase, 'load'))
+        try {
+          const stored = await deleteNotebookBlock(bookId, code, target.address, target.blockId)
+          if (!alive.current) return
+          forgetAnswerCard(memoryKey)
+          setResolvedAddress('')
+          setCard(null)
+          setLoaded(false)
+          setPlaced(null)
+          setLocate(null)
+          setLocateTaskId('')
+          setPosition(previousHint)
+          setPhase('idle')
+          refresh(stored)
+          if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
+          busy.current = false
+          generateAddress.current = ''
+          await generate()
+        } catch (reason) {
+          if (!alive.current) return
+          setError(errorTextOf(reason))
+          setPhase(answerCardPhaseAfter('loading', 'fail'))
+        } finally {
+          busy.current = false
+          generateAddress.current = null
+        }
+      }
+
       /** One click: generate, load, or retry whichever half failed. */
       const act = () => {
         if (button.disabled) return
@@ -2575,7 +2629,7 @@ import {
         if (button.state === 'generate') void generate()
       }
 
-      const problem = button.state === 'error' && error !== ''
+      const problem = button !== null && button.state === 'error' && error !== ''
         ? h('span', { style: ERROR_STYLE, role: 'status' }, error)
         : null
 
@@ -2625,6 +2679,46 @@ import {
               annotIcon(ANSWER_CARD_ICON, 13),
               h('span', null, locateBusy ? '放到中…' : '放到这里'))))
       }
+
+      // A locate-inserted answer with no fence address now has its stored qa
+      // block: it offers the note-card jump and a destructive reinsert instead
+      // of the address-less identify button. This is derived from the notebook
+      // on every render, so a reload keeps it and a successful reinsert (whose
+      // fresh notebook has no block) removes it without any persisted state.
+      if (linked !== null) {
+        const linking = phase === 'loading'
+        return h('div', { className: 'md-chat-answer-card', 'data-card': 'linked', style: INCOME_ROW_STYLE },
+          h('div', { style: INCOME_ACTIONS_STYLE },
+            h('span', { title: '在笔记里打开这张卡片', style: ANSWER_CARD_WRAP_STYLE },
+              h('button', {
+                type: 'button',
+                className: 'md-btn md-btn-small md-btn-ghost',
+                style: ANSWER_CARD_BUTTON_STYLE,
+                title: '在笔记里打开这张卡片',
+                'aria-label': '跳转到该卡片',
+                disabled: linking,
+                onClick: jumpToCard,
+              },
+                annotIcon(ANSWER_CARD_ICON, 13),
+                h('span', null, '跳转到该卡片'))),
+            h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small md-btn-ghost',
+              title: '删除这张已插入的卡片块，再重新识别条目',
+              'aria-label': '重新插入',
+              disabled: linking,
+              onClick: () => { void reinsert() },
+            }, linking ? '重新插入中…' : '重新插入'),
+            problem))
+      }
+
+      // A finished locate whose notebook probe has not answered yet: the Host
+      // wrote the note, so there is no button left to press — only where it went.
+      if (placed !== null) {
+        return h('div', { className: 'md-chat-answer-card', 'data-card': 'placed', style: INCOME_ROW_STYLE },
+          h('span', { style: INCOME_ASK_STYLE, role: 'status' }, `已收入 · 放到「${placed.label}」下面`))
+      }
+      if (button === null) return null
 
       return h('div', { className: 'md-chat-answer-card', 'data-card': button.state, style: INCOME_ROW_STYLE },
         h('div', { style: INCOME_ACTIONS_STYLE },
@@ -2958,6 +3052,35 @@ import {
         if (typeof props.onOpenPage !== 'function') return
         props.onOpenPage(wanted, chatChapter.bookId, chatChapter.code, chatChapter.title)
       }, [props.onOpenPage, chatChapter.bookId, chatChapter.code, chatChapter.title])
+      // 2026-12-15 (T-20261215-09): 「跳转到该卡片」 lights the chapter's own note
+      // tab (in the pane it already occupies, otherwise the other half) and
+      // asks its loaded frame to scroll to the card's existing `addr-<address>`
+      // anchor. This is the note page bridge, not the PDF address jump.
+      const openAnswerCard = useCallback(address => {
+        const target = typeof address === 'string' ? address.trim() : ''
+        if (target === '') return
+        const key = layoutKey(chatChapter.bookId, chatChapter.code)
+        if (key === '') return
+        const live = getWorkspace()
+        if (live === null || live === undefined || typeof live !== 'object') return
+        const chapter = chapterLayout(live, key)
+        const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+        let openAt = -1
+        for (let index = 0; index < panes.length; index += 1) {
+          const slot = panes[index]
+          const tabs = slot !== null && slot !== undefined && typeof slot === 'object' && Array.isArray(slot.tabs)
+            ? slot.tabs
+            : []
+          if (tabs.some(tab => tab !== null && typeof tab === 'object' && tab.kind === 'notebook')) {
+            openAt = index
+            break
+          }
+        }
+        const focusedPane = live.focus === 1 ? 1 : 0
+        const pane = openAt >= 0 ? openAt : (focusedPane === 0 ? 1 : 0)
+        for (const step of notebookOpenActions(chapter, key, pane)) dispatchWorkspace(step)
+        requestFrameFocus('note', chatChapter.bookId, chatChapter.code, target)
+      }, [chatChapter.bookId, chatChapter.code])
       const sessions = useMemo(
         () => chapterSessionOptions(records, chatChapter.bookId, chatChapter.code),
         [records, chatChapter.bookId, chatChapter.code],
@@ -4405,11 +4528,11 @@ import {
       }, [scrollKey, view.messages, view.streaming, pendingSince])
 
       // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link. The page layer parked
-      // the card's address and revealed this chat; the focus is consumed only
-      // once the 答疑 slot has a session and its messages are on screen. It
-      // scrolls to the last message carrying that address — the answer the card
-      // was taken from, or a newer answer on the same item — and the scroll
-      // listener then remembers that position like any other.
+      // the card's address and revealed this chat. 2026-12-15: a locate-inserted
+      // answer only gets its `data-address` once the notebook probe returns its
+      // stored qa block, so `notebook` is a dependency and a miss does not spend
+      // the parked focus. Only a real matching row is taken and scrolled — never
+      // a guessed last answer when the address has no row yet.
       useEffect(() => {
         const address = peekChatFocus(chatChapter.bookId, chatChapter.code)
         if (address === '') return
@@ -4425,21 +4548,12 @@ import {
         for (let index = 0; index < rows.length; index += 1) {
           if (rows[index].getAttribute('data-address') === address) target = rows[index]
         }
+        if (target === null) return
         takeChatFocus(chatChapter.bookId, chatChapter.code, address)
-        // A card written before the address was carried by its turn has no row
-        // to match; the newest answer is the best the click can honestly offer,
-        // and it is where the reader would look anyway.
-        if (target === null) {
-          const answers = node.querySelectorAll('li[data-role="assistant"]')
-          if (answers.length > 0) target = answers[answers.length - 1]
-        }
-        if (target === null && typeof console !== 'undefined' && typeof console.warn === 'function') {
-          console.warn(`[pdfdesk:chat-focus] no answer for ${address}`)
-        }
-        if (target !== null && typeof target.scrollIntoView === 'function') {
+        if (typeof target.scrollIntoView === 'function') {
           target.scrollIntoView({ block: 'center' })
         }
-      }, [chatChapter.bookId, chatChapter.code, activeSlot, slot, effectiveId, view.messages, focusRevision, listRef])
+      }, [chatChapter.bookId, chatChapter.code, activeSlot, slot, effectiveId, view.messages, focusRevision, notebook, listRef])
 
       // B: only a settled message with a formula needs KaTeX. Streaming rows
       // stay plain text, so a live answer never asks for the loader; the final
@@ -5205,6 +5319,9 @@ import {
             const turn = turnAddresses.get(turnAddressKey(chatKey, activeSlot, message.key)) ?? null
             const turnAddress = turn === null ? '' : turn.address
             const turnLink = turn === null ? '' : turn.link
+            // The address a locate-inserted answer only learns in the notebook:
+            // exact stored-answer match, one hit only (no guessing).
+            const linkedAnswer = linkedAnswerBlock(notebook, message.text)
             const cardRow = (activeSlot === 'qa' && card !== null) || turnAddress !== ''
               ? h(ChatAnswerCard, {
                 key: `answer-card:${answerCardKey(effectiveId, message.key)}`,
@@ -5218,6 +5335,7 @@ import {
                 code: chatChapter.code,
                 onRefresh: refreshNotebook,
                 onNoteWritten: markNoteWritten,
+                onOpenCard: openAnswerCard,
               })
               : null
             // The exercise page entry rides the same answer, on the same row
@@ -5287,7 +5405,10 @@ import {
             // offers the quote; its chip then carries `address: ''`.
             const messageAddress = turnAddress !== ''
               ? turnAddress
-              : (card !== null && typeof card.address === 'string' ? card.address.trim() : '')
+              : (() => {
+                const cardAddress = card !== null && typeof card.address === 'string' ? card.address.trim() : ''
+                return cardAddress !== '' ? cardAddress : (linkedAnswer === null ? '' : linkedAnswer.address)
+              })()
             return h('li', {
               key: message.key,
               'data-role': message.role,
