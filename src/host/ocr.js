@@ -105,6 +105,86 @@ export function ocrPaths(libraryDir, book, code) {
   return { dir, json: join(dir, 'ocr.json'), markdown: join(dir, 'ocr.md') }
 }
 
+/** Version of the reader's explicit OCR allowance file written beside the sidecar. */
+export const OCR_ALLOW_FORMAT = 1
+
+/**
+ * Where the reader's explicit 「仍然用当前 OCR 生成笔记」 decision lives.
+ *
+ * It is derived beside the sidecar (`ocr-allow.json`): clearing the chapter
+ * cache forgets the decision along with the OCR result it was about. The
+ * file's presence is the permission — the quality gate reads it only after
+ * its own verdict has already failed.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {string} the absolute `ocr-allow.json` path.
+ */
+export function ocrAllowPath(libraryDir, book, code) {
+  return join(chapterCacheDir(libraryDir, book, code), 'ocr-allow.json')
+}
+
+/**
+ * Read one chapter's allowance marker.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<{ version: number, at: number, pdf: object | null } | null>} the marker, or null.
+ */
+export async function readOcrAllow(libraryDir, book, code) {
+  const raw = await readFile(ocrAllowPath(libraryDir, book, code), 'utf8').catch(() => null)
+  if (raw === null) return null
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    if (parsed.version !== OCR_ALLOW_FORMAT) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Record that the reader chose to use this chapter's OCR although the quality
+ * gate does not pass it. The PDF identity is carried along so a replaced
+ * chapter file asks for a fresh decision.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {object} sidecar - the OCR sidecar the reader is accepting.
+ * @returns {Promise<{ version: number, at: number, pdf: object | null }>} the marker written.
+ */
+export async function writeOcrAllow(libraryDir, book, code, sidecar) {
+  const pdf = sidecar !== null && typeof sidecar === 'object' && sidecar.pdf !== null && typeof sidecar.pdf === 'object'
+    ? { size: Number(sidecar.pdf.size), mtimeMs: Number(sidecar.pdf.mtimeMs) }
+    : null
+  const value = { version: OCR_ALLOW_FORMAT, at: Date.now(), pdf }
+  await mkdir(chapterCacheDir(libraryDir, book, code), { recursive: true })
+  const path = ocrAllowPath(libraryDir, book, code)
+  const temporary = `${path}.${process.pid}.tmp`
+  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  await rename(temporary, path)
+  return value
+}
+
+/**
+ * Whether an allowance marker still describes this sidecar's PDF.
+ * @param {{ pdf?: unknown } | null} allow - the marker read back.
+ * @param {object} sidecar - the OCR sidecar being judged.
+ * @returns {boolean} true when the allowance applies.
+ */
+export function ocrAllowFor(allow, sidecar) {
+  if (allow === null || allow === undefined || typeof allow !== 'object') return false
+  const allowed = /** @type {{ size?: unknown, mtimeMs?: unknown } | null | undefined} */ (allow.pdf)
+  if (allowed === null || allowed === undefined) return true
+  const current = sidecar !== null && typeof sidecar === 'object'
+    ? /** @type {{ size?: unknown, mtimeMs?: unknown } | null | undefined} */ (sidecar.pdf)
+    : null
+  if (current === null || typeof current !== 'object') return false
+  return Number(allowed.size) === Number(current.size)
+    && Number(allowed.mtimeMs) === Number(current.mtimeMs)
+}
+
 /**
  * Split one page's model output into readable text plus positioned blocks.
  *
@@ -780,15 +860,15 @@ export function createOcrService(deps) {
         if (sidecar.pages.length === 0) throw new OcrError('empty-result', 'OCR 没有返回任何页面')
         await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
         // 2026-12-14: a patch that still leaves a page flagged (`finish: 'length'`
-        // even after the image retry) did not do its job — the note gate keeps
-        // refusing the chapter and the page would look unchanged again. The
-        // merged sidecar is already written; the job is recorded as an error
-        // naming the pages so the browser can say why.
+        // even after the image retry) did not do its job. The merged sidecar is
+        // already written (and a scanned chapter can still build notes from it,
+        // 2026-12-15); the job is recorded as an error naming the pages so the
+        // browser can say the retry did not make the page complete.
         if (only !== null) {
           const stillIncomplete = fresh.filter(page => page.finish !== 'stop').map(page => page.n)
           if (stillIncomplete.length > 0) {
             job.cny = sidecar.cost.cny
-            throw new OcrError('still-incomplete', `重新识别后第 ${stillIncomplete.join('、')} 页仍不完整（输出达到上限），这一章暂时还不能用来记笔记`)
+            throw new OcrError('still-incomplete', `重新识别后第 ${stillIncomplete.join('、')} 页仍不完整（输出达到上限），已保留原识别结果；这一页的内容可能仍有缺失`)
           }
         }
         job.state = 'done'

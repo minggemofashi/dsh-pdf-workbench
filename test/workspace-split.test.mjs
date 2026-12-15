@@ -930,6 +930,14 @@ ok('re-ocr re-recognises only the named pages and re-reads the note page after',
 // disabled while the OCR job runs (no 60 s self-heal to press it again).
 ok('re-ocr drops the cached page before starting, so a rebuilt page shows the Host-rendered busy button',
   /if \(pages\.length === 0\) \{[\s\S]{0,900}\n\s*forgetNoteHtml\(bookId, code\)\n[\s\S]{0,200}const refresh = \(\) =>/u.test(paneActBody))
+// 2026-12-15: the blocked note page's explicit override records the allowance
+// through `chapter-ocr accept` and then re-reads the page, which the Host now
+// renders as the chapter skeleton.
+ok('allow-ocr records the chapter allowance and re-reads the note page',
+  /action === 'allow-ocr'/u.test(paneActBody)
+  && /action: 'accept', book: bookId, code/u.test(paneActBody)
+  && /forgetNoteHtml\(bookId, code\)/u.test(paneActBody)
+  && /setNotePageRevision\(value => value \+ 1\)/u.test(paneActBody))
 // 2026-12-14 (片 B): the note page's two answer buttons (按例子证明 / 检验) start
 // one short Host answer task and the page is re-read when it settles;
 // `answer-again` is the same press on a block that already holds an answer,

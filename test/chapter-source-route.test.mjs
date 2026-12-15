@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { resolveChapter } from '../src/host/artifacts.js'
 import { PARSER_VERSION } from '../src/host/chapter-source.js'
 import { chapterCacheDir, chapterTextPath } from '../src/host/chapter-text.js'
-import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
+import { formatOcrMarkdown, ocrPaths, writeOcr, writeOcrAllow } from '../src/host/ocr.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
 import { readSource, sourceFile, writeSource } from '../src/host/stores/source.js'
 
@@ -381,6 +381,20 @@ ok('needsReview:true without text.md is a 404 no-chapter-text',
 const legacy = await call({ book: 'book1', code: 'c11' })
 ok('a pre-gate sidecar without coverage fails closed and uses text.md',
   legacy.statusCode === 200 && legacy.json.source?.provider === 'text', legacy.json)
+
+// 2026-12-15: the reader's explicit allow button on the blocked note page is
+// the one way past the gate. It applies to that chapter's OCR only — c08 had
+// no text layer and 404'd above, c09 would have fallen back to text.md.
+await writeOcrAllow(libraryDir, 'book1', 'c08', { pdf: { size: 1, mtimeMs: 1 } })
+const allowedNoText = await call({ book: 'book1', code: 'c08' })
+ok('an explicit OCR allowance lets a low-coverage scan without text.md use its OCR',
+  allowedNoText.statusCode === 200 && allowedNoText.json.source?.provider === 'ocr'
+    && allowedNoText.json.source.theorems?.[0]?.number === '9.9', allowedNoText.json)
+await writeOcrAllow(libraryDir, 'book1', 'c09', { pdf: { size: 1, mtimeMs: 1 } })
+const allowedOverText = await call({ book: 'book1', code: 'c09' })
+ok('an explicit OCR allowance lets a needsReview OCR outrank a readable text layer',
+  allowedOverText.statusCode === 200 && allowedOverText.json.source?.provider === 'ocr',
+  allowedOverText.json)
 
 /* --------------------------------------------- 7. a missing PDF is not fatal -- */
 const noPdf = await call({ book: 'book1', code: 'c04' })

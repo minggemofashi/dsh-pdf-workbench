@@ -18,7 +18,7 @@ import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuildin
 import { buildSourceRecord, PARSER_VERSION } from '../chapter-source.js'
 import { chapterTextPath, prepareChapterText, textQualityOf } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
-import { loadOcr, ocrPaths } from '../ocr.js'
+import { loadOcr, ocrAllowFor, ocrPaths, readOcrAllow } from '../ocr.js'
 import { printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
 import { readSource, writeSource } from '../stores/source.js'
@@ -29,9 +29,11 @@ import { bodyRecord, optionalRecord } from './shared.js'
 /**
  * The OCR quality gate: a recognition that covered less than 80% of the
  * chapter, or that flagged any page for a human look, is not an addressable
- * source. The same threshold backs N2's note-task gate (`OCR_MIN_COVERAGE` in
- * `note-task.js`), so a note and its P4b address list never disagree about one
- * sidecar.
+ * source by default. The same threshold backs N2's note-task gate
+ * (`OCR_MIN_COVERAGE` in `note-task.js`), so a note and its P4b address list
+ * never disagree about one sidecar. The reader can override the gate for one
+ * chapter through the note page's explicit allow button (2026-12-15); the
+ * allowance is read where the gate is applied, not baked into this bar.
  */
 const OCR_MIN_COVERAGE = 0.8
 
@@ -50,10 +52,11 @@ function flagsReview(value) {
 }
 
 /**
- * Whether a finished OCR sidecar is a usable chapter source. A sidecar written
- * before `coverage` existed has no score to trust and fails conservatively
- * (the native text layer is tried instead), rather than passing by default.
- * @param {{ text?: unknown, coverage?: unknown, needsReview?: unknown }} quality - the sidecar's `quality` block.
+ * Whether a finished OCR sidecar passes the quality gate. A sidecar written
+ * before `coverage` existed has no score to trust and fails conservatively.
+ * The same strict check also keeps the OCR route's durable-truth rule from
+ * swallowing a failed page patch.
+ * @param {{ text?: unknown, coverage?: unknown, needsReview?: unknown } | null} quality - the sidecar's `quality` block.
  * @returns {boolean} true when the recognition succeeded and passed the gate.
  */
 export function ocrQualityUsable(quality) {
@@ -66,9 +69,11 @@ export function ocrQualityUsable(quality) {
 /**
  * The text one chapter already has on disk, and nothing else: a finished OCR
  * sidecar when its quality verdict says the recognition succeeded *and* passed
- * the quality gate (coverage ≥ 80%, no page flagged for review), otherwise the
- * native `text.md` layer. A low-quality sidecar is ignored — never re-run — and
- * the fallback is the text layer, or "no chapter text" when it is absent.
+ * the quality gate (coverage ≥ 80%, no page flagged for review), or when the
+ * reader explicitly allowed that chapter's OCR through the note page's
+ * override (2026-12-15); otherwise the native `text.md` layer. A low-quality
+ * sidecar without an allowance is ignored — never re-run — and the fallback is
+ * the text layer, or "no chapter text" when it is absent.
  * Only existing derived files are read — this never starts OCR, never runs the
  * extractor and never spawns PyMuPDF, because a citation lookup must not cost
  * a recognition.
@@ -81,12 +86,15 @@ async function existingChapterSource(libraryDir, book, code) {
   const ocr = ocrPaths(libraryDir, book, code)
   const sidecar = await readFile(ocr.json, 'utf8').then(raw => JSON.parse(raw)).catch(() => null)
   const ocrInfo = await stat(ocr.markdown).catch(() => null)
-  const recognized = ocrQualityUsable(sidecar !== null && typeof sidecar === 'object' ? sidecar.quality : null)
+  const quality = sidecar !== null && typeof sidecar === 'object' ? sidecar.quality : null
+  const allow = await readOcrAllow(libraryDir, book, code)
+  const allowed = sidecar !== null && typeof sidecar === 'object' && allow !== null && ocrAllowFor(allow, sidecar)
+  const recognized = ocrQualityUsable(quality) || allowed
+  const textPath = chapterTextPath(libraryDir, book, code)
+  const textInfo = await stat(textPath).catch(() => null)
   if (recognized && ocrInfo !== null && ocrInfo.isFile() && ocrInfo.size > 0) {
     return { provider: 'ocr', path: ocr.markdown, info: ocrInfo }
   }
-  const textPath = chapterTextPath(libraryDir, book, code)
-  const textInfo = await stat(textPath).catch(() => null)
   if (textInfo !== null && textInfo.isFile() && textInfo.size > 0) {
     return { provider: 'text', path: textPath, info: textInfo }
   }

@@ -27,7 +27,7 @@ import {
   NOTE_SECTION_TEXT_CHARS,
   startNoteTask, summaryTextOf,
 } from '../src/host/note-task.js'
-import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
+import { formatOcrMarkdown, ocrPaths, writeOcr, writeOcrAllow } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { cardOf, deleteCard, emptyNotebook, hideCard, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
 import { readSource, writeSource } from '../src/host/stores/source.js'
@@ -332,6 +332,14 @@ const c14Ocr = {
   pages: OCR_PAGES.map(page => ({ ...page, chars: page.text.length })),
 }
 await writeOcr(ocrPaths(libraryDir, 'book1', 'c14'), c14Ocr, formatOcrMarkdown(c14Ocr))
+await writeChapterSessions(libraryDir, 'book1', 'c14', {
+  format: CHAPTER_SESSIONS_FORMAT,
+  base: { id: 'base-c14', atSeq: 3 },
+  pdf: { size: c14info.size, mtimeMs: Math.round(c14info.mtimeMs) },
+  branches: {},
+  scan: true,
+  scanText: '## 章节地图\n1.1 集合：p1–2，定理 1.1。',
+})
 
 /* c17: a scan whose OCR text has no page markers and no `text.md` at all —
    a section task cannot slice its pages and must keep the pdf_text path. */
@@ -1749,6 +1757,22 @@ ok('a rerun fills missing classes without duplicating the first block',
   ok('an OCR sidecar below the quality gate is a 409 no-ocr',
     refused.statusCode === 409 && refused.json.error.code === 'no-ocr', refused.json)
   ok('the OCR gate refusal creates no session', belowGate.state.created.length === 0)
+
+  // 2026-12-15: the reader's explicit allowance reopens the gate for this
+  // chapter — the same OCR that was refused above now generates notes. No
+  // automatic relaxation: this only happens after ocr-allow.json exists.
+  await writeOcrAllow(libraryDir, 'book1', 'c14', c14Ocr)
+  const allowedHarness = makeHarness({ output: CARD_OUTPUT })
+  const allowed = await startTask(allowedHarness, 'book1', 'c14')
+  ok('the reader\'s explicit OCR allowance reopens the gate for that chapter',
+    allowed.statusCode === 202 && typeof allowed.json.taskId === 'string', allowed.json)
+  if (allowed.statusCode === 202) {
+    const allowedTask = await waitTask(allowedHarness, allowed.json.taskId, 'done')
+    const allowedLog = await waitTaskLog(allowedHarness, allowed.json.taskId)
+    ok('the allowed OCR task runs to done and keeps the OCR source',
+      allowedTask.state === 'done' && allowedTask.code === 'c14'
+      && allowedLog.prefix.provider === 'ocr' && allowedLog.prefix.scan === true, allowedLog.prefix)
+  }
 }
 
 /* ------------------------ scan section: its own pages, no pdf_text -- */

@@ -3749,6 +3749,49 @@ async function findExerciseSamples() {
     /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-page-act \{ display: none; \}/u.test(pageActionHtml),
     pageActionHtml.slice(pageActionHtml.indexOf('@media print'), pageActionHtml.indexOf('@media print') + 200))
 
+  // 2026-12-15: the blocked note page carries two ways out in one page-action
+  // row — re-recognise the flagged pages, or let the reader explicitly allow
+  // the current OCR. `allow-ocr` names the chapter, not pages, so it is the
+  // one page action valid with neither an address nor a page list.
+  const allowAction = { action: 'allow-ocr', label: '仍然用当前 OCR 生成笔记' }
+  const twoActionsHtml = await renderMarkdownHtml('# 笔记\n\n这一章还不能生成笔记。\n', {
+    title: '笔记', note: true, bridge: true, pageAction: [PAGE_ACTION, allowAction],
+  })
+  const twoActionsBody = twoActionsHtml.slice(twoActionsHtml.indexOf('<article'), twoActionsHtml.indexOf('</article>'))
+  ok('two page actions render in one row: re-ocr and the explicit allow override',
+    twoActionsBody.includes('data-pdfdesk-action="re-ocr"')
+    && twoActionsBody.includes('data-pdfdesk-action="allow-ocr"')
+    && twoActionsBody.includes('>仍然用当前 OCR 生成笔记</button>'), twoActionsBody.slice(-700))
+  ok('an allow-ocr action needs neither an address nor a page list',
+    twoActionsBody.includes('data-pdfdesk-action="allow-ocr" data-pdfdesk-pages=""')
+    && (await renderMarkdownHtml('# 笔记\n\nx\n', {
+      title: '笔记', bridge: true, pageAction: allowAction,
+    })).includes('data-pdfdesk-action="allow-ocr"'))
+  const mixedActionsHtml = await renderMarkdownHtml('# 笔记\n\nx\n', {
+    title: '笔记', bridge: true,
+    pageAction: [{ action: 'Re OCR!', label: 'x', pages: [1] }, allowAction],
+  })
+  ok('a malformed entry in a page-action array is skipped while the valid entry renders',
+    mixedActionsHtml.includes('data-pdfdesk-action="allow-ocr"')
+    && !mixedActionsHtml.includes('data-pdfdesk-action="Re OCR!"'))
+  const allowButton = fakeElement({
+    tag: 'button',
+    attrs: {
+      'data-pdfdesk-action': 'allow-ocr',
+      'data-pdfdesk-pages': '',
+      'data-pdfdesk-text': '仍然用当前 OCR 生成笔记',
+    },
+    text: '仍然用当前 OCR 生成笔记',
+  })
+  const allowBridge = bridgeHarness(lastScriptOf(twoActionsHtml), {})
+  allowBridge.click(allowButton)
+  ok('the allow-ocr page action posts without an address or a page list',
+    allowBridge.posted.length === 1 && allowBridge.posted[0].action === 'allow-ocr'
+    && allowBridge.posted[0].address === '' && allowBridge.posted[0].pages === undefined, allowBridge.posted)
+  ok('the allow-ocr press greys itself out at once',
+    allowButton.disabled === true && allowButton.getAttribute('data-pdfdesk-busy') === 'true'
+    && allowButton.getAttribute('aria-busy') === 'true', allowButton.attrs)
+
   // 2026-12-14: while the chapter's OCR job runs, the Host renders the button
   // already disabled — a page rebuilt after switching tabs must not offer a
   // press that would only join the job in flight.

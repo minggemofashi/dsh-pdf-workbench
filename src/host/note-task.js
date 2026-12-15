@@ -75,7 +75,7 @@ import {
 } from './note-cards.js'
 import { writeNoteLog } from './note-log.js'
 import { projectNoteMarkdown } from './note-projection.js'
-import { ocrPaths } from './ocr.js'
+import { ocrAllowFor, ocrPaths, readOcrAllow } from './ocr.js'
 import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
 
@@ -188,7 +188,13 @@ const NOTE_USAGE_COOLDOWN_MS = 30 * 60 * 1000
 /** The one warning a summary carries while the breaker is closed. */
 const NOTE_USAGE_COOLING_MESSAGE = '使用总结连续失败，暂停 30 分钟'
 
-/** The OCR quality gate the spec fixed for scanned chapters. */
+/**
+ * The OCR quality gate the spec fixed for scanned chapters: coverage ≥ 80%
+ * and no page flagged for review. It is still the automatic bar; the reader
+ * can override it for one chapter with the note page's explicit allow button
+ * (2026-12-15), which is what lets a forever-truncated figure page stop being
+ * a dead end without letting low-quality OCR through by default.
+ */
 const OCR_MIN_COVERAGE = 0.8
 
 /**
@@ -593,14 +599,16 @@ export function noteSectionAddresses(source, section, range) {
 /**
  * Read a chapter's OCR sidecar and Markdown, if both are present.
  *
- * `qualityOk` applies the N2 gate the spec fixed: the P4b source selection only
- * checked `quality.text === 'ocr'`, which would accept a recognition that
- * covered a fifth of the pages. The sidecar's PDF identity is *not* re-checked,
- * mirroring `existingChapterSource`; a stale sidecar is a known P4b gap.
+ * `qualityOk` is the clean-OCR verdict (coverage ≥ 80%, no page flagged for
+ * review). `accepted` is the reader's explicit decision to use this OCR anyway
+ * (`ocr-allow.json`, 2026-12-15) — the override button on the blocked note
+ * page writes it. Either opens the gate; nothing else does. The sidecar's PDF
+ * identity is *not* re-checked, mirroring `existingChapterSource`; a stale
+ * sidecar is a known P4b gap.
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ markdown: string, mtimeMs: number, qualityOk: boolean, coverage: number, needsReview: number[] } | null>} the OCR files.
+ * @returns {Promise<{ markdown: string, mtimeMs: number, qualityOk: boolean, accepted: boolean, coverage: number, needsReview: number[] } | null>} the OCR files.
  */
 async function readOcrCandidate(libraryDir, book, code) {
   const paths = ocrPaths(libraryDir, book, code)
@@ -624,7 +632,16 @@ async function readOcrCandidate(libraryDir, book, code) {
     && Number.isFinite(coverage)
     && coverage >= OCR_MIN_COVERAGE
     && needsReview.length === 0
-  return { markdown, mtimeMs: Math.round(info.mtimeMs), qualityOk, coverage: Number.isFinite(coverage) ? coverage : 0, needsReview }
+  const accept = await readOcrAllow(libraryDir, book, code)
+  const accepted = accept !== null && ocrAllowFor(accept, sidecar)
+  return {
+    markdown,
+    mtimeMs: Math.round(info.mtimeMs),
+    qualityOk,
+    accepted,
+    coverage: Number.isFinite(coverage) ? coverage : 0,
+    needsReview,
+  }
 }
 
 /**
@@ -633,8 +650,12 @@ async function readOcrCandidate(libraryDir, book, code) {
  * The native `text.md` layer decides whether the chapter is a scan
  * (`textQualityOf`); a scanned chapter needs an OCR sidecar that passes the
  * quality gate, because there is no usable text layer to address cards against.
- * A usable text layer may still prefer the OCR view when the gate passes (P4b
- * does the same); without OCR it falls back to the text layer.
+ * The reader can override that gate for one chapter through the note page's
+ * explicit allow button (2026-12-15): `readOcrCandidate` then reports
+ * `accepted` and the same OCR text is used. Nothing is relaxed automatically —
+ * a page the recogniser never finishes still blocks until the reader decides.
+ * A usable text layer may still prefer the OCR view when the clean gate passes
+ * (P4b does the same); without OCR it falls back to the text layer.
  *
  * This is the only place that decides; the task and the preview route share it.
  * It never runs OCR, never runs the extractor and never writes.
@@ -654,7 +675,7 @@ async function chooseNoteText(libraryDir, book, code) {
   const ocr = await readOcrCandidate(libraryDir, book, code)
   const textQuality = text === null ? 'low' : textQualityOf(text, pageCountOf(text))
   const scan = textQuality === 'low'
-  const ocrUsable = ocr !== null && ocr.qualityOk
+  const ocrUsable = ocr !== null && (ocr.qualityOk || ocr.accepted)
   if (text === null && ocr === null) {
     return refuse(409, 'no-source', '这一章还没有可用的文本源：先提取章节文本或完成 OCR')
   }

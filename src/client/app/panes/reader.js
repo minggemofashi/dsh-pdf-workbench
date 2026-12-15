@@ -642,6 +642,26 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           requestFrameFocus('note', bookId, code, address)
           return true
         }
+        // 「仍然用当前 OCR 生成笔记」 (2026-12-15): the reader's explicit
+        // decision to override the OCR quality gate for this chapter. Record it
+        // (`chapter-ocr` accept), then re-read the note page — the Host now
+        // treats the same sidecar as usable and renders the chapter skeleton.
+        if (action === 'allow-ocr') {
+          const refresh = () => {
+            forgetNoteHtml(bookId, code)
+            setNotePageRevision(value => value + 1)
+          }
+          void request('POST', 'chapter-ocr', { action: 'accept', book: bookId, code }).then(() => {
+            refresh()
+          }).catch(reason => {
+            const text = errorText(reason)
+            if (typeof showNotice === 'function') showNotice(text)
+            warn(text)
+            // The bridge already greyed the button; put a fresh page back.
+            refresh()
+          })
+          return true
+        }
         // 「重新识别」 (2026-12-13): the one button of a note page that explains a
         // chapter whose OCR is not usable. It names the pages the earlier run
         // left truncated, so the Host re-recognises exactly those and the

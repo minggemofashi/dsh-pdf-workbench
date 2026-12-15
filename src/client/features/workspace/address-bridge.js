@@ -187,6 +187,10 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
       'open-note', 'open-exercise', 'generate-section',
       'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer',
+      // 2026-12-15: the blocked note page's explicit override — the reader
+      // allows the current OCR despite its quality gate. It names the chapter,
+      // not a page list, so it carries neither an address nor `pages`.
+      'allow-ocr',
       // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link asks the chapter's
       // chat to show the answer that card was taken from. It is not a question:
       // no turn is started and no model is called.
@@ -498,7 +502,9 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       // A page action names pages instead of an address: the page it sits on
       // exists because the chapter has no address space yet (2026-12-13).
       const pages = bridgeActPages(data.pages)
-      if (!isBridgeAddress(data.address) && pages === '') return null
+      // `allow-ocr` is a chapter-level decision: the only pane action that
+      // legitimately carries neither an address nor a page list.
+      if (!isBridgeAddress(data.address) && pages === '' && action !== 'allow-ocr') return null
       const text = bridgeActText(data.text)
       if (text === '' && !paneAct) return null
       const exercises = bridgeActExercises(data.exercises)

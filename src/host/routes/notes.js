@@ -252,11 +252,12 @@ async function exerciseStemForGroup(library, match, group) {
 /**
  * What a chapter's OCR sidecar says about its own quality, when one exists.
  *
- * Read only to *explain* a refusal, never to decide one: `chooseNoteText` in
- * `note-task.js` owns the gate (coverage ≥ 80%, no page flagged for review).
- * The note page is the only surface a reader reaches after a press that starts
- * no task, so a bare 「本章还没有笔记卡片」 there hides both the reason and the
- * one page that stands in the way.
+ * Read only to *explain* a refusal or to offer a page patch, never to decide
+ * one: `chooseNoteText` in `note-task.js` owns the choice (the quality gate,
+ * or the reader's explicit allowance on this page). The note page is the only
+ * surface a reader reaches after a press that starts no task, so a bare
+ * 「本章还没有笔记卡片」 there hides both the reason and the pages that may
+ * still be re-recognised.
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
@@ -287,10 +288,11 @@ async function ocrGateReport(libraryDir, book, code) {
  *
  * The refusal's own sentence is reused verbatim (the reader gets the same
  * wording a failed start shows beside the button), and the OCR report adds what
- * actually stands in the way: how much was recognised and which pages did not
- * come back whole. Nothing here promises a review step — the product has no
- * per-page repair UI, so the only honest statement is which page has to be
- * re-recognised. Deliberately a plain body, no callouts and no index: there is
+ * is on disk: how much was recognised and which pages did not come back whole.
+ * A flagged page blocks the automatic gate; it is named here because the page
+ * offers two ways out — re-recognise exactly those pages, or let the reader
+ * explicitly allow the current OCR for this chapter (the gate's override,
+ * 2026-12-15). Deliberately a plain body, no callouts and no index: there is
  * no address space to navigate.
  * @param {{ code?: string, message?: string } | null} prepared - the `readNotePreviewSource` refusal.
  * @param {{ pages: number, coverage: number, review: number[] } | null} ocr - the sidecar report.
@@ -307,10 +309,13 @@ function unavailableNoteMarkdown(prepared, ocr) {
     if (ocr.review.length > 0) {
       const shown = ocr.review.slice(0, 6).join('、')
       const tail = ocr.review.length > 6 ? ' 等' : ''
-      lines.push(`其中第 ${shown}${tail} 页（共 ${ocr.review.length} 页）没能完整识别；这几页重新识别成功之前，这一章不能用来记笔记。`)
+      lines.push(`其中第 ${shown}${tail} 页（共 ${ocr.review.length} 页）没能完整识别，这些页的内容可能缺失；可以只重新识别这几页。`)
+    }
+    if (prepared?.code === 'no-ocr') {
+      lines.push('如果不想再重新识别，也可以点下面的「仍然用当前 OCR 生成笔记」，明确允许后用这份识别结果生成；缺页的内容可能不完整。')
     }
     lines.push('')
-    lines.push('识别可用之后，这一页会先出整章骨架，再按节标题右侧的「生成本节」逐节生成。')
+    lines.push('有了可定位的节或定理之后，这一页会先出整章骨架，再按节标题右侧的「生成本节」逐节生成。')
   }
   return lines.join('\n')
 }
@@ -1282,7 +1287,14 @@ export function createNoteRoutes(context) {
           // card, so this page is the whole outcome of the press. Say why.
           const unavailable = projected.markdown === EMPTY_NOTE_MARKDOWN
             && prepared !== null && prepared !== undefined && prepared.ok !== true
-          const ocr = unavailable
+          // A usable OCR note page keeps the re-OCR entry for pages the
+          // recogniser flagged (2026-12-15): once the reader has explicitly
+          // allowed this OCR, those pages no longer block the notes, but
+          // fixing them is still one press on the page that names them.
+          const ocrSource = prepared !== null && prepared !== undefined && prepared.ok === true
+            && prepared.chosen !== null && typeof prepared.chosen === 'object'
+            && prepared.chosen.provider === 'ocr'
+          const ocr = unavailable || ocrSource
             ? await ocrGateReport(library.libraryDir, match.book.id, match.chapter.code)
             : null
           const markdown = unavailable
@@ -1308,14 +1320,27 @@ export function createNoteRoutes(context) {
             ? ocrService.status(match.book.id, match.chapter.code)
             : null
           const ocrRunning = ocrJob !== null && ocrJob !== undefined && ocrJob.state === 'running'
-          const pageAction = review.length === 0
-            ? undefined
-            : {
+          /** @type {object[]} */
+          const pageActions = []
+          if (review.length > 0) {
+            pageActions.push({
               action: 're-ocr',
               label: review.length === 1 ? `重新识别第 ${review[0]} 页` : `重新识别这 ${review.length} 页`,
               pages: review,
               busy: ocrRunning,
-            }
+            })
+          }
+          // 2026-12-15: an OCR that never passes (a figure page that loops at
+          // `finish: 'length'`, or too many empty pages) must not leave the
+          // notes blocked forever. The reader decides: this button records an
+          // explicit allowance for the chapter (chapter-ocr accept), and the
+          // gate then treats the same sidecar as usable. No automatic relax.
+          if (unavailable && prepared.code === 'no-ocr' && ocr !== null) {
+            pageActions.push({ action: 'allow-ocr', label: '仍然用当前 OCR 生成笔记' })
+          }
+          const pageAction = pageActions.length === 0
+            ? undefined
+            : pageActions.length === 1 ? pageActions[0] : pageActions
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')

@@ -85,7 +85,7 @@ ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
     'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
     'open-note', 'open-exercise', 'generate-section',
-    'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer', 'open-chat',
+    'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer', 'allow-ocr', 'open-chat',
     // 2026-12-14 (T-111): the exercise circle opens the 习题 picker; the press
     // itself asks nothing of the model.
     'exercise-solve',
@@ -285,6 +285,16 @@ ok('re-ocr without a usable page list is refused',
   && paneAct({ action: 're-ocr', address: undefined, pages: '39,,40' }) === null
   && paneAct({ action: 're-ocr', address: 's-1.1', pages: '' })?.address === 's-1.1')
 ok('re-ocr is never a chat turn', BRIDGE_ACT_ACTIONS.includes('re-ocr') === false)
+// 2026-12-15: 「仍然用当前 OCR 生成笔记」 is the blocked note page's explicit
+// override. It names the chapter, not pages, so it is the one pane act that
+// needs neither an address nor a page list — and the exemption is its alone.
+ok('allow-ocr is a pane act accepted with no address and no page list',
+  isBridgePaneAct('allow-ocr') === true && BRIDGE_ACT_ACTIONS.includes('allow-ocr') === false
+  && paneAct({ action: 'allow-ocr', address: undefined })?.action === 'allow-ocr')
+ok('allow-ocr does not make other address-less, page-less actions valid',
+  paneAct({ action: 'generate-section', address: undefined }) === null
+  && paneAct({ action: 're-ocr', address: undefined }) === null
+  && paneAct({ action: 'open-note', address: undefined }) === null)
 ok('the two note-page answer buttons are never chat turns either',
   BRIDGE_ACT_ACTIONS.includes('walk') === false && BRIDGE_ACT_ACTIONS.includes('check') === false
   && BRIDGE_ACT_ACTIONS.includes('answer-again') === false)

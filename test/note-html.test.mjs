@@ -24,7 +24,7 @@ import { resolveChapter } from '../src/host/artifacts.js'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterCacheDir, chapterTextPath } from '../src/host/chapter-text.js'
 import { buildNoteIndex } from '../src/host/note-cards.js'
-import { ocrPaths } from '../src/host/ocr.js'
+import { ocrPaths, writeOcrAllow } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { notebookFile, writeNotebook } from '../src/host/stores/notebook.js'
 import { sourceFile, writeSource } from '../src/host/stores/source.js'
@@ -964,20 +964,25 @@ async function noteHtml(harness, input = {}) {
     && !noText.text.includes('本章还没有笔记卡片'), noText.text?.slice(0, 400))
 
   // c08: a scan (`text.md` carries only the 本页无文本 markers) whose OCR
-  // sidecar flags page 3. Generation is refused for exactly that page, so the
-  // page must say so — the reported dead end was a press on such a chapter.
+  // sidecar flags page 3 — a figure page the recogniser never completes. The
+  // gate blocks by default, so the page says why and offers both ways out:
+  // re-recognise page 3, or let the reader explicitly allow the current OCR
+  // (2026-12-15 — the manual override button).
   const scanText = ['## 第 1 页', '', '（本页无文本，可能是扫描页）', '', '## 第 2 页', '', '（本页无文本，可能是扫描页）'].join('\n')
   const scanPaths = ocrPaths(libraryDir, 'book1', 'c08')
   await mkdir(scanPaths.dir, { recursive: true })
   await writeFile(chapterTextPath(libraryDir, 'book1', 'c08'), scanText, 'utf8')
-  await writeFile(scanPaths.markdown, '## 第 1 页\n\n识别出来的正文。\n\n## 第 2 页\n\n更多正文。\n', 'utf8')
+  await writeFile(scanPaths.markdown, [
+    '## 第 1 页', '', '## 1.1 集合', '', '定理 1.1 识别出来的定理。', '',
+    '## 第 2 页', '', '推论 1.2 更多正文。',
+  ].join('\n'), 'utf8')
   await writeFile(scanPaths.json, `${JSON.stringify({
     format: 1,
     quality: { text: 'ocr', coverage: 1, needsReview: [3] },
     pages: [{ page: 1 }, { page: 2 }],
   }, null, 2)}\n`, 'utf8')
   const scan = await noteHtml(makeHarness(), { query: '?book=book1&code=c08' })
-  ok('a scan whose OCR needs review explains the refusal on the page',
+  ok('a scan whose OCR needs review is still blocked by default and explains the refusal',
     scan.statusCode === 200 && scan.text.includes('这一章还不能生成笔记')
     && scan.text.includes('需要先完成 OCR'), { status: scan.statusCode, body: scan.text?.slice(0, 400) })
   ok('the explanation names the page that stands in the way',
@@ -991,8 +996,13 @@ async function noteHtml(harness, input = {}) {
     scan.text.includes('data-pdfdesk-action="re-ocr"')
     && scan.text.includes('data-pdfdesk-pages="3"')
     && scan.text.includes('重新识别第 3 页'), scan.text?.slice(0, 700))
+  ok('the blocked page carries the explicit allow override button',
+    scan.text.includes('data-pdfdesk-action="allow-ocr"')
+    && scan.text.includes('data-pdfdesk-text="仍然用当前 OCR 生成笔记"')
+    && scan.text.includes('>仍然用当前 OCR 生成笔记</button>'), scan.text?.slice(-700))
   ok('a chapter that can be explained without OCR pages gets no button',
-    !noText.text.includes('data-pdfdesk-action="re-ocr"'), noText.text?.slice(0, 400))
+    !noText.text.includes('data-pdfdesk-action="re-ocr"')
+    && !noText.text.includes('data-pdfdesk-action="allow-ocr"'), noText.text?.slice(0, 400))
   ok('explaining a scan writes nothing',
     await readFile(sourceFile(library, 'book1', 'c08'), 'utf8').catch(() => null) === null)
   // 2026-12-14: while the chapter's OCR job is running, a freshly rendered note
@@ -1014,6 +1024,23 @@ async function noteHtml(harness, input = {}) {
       && settledButton.includes('data-pdfdesk-text="重新识别第 3 页"')
       && !settledButton.includes('data-pdfdesk-busy')
       && !settledButton.includes('disabled'), settledButton)
+
+  // 2026-12-15: the reader presses 「仍然用当前 OCR 生成笔记」 → the Host records
+  // the explicit allowance (ocr-allow.json, written by chapter-ocr accept) and
+  // the same OCR now renders the chapter skeleton. The allow button is gone;
+  // the re-ocr repair stays available on the usable page.
+  await writeOcrAllow(libraryDir, 'book1', 'c08', JSON.parse(await readFile(scanPaths.json, 'utf8')))
+  const allowed = await noteHtml(makeHarness(), { query: '?book=book1&code=c08' })
+  ok('after the reader allows the current OCR the page becomes the chapter skeleton',
+    allowed.statusCode === 200 && allowed.text.includes('§1.1 集合')
+    && allowed.text.includes('定理 1.1') && allowed.text.includes('待写')
+    && allowed.text.includes('data-pdfdesk-action="generate-section"'), allowed.text?.slice(0, 500))
+  ok('the allowed page drops the allow button but keeps the titled re-ocr repair',
+    !allowed.text.includes('data-pdfdesk-action="allow-ocr"')
+    && allowed.text.includes('data-pdfdesk-action="re-ocr"')
+    && allowed.text.includes('data-pdfdesk-pages="3"'), allowed.text?.slice(-500))
+  ok('an allowed page no longer begins with the refusal',
+    !allowed.text.includes('这一章还不能生成笔记'), allowed.text?.slice(0, 300))
 }
 
 /* ------------- sidecar-less exercise product discovered by its stem -- */

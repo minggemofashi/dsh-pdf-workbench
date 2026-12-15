@@ -371,6 +371,7 @@ const BRIDGE_SCRIPT = `(function () {
   var EXERCISES = /${BRIDGE_EXERCISES_PATTERN}/;
   var RUN = /${BRIDGE_RUN_PATTERN}/;
   var TOGGLE_GROUP = '${BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP}';
+  var ALLOW_OCR = 'allow-ocr';
   var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
@@ -415,7 +416,7 @@ const BRIDGE_SCRIPT = `(function () {
     if (!PAGES.test(pages)) pages = '';
     // A page action names pages, not an address: it sits on the page that
     // explains why this chapter has no address space yet (2026-12-13).
-    if (!isAddress(address) && pages === '') return;
+    if (!isAddress(address) && pages === '' && action !== ALLOW_OCR) return;
     var text = own;
     if (text === '') {
       text = typeof box.innerText === 'string' ? box.innerText : '';
@@ -452,7 +453,7 @@ const BRIDGE_SCRIPT = `(function () {
     // buy the same pages twice. It is the pane that re-reads the page when the
     // job settles — the Host renders the button disabled while the job runs,
     // so a rebuilt page stays unclickable and no timer may re-enable it early.
-    if (pages !== '' && button.disabled !== true) {
+    if (button.disabled !== true && (pages !== '' || action === ALLOW_OCR)) {
       button.disabled = true;
       button.setAttribute('data-pdfdesk-busy', 'true');
       button.setAttribute('aria-busy', 'true');
@@ -3112,24 +3113,39 @@ function injectSectionActions(body, actions) {
  * renders the press already spent (disabled + the bridge's own busy attributes):
  * the Host sets it while this chapter's OCR job runs, so a page rebuilt after a
  * tab switch does not offer a press that would only join the job in flight.
- * @param {{ action?: string, label?: string, pages?: number[], busy?: boolean } | null | undefined} action - the caller's descriptor.
+ *
+ * 2026-12-15: the descriptor can also be an array. A blocked note page then
+ * shows both ways out on one row: re-recognise the flagged pages, or let the
+ * reader explicitly allow the current OCR (「仍然用当前 OCR 生成笔记」). Each
+ * entry is validated exactly like a single one; an array with no valid entry
+ * renders nothing.
+ * @param {{ action?: string, label?: string, pages?: number[], busy?: boolean } | Array<{ action?: string, label?: string, pages?: number[], busy?: boolean }> | null | undefined} action - the caller's descriptor or descriptors.
  * @returns {string} the button block, or ''.
  */
 function pageActionHtml(action) {
-  if (action === null || action === undefined || typeof action !== 'object') return ''
-  const name = typeof action.action === 'string' ? action.action.trim() : ''
-  const label = typeof action.label === 'string' ? action.label.replace(/\s*\r?\n\s*/gu, ' ').trim() : ''
-  const pages = Array.isArray(action.pages) ? action.pages : []
-  const busy = action.busy === true
-  const list = [...new Set(pages
-    .map(page => Number(page))
-    .filter(page => Number.isInteger(page) && page > 0))].sort((left, right) => left - right).join(',')
-  if (!/^[a-z][a-z0-9-]{0,63}$/u.test(name) || label === '' || !PAGE_LIST.test(list)) return ''
-  return '<div class="pdfdesk-page-act">'
-    + `<button type="button" class="pdfdesk-page-act-btn" data-pdfdesk-action="${escapeAttr(name)}"`
-    + ` data-pdfdesk-pages="${escapeAttr(list)}" data-pdfdesk-text="${escapeAttr(label)}"`
-    + (busy ? ' disabled data-pdfdesk-busy="true" aria-busy="true"' : '') + '>'
-    + `${escapeHtml(label)}</button></div>`
+  const entries = Array.isArray(action) ? action : [action]
+  const buttons = []
+  for (const entry of entries) {
+    if (entry === null || entry === undefined || typeof entry !== 'object') continue
+    const name = typeof entry.action === 'string' ? entry.action.trim() : ''
+    const label = typeof entry.label === 'string' ? entry.label.replace(/\s*\r?\n\s*/gu, ' ').trim() : ''
+    const pages = Array.isArray(entry.pages) ? entry.pages : []
+    const busy = entry.busy === true
+    const list = [...new Set(pages
+      .map(page => Number(page))
+      .filter(page => Number.isInteger(page) && page > 0))].sort((left, right) => left - right).join(',')
+    // `allow-ocr` is about the whole chapter, not a page list: it is the one
+    // page action that carries neither an address nor pages (the bridge and
+    // the pane's act gate know the same exemption).
+    const pageFree = name === 'allow-ocr'
+    if (!/^[a-z][a-z0-9-]{0,63}$/u.test(name) || label === '' || (!pageFree && !PAGE_LIST.test(list))) continue
+    buttons.push(`<button type="button" class="pdfdesk-page-act-btn" data-pdfdesk-action="${escapeAttr(name)}"`
+      + ` data-pdfdesk-pages="${escapeAttr(list)}" data-pdfdesk-text="${escapeAttr(label)}"`
+      + (busy ? ' disabled data-pdfdesk-busy="true" aria-busy="true"' : '') + '>'
+      + `${escapeHtml(label)}</button>`)
+  }
+  if (buttons.length === 0) return ''
+  return `<div class="pdfdesk-page-act">${buttons.join('')}</div>`
 }
 
 /**
@@ -4887,7 +4903,7 @@ body { color: var(--note-text);
 /* 重新识别: the one page action of a page with no address space at all (the note
    page that explains why nothing can be generated yet). One text button on its
    own line, quiet until hovered; hidden when printing, like the section one. */
-.pdfdesk-doc .pdfdesk-page-act { display: flex; margin: 16px 0 4px; }
+.pdfdesk-doc .pdfdesk-page-act { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 4px; }
 .pdfdesk-doc .pdfdesk-page-act-btn { display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 14px; border: 1px solid var(--note-border, color-mix(in srgb, var(--note-text) 16%, transparent));
   border-radius: 8px; background: color-mix(in srgb, var(--note-text) 4%, transparent);
@@ -5487,7 +5503,8 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>, tocOpen?: boolean,
  *   sectionActions?: Array<{ anchor: string, address: string, label: string }>,
- *   pageAction?: { action: string, label: string, pages: number[] },
+ *   pageAction?: { action: string, label: string, pages?: number[], busy?: boolean }
+ *     | Array<{ action: string, label: string, pages?: number[], busy?: boolean }>,
  *   bridge?: boolean, note?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, the per-section 生成本节 buttons, whether to ship the fixed iframe bridge, whether the article is a note page and the product stem this page is.
  * @returns {Promise<string>} a complete HTML document.
  */

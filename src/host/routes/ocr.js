@@ -14,13 +14,18 @@ import { join } from 'node:path'
 import { resolveChapter } from '../artifacts.js'
 import { prepareChapterText } from '../chapter-text.js'
 import { PREFIX } from '../contracts.js'
-import { loadOcr, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES } from '../ocr.js'
+import { loadOcr, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES, writeOcrAllow } from '../ocr.js'
 import { chapterPdfPath } from '../pdf-source.js'
 import { ocrQualityUsable } from './chapter.js'
 import { bodyRecord } from './shared.js'
 
-/** Actions the one route accepts. */
-const ACTIONS = new Set(['start', 'status', 'cancel', 'info'])
+/**
+ * Actions the one route accepts. `accept` records the reader's explicit
+ * decision to use the chapter's OCR although the quality gate did not pass it
+ * (the note page's override button, 2026-12-15); it spends nothing and needs
+ * no OCR service.
+ */
+const ACTIONS = new Set(['start', 'status', 'cancel', 'info', 'accept'])
 
 /**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
@@ -197,6 +202,24 @@ export function createOcrRoutes(context) {
             maxWholePages: OCR_MAX_WHOLE_PAGES,
             maxChapterPages: OCR_MAX_PAGES,
           })
+          return
+        }
+        if (action === 'accept') {
+          const library = await activeLibrary()
+          const target = await resolveTarget(response, library, record.book, record.code)
+          if (target === null) return
+          const identity = {
+            size: target.info.size,
+            mtimeMs: Math.round(target.info.mtimeMs),
+            pages: target.pages,
+          }
+          const existing = await loadOcr(library.libraryDir, target.match.book.id, target.match.chapter.code, identity)
+          if (existing === null) {
+            fail(response, 409, 'no-sidecar', '这一章还没有 OCR 结果，不能放行')
+            return
+          }
+          await writeOcrAllow(library.libraryDir, target.match.book.id, target.match.chapter.code, existing.sidecar)
+          sendJson(response, 200, { ok: true, accepted: true })
           return
         }
         if (service === null) {

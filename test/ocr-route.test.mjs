@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { fail, sendJson } from '../src/host/http.js'
-import { createOcrService, formatOcrMarkdown, ocrPaths, toOcrSidecar, writeOcr } from '../src/host/ocr.js'
+import { createOcrService, formatOcrMarkdown, ocrPaths, readOcrAllow, toOcrSidecar, writeOcr } from '../src/host/ocr.js'
 import { createOcrRoutes } from '../src/host/routes/ocr.js'
 
 let checks = 0
@@ -324,6 +324,25 @@ ok('a patch error over an unusable sidecar is reported as an error, not done',
   failingResponse.json.ok === true && failingResponse.json.state === 'error'
     && failingResponse.json.error.includes('仍不完整') && failingResponse.json.cached !== true,
   failingResponse.json)
+
+/* ------------------------------- the reader's explicit OCR allowance -- */
+// 2026-12-15: 「仍然用当前 OCR 生成笔记」 on a blocked note page posts this
+// action. It only writes the chapter's allowance marker — no money, no job.
+const acceptedAllowance = await call('POST', { action: 'accept', book: 'hangs', code: 'c01' })
+ok('accept answers ok and records the chapter OCR allowance',
+  acceptedAllowance.statusCode === 200 && acceptedAllowance.json.ok === true
+  && acceptedAllowance.json.accepted === true, acceptedAllowance.json)
+const allowance = await readOcrAllow(libraryDir, 'hangs', 'c01')
+ok('accept writes the allowance marker beside the sidecar',
+  allowance !== null && allowance.version === 1 && typeof allowance.at === 'number', allowance)
+const noSidecarAccept = await call('POST', { action: 'accept', book: 'bigbook', code: 'c00' })
+ok('accept without any OCR result is a 409 no-sidecar, not a fake allowance',
+  noSidecarAccept.statusCode === 409 && noSidecarAccept.json.error.code === 'no-sidecar', noSidecarAccept.json)
+nextBody = { action: 'status', book: 'hangs', code: 'c01' }
+const afterAllowStatus = fakeResponse()
+await hangRoute.handler({ method: 'POST', headers: {} }, afterAllowStatus)
+ok('the allowance leaves the strict durable-truth rule alone: a failed patch is still reported',
+  afterAllowStatus.json.state === 'cancelled' && afterAllowStatus.json.cached !== true, afterAllowStatus.json)
 
 const info = await stat(chapterFile)
 ok('the chapter file was never modified by OCR', info.size > 0)
