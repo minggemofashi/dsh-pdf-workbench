@@ -16,12 +16,14 @@ import { PLUGIN_VERSION } from '../config.js'
 import { ensureDerived, resolveDerived, resolveDerivedFor } from '../derived.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { clearNotices } from '../notices.js'
+import { loadOcr, ocrAllowFor, readOcrAllow } from '../ocr.js'
 import { renderMarkdown } from '../render.js'
 import { translatePage } from '../translate.js'
 import { startChapterJob } from '../translate-job.js'
 import { chapterCacheDir, legacyTranslationRoot, translationRoot } from '../translation-cache.js'
 import { PREFIX } from '../contracts.js'
 import { imageBytesOf } from './covers.js'
+import { ocrQualityUsable } from './chapter.js'
 import { bodyRecord } from './shared.js'
 
 /**
@@ -30,6 +32,48 @@ import { bodyRecord } from './shared.js'
  * bitmap, so a cleanup must leave them in place too.
  */
 const KEPT_PAGE_CACHE = /^(?:page-\d+\.(?:md|blocks\.json|layout\.json)|translation-target\.json)$/
+
+/**
+ * The per-page OCR text a chapter's translation may quote as a reference.
+ *
+ * 2026-12-15: the translation call itself stays a vision call (same prompt
+ * contract, same page image, same block ids); the OCR transcription is only
+ * extra evidence for the text it is translating. A chapter contributes only
+ * when its OCR passed the same gate the notes use (`ocrQualityUsable`:
+ * coverage ≥ 80% and no page flagged), or the reader explicitly allowed it
+ * through `ocr-allow.json`. Inside an accepted chapter a page that is flagged
+ * (`finish !== 'stop'` / in `needsReview`) is left out: its text is truncated
+ * and would hurt rather than help. `loadOcr` is given the current PDF identity,
+ * so a stale sidecar never leaks into a translation.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ size: number, mtimeMs: number }} pdf - the current PDF identity.
+ * @returns {Promise<Map<number, string>>} page number → OCR Markdown (1-based).
+ */
+export async function ocrTranslationReference(libraryDir, book, code, pdf) {
+  const ocr = await loadOcr(libraryDir, book, code, pdf)
+  if (ocr === null) return new Map()
+  const sidecar = ocr.sidecar
+  const quality = sidecar !== null && typeof sidecar === 'object' ? sidecar.quality : null
+  let usable = ocrQualityUsable(quality)
+  if (!usable) {
+    const allow = await readOcrAllow(libraryDir, book, code)
+    usable = allow !== null && ocrAllowFor(allow, sidecar)
+  }
+  if (!usable) return new Map()
+  const review = new Set(Array.isArray(quality?.needsReview) ? quality.needsReview.map(Number) : [])
+  /** @type {Map<number, string>} */
+  const pages = new Map()
+  for (const page of Array.isArray(sidecar.pages) ? sidecar.pages : []) {
+    const n = Number(page?.n)
+    const text = typeof page?.text === 'string' ? page.text.trim() : ''
+    if (!Number.isFinite(n) || n < 1 || text === '') continue
+    if (page.finish !== 'stop' || review.has(n)) continue
+    pages.set(n, text)
+  }
+  return pages
+}
 
 /**
  * Sweep one translation cache root (`<root>/<book>/<chapter>/…`) and delete
@@ -244,6 +288,16 @@ export function createTranslationRoutes(context) {
             return
           }
           const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'translated')
+          // OCR reference text for the vision translation: read only when the
+          // chapter already has a trusted (gate-passed or allowed) sidecar for
+          // this exact PDF. Anything else leaves the existing prompt untouched.
+          let ocrPages = null
+          try {
+            const info = await stat(source)
+            ocrPages = await ocrTranslationReference(library.libraryDir, book, code, { size: info.size, mtimeMs: Math.round(info.mtimeMs) })
+          } catch {
+            ocrPages = null
+          }
           // Resolve the model before the job starts: a model that cannot read
           // images (or a missing one) is a 4xx the user can act on, not a job
           // that runs to the end with zero translated pages.
@@ -264,6 +318,7 @@ export function createTranslationRoutes(context) {
             overlayScript: options.overlayScript,
             typstEnv: options.typstEnv,
             ai,
+            ocrPages,
             source,
             outPath,
             target,

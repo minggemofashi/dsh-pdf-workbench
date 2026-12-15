@@ -10,10 +10,10 @@
  * @module dsh-pdf-workbench/translate-blocks
  */
 
-function promptFor(target, blocks) {
+function promptFor(target, blocks, reference) {
   const language = target === 'zh' ? 'Simplified Chinese' : 'English'
   const list = blocks.map(block => `${block.id}: ${block.text}`).join('\n')
-  return [
+  const lines = [
     'You are a mathematics textbook translator.',
     `Translate each block below into ${language}.`,
     'Keep every mathematical formula as LaTeX ($...$ inline, $$...$$ display).',
@@ -27,7 +27,22 @@ function promptFor(target, blocks) {
     '',
     'BLOCKS:',
     list,
-  ].join('\n')
+  ]
+  const ocr = typeof reference === 'string' ? reference.trim() : ''
+  if (ocr !== '') {
+    // 2026-12-15: scanned chapters already have a paid OCR transcription, while
+    // their PDF text layer is full of private-use glyphs. The reference is
+    // extra evidence for the same blocks — the block ids, the JSON contract
+    // and the page image all stay exactly the same, so nothing downstream
+    // (bbox mapping / overlay) changes.
+    lines.push(
+      '',
+      'OCR REFERENCE — a separate OCR transcription of this same page (Markdown, formulas already in LaTeX). Use it only to correct the wording and mathematics of the blocks above: where a block\'s text and this transcription disagree, translate the transcription\'s wording and formula for that block. The block ids above are still the only ids to return: never add, drop, merge or split blocks because of this reference, and never translate the reference itself as an extra block.',
+      '',
+      ocr,
+    )
+  }
+  return lines.join('\n')
 }
 
 function parseJson(content) {
@@ -83,7 +98,7 @@ function unwrap(parsed) {
 }
 
 /**
- * @param {{ chat: Function, image: object, blocks: object[], target: 'zh'|'en', signal?: AbortSignal, onUsage?: Function }} options - the Host channel, the stored page image, and the block list.
+ * @param {{ chat: Function, image: object, blocks: object[], target: 'zh'|'en', reference?: string, signal?: AbortSignal, onUsage?: Function }} options - the Host channel, the stored page image, the block list, and the optional per-page OCR reference text.
  * @returns {Promise<object[]>} blocks with `md` filled in.
  */
 export async function translatePageBlocks(options) {
@@ -97,7 +112,7 @@ export async function translatePageBlocks(options) {
    */
   const ask = async list => {
     const content = await options.chat({
-      prompt: promptFor(options.target, list),
+      prompt: promptFor(options.target, list, options.reference),
       image: options.image,
       signal: options.signal,
       onUsage: options.onUsage,

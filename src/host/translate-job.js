@@ -90,9 +90,11 @@ function fontClassOf(fontPt) {
  *   overlayPath?: string,
  *   overlayScript?: string,
  *   typstEnv?: Record<string, string>,
+ *   ocrPages?: Map<number, string> | null,
  *   resume?: boolean
  * }} options - job inputs; the optional ones pick the overlay engine, the
- *   per-page cache folder and the resume-from-cache mode.
+ *   per-page cache folder, the resume-from-cache mode, and the per-page OCR
+ *   reference text (extra evidence inside the same vision prompt).
  * @returns {Promise<string>} the job id.
  */
 export async function startChapterJob(options) {
@@ -117,11 +119,13 @@ export async function startChapterJob(options) {
     done: 0,
     failed: 0,
     failedPages: /** @type {number[]} */ ([]),
+    ocrReferencePages: 0,
     pdf: '',
     error: '',
     startedAt: Date.now(),
   }
   await mkdir(options.jobDir, { recursive: true })
+  const ocrPages = options.ocrPages instanceof Map ? options.ocrPages : null
   const jobPath = join(options.jobDir, `${jobId}.json`)
   await writeFile(jobPath, JSON.stringify(state), 'utf8')
   const save = () => writeFile(jobPath, JSON.stringify(state), 'utf8')
@@ -177,6 +181,10 @@ export async function startChapterJob(options) {
               // no cached page: translate it below
             }
           }
+          // OCR text is only a reference inside the unchanged vision prompt:
+          // pages without a trusted reference keep the old prompt byte for byte.
+          const reference = ocrPages !== null ? (ocrPages.get(index + 1) ?? '') : ''
+          if (reference !== '') state.ocrReferencePages = (state.ocrReferencePages ?? 0) + 1
           // One image per page: the block call and the whole-page fallback share
           // the same stored attachment, so a retry costs no extra storage.
           const image = await options.ai.image(await readFile(join(temporary, files[index])))
@@ -192,6 +200,7 @@ export async function startChapterJob(options) {
                   image,
                   blocks,
                   target: options.target,
+                  reference,
                   onUsage: addUsage,
                 })
                 const name = `page-${String(index + 1).padStart(3, '0')}.blocks.json`
@@ -224,7 +233,7 @@ export async function startChapterJob(options) {
           }
           if (pageMarkdown.trim() === '') {
             try {
-              pageMarkdown = await translatePage({ chat: options.ai.chat, image, target: options.target, onUsage: addUsage })
+              pageMarkdown = await translatePage({ chat: options.ai.chat, image, target: options.target, reference, onUsage: addUsage })
             } catch (error) {
               // One page failing must not throw away the pages that worked: keep
               // the page empty, remember why, and let the chapter finish.

@@ -12,16 +12,29 @@
  * @module dsh-pdf-workbench/translate
  */
 
-function promptFor(target) {
+function promptFor(target, reference) {
   const direction = target === 'zh' ? 'Simplified Chinese' : 'English'
-  return [
+  const lines = [
     'You are a mathematics textbook translator.',
     `Translate the readable text of this page into ${direction}.`,
     'Preserve every mathematical formula exactly, using LaTeX: inline formulas as $...$, display formulas as $$...$$.',
     'Do not translate variable names, theorem numbers, or formula content; only translate natural language.',
     'Keep the document structure: headings, paragraphs, lists, theorem/lemma labels.',
     'Return Markdown only, with no commentary and no code fences.',
-  ].join(' ')
+  ]
+  const ocr = typeof reference === 'string' ? reference.trim() : ''
+  if (ocr !== '') {
+    // Same as the block prompt: the OCR transcription is extra evidence for the
+    // same page, never a second document to translate. The image and the
+    // Markdown-only output contract are unchanged.
+    lines.push(
+      'A separate OCR transcription of this same page is included below as a reference. Use it to correct the wording and formulas of your translation: where the page image and this transcription disagree on wording or mathematics, prefer the OCR transcription. Do not add commentary about the reference; return only the translated Markdown of the page.',
+      '',
+      'OCR REFERENCE:',
+      ocr,
+    )
+  }
+  return lines.join(' ')
 }
 
 /**
@@ -48,7 +61,7 @@ function balanceMath(markdown) {
 }
 
 /**
- * @param {{ chat: Function, image: object, target: 'zh'|'en', signal?: AbortSignal, onUsage?: Function }} options - the Host channel, the stored page image, and the target language.
+ * @param {{ chat: Function, image: object, target: 'zh'|'en', reference?: string, signal?: AbortSignal, onUsage?: Function }} options - the Host channel, the stored page image, the target language, and the optional per-page OCR reference text.
  * @returns {Promise<string>} Markdown produced by the model.
  */
 export async function translatePage(options) {
@@ -56,7 +69,7 @@ export async function translatePage(options) {
     throw new Error('翻译通道不可用：请在 设置 → AI 模型 选择翻译模型')
   }
   const content = await options.chat({
-    prompt: promptFor(options.target),
+    prompt: promptFor(options.target, options.reference),
     image: options.image,
     signal: options.signal,
     onUsage: options.onUsage,
