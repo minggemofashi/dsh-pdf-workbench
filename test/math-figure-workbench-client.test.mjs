@@ -379,6 +379,23 @@ function bootWorkbench(router, options = {}) {
     await settle()
     return event
   }
+  const wheel = async (options = {}) => {
+    const payload = {
+      deltaY: options.deltaY === undefined ? 0 : options.deltaY,
+      deltaX: options.deltaX === undefined ? 0 : options.deltaX,
+      deltaMode: options.deltaMode === undefined ? 0 : options.deltaMode,
+      ctrlKey: options.ctrlKey === true,
+      metaKey: options.metaKey === true,
+      shiftKey: options.shiftKey === true,
+      altKey: options.altKey === true,
+      defaultPrevented: false,
+      preventDefault() { payload.defaultPrevented = true },
+    }
+    const event = el('preview').dispatch('wheel', payload)
+    await settle()
+    event.defaultPrevented = payload.defaultPrevented
+    return event
+  }
   const galleryRows = () => el('galleryList').children.filter(child => child.classList && child.classList.contains('gallery-row'))
   const galleryRowButton = row => (row ? row.children.find(child => child.classList.contains('gallery-item')) || null : null)
   const galleryDeleteButton = row => (row ? row.children.find(child => child.classList.contains('gallery-delete')) || null : null)
@@ -399,7 +416,7 @@ function bootWorkbench(router, options = {}) {
   })
   return {
     elements, el, window, clock, fetch, requests: fetch.requests, parentMessages, sendMessage,
-    open, parentClose, click, submit, advance, keydown, settle, galleryRows, galleryRowButton, galleryDeleteButton,
+    open, parentClose, click, submit, advance, keydown, wheel, settle, galleryRows, galleryRowButton, galleryDeleteButton,
     trashRows, trashRestoreButton, trashRemaining, clickEl, setTarget, rowText, signalsAborted, calls,
     storage,
   }
@@ -1944,7 +1961,10 @@ function acceptedJob(overrides = {}) {
     && wb.el('btnZoomFit').title.includes('适应宽度') && wb.el('btnZoomFit').title.includes('0')
     && wb.el('btnZoomFit').getAttribute('aria-keyshortcuts').includes('F')
     && wb.el('zoomHint').title.includes('方向键平移')
-    && /id="zoomHint"[^>]*>\+ \/ − 缩放 · 0 适应 · 方向键平移 · Home 回左上</u.test(uiHtml)
+    && wb.el('zoomHint').title.includes('Ctrl+滚轮缩放')
+    && wb.el('zoomHint').title.includes('Shift+滚轮左右滚动')
+    && /id="zoomHint"[^>]*>\+ \/ − \/ Ctrl\+滚轮 缩放 · 0 \/ F 适应 · 方向键 \/ 滚轮平移 · Shift\+滚轮左右 · Home 回左上</u.test(uiHtml)
+    && /id="preview"[^>]*title="Ctrl\+滚轮缩放；滚轮上下滚动；Shift\+滚轮左右滚动"/u.test(uiHtml)
     && /\.preview-tools \{[^}]*flex-wrap: wrap;/u.test(uiHtml)
     && /\.zoom-hint \{[^}]*overflow-wrap: anywhere;/u.test(uiHtml)
     && /\.zoom-hint \{ display: none; \}/u.test(uiHtml),
@@ -2107,6 +2127,110 @@ function acceptedJob(overrides = {}) {
     wb.el('figureTitle').textContent === '第二张快捷键图' && percent() === '100%'
     && wb.el('previewWrap').hidden === false
     && wb.el('preview').classList.contains('is-zoomed') === false)
+}
+
+/* ------------------------- preview mouse wheel: zoom and panning ---------- */
+
+{
+  const figure = draftFigure('fig-wheel-1', '滚轮预览图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(figure)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  const preview = wb.el('preview')
+  const percent = () => wb.el('zoomPercent').textContent
+
+  // A fit preview with no scrollable extent leaves the wheel to the page.
+  preview.scrollWidth = 0
+  preview.clientWidth = 0
+  preview.scrollHeight = 0
+  preview.clientHeight = 0
+  const fitWheel = await wb.wheel({ deltaY: 120 })
+  ok('plain wheel over a fit preview without overflow is left to the page',
+    fitWheel.defaultPrevented === false && percent() === '100%')
+  const altWheel = await wb.wheel({ deltaY: -100, altKey: true })
+  ok('Alt+wheel is not hijacked', altWheel.defaultPrevented === false && percent() === '100%')
+
+  const ctrlIn = await wb.wheel({ deltaY: -100, ctrlKey: true })
+  ok('Ctrl+wheel up zooms one step in, cancels browser page zoom and marks the preview zoomed',
+    ctrlIn.defaultPrevented === true && percent() === '125%'
+    && preview.classList.contains('is-zoomed') === true)
+  const ctrlOut = await wb.wheel({ deltaY: 100, ctrlKey: true })
+  ok('Ctrl+wheel down zooms one step out back to fit',
+    ctrlOut.defaultPrevented === true && percent() === '100%'
+    && preview.classList.contains('is-zoomed') === false)
+
+  const tiny1 = await wb.wheel({ deltaY: -15, ctrlKey: true })
+  const tiny1Percent = percent()
+  const tiny2 = await wb.wheel({ deltaY: -15, ctrlKey: true })
+  const tiny2Percent = percent()
+  const tiny3 = await wb.wheel({ deltaY: -15, ctrlKey: true })
+  ok('small trackpad Ctrl+wheel deltas accumulate, then take exactly one zoom step',
+    tiny1.defaultPrevented && tiny2.defaultPrevented && tiny3.defaultPrevented
+    && tiny1Percent === '100%' && tiny2Percent === '100%' && percent() === '125%',
+    { tiny1Percent, tiny2Percent, percent: percent() })
+  await wb.wheel({ deltaY: 100, ctrlKey: true })
+  const lineWheel = await wb.wheel({ deltaY: -3, deltaMode: 1, ctrlKey: true })
+  ok('line-mode Ctrl+wheel deltas normalize to one zoom step',
+    lineWheel.defaultPrevented === true && percent() === '125%', percent())
+  await wb.keydown('+')
+  ok('one more + reaches 150% for the wheel panning checks', percent() === '150%', percent())
+
+  preview.scrollLeft = 100
+  preview.scrollTop = 100
+  preview.scrollWidth = 1800
+  preview.clientWidth = 900
+  preview.scrollHeight = 1800
+  preview.clientHeight = 500
+  const downWheel = await wb.wheel({ deltaY: 120 })
+  ok('plain wheel down scrolls a zoomed preview vertically and cancels page scroll',
+    downWheel.defaultPrevented === true && preview.scrollLeft === 100 && preview.scrollTop === 220,
+    { left: preview.scrollLeft, top: preview.scrollTop })
+  const upWheel = await wb.wheel({ deltaY: -50 })
+  ok('plain wheel up scrolls back up without moving sideways',
+    upWheel.defaultPrevented === true && preview.scrollLeft === 100 && preview.scrollTop === 170,
+    { left: preview.scrollLeft, top: preview.scrollTop })
+  const shiftWheel = await wb.wheel({ deltaY: 100, shiftKey: true })
+  ok('Shift+wheel scrolls a zoomed preview horizontally (deltaY), leaving scrollTop alone',
+    shiftWheel.defaultPrevented === true && preview.scrollLeft === 200 && preview.scrollTop === 170,
+    { left: preview.scrollLeft, top: preview.scrollTop })
+  const shiftDx = await wb.wheel({ deltaX: -40, shiftKey: true })
+  ok('Shift+wheel also accepts a horizontal delta',
+    shiftDx.defaultPrevented === true && preview.scrollLeft === 160 && preview.scrollTop === 170,
+    { left: preview.scrollLeft, top: preview.scrollTop })
+  const naturalDx = await wb.wheel({ deltaX: 30 })
+  ok('a trackpad horizontal delta pans without Shift when zoomed',
+    naturalDx.defaultPrevented === true && preview.scrollLeft === 190 && preview.scrollTop === 170,
+    { left: preview.scrollLeft, top: preview.scrollTop })
+
+  await wb.keydown('0')
+  preview.scrollWidth = 0
+  preview.clientWidth = 0
+  preview.scrollHeight = 0
+  preview.clientHeight = 0
+  preview.scrollLeft = 0
+  preview.scrollTop = 0
+  const fitShift = await wb.wheel({ deltaY: 100, shiftKey: true })
+  ok('Shift+wheel at fit with no horizontal overflow is not hijacked',
+    fitShift.defaultPrevented === false && percent() === '100%')
+
+  await wb.click('btnInsert')
+  const confirmWheel = await wb.wheel({ deltaY: -100, ctrlKey: true })
+  ok('wheel shortcuts do nothing while a confirm dialog is open',
+    wb.el('confirmBackdrop').hidden === false && confirmWheel.defaultPrevented === false
+    && percent() === '100%')
+  await wb.keydown('Escape')
+  ok('closing the confirm dialog restores wheel zoom',
+    wb.el('confirmBackdrop').hidden === true
+    && (await wb.wheel({ deltaY: -100, ctrlKey: true })).defaultPrevented === true
+    && percent() === '125%')
 }
 
 {

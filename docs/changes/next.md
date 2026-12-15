@@ -160,3 +160,23 @@
 - 真实数据：OCR 200 页/¥0.30（9 章无 PUA/FFFD；c06 source 以 OCR 重建）；真实 c17 渲染审计（裸 `$` 24→0、katex-error 1→0、33 `<br>`、10 行内公式块）；真实 c17 图卡 `blk-98` 属性/按钮/桥接验证；Chromium 截图 `.dsh-scratch/r3-preview/shots/open-figure.png`、`c17-focus-tall.png`、`c17-top.png`。
 - 已知环境项：`build-host-ui.mjs` 的 esbuild JS API 仍 `spawn EPERM`（本轮未改 vendor/host-ui 源；`vendor/` 无 diff）；外层 `host-test.mjs` 的 `backup.js:664` 迁移恢复 `rename` EPERM 同上轮（本轮未复跑，不计）。未重启正在运行的 DSH、未做真实模型调用；笔记渲染/概率论菜单/图卡点击/快捷键的**真实 DSH 手测**待用户重启后确认。
 - 未覆盖：新 prompt 的真实模型遵从率；两个窗口同时打开同一乱码章时的 OCR 去重（仅同页 promise 去重 + 服务端进行中 job 幂等）；真实 DSH 中 `figureId` 全链路点击与焦点转移；c06 两页空白 OCR 的语义影响（章节结构已解析正确）；TOC 中特殊字符的数学识别边界。
+
+## T-20261215-28 · 插图工作台预览：Ctrl+滚轮缩放、滚轮上下滚动、Shift+滚轮左右滚动
+
+- 入口：`packages/math-figure/ui.html`（`onPreviewWheel`、`wheelDeltaPixels`、`wheelZoomAccum`、`scrollPreviewBy` 复用；`els.preview.addEventListener('wheel', onPreviewWheel, { passive: false })`；`#zoomHint` / `#preview` title 文案更新）；测试 `test/math-figure-workbench-client.test.mjs` 新 `wheel()` 事件助手与 15 条断言。
+- 原因：用户补充鼠标/触控板手势：希望预览图在已有键盘快捷键之外，`Ctrl+滚轮` 缩放、普通滚轮上下滚动、`Shift+滚轮` 左右滚动。`.preview` 原本只有 `overflow:auto`，放大后普通滚轮依赖浏览器默认；`Shift+滚轮` 在部分浏览器/嵌入 iframe 中不会可靠地横向滚动，且 `Ctrl+滚轮` 会触发浏览器整页缩放。
+- 方案：在预览滚动容器上挂非 passive `wheel`：
+  - `Ctrl`（或 `Meta`）+ 滚轮：`preventDefault()` 阻止浏览器整页缩放；`deltaY<0` 升一档、`>0` 降一档（沿用 100/125/150/175/200/250/300/400）。小触控板增量按 40px 累计（方向反转归零、换挡/重置清零），一次累计只走一档；`deltaMode` 行/页按约 33/300 像素归一。
+  - 普通滚轮：`preventDefault()` 后调用既有 `scrollPreviewBy(dx, dy)`（`scrollBy` 优先，否则直接改 `scrollLeft/Top` 并下限 0），垂直滚动；触控板自然 `deltaX` 也横向平移。放大（zoom>100）或内容确实溢出时接管；100% 且无可滚动内容时不拦截，窄屏 workbench 页面仍可正常滚动。
+  - `Shift` + 滚轮：取 `deltaY`（Windows 常见）或 `deltaX`，`preventDefault()` 后只横向滚动；放大或存在横向溢出时接管；100% 无溢出不劫持。
+  - `Alt+滚轮` 不处理；确认弹窗打开/预览隐藏/无图时 return；输入框在内层不会把 wheel 冒泡到 preview，不影响文字编辑。
+  - 提示更新：`#zoomHint` 改为「+ / − / Ctrl+滚轮 缩放 · 0 / F 适应 · 方向键 / 滚轮平移 · Shift+滚轮左右 · Home 回左上」，title 写清三条鼠标手势；`#preview` 增 title 提示；仍 `flex-wrap`、≤520px 隐藏 `#zoomHint`。
+- 契约：只改本包 UI 事件与提示文案；无路由/schema/存储键/事件名/根 `client.js` 变化；WebView/iframe 内挂载，不向父页面传消息；不改 `ui.html` 的按钮/缩放状态机与 `state.zoom` 数据流。
+- 验证：`math-figure-workbench-client` **175→190 checks**（`Ctrl+滚轮` 缩放 125/100；小增量 -15×3 到 125；line-mode -3 一档；`plain wheel` 上下 120/-50；`Shift+wheel` deltaY 与 deltaX 横向；自然 deltaX；100% 无溢出不劫持；Alt 忽略；确认弹窗内不触发；关闭后恢复；既有 175 条全保留）；`math-figure-trash` 79、`service` 51、`illustration-extensions` 19、`math-figure-illustration` 172、`illustration-gating` 90 均 0；全量 **167/167** 文件通过。真实无头 Chromium（`.dsh-scratch/r2-preview/harness.html` 新 `wheel` 场景，mock 同形 API）截图 `.dsh-scratch/r3-preview/shots/wheel.png`：`Ctrl+滚轮` 100→250%（5 档）、普通滚轮向下使 scrollTop 增大、`Shift+滚轮` 使 scrollLeft 增大，三者均无页面错误；提示条在 1280 宽一行/可换行不溢出。
+- 风险：真实 DSH 的 iframe 中（而非 mock harness）仍需用户手测；触控板在 macOS 上 `Ctrl+滚轮` 可能同时携带 `deltaX`，当前只读 `deltaY`，横向分量忽略（缩放方向仍按 `deltaY`）；`Ctrl+滚轮` 在 100% 以下不会缩小（下限 100%，沿用按钮语义）；放大后滚到边缘不向页面链式滚动；在确认弹窗内不阻止底层滚动（workbench body 固定高度，实际影响小）；提示条在很窄宽度（>520 且列宽紧张）可能换行占高，未做额外截断。
+- 用户可见：预览图现在可以像常见看图工具一样：`Ctrl+滚轮` 缩放、滚轮上下看、`Shift+滚轮` 左右看；与之前的 `+ / − / 0 / F / 方向键 / Home` 共存。
+
+## 集成验证（第三轮补充，2026-12-16 00:15）
+
+- 全量 `test/*.test.mjs`：**167 个文件，167 通过，0 失败**（`math-figure-workbench-client` 175→190）；`arch-snapshot` / `check-routes` 不变（UI 包内改动）；根 `client.js` 未变（`client-build` 16 仍过）；`git diff --check` 干净。
+- 真实 Chromium：`wheel.png` 覆盖 Ctrl+滚轮 5 档到 250%、滚轮纵向、Shift+滚轮横向；`open-figure.png` / `c17-fixed-cards.png` 见前；尚未重启真实 DSH 手测。

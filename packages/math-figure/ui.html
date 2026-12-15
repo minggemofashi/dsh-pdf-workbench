@@ -711,9 +711,9 @@
               <button type="button" class="zoom-btn" id="btnZoomFit" aria-label="适应宽度（0 / F）" title="适应宽度（100%，0 / F）" aria-keyshortcuts="0 F">适应</button>
               <button type="button" class="zoom-btn zoom-step" id="btnZoomIn" aria-label="放大预览（+ / Ctrl+=）" title="放大预览（+ 或 Ctrl+=）" aria-keyshortcuts="Control+= Meta+= =">+</button>
               <span class="zoom-percent" id="zoomPercent" aria-live="polite" title="相对适应宽度的缩放比例">100%</span>
-              <span class="zoom-hint" id="zoomHint" title="放大后方向键平移；Home 回到左上">+ / − 缩放 · 0 适应 · 方向键平移 · Home 回左上</span>
+              <span class="zoom-hint" id="zoomHint" title="Ctrl+滚轮缩放；滚轮上下滚动；Shift+滚轮左右滚动；放大后方向键平移；Home 回到左上">+ / − / Ctrl+滚轮 缩放 · 0 / F 适应 · 方向键 / 滚轮平移 · Shift+滚轮左右 · Home 回左上</span>
             </div>
-            <div class="preview" id="preview" aria-label="插图预览"></div>
+            <div class="preview" id="preview" aria-label="插图预览" title="Ctrl+滚轮缩放；滚轮上下滚动；Shift+滚轮左右滚动"></div>
           </div>
         </div>
       </section>
@@ -1786,6 +1786,9 @@
 
       /* ---- Preview zoom relative to the fit width ---- */
 
+      /** Wheel zoom accumulates small trackpad deltas before taking one step. */
+      var wheelZoomAccum = 0;
+
       /** Scale the trusted SVG relative to the fit width; never touch its content. */
       function applyPreviewZoom() {
         var zoom = state.zoom;
@@ -1808,6 +1811,7 @@
 
       function resetPreviewZoom() {
         state.zoom = ZOOM_MIN;
+        wheelZoomAccum = 0;
         if (els.preview) {
           try { els.preview.scrollTop = 0; els.preview.scrollLeft = 0; } catch (_) { /* not scrollable */ }
         }
@@ -1817,6 +1821,7 @@
         var value = Number(next);
         if (!isFinite(value)) value = ZOOM_MIN;
         state.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, value));
+        wheelZoomAccum = 0;
         applyPreviewZoom();
       }
 
@@ -1933,6 +1938,72 @@
         if (ctrl || alt || state.zoom <= ZOOM_MIN) return;
         event.preventDefault();
         scrollPreviewBy(dx, dy);
+      }
+
+      /* ---- Preview mouse wheel: Ctrl+wheel zoom, wheel pan, Shift+wheel x ---- */
+
+      /** Turn one wheel delta into pixels (lines/pages → approximate pixels). */
+      function wheelDeltaPixels(value, mode) {
+        var delta = Number(value);
+        if (!isFinite(delta) || delta === 0) return 0;
+        if (mode === 1) return delta * 33;
+        if (mode === 2) return delta * 300;
+        return delta;
+      }
+
+      /**
+       * Mouse/trackpad wheel on the preview:
+       * - Ctrl (or Meta) + wheel zooms one step per ~40px and always cancels the
+       *   browser page zoom over the preview.
+       * - Shift + wheel scrolls horizontally (Shift+wheel usually arrives as
+       *   deltaY on Windows, sometimes as deltaX).
+       * - Plain wheel scrolls vertically; a trackpad's natural deltaX also pans
+       *   horizontally. A fit-width preview without overflow leaves the wheel to
+       *   the page, so the workbench itself still scrolls on narrow screens.
+       */
+      function onPreviewWheel(event) {
+        if (!event || typeof event !== 'object' || event.defaultPrevented === true) return;
+        if (state.confirm !== null) return;
+        if (!state.figure || !els.previewWrap || els.previewWrap.hidden !== false) return;
+        var preview = els.preview;
+        if (!preview) return;
+        var ctrl = event.ctrlKey === true || event.metaKey === true;
+        var shift = event.shiftKey === true;
+        var alt = event.altKey === true;
+        var dy = wheelDeltaPixels(event.deltaY, event.deltaMode);
+        var dx = wheelDeltaPixels(event.deltaX, event.deltaMode);
+        if (ctrl && !alt) {
+          if (typeof event.preventDefault === 'function') event.preventDefault();
+          if (dy === 0) return;
+          if (wheelZoomAccum !== 0 && (wheelZoomAccum < 0) !== (dy < 0)) wheelZoomAccum = 0;
+          wheelZoomAccum += dy;
+          if (Math.abs(wheelZoomAccum) < 40) return;
+          var direction = wheelZoomAccum < 0 ? 1 : -1;
+          wheelZoomAccum = 0;
+          stepPreviewZoom(direction);
+          return;
+        }
+        if (alt) return;
+        var width = Number(preview.scrollWidth) || 0;
+        var clientWidth = Number(preview.clientWidth) || 0;
+        var height = Number(preview.scrollHeight) || 0;
+        var clientHeight = Number(preview.clientHeight) || 0;
+        var zoomed = state.zoom > ZOOM_MIN;
+        if (shift) {
+          var horizontal = dy !== 0 ? dy : dx;
+          if (horizontal === 0) return;
+          if (zoomed || width > clientWidth + 1) {
+            if (typeof event.preventDefault === 'function') event.preventDefault();
+            scrollPreviewBy(horizontal, 0);
+          }
+          return;
+        }
+        var canScrollY = zoomed || height > clientHeight + 1;
+        var canScrollX = width > clientWidth + 1;
+        if (canScrollY || (dx !== 0 && canScrollX)) {
+          if (typeof event.preventDefault === 'function') event.preventDefault();
+          scrollPreviewBy(dx, dy);
+        }
       }
 
       /* ---- Custom confirm dialog ---- */
@@ -3397,6 +3468,12 @@
         }
         onPreviewShortcut(event);
       });
+      // A wheel handler must be non-passive to cancel the browser's Ctrl+wheel
+      // page zoom and to route vertical/Shift-wheel deltas into the preview's
+      // own scroll box without the surrounding page moving.
+      if (els.preview && typeof els.preview.addEventListener === 'function') {
+        els.preview.addEventListener('wheel', onPreviewWheel, { passive: false });
+      }
 
       // Initial paint before any open message: a calm, content-only workbench.
       resetForContext(emptyContext());
