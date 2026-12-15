@@ -30,6 +30,7 @@ globalThis.require = name => {
   throw new Error(`unexpected require: ${name}`)
 }
 const store = new Map()
+const dispatched = []
 globalThis.window = {
   localStorage: {
     getItem: key => (store.has(key) ? store.get(key) : null),
@@ -38,7 +39,10 @@ globalThis.window = {
   },
   addEventListener() {},
   removeEventListener() {},
-  dispatchEvent() {},
+  dispatchEvent(event) {
+    dispatched.push(event.type)
+    return true
+  },
   setTimeout: () => 0,
   clearTimeout() {},
 }
@@ -60,8 +64,12 @@ function ok(name, condition, detail) {
 ok('the journal add-on is on by default', journalEnabled() === true)
 writeJournalEnabled(false)
 ok('off stores the pref', journalEnabled() === false && store.get('pdfdesk:journal-enabled') === '0')
+ok('switching off tells the capsule to drop its 感悟 entry without a reload',
+  dispatched.includes('pdfdesk:journal-disabled'), dispatched)
 writeJournalEnabled(true)
 ok('on clears the pref instead of storing a value', journalEnabled() === true && !store.has('pdfdesk:journal-enabled'))
+ok('switching on re-sends the hello so the capsule can bring the entry back',
+  dispatched.includes('study-clock:hello'), dispatched)
 
 const bridge = readFileSync(new URL('../src/client/features/journal/journal.js', import.meta.url), 'utf8')
 ok('the capsule bridge checks the switch before answering', /const answer = \(\) => \{\s*if \(journalEnabled\(\)\)/u.test(bridge))
@@ -75,6 +83,9 @@ const settings = readFileSync(new URL('../src/client/features/settings/dialog.js
 ok('Settings owns the switch', settings.includes("format('settingsJournal')") && settings.includes('onJournalToggle'))
 const page = readFileSync(new URL('../src/client/app/use-workbench.js', import.meta.url), 'utf8')
 ok('the page wires the toggle to the preference', page.includes('writeJournalEnabled(next)') && page.includes('journalOn,') && page.includes('toggleJournal,'))
+const capsule = readFileSync(new URL('../packages/study-clock/client.js', import.meta.url), 'utf8')
+ok('the capsule listens for the off signal and hides the entry',
+  capsule.includes("addEventListener('pdfdesk:journal-disabled', drop)") && capsule.includes('const drop = () => setJournal(false)'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

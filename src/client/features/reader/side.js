@@ -34,7 +34,7 @@ import { SESSION_TITLE, parseSessionTitle, useSessionList } from '../sessions/st
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
 import { useInkStyle } from '../settings/ink-style.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
-import { nextPaperMode, usePaperMode, useWorkflowMode } from '../settings/prefs.js'
+import { nextPaperMode, usePaperMode } from '../settings/prefs.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 import { errorText, request } from '../../shared/api.js'
 import { ROUGHNESS_KEY, SIDE_TOOLBAR_KEY, readTranslateMode, writeTranslateMode } from '../../shared/storage-keys.js'
@@ -136,7 +136,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const paper = usePaperMode()
       const inverted = paper.inverted
       const paperTitle = `${format('paperInvert')} · ${paperModeLabel(paper.mode)}`
-      const mathMode = useWorkflowMode() === 'math'
       // A split pane names its document; the right column's preview reads it
       // from the host tab. One viewer, two ways to be told what to open.
       const pane = props.pane ?? null
@@ -2097,9 +2096,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             ],
           },
         ]
-          // This menu is contributed for the right column and for a split pane
-          // alike: the conversation rows stay with math books only.
-          .filter(item => item.id !== 'sessions' || mathMode)
           // A pane's menu is the preview's own (the T-38 rows): the conversation
           // list reaches the tab it was opened from, and `在桌面打开` / `关闭 tab`
           // belong to the right column's tab. A pane has no tab actions, so the
@@ -2109,7 +2105,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             ? { ...item, children: item.children.filter(child => child.id !== 'close') }
             : item))
         // The action bodies read `menuState`, so only the constructors matter.
-      }, [fitToColumn, goPage, mathMode, paneMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
+      }, [fitToColumn, goPage, paneMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
 
       const openSideMenu = useCallback(event => {
         if (event !== null && event !== undefined) {

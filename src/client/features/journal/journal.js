@@ -9,7 +9,7 @@
  */
 
 import { request } from '../../shared/api.js'
-import { JOURNAL_READY_EVENT, OPEN_JOURNAL_EVENT, STUDY_CLOCK_HELLO } from '../../shared/events.js'
+import { JOURNAL_DISABLED_EVENT, JOURNAL_READY_EVENT, OPEN_JOURNAL_EVENT, STUDY_CLOCK_HELLO } from '../../shared/events.js'
 import { heatDateKey } from '../../shared/heat.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
@@ -34,7 +34,9 @@ import { JOURNAL_ON_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
-     * Persist the journal switch. On removes the key (the default), off stores `'0'`.
+     * Persist the journal switch and tell the capsule right away. On removes the
+     * key (the default) and re-sends the hello so the entry returns; off stores
+     * `'0'` and announces that the entry should be dropped without a reload.
      * @param {boolean} next - whether the add-on is offered.
      * @returns {void}
      */
@@ -44,6 +46,9 @@ import { JOURNAL_ON_KEY } from '../../shared/storage-keys.js'
         else window.localStorage.setItem(JOURNAL_ON_KEY, '0')
       } catch {
         // Storage unavailable: the switch simply does not persist.
+      }
+      if (typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new Event(next === true ? STUDY_CLOCK_HELLO : JOURNAL_DISABLED_EVENT))
       }
     }
 

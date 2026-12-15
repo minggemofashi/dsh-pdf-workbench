@@ -24,9 +24,8 @@ import { DELETE_NON_PDF_KEY, ENV_ONBOARDED_KEY, PREVIEW_PDF_KEY, RAIL_SIDE_KEY, 
 import { EnvGuide } from '../../features/env/env.js'
 import { errorText, request } from '../../shared/api.js'
 import { fileSplitBooks } from '../../features/split/books.js'
-import { writeQuestionInject } from '../../features/questions/brief.js'
 import { readEnvGuideSeen, writeEnvGuideSeen } from '../../features/env/seen.js'
-import { readPrefBool, writeImportSplitChoice, writePrefBool, writeWorkflowMode } from '../../features/settings/prefs.js'
+import { readPrefBool, writeImportSplitChoice, writePrefBool } from '../../features/settings/prefs.js'
 import { shelfChildShelves } from '../../features/shelf/view.js'
 
     /**
@@ -100,7 +99,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
     export function DialogsPane(paneProps) {
       const {
         activeLibraryId,
-        activeWorkflow,
         addSelectedToShelf,
         allowNonPdfDelete,
         answerLargePdf,
@@ -148,7 +146,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         prefixWait,
         previewPdf,
         printPage,
-        questionInject,
         railSide,
         reader,
         readerPage,
@@ -173,7 +170,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         setImportAsk,
         setPreviewPdf,
         setPrintPage,
-        setQuestionInject,
         setRailSide,
         setRememberImportSplit,
         setRoughness,
@@ -293,7 +289,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             onBooksRepaired: () => { void reload() },
             // The reminder-quote editor is its own window; the dialog closes first.
             onOpenMessages: openMessages,
-            activeWorkflow,
             // The split panel is a modal of the app, not of Settings: closing the
             // dialog first keeps the two layers from stacking.
             books,
@@ -307,7 +302,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
               setSettingsOpen(false)
               setBookWizard({ initialPdf: null })
             },
-            onWorkflowChange: value => writeWorkflowMode(value),
             updateBusy,
             updateInfo,
             marketUpdate,
@@ -365,12 +359,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
               } catch {
                 // storage unavailable
               }
-              return next
-            }),
-            questionInject,
-            onQuestionInject: () => setQuestionInject(value => {
-              const next = !value
-              writeQuestionInject(next)
               return next
             }),
             onClose: () => setSettingsOpen(false),

@@ -74,6 +74,9 @@ ok('the fold carries Python, pip, TeX and the engine preference',
   && fold.includes('TEXLIVE_URL') && fold.includes('EngineRow') && fold.includes('TypesetRow'))
 ok('the fold carries the restart note and the guide link',
   fold.includes("format('envImpact')") && fold.includes("format('envGuideReopen')"))
+ok('the fold carries the pen-pressure diagnostic instead of a settings tab',
+  fold.includes('h(PressurePad, null)') && fold.includes("format('pressureTitle')")
+  && fold.includes("format('pressureHint')"))
 ok('the top of the page is hint, steps, foot', settings.includes("format('envStepsHint')")
   && settings.includes('h(EnvSteps, { envTools, toolkit, engine })') && settings.includes("format('envStepsFoot')"))
 ok('the old toolkit row no longer doubles step 1', !fold.includes('h(ToolkitRow'))

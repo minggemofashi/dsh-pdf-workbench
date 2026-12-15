@@ -1252,12 +1252,19 @@ window.__ModuleLoader__.load({
       // Two-step handshake with the PDF workbench: this capsule says hello, that
       // plugin answers `pdfdesk:journal-ready`, and only then is the 感悟 row
       // offered. Saying hello again when the panel opens covers a workbench that
-      // mounted after this bundle.
+      // mounted after this bundle. Switching the journal off in Settings sends
+      // `pdfdesk:journal-disabled`, so the row leaves at once instead of waiting
+      // for a reload; switching it on re-sends hello and brings it back.
       useEffect(() => {
         const hear = () => setJournal(true)
+        const drop = () => setJournal(false)
         window.addEventListener('pdfdesk:journal-ready', hear)
+        window.addEventListener('pdfdesk:journal-disabled', drop)
         window.dispatchEvent(new Event('study-clock:hello'))
-        return () => window.removeEventListener('pdfdesk:journal-ready', hear)
+        return () => {
+          window.removeEventListener('pdfdesk:journal-ready', hear)
+          window.removeEventListener('pdfdesk:journal-disabled', drop)
+        }
       }, [])
 
       useEffect(() => {
@@ -1369,7 +1376,6 @@ window.__ModuleLoader__.load({
     }
   },
 })
-
 
 
 

@@ -63,7 +63,6 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         fitScale,
         historyEdge,
         loadArtifacts,
-        mathMode,
         openBookmarks,
         openGeneralSession,
         openReader,
@@ -1303,7 +1302,6 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           roughness,
           canTranslate,
           canExport,
-          mathMode,
           tabStrip,
           viewMenu,
           // B1: the notebook stage takes the document's place while its tab is

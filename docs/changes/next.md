@@ -214,3 +214,33 @@
 - 全量 `test/*.test.mjs` → **167 个文件，167 通过，0 失败**（`html-render` 563→569、`note-task` 317→321；其余同前）。`arch-snapshot` / `check-routes` / `client-build`（16）/ `client-modules` / `hook-bindings` / `settings-tabs` / `events` / 全部 `node --check` / 外层 `check-keys`、`check-deps`、`release-guard-test` 全 0；`git diff --check` 干净。
 - 真实 c17（只读投影+无头 Chrome 静态页）：walk 0 裸 `$`、31 KaTeX、0 `katex-error`；quiz 8 选项 block、0 error、含不等式合成渲染通过；占位投影 2 张「正在生成…」。截图见 T-20261216-01。
 - 未重启正在运行的 DSH、未真实调用模型、未在真实 DSH 点击验证；Host 代码生效需重启。
+
+## T-20261216-02 · 设置页精简：删「模式」/ 数学工作流，笔压测试移到环境诊断，清旧状态与过期文案
+
+- 用户已确认方案：删整个「模式」页、笔压测试移到「环境 → 高级 / 手动安装与诊断」折叠区；旧状态/死代码一并清；所有过期文案和小状态一起修；其它页签布局不动。
+- 入口：
+  - `src/client/features/settings/tabs.js`：移除 `workflow` 页签（9 个页签）。
+  - `src/client/features/settings/dialog.js`：移除 workflow / 数学工作流、笔压测试、疑问说明三块；`PressurePad` 移到 `env` 的 `md-env-advanced` 折叠详情里（`TypesetRow` 后、`envImpact` 前）；移除 `WORKFLOWS` 导入与 `activeWorkflow` / `onWorkflowChange` 分支；附属功能行增 `enabled === false → addonDisabled` 状态及 title；`aiModelRows` 的 session 行加 `hintKey: 'settingsAiSessionHint'`。
+  - `src/client/features/settings/prefs.js`：删 `React` 导入、`WORKFLOWS`、`readWorkflowMode` / `writeWorkflowMode` / `useWorkflowMode` 及导出；`oneBindingLabel` 对带 Shift 的字母键显示 `Shift+`（`Q` / `Shift+Q` 区分），带 Shift 的标点仍按已带修饰的字符显示。
+  - `src/client/shared/storage-keys.js`：删 `pdfdesk:workflow`、`pdfdesk:question-inject`；`shared/events.js`：删 `WORKFLOW_EVENT`，增 `JOURNAL_DISABLED_EVENT = 'pdfdesk:journal-disabled'`；`shared/session-modes.js`：删 `SESSION_TYPES` / `sessionModesFor`（仅 diagnostics 用过），保留历史记录解析所需 `ALL_MODES` / `MODES` / `TITLE_MODE` 等。
+  - `src/client/features/reader/reader.js`：100% 阅读器 `TabAddMenu` 的 `onStartChat` 只要函数存在就传、`onNewBlank: newBlankHere` 始终传，不再看 `props.mathMode`；JSDoc 去掉 `mathMode`。`app/panes/reader.js` / `app/use-workbench.js` / `app/panes/dialogs.js` / `features/reader/side.js` / `features/env/diagnostics.js` 去掉 `mathMode` / `activeWorkflow` / `workflow` 透传与无消费者判断；`app/theme.js` 删 `.md-workflow-*` CSS。
+  - `src/client/features/questions/inject.js`：删 `questionInjectEnabled`；`features/questions/brief.js`：删 `writeQuestionInject`；`use-workbench.js` / `dialogs.js` 删旧 `questionInject` 状态与 props。`QUESTION_INJECT_EVENT` / `addQuestionToChat`（右键「加入聊天」）保留。
+  - `src/client/features/journal/journal.js`：`writeJournalEnabled` 落盘后派发事件（关 → `JOURNAL_DISABLED_EVENT`，开 → `STUDY_CLOCK_HELLO` 重新握手）；`packages/study-clock/client.js` 监听 `pdfdesk:journal-disabled` 设 `journal=false`；打开时 hello → journal bridge → ready 的既有握手保留。
+  - `src/client/features/ink/pressure.js`：`PressurePad` 的尺寸 effect 增 `ResizeObserver`（节点从折叠区隐藏的 0×0 变成可见时重新设位图/清画布；原先只在挂载和 window resize 时算尺寸，移进默认收起的折叠区后第一笔会画在 1×1 位图上）。
+  - `src/client/shared/locale.js`（zh/en）：删 12 个旧 key（`settingsTabWorkflow`、9 个 `workflow*`、`questionInjectToggle`/`questionInjectHint`），增 `addonDisabled`、`settingsAiSessionHint`；改 `aboutFeatures` / `aboutPrivacy` / `settingsAddonsHint` / `settingsAiHint` / `settingsAiProbe*` / `storageHint` / `storageRetentionHint` / `envAdvanced` / `pressureTitle` / `pressureHint`。`questionsTitle` 保留（还被会话抽屉使用）。
+  - 文档：`README.md`（9 个页签、去掉模式页、环境诊断/附属功能/AI 行）、`docs/features.md`（设置行）、`docs/copy/readme-rules.md`、`docs/LAYOUT.md`（旧按钮名）；`client.js` 用 `npm.cmd run build:client` 重建（2521.5 KB）。
+  - 测试：新 `test/settings-cleanup.test.mjs`（21 checks）；更新 `settings-tabs` 27→25、`env-steps` 37→38（笔压诊断在折叠区）、`journal-toggle` 9→12（关/开事件 + capsule 监听）、`events`（negative control 改用 `JOURNAL_READY_EVENT`）、`session-modes` 9→7、`chat-slots`（删 workflow 断言，改默认 `CHAT_SLOTS` 面板）、`test/arch/snapshot.json`（重写）。
+- 原因：审计发现「模式 → 数学」只剩单栏 `＋` 菜单一个残留门控（分栏/工具条/会话都不看它），文案承诺的三种会话/数学提示词/LaTeX 模板已不存在；笔压测试是纯诊断（且 hint 错说鼠标也会变宽）；旧 `pdfdesk:question-inject` 偏好链无人读取；关于/数据/附属功能/AI/快捷键展示存在过期或不准的描述；关闭感悟后番茄钟胶囊入口要刷新才消失。
+- 行为：
+  - 设置页 9 个页签；无「模式」页。单栏标签栏的 `＋`（开始聊天 / 白纸）对普通书与数学书一律可用（之前关闭数学模式时隐藏）；所有原有聊天入口/工具栏按钮不变。旧浏览器里残留的 `pdfdesk:workflow` 值不再被任何代码读取，无害，不主动删除本地值。
+  - 「笔压测试（诊断）」移到「环境 → 高级 / 手动安装与诊断（默认收起）」；文案改为只有触控笔上报压力时线宽变化、鼠标/触控固定 7px、不改变真实笔迹笔宽。真实书写读取 `PointerEvent.pressure` 的代码未动。
+  - 附属功能：已安装但停用的插件显示「已停用，请到 DSH 插件页启用」，安装按钮保持禁用；提示文案改为「可在 DSH 插件页启用或停用」。
+  - AI：阅读器会话行下增「只影响之后新建的章节会话与笔记生成；已经打开的会话不会换模型」；全局 hint 同口径；「自检」改名「隔离自检」，说明它不发提问、不验证模型回答、只核对 DSH 默认模型未变；章节 OCR 的只读状态说明未改。
+  - 关于：删除「四种会话 / 提取 / 换档位」旧说法，改述答疑、做题、本章笔记（按例子的证明/检验理解/插图）等现有能力；隐私说明改为本机保存 + 模型按操作调用（新建章节会话会建共享前缀并把本章文本给模型；不会自动送整个书库或未打开章节）。
+  - 数据：`storageHint` 改为「逐页译文缓存用下方保留期按钮清理，任务记录/临时文件/缩略图用『清理不重要缓存』」；`storageRetentionHint` 由「三个按钮」改为「四个按钮」。
+  - 快捷键：`Q` 显示 `Q`，`Shift+Q` 显示 `Shift+Q`（只改显示，匹配逻辑未动）。
+  - 感悟：关闭开关后番茄钟胶囊里的「感悟」入口立即撤下；重新开启立即显示，无需刷新。
+- 契约（有意变更）：删除 12 个 locale key（zh/en 各 1509→1499）、删 2 个 localStorage key（53→51）、删 1 个跨包事件 `WORKFLOW_EVENT`、增 1 个 `JOURNAL_DISABLED_EVENT`；`test/arch/snapshot.json` 用 `node scripts/arch-snapshot.mjs --write` 重写（routes=127、zh=en=1499、localStorage=51、endpoints=107 不变）。无 `/pdfdesk/*` 路由、数据 schema、package 配置或版本变更；`client-build` 16 通过。`packages/study-clock/client.js` 是直接入口，无构建产物；两包都需要重启 DSH 才加载新代码。
+- 验证：全仓 **168/168 文件通过**（新增 `settings-cleanup.test.mjs`；`settings-tabs` 25、`env-steps` 38、`journal-toggle` 12、`events` 23、`session-modes` 7、`chat-slots` 36、`workspace-split` 328、`illustration-gating` 90 等）；`client-build` 16、`arch-snapshot`、`check-routes`、`client-modules`、`hook-bindings`、`settings-tabs`、`events`、`shelf-tree`、`shelf-actions`、`figure-types`、`tools` 及全部 `node --check` / 外层 `check-keys` / `check-deps` / `release-guard-test` 通过；`git diff --check` 干净。**未在真实 DSH 点开新设置页/切感悟开关手测**（客户端不能热更，需重启）。
+- 风险：旧的 `pdfdesk:workflow` / `pdfdesk:question-inject` 值留在用户 localStorage 里不再读，未清理；`SESSION_TYPES` / `sessionModesFor` 从共享模块删除，仓库外旧脚本若 import 会失败（仓库内仅 tests/diagnostics 用过）；普通书现在也显示 `＋`（开始聊天/白纸），这是确认后的行为；`settingsAiSessionHint` 是按当前行为（章节会话/笔记生成，直接创建的普通/拆分会话的模型路径另有既有条件）措辞，若后续改会话模型链路需同步；感悟即时开关依赖新版 study-clock 与新版 client 同时加载（旧 capsule 仍要刷新）；设置页新布局尚未有真实 DSH 截图/视觉手测；`aboutPrivacy` 属于产品口径重述，请用户在真机看一遍。
+- 用户可见：设置只剩 9 个页签，不再有「模式」页；「数学」工作流卡片和「疑问」旧说明消失，单栏 `＋` 菜单的「开始聊天/白纸」始终可用；笔压测试收到「环境 → 高级 / 手动安装与诊断」里并说明只对触控笔生效；附属功能会给停用插件提示；关于/数据/AI/快捷键的说明与当前功能一致；关闭感悟后胶囊入口立即隐藏、重新打开立即恢复。

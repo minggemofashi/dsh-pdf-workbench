@@ -25,7 +25,10 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       const widthOf = pressure => 2 + Math.round(pressure * 10 * 10) / 10
 
       // Size the bitmap to the CSS box (and the device pixel ratio), then clear
-      // it: the pad is a scratch surface, not a saved drawing.
+      // it: the pad is a scratch surface, not a saved drawing. A ResizeObserver
+      // re-runs this when the pad is first revealed inside a closed <details>
+      // fold (it starts at 0×0 there), so the first stroke is not drawn on a
+      // 1×1 bitmap.
       useEffect(() => {
         const node = canvasRef.current
         if (node === null) return undefined
@@ -42,7 +45,12 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         }
         resize()
         window.addEventListener('resize', resize)
-        return () => window.removeEventListener('resize', resize)
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null
+        if (observer !== null) observer.observe(node)
+        return () => {
+          window.removeEventListener('resize', resize)
+          if (observer !== null) observer.disconnect()
+        }
       }, [])
 
       const pointOf = event => {

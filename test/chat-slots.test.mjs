@@ -8,8 +8,8 @@
  * 提取 was removed from the chat UI and 导读 became the reader's chapter-note
  * task, so neither is a chat slot either; their old sessions fold into the
  * default slot through `chatSlotOf`. The full mode list must survive:
- * `ALL_MODES` / `TITLE_MODE` / `SESSION_TYPES` keep all five modes, and only
- * the chat surface narrows. This file checks the shared slot table, the
+ * `ALL_MODES` / `TITLE_MODE` keep all five modes, and only the chat surface
+ * narrows. This file checks the shared slot table, the
  * legacy-mode normaliser, the pane's slot/draft/picker wiring, the filtered
  * session-panel tree (pure + SSR), the reader side 会话 menu, the chapter
  * session panel, and the locale keys that must survive.
@@ -26,7 +26,6 @@ import {
   MODES,
   TITLE_MODE,
   chatSlotOf,
-  sessionModesFor,
 } from '../src/client/shared/session-modes.js'
 import {
   CHAT_DEFAULT_SLOT as PANE_DEFAULT_SLOT,
@@ -253,14 +252,12 @@ if (renderToStaticMarkup !== null) {
     && !chapterHtml.includes('mode.extract') && !chapterHtml.includes('mode.guide')
     && !chapterHtml.includes('旧提取会话') && !chapterHtml.includes('旧导读会话'), chapterHtml.slice(0, 900))
 
-  // The general workflow (the default) used to offer only the universal 会话
-  // type; after the merge its panel must offer the two chat groups instead of
-  // the "no mode" note.
-  const generalWorkflowHtml = renderToStaticMarkup(createElement(ChapterSessions, {
+  // Without an explicit mode list the chapter session panel must offer the two
+  // chat groups itself instead of the "no mode" note.
+  const defaultPanelHtml = renderToStaticMarkup(createElement(ChapterSessions, {
     chapter: { code: 'c01', title: '第一章' },
     bookId: BOOK,
     groups: legacyGroups,
-    modes: sessionModesFor(''),
     loaded: false,
     available: false,
     open: true,
@@ -270,10 +267,10 @@ if (renderToStaticMarkup !== null) {
     renaming: null,
     onToggle: () => {},
   }))
-  ok('the general workflow chapter panel offers the two chat groups',
-    generalWorkflowHtml.includes('mode.qa') && generalWorkflowHtml.includes('mode.exercise')
-    && !generalWorkflowHtml.includes('mode.general')
-    && !generalWorkflowHtml.includes('sessionsNoModes'), generalWorkflowHtml.slice(0, 900))
+  ok('the chapter session panel defaults to the two chat groups',
+    defaultPanelHtml.includes('mode.qa') && defaultPanelHtml.includes('mode.exercise')
+    && !defaultPanelHtml.includes('mode.general')
+    && !defaultPanelHtml.includes('sessionsNoModes'), defaultPanelHtml.slice(0, 900))
 }
 
 console.log(`\n${checks} checks`)

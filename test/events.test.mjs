@@ -102,9 +102,9 @@ ok('every registered event is used somewhere in the client', unused.length === 0
 
 // Negative control: dropping a row from the registry must fail the completeness
 // checks above, which is what makes the registry a contract rather than a list.
-const shrunk = registered.filter(name => name !== events.WORKFLOW_EVENT)
+const shrunk = registered.filter(name => name !== events.JOURNAL_READY_EVENT)
 ok('negative control: an unregistered name would be reported',
-  !shrunk.includes(events.WORKFLOW_EVENT) && constantEntries.some(([, value]) => value === events.WORKFLOW_EVENT))
+  !shrunk.includes(events.JOURNAL_READY_EVENT) && constantEntries.some(([, value]) => value === events.JOURNAL_READY_EVENT))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

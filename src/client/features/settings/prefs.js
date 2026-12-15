@@ -1,6 +1,6 @@
 /**
  * The settings' stored preferences: shortcuts, AI choices, page cache, the
- * import-split question, the handwriting face, paper mode and the workflow.
+ * import-split question, the handwriting face and paper mode.
  *
  * Each pair is "read one key, write one key, broadcast if another surface
  * listens"; the SettingsDialog and the reader both go through these so a change
@@ -8,12 +8,11 @@
  * @module dsh-pdf-workbench/client/features/settings/prefs
  */
 
-import React from 'react'
 import { request } from '../../shared/api.js'
-import { PAPER_MODE_EVENT, WORKFLOW_EVENT } from '../../shared/events.js'
+import { PAPER_MODE_EVENT } from '../../shared/events.js'
 import { format, translate } from '../../shared/locale.js'
 import { useCallback, useEffect, useState } from '../../shared/react.js'
-import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKFLOW_STORAGE, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
+import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
 
     /** The optional handwriting face is installed on demand, not shipped. */
     const XIAOLAI_STYLE_ID = 'pdfdesk-xiaolai-face'
@@ -56,11 +55,6 @@ import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY
         return false
       }
     }
-
-    /** Optional workflows; general is the always-on base and has no entry here. */
-    const WORKFLOWS = Object.freeze([
-      { id: 'math', labelKey: 'workflowMath', descKey: 'workflowMathDesc' },
-    ])
 
     /**
      * The stored model choice of one AI feature, keyed by feature. The
@@ -166,54 +160,6 @@ import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY
       const model = String(selection.model ?? '')
       if (provider === '' || model === '') return null
       return { provider, model, images: modelReadsImages(catalog, provider, model) }
-    }
-
-    /**
-     * The one optional workflow that is enabled, or '' for general mode.
-     * @returns {string} a workflow id or ''.
-     */
-    function readWorkflowMode() {
-      try {
-        const value = window.localStorage.getItem(WORKFLOW_STORAGE) ?? ''
-        return WORKFLOWS.some(item => item.id === value) ? value : ''
-      } catch {
-        return ''
-      }
-    }
-
-    /**
-     * Persist one workflow id and notify the other mounted halves.
-     * @param {string} value - workflow id, or '' for general.
-     * @returns {void}
-     */
-    function writeWorkflowMode(value) {
-      const next = WORKFLOWS.some(item => item.id === value) ? value : ''
-      try {
-        if (next === '') window.localStorage.removeItem(WORKFLOW_STORAGE)
-        else window.localStorage.setItem(WORKFLOW_STORAGE, next)
-      } catch {
-        // storage unavailable: keep the in-memory switch
-      }
-      if (typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event(WORKFLOW_EVENT))
-    }
-
-    /**
-     * Follow the active workflow across the page and the side preview.
-     * @returns {string} the active workflow id, or '' for general.
-     */
-    function useWorkflowMode() {
-      const [value, setValue] = React.useState(readWorkflowMode)
-      React.useEffect(() => {
-        const sync = () => setValue(readWorkflowMode())
-        if (typeof window.addEventListener !== 'function') return undefined
-        window.addEventListener(WORKFLOW_EVENT, sync)
-        window.addEventListener('storage', sync)
-        return () => {
-          window.removeEventListener(WORKFLOW_EVENT, sync)
-          window.removeEventListener('storage', sync)
-        }
-      }, [])
-      return value
     }
 
     /**
@@ -327,7 +273,10 @@ import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY
       if (binding.ctrl) parts.push('Ctrl')
       if (binding.alt) parts.push('Alt')
       if (binding.meta) parts.push('Meta')
-      if (binding.shift && binding.key.length > 1) parts.push('Shift')
+      // A shifted letter is recorded as the same one-letter key; its label
+      // needs the modifier to tell it apart from the unshifted action. Shifted
+      // punctuation already carries its shifted character (e.g. `?`).
+      if (binding.shift && (binding.key.length > 1 || /[a-z]/iu.test(binding.key))) parts.push('Shift')
       const named = KEY_LABELS[binding.key]
       parts.push(named !== undefined ? named : (binding.key.length === 1 ? binding.key.toUpperCase() : binding.key))
       return parts.join('+')
@@ -632,10 +581,6 @@ export {
   nextPaperMode,
   readThemeDark,
   PAPER_MODES,
-  WORKFLOWS,
-  readWorkflowMode,
-  writeWorkflowMode,
-  useWorkflowMode,
   IMPORT_SPLIT_CHOICES,
   OUTPUT_MODES,
   readOutputMode,

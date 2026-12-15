@@ -14,23 +14,6 @@ import { QA_SLOT, questionAttachmentOf } from '../chat/questions-inbox.js'
 import { request } from '../../shared/api.js'
 import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
-import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
-
-    /**
-     * The stored 「疑问注入」 preference. Nothing gates on it any more: the switch
-     * that wrote it became a description once T-50 retired the automatic
-     * announcement. It stays exported only for the page's settings state; the
-     * key and the row can be deleted together when that state is cleaned up.
-     * Missing preference means on.
-     * @returns {boolean} the preference.
-     */
-    function questionInjectEnabled() {
-      try {
-        return window.localStorage.getItem(QUESTION_INJECT_KEY) !== '0'
-      } catch {
-        return true
-      }
-    }
 
     /**
      * Render the mark's crop when the Host can, for the chip's human-only
@@ -240,6 +223,5 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
 export {
   addQuestionToChat,
   attachmentsSeed,
-  questionInjectEnabled,
   sessionSeedText,
 }

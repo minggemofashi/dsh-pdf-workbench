@@ -12,10 +12,9 @@ import { format, useT } from '../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../shared/react.js'
 import { KitButton } from '../shared/kit.js'
 import { LibrariesDeck } from '../features/shelf/deck.js'
-import { loadAiCatalog, readAiChoice, refreshXiaolaiFont, resolvedAiModel, useWorkflowMode, writeAiChoice } from '../features/settings/prefs.js'
+import { loadAiCatalog, readAiChoice, refreshXiaolaiFont, resolvedAiModel, writeAiChoice } from '../features/settings/prefs.js'
 import { loadPdfjs } from '../shared/pdfjs.js'
-import { ALL_MODES, MODES } from '../shared/session-modes.js'
-import { questionInjectEnabled } from '../features/questions/inject.js'
+import { ALL_MODES } from '../shared/session-modes.js'
 import { readShelfAddPdfOff, readShelfFlag, readShelfShown, readShelfTop, readWholeAlways, reorderShelfGroups, reorderTopOrder, shelfChain, shelfChainOfBook, shelfChildShelves, shelfView, writeShelfTop } from '../features/shelf/view.js'
 import { useHeatmapStyle } from '../features/heatmap/style.js'
 import { sessionService, useSessionList } from '../features/sessions/state.js'
@@ -36,7 +35,6 @@ import { useSessionPanel } from '../features/sessions/panel.js'
 import { useShelfPanel } from '../features/shelf/panel.js'
 import { useUpdateCenter } from '../features/settings/update.js'
 import { viewerBus } from '../shared/viewer-bus.js'
-import { writeQuestionInject } from '../features/questions/brief.js'
 import { LAYOUT_SINGLE, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../features/workspace/layout.js'
 import { setSettingsHandler } from './settings-request.js'
 
@@ -62,8 +60,6 @@ import { setSettingsHandler } from './settings-request.js'
       const [phase, setPhase] = useState('loading')
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
-      const activeWorkflow = useWorkflowMode()
-      const mathMode = activeWorkflow === 'math'
       const [envPrompt, setEnvPrompt] = useState('')
       // Web shells that host the plugin in a sandboxed frame drop window.confirm
       // silently; the translate cost/overwrite questions go through this modal
@@ -239,7 +235,6 @@ import { setSettingsHandler } from './settings-request.js'
           return 1
         }
       })
-      const [questionInject, setQuestionInject] = useState(() => questionInjectEnabled())
       const [envTools, setEnvTools] = useState({ python: false, tex: false })
       // Translation needs an image-capable model now that page images go through
       // the Host channel, so the shell reads the read-only inventory once and
@@ -1478,8 +1473,6 @@ import { setSettingsHandler } from './settings-request.js'
           headingRef,
           sessionIndex,
           sessionAvailable,
-          mathMode,
-          workflow: activeWorkflow,
           onEnvRequired: setEnvPrompt,
           onSplit: setSplitBook,
           artifacts,
@@ -1642,7 +1635,6 @@ import { setSettingsHandler } from './settings-request.js'
 
       const paneProps = {
         activeLibraryId,
-        activeWorkflow,
         addSelectedToShelf,
         addonBusy,
         addonError,
@@ -1694,7 +1686,6 @@ import { setSettingsHandler } from './settings-request.js'
         prefixWait,
         previewPdf,
         printPage,
-        questionInject,
         railSide,
         reader,
         readerPage,
@@ -1718,7 +1709,6 @@ import { setSettingsHandler } from './settings-request.js'
         setImportAsk,
         setPreviewPdf,
         setPrintPage,
-        setQuestionInject,
         setRailSide,
         setRememberImportSplit,
         setRoughness,
@@ -1757,7 +1747,6 @@ import { setSettingsHandler } from './settings-request.js'
         workspacePrompt,
         workspaceTarget: catalog === null || catalog.target === null || catalog.target === undefined ? null : catalog.target,
         workspaces,
-        writeQuestionInject,
         backToLibraries,
         backToShelf,
         blockingError,
@@ -1779,7 +1768,6 @@ import { setSettingsHandler } from './settings-request.js'
         librariesView,
         libraryName,
         loadArtifacts,
-        mathMode,
         narrow,
         notice,
         onChooseSessionModel,

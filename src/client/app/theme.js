@@ -36,15 +36,6 @@ body[data-ds-dark-theme] .md-root:has(.md-home) { background: var(--dsw-alias-bg
 .md-subtitle { margin: 4px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-mode-pill { display: inline-flex; align-items: center; align-self: flex-start; margin-top: 6px; padding: 1px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }
 .md-mode-pill[data-mode='math'] { color: var(--pdf-accent, var(--dsw-static-blue-600)); border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
-.md-workflow-base { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; }
-.md-workflow-always { margin-left: auto; font-size: 11px; color: var(--dsw-alias-label-secondary); }
-.md-workflow-base .md-mode-pill { margin-top: 0; }
-.md-workflow-card { display: flex; align-items: flex-start; gap: 9px; padding: 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; cursor: pointer; }
-.md-workflow-card:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-.md-workflow-dot { flex: 0 0 auto; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--dsw-alias-label-secondary); opacity: .45; }
-.md-workflow-dot[data-on='true'] { background: var(--dsw-alias-state-success-primary); opacity: 1; }
-.md-workflow-text { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.md-workflow-text strong { font-size: 13px; color: var(--dsw-alias-label-primary); }
 .md-env-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; background: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 28%, transparent); }
 .md-env-dialog { width: min(380px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 18px; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-prominent); }
 .md-env-title { margin: 0; font-size: 15px; }

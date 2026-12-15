@@ -15,9 +15,6 @@
      */
     const SESSION_TIER_PREFIX = 'pdfdesk:tier:'
 
-    /** The id of the workflow the workbench is on. */
-    const WORKFLOW_STORAGE = 'pdfdesk:workflow'
-
     /**
      * A chapter's DSH workspace target, JSON; the suffix is the library id.
      * @type {string}
@@ -106,9 +103,6 @@
 
     /** The reading mode shared by every book (`single` | `continuous`). */
     const MODE_KEY = 'pdfdesk:mode'
-
-    /** Whether question text is injected into the prompt (`'0'` turns it off). */
-    const QUESTION_INJECT_KEY = 'pdfdesk:question-inject'
 
     /**
      * One chapter's chat composer drafts, JSON `{ [mode]: text }` — one entry
@@ -355,7 +349,6 @@
 
 export {
   SESSION_TIER_PREFIX,
-  WORKFLOW_STORAGE,
   WORKSPACE_STORAGE,
   WORKSPACE_LAYOUT_KEY,
   SPLIT_SESSION_STORAGE,
@@ -371,7 +364,6 @@ export {
   HOST_SESSION_KEY,
   WIDTH_PREFIX,
   MODE_KEY,
-  QUESTION_INJECT_KEY,
   CHAT_DRAFT_STORAGE,
   CHAT_LAST_KEY,
   JOURNAL_ON_KEY,

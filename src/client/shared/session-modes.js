@@ -58,35 +58,6 @@
     }
 
     /**
-     * Types shown in the session panel; the legacy general entry stays in the
-     * table so old titles keep a type, even though it is no longer offered.
-     * @type {ReadonlyArray<{ id: string, workflow: string }>}
-     */
-    const SESSION_TYPES = Object.freeze([
-      { id: GENERAL_MODE, workflow: '' },
-      { id: 'extract', workflow: 'math' },
-      { id: 'qa', workflow: 'math' },
-      { id: 'exercise', workflow: 'math' },
-      { id: 'guide', workflow: 'math' },
-    ])
-
-    /**
-     * Session types available for one workflow.
-     *
-     * N7b merged 会话(general) into 答疑, so the general workflow — the default
-     * one — offers the two chat slots instead of a 会话 group. The math
-     * workflow keeps listing the legacy types (`SESSION_TYPES` is not shrunk;
-     * old records still parse) and its callers intersect with `CHAT_SLOTS`.
-     * @param {string} workflow - active workflow id, or '' for general.
-     * @returns {string[]} type ids.
-     */
-    function sessionModesFor(workflow) {
-      const active = typeof workflow === 'string' ? workflow : ''
-      if (active === '') return [...CHAT_SLOTS]
-      return SESSION_TYPES.filter(item => item.workflow === '' || item.workflow === active).map(item => item.id)
-    }
-
-    /**
      * The mode word written into a session title (data, not UI copy).
      * @type {Record<string, string>}
      */
@@ -126,8 +97,6 @@ export {
   CHAT_SLOTS,
   CHAT_DEFAULT_SLOT,
   chatSlotOf,
-  SESSION_TYPES,
-  sessionModesFor,
   TITLE_MODE,
   TIER_TITLE,
   KNOWN_TIERS,

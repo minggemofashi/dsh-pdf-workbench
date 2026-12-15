@@ -80,7 +80,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * `notebook` (B1) is the saved-notes stage the page derives from the layout;
      * while it is handed in it stands in for the document's stages.
      * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, figureAddon?: boolean, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode,
-     *   railSide?: 'left' | 'right', roughness?: number, mathMode?: boolean, wholeBook?: boolean,
+     *   railSide?: 'left' | 'right', roughness?: number, wholeBook?: boolean,
      *   chapterPages?: string, onAddress?: Function,
      *   canExport?: boolean, canTranslate?: boolean, fitMode?: boolean, translateModel?: object,
      *   onBilingual?: Function, onEnvRequired?: Function, onExported?: Function,
@@ -3258,10 +3258,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           ? h('div', { className: 'md-workspace-tabrow', ref: tabsRef },
             props.tabStrip,
             h(TabAddMenu, {
-              onStartChat: props.mathMode === true && typeof props.onStartChat === 'function'
+              onStartChat: typeof props.onStartChat === 'function'
                 ? props.onStartChat
                 : undefined,
-              onNewBlank: props.mathMode === true ? newBlankHere : undefined,
+              onNewBlank: newBlankHere,
             }))
           : null,
         h('div', { className: 'md-reader-subbar', ref: subbarRef, style: toolsOpen ? undefined : { display: 'none' } },

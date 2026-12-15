@@ -29,7 +29,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
 import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, STORAGE_KEEP_DAYS_KEY } from '../../shared/storage-keys.js'
 import { figureAddonAvailable } from './addons.js'
 import {
-  SHORTCUT_ACTIONS, WORKFLOWS, bindingLabel, bindingList, bindingOf, isPortableSetting, loadAiCatalog,
+  SHORTCUT_ACTIONS, bindingLabel, bindingList, bindingOf, isPortableSetting, loadAiCatalog,
   readAiChoice, readImportSplitChoice, readOutputMode, readPageCacheLimit, readPrefBool, readShortcutBindings,
   refreshXiaolaiFont, usePaperMode, writeAiChoice,
   writeImportSplitChoice, writeOutputMode, writePageCacheLimit, writePrefBool, writeShortcutBindings,
@@ -175,7 +175,7 @@ import {
     function aiModelRows(addons) {
       const rows = [
         { kind: 'translate', label: format('settingsAiTranslate'), imagesOnly: true },
-        { kind: 'session', label: format('settingsAiSession'), imagesOnly: false },
+        { kind: 'session', label: format('settingsAiSession'), imagesOnly: false, hintKey: 'settingsAiSessionHint' },
       ]
       if (figureAddonAvailable(addons)) {
         rows.push({ kind: 'figure', label: format('settingsAiFigure'), imagesOnly: false, hintKey: 'settingsAiFigureHint' })
@@ -1182,11 +1182,13 @@ import {
               h('span', { title: typeof item.dir === 'string' ? item.dir : '' }, format(item.key === 'study-clock' ? 'addonClock' : 'addonFigure')),
               h('span', { className: 'md-settings-note' },
                 item.installed === true
-                  ? format('addonInstalled')
+                  ? (item.enabled === false ? format('addonDisabled') : format('addonInstalled'))
                   : item.present === false ? format('addonMissing') : format('addonNotInstalled')),
               h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small',
-                title: typeof item.dir === 'string' ? item.dir : format('settingsAddonsHint'),
+                title: item.installed === true && item.enabled === false
+                  ? format('addonDisabled')
+                  : typeof item.dir === 'string' ? item.dir : format('settingsAddonsHint'),
                 disabled: props.addonBusy !== '' && props.addonBusy !== undefined
                   || item.installed === true || item.present === false,
                 onClick: () => props.installAddon(item.key),
@@ -1210,64 +1212,6 @@ import {
               onClick: props.onJournalToggle,
             }, props.journalOn === true ? format('previewOn') : format('previewOff'))
           )
-        )
-      )
-      const workflow = h(React.Fragment, null,
-        h('div', { className: 'md-settings-section' },
-        h('h4', { className: 'md-settings-heading' }, format('workflowTitle')),
-        h('p', { className: 'md-shelf-sub' }, format('workflowHint')),
-        h('div', {
-          className: 'md-workflow-base',
-        },
-          h('span', { className: 'md-mode-pill', 'data-mode': 'general' }, format('workflowGeneral')),
-          h('span', { className: 'md-shelf-sub' }, format('workflowGeneralDesc')),
-          h('span', { className: 'md-workflow-always' }, format('workflowGeneralAlways'))
-        ),
-        WORKFLOWS.map(item => h('div', {
-          key: item.id,
-          className: 'md-workflow-card',
-          'data-active': props.activeWorkflow === item.id ? 'true' : 'false',
-          role: 'switch',
-          tabIndex: 0,
-          'aria-checked': props.activeWorkflow === item.id ? 'true' : 'false',
-          title: props.activeWorkflow === item.id ? format('workflowActiveHint') : undefined,
-          onClick: () => {
-            if (typeof props.onWorkflowChange === 'function') {
-              props.onWorkflowChange(props.activeWorkflow === item.id ? '' : item.id)
-            }
-          },
-          onKeyDown: event => {
-            if (event.key !== 'Enter' && event.key !== ' ') return
-            event.preventDefault()
-            if (typeof props.onWorkflowChange === 'function') {
-              props.onWorkflowChange(props.activeWorkflow === item.id ? '' : item.id)
-            }
-          },
-        },
-          h('span', {
-            className: 'md-workflow-dot',
-            'data-on': props.activeWorkflow === item.id ? 'true' : 'false',
-            'aria-hidden': 'true',
-          }),
-          h('span', { className: 'md-workflow-text' },
-            h('strong', null, format(item.labelKey)),
-            h('span', null, format(item.descKey))
-          )
-        )),
-        h('p', { className: 'md-shelf-sub' }, format('workflowOnlyOne'))
-      ),
-        h('div', { className: 'md-settings-section' },
-          h('h4', { className: 'md-settings-heading' }, format('pressureTitle')),
-          h('p', { className: 'md-shelf-sub' }, format('pressureHint')),
-          h(PressurePad, null)
-        ),
-        h('div', { className: 'md-settings-section' },
-          h('h4', { className: 'md-settings-heading' }, format('questionsTitle')),
-          // The old 「疑问注入」 switch gated the automatic text announcement,
-          // which T-50 retired together with `injectQuestionLine`: toggling it
-          // no longer changes any path, so the row is a description now.
-          h('p', { className: 'md-settings-note' }, format('questionInjectToggle')),
-          h('p', { className: 'md-shelf-sub' }, format('questionInjectHint'))
         )
       )
       const keys = h('div', { className: 'md-settings-section' },
@@ -1345,6 +1289,13 @@ import {
             ),
             h(EngineRow, { state: engine }),
             h(TypesetRow, { state: engine }),
+            // A diagnostic, not a preference: shows whether the stylus reports
+            // pressure; real ink reads the same PointerEvent independently.
+            h('div', { className: 'md-settings-section' },
+              h('h4', { className: 'md-settings-heading' }, format('pressureTitle')),
+              h('p', { className: 'md-shelf-sub' }, format('pressureHint')),
+              h(PressurePad, null)
+            ),
             h('p', { className: 'md-shelf-sub' }, format('envImpact')),
             h('div', { className: 'md-settings-row' },
               h(KitButton, {
@@ -2056,7 +2007,7 @@ import {
               }, item.label))
             ),
             h('div', { className: 'md-settings-pane' },
-              tab === 'reading' ? reading : tab === 'library' ? libraryPane : tab === 'clock' ? h(ClockPane, { onOpenMessages: props.onOpenMessages }) : tab === 'workflow' ? workflow : tab === 'keys' ? keys : tab === 'env' ? env : tab === 'addons' ? addonsPane : tab === 'data' ? data : tab === 'ai' ? aiPane : about
+              tab === 'reading' ? reading : tab === 'library' ? libraryPane : tab === 'clock' ? h(ClockPane, { onOpenMessages: props.onOpenMessages }) : tab === 'keys' ? keys : tab === 'env' ? env : tab === 'addons' ? addonsPane : tab === 'data' ? data : tab === 'ai' ? aiPane : about
             )
           )
         ),

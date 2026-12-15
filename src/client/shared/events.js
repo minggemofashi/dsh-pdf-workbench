@@ -15,12 +15,6 @@
  */
 
     /**
-     * The active workflow changed; the workbench re-reads it.
-     * @type {string}
-     */
-    const WORKFLOW_EVENT = 'pdfdesk:workflow'
-
-    /**
      * Highlighter width changed on one surface; the other re-reads it.
      * @type {string}
      */
@@ -55,6 +49,13 @@
      * @type {string}
      */
     const JOURNAL_READY_EVENT = 'pdfdesk:journal-ready'
+
+    /**
+     * The journal add-on was switched off; the capsule drops its 感悟 entry
+     * without waiting for a reload (switching it back on re-sends the hello).
+     * @type {string}
+     */
+    const JOURNAL_DISABLED_EVENT = 'pdfdesk:journal-disabled'
 
     /**
      * The pomodoro capsule announces itself; the journal bridge answers.
@@ -120,13 +121,13 @@
  * @type {readonly string[]}
  */
 export const CROSS_BUNDLE_EVENTS = Object.freeze([
-  WORKFLOW_EVENT,
   HIGHLIGHT_WIDTH_EVENT,
   PAPER_MODE_EVENT,
   ENHANCE_EVENT,
   HEATMAP_LABEL_EVENT,
   OPEN_JOURNAL_EVENT,
   JOURNAL_READY_EVENT,
+  JOURNAL_DISABLED_EVENT,
   STUDY_CLOCK_HELLO,
   STUDY_CLOCK_SETTINGS_EVENT,
   STUDY_CLOCK_MESSAGES_EVENT,
@@ -138,13 +139,13 @@ export const CROSS_BUNDLE_EVENTS = Object.freeze([
 ])
 
 export {
-  WORKFLOW_EVENT,
   HIGHLIGHT_WIDTH_EVENT,
   PAPER_MODE_EVENT,
   ENHANCE_EVENT,
   HEATMAP_LABEL_EVENT,
   OPEN_JOURNAL_EVENT,
   JOURNAL_READY_EVENT,
+  JOURNAL_DISABLED_EVENT,
   STUDY_CLOCK_HELLO,
   STUDY_CLOCK_SETTINGS_EVENT,
   STUDY_CLOCK_MESSAGES_EVENT,

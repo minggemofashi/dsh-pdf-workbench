@@ -13,7 +13,7 @@ import { bookPageTotal } from '../../shared/books.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
 import { format, translate } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
-import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
+import { ALL_MODES } from '../../shared/session-modes.js'
 
     /**
      * Count the sessions grouped under one chapter.
@@ -393,7 +393,6 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
             open: sessionsOpen,
             onToggle: () => setSessionsOpen(value => !value),
             chapter,
-            modes: sessionModesFor(typeof props.workflow === 'string' ? props.workflow : (props.mathMode === true ? 'math' : '')),
             groups: props.groups,
             creatingMode: props.creatingMode,
             loaded: props.loaded,
@@ -420,7 +419,6 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
             code: chapter.code,
             sessionIndex: props.sessionIndex,
             canRender: props.canRender,
-            mathMode: props.mathMode,
             onEnvRequired: props.onEnvRequired,
             onArtifactSession: props.onArtifactSession,
             onTraceProducts: props.onTraceProducts,
@@ -446,7 +444,7 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
 
     /**
      * One book's chapter list.
-     * @param {{ book: object, expanded: string[], sessionIndex: object, artifacts: object, counts: object, caches: object, onLoadCache: Function, onRebuildCache: Function, creatingKey: string, creatingMode: string, createError: object | null, onClickRow: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onCopyPath: Function, registerChapterRef: Function, registerFileRef: Function, headingRef?: object, onSplit?: Function, onArtifactSession?: Function, onTraceProducts?: Function, canRender?: boolean, mathMode?: boolean, onEnvRequired?: Function, allowNonPdfDelete?: boolean, onOpenQuestion?: Function, sessionAvailable?: boolean, onArchiveSession?: Function, onDigest?: Function, onRenderArtifact?: Function, onTrashArtifact?: Function, onRevealArtifact?: Function, onPrint?: Function, renaming?: { bookId: string, code: string } | null, onImport?: Function, onUnlink?: Function, onStartRename?: Function, onRenameInput?: Function, onCommitRename?: Function, onCancelRename?: Function }} props - book, expanded codes, session and artifact state, handlers; `headingRef` focuses the sheet title, `onSplit` splits a whole-file book, `sessionAvailable`/`allowNonPdfDelete`/`canRender`/`mathMode` are the environment flags, and `renaming` is the chapter whose inline rename box is open.
+     * @param {{ book: object, expanded: string[], sessionIndex: object, artifacts: object, counts: object, caches: object, onLoadCache: Function, onRebuildCache: Function, creatingKey: string, creatingMode: string, createError: object | null, onClickRow: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onCopyPath: Function, registerChapterRef: Function, registerFileRef: Function, headingRef?: object, onSplit?: Function, onArtifactSession?: Function, onTraceProducts?: Function, canRender?: boolean, onEnvRequired?: Function, allowNonPdfDelete?: boolean, onOpenQuestion?: Function, sessionAvailable?: boolean, onArchiveSession?: Function, onDigest?: Function, onRenderArtifact?: Function, onTrashArtifact?: Function, onRevealArtifact?: Function, onPrint?: Function, renaming?: { bookId: string, code: string } | null, onImport?: Function, onUnlink?: Function, onStartRename?: Function, onRenameInput?: Function, onCommitRename?: Function, onCancelRename?: Function }} props - book, expanded codes, session and artifact state, handlers; `headingRef` focuses the sheet title, `onSplit` splits a whole-file book, `sessionAvailable`/`allowNonPdfDelete`/`canRender` are the environment flags, and `renaming` is the chapter whose inline rename box is open.
      * @returns {import('react').ReactElement} the book sheet.
      */
     function BookSheet(props) {
@@ -512,7 +510,6 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
                 onArtifactSession: props.onArtifactSession,
                 onTraceProducts: props.onTraceProducts,
                 canRender: props.canRender,
-                mathMode: props.mathMode,
                 onEnvRequired: props.onEnvRequired,
                 allowNonPdfDelete: props.allowNonPdfDelete,
                 artifacts: props.artifacts[key],

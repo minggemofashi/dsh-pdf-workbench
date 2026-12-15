@@ -1,25 +1,11 @@
 /**
  * The question brief the workbench hands to a session: the chapter's questions
- * as prompt text, and the switch that turns on auto-injection.
+ * as prompt text.
  * @module dsh-pdf-workbench/client/features/questions/brief
  */
 
 import { loadChapterQuestions } from './questions.js'
 import { request } from '../../shared/api.js'
-import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
-
-    /**
-     * Remember the injection preference.
-     * @param {boolean} on - the choice.
-     * @returns {void}
-     */
-    function writeQuestionInject(on) {
-      try {
-        window.localStorage.setItem(QUESTION_INJECT_KEY, on ? '1' : '0')
-      } catch {
-        // storage unavailable
-      }
-    }
 
     /**
      * One block that tells a new conversation which question marks already exist
@@ -77,5 +63,4 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
 export {
   questionsSeedText,
   chapterQuestionsBrief,
-  writeQuestionInject,
 }

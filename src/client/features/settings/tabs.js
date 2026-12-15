@@ -16,7 +16,6 @@ export const SETTINGS_TABS = Object.freeze([
   Object.freeze({ id: 'reading', labelKey: 'settingsTabReading' }),
   Object.freeze({ id: 'library', labelKey: 'settingsTabLibrary' }),
   Object.freeze({ id: 'clock', labelKey: 'settingsTabClock' }),
-  Object.freeze({ id: 'workflow', labelKey: 'settingsTabWorkflow' }),
   Object.freeze({ id: 'keys', labelKey: 'settingsTabKeys' }),
   Object.freeze({ id: 'env', labelKey: 'settingsTabEnv' }),
   Object.freeze({ id: 'addons', labelKey: 'settingsTabAddons' }),
