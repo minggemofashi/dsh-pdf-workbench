@@ -126,3 +126,14 @@
 - 验证：`readme_lint.py README.md` 0 error / 0 warning；链接检查通过；`git diff --check` 0。未跑全套测试。
 - 风险 / 未覆盖：「没有 AI 八股」「一段话讲清」是提示词约束后的期望体验，不保证每次模型输出都完美；「等很久」没有承诺具体时间。未重新测试网页检索。
 - **CHANGELOG 草稿**：README 把「边读 PDF 教材边和 AI 对话」放到第一句，并说明插件约束了回答的文风与质量——先说答案、短段落、不写 AI 八股；只用来生成可管理的课本习题答案也很好用。
+
+
+## T-20261215-13 · README 手册正文补回三张功能截图
+
+- 用户可感知：合并手册时漏掉的三张图补回 README 正文：`assets/screenshot-quiz.jpg`（检验理解）放在「笔记」一节，`assets/screenshot-notes-qa.jpg`（答疑收入笔记卡）放在「收入笔记」下，`assets/screenshot-exercise.jpg`（习题 + 按逻辑拆解 + 笔记分栏）放在「习题」下。至此 assets / screenshots.json 的 10 张 1600×1000 截图都在 README 里出现。
+- 入口：`README.md`（三处 <img> 块）；无其它文件改动。
+- 原因：用户 2026-12-15 晚问「截图补充进去了吗？」；核查发现改回手册式时 `docs/USER-GUIDE.md` 只含 7 张图，之前落地页的笔记 / 收入笔记 / 习题三张图没有随之合并。
+- 契约：纯文档。
+- 验证：`readme_lint.py README.md` 0 error / 0 warning；README 引用的 10 个 screenshot 路径全部存在；`git diff --check` 0。未跑测试。
+- 风险：无。
+- **CHANGELOG 草稿**：无（README 图片）。
