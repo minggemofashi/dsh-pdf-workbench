@@ -105,3 +105,13 @@
 - 验证：`readme_lint.py README.md` → `OK: 0 error(s), 0 warning(s)`（368 行 < 400，无需 TOC）；自写本地链接检查（README / readme-rules / promo / USER-GUIDE 指针 / features / CHANGELOG）无缺失；`git diff --check` → 0。本轮是纯文档改动，未重跑全套测试。
 - 风险 / 未覆盖：① 没有验证改回手册式后 AI / 搜索引擎的检索结果（需等重新抓取后再测，不能把文案改动当成已恢复推荐）；② 上一轮对 GitHub About / 市场中文描述的改动仍在（本次没回滚），若检索问题确由它们造成，需要用户确认后另行回退；③ README 较长（39 KB）但从原手册搬来内容未删；`docs/USER-GUIDE.md` 旧的外部链接仍可打开（转为指针）。
 - **CHANGELOG 草稿**：README 改回完整手册：开头先说明它是能在 DSH 里边读 PDF 边和 AI 对话的插件，再列出现有功能和最近三个版本的更新说明（包括 2.0 的 Super Big Cup），详细用法不再需要另点一份使用手册。
+
+## T-20261215-11 · README 首屏图 / 环境两个按钮 / v2.0.1 更新说明
+
+- 用户可感知：① H1 与徽章后的第一张图换成插件首屏 `assets/screenshot-home.jpg`（瑞士风 / 大字 / 四块能力索引 / 书库卡），并去掉原来在上次改版中对库路径的涂白（用户 2026-12-15：绝对路径不构成隐私泄露）；`screenshot-hero.jpg` 移到开篇两段之后，继续作分栏笔记的功能图。② 「环境」章节改名并重写为「环境：设置页点两个按钮即可配好」：打开 设置 → 环境 按顺序点 ① 阅读工具包 → ② 排版引擎，不用自己装 Python、不用命令行；「第一次打开」和 FAQ 同步这一口径。③ 「最近三个版本」改为 v2.0.1（2026-12-15，带日期、当天小更新内容与第一人称感受）/ v2.0.0（2026-12-14，Super Big Cup）/ v1.8.0（2026-12-08）；v1.7.5 退出列表，只通过 CHANGELOG / Releases 链接可达。④ 版本号同步到 2.0.1：`package.json`、`package-lock.json` 两处、`安装与分发.md` 的固定安装命令；`CHANGELOG.md` 顶部新增 v2.0.1 小版本说明（答疑备考长文、答疑卡定位、OCR 手动放行、PPT 讲义要点卡、扫描前缀读 OCR 文本、翻译参考页内 OCR、笔记模型跟随）。
+- 入口：`README.md`（首屏图、功能图位置、更新说明、环境章节、FAQ、首次打开步骤）；`assets/screenshot-home.jpg`（从未涂白的原图重新导出 1600×1000）；`package.json` / `package-lock.json` / `安装与分发.md`；`CHANGELOG.md`；`docs/copy/readme-rules.md`（首屏图 / 允许本机路径 / 环境两按钮 / 三版更新说明）。
+- 原因：用户 2026-12-15 反馈：应该把首屏放进去才有专业感；选图太功能、不够「帅」；绝对路径不泄露隐私；配环境可能劝退，要写成「设置页点两个按钮即可配好环境」；今天的小更新已到 2.0.1。
+- 契约：文档、截图、版本号 / CHANGELOG 小版本整理；无业务代码、无测试改动、无 store / 路由 / locale 改动。**本地仓库在改前仍是 2.0.0（npm latest 与远端 main 也仍是 2.0.0），是由本单元按用户告知的版本口径把 package / lock / CHANGELOG 升到 2.0.1；未打 tag、未 push、未发 npm/GitHub Release。**
+- 验证：`readme_lint.py README.md` → 0 error / 0 warning；本地链接检查（README、readme-rules、promo 等）→ 全部可达；`git diff --check` → 0；JSON 解析 package / lock 通过。纯文档 + 图片 + 版本号改动，未跑全套测试。
+- 风险 / 未覆盖：① README 的 2.0.1 更新说明基于今天已合入本地的 T-20261215-01..09 记录整理，未逐项真机验证；② npm 2.0.1 / GitHub Release v2.0.1 尚未发布，若用户需要对外发版需另走 CI（打 tag、dist zip、Release、npm、市场）；③ 用户先前「改回手册式后能不能恢复检索」尚未验证（还没 push 到 GitHub）。
+- **CHANGELOG 草稿**：见 `CHANGELOG.md` 的 v2.0.1 条目。
