@@ -199,6 +199,11 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       // legacy `exercise-ask` value (kept in the chat list for cached pages)
       // opens the same panel in the page layer.
       'exercise-solve',
+      // 2026-12-15: the note card's 重载 button. One press is one short direct
+      // Host call that rewrites only that card's guide content, never a chat
+      // turn and never a chapter-wide note task; it names the card by its P4
+      // address and may carry the page's KaTeX error report as `katex`.
+      'reload-card',
     ])
 
     /** The pane-action whitelist as a set. */
@@ -249,6 +254,14 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 
     /** The most 题干 text one act may carry; a longer one is cut, never refused. */
     const BRIDGE_ACT_TEXT_MAX = 4000
+
+    /**
+     * The most characters of KaTeX errors one act may carry (2026-12-15,
+     * `reload-card`). The Host page already joins a handful of `.katex-error`
+     * lines and cuts them; the parent repeats the bound so a stale or foreign
+     * message cannot make the reload request arbitrarily large.
+     */
+    const BRIDGE_ACT_KATEX_MAX = 2000
 
     /**
      * The addresses the bridge may carry: the P4 shape the Host renders
@@ -446,6 +459,22 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * One act's page-collected KaTeX error report, or '' when absent. The
+     * report is plain text (the page joins each `.katex-error`'s title and
+     * source), trimmed and cut to {@link BRIDGE_ACT_KATEX_MAX} characters —
+     * a longer report is cut, never a reason to refuse the act.
+     * @param {*} value - the message's `katex`.
+     * @returns {string} the bounded report, or ''.
+     */
+    function bridgeActKatex(value) {
+      if (typeof value !== 'string') return ''
+      const trimmed = value.trim()
+      if (trimmed === '') return ''
+      const chars = Array.from(trimmed)
+      return chars.length > BRIDGE_ACT_KATEX_MAX ? chars.slice(0, BRIDGE_ACT_KATEX_MAX).join('') : trimmed
+    }
+
+    /**
      * One act's answer family, or '' when the field is absent or malformed.
      * @param {*} value - the message's `answer`.
      * @returns {string} `walk` or `check`, or ''.
@@ -485,6 +514,9 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * model answers; a pane act may carry none, because it only names a block or
      * a page. `block`, `blocks`, `link` and `answer` are optional: a malformed
      * one is dropped and the rest of the act is kept.
+     * `katex` (2026-12-15) is the optional report the note page collects from
+     * the clicked card's `.katex-error` elements for a `reload-card` press; it
+     * is present only when non-empty and cut to {@link BRIDGE_ACT_KATEX_MAX}.
      *
      * The source is checked against `win` when the caller holds the frame. When
      * `win` is omitted the registered-frame registry answers instead, which is
@@ -492,7 +524,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -519,6 +551,9 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       const text = bridgeActText(data.text)
       if (text === '' && !paneAct) return null
       const exercises = bridgeActExercises(data.exercises)
+      // Only the 重载 action carries the card's KaTeX report; every other act
+      // keeps exactly the key list it had.
+      const katex = action === 'reload-card' ? bridgeActKatex(data.katex) : ''
       return {
         action,
         address: isBridgeAddress(data.address) ? data.address : '',
@@ -530,6 +565,9 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
         answer: bridgeActAnswer(data.answer),
         // Only a 习题 circle names a run; every other act keeps the shape it had.
         ...(exercises === '' ? {} : { exercises }),
+        // Only a 重载 press may carry the page's KaTeX report; every other act
+        // keeps exactly its old key list.
+        ...(katex === '' ? {} : { katex }),
       }
     }
 

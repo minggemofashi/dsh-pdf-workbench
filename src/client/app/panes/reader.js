@@ -113,6 +113,11 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       const key = layoutKey(bookId, code)
       // A cold source read must not overtake a later click or a chapter switch.
       const addressRequest = useRef(0)
+      // 2026-12-15: addresses whose single-card reload is in flight, keyed by
+      // chapter too. The page's busy button covers the common case; this keeps
+      // a second click from buying the same reload again while a page rebuild
+      // (triggered by another card's write) has put the button back.
+      const reloadingCards = useRef(new Set())
       const readerNow = useRef(reader)
       readerNow.current = reader
       const chapterNow = useRef(chapter)
@@ -750,6 +755,45 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             warn(text)
             // The press already greyed the button in the page; a refused start
             // must put a usable one back.
+            refresh()
+          })
+          return true
+        }
+        // 2026-12-15: 重载 this one card. One press is one short direct model
+        // call (never a note task, never a chapter run): the Host rewrites only
+        // this address's guide-card and keeps every other block. The page has
+        // already put 「重载中…」 on the pressed button; both outcomes re-read the
+        // note page — success because the notebook changed, failure because the
+        // old card is still the truth and the busy button must come back.
+        if (action === 'reload-card') {
+          if (address === '') {
+            warn('no address')
+            return true
+          }
+          const inFlight = `${bookId}|${code}|${address}`
+          if (reloadingCards.current.has(inFlight)) return true
+          reloadingCards.current.add(inFlight)
+          const refresh = () => {
+            forgetNoteHtml(bookId, code)
+            setNotePageRevision(value => value + 1)
+          }
+          const katex = typeof payload.katex === 'string' ? payload.katex : ''
+          void request('POST', 'note-card-reload', {
+            book: bookId,
+            code,
+            address,
+            ...(katex === '' ? {} : { katex }),
+          }, 120000).then(() => {
+            reloadingCards.current.delete(inFlight)
+            refresh()
+            requestFrameFocus('note', bookId, code, address)
+          }, reason => {
+            reloadingCards.current.delete(inFlight)
+            const text = errorText(reason)
+            if (typeof showNotice === 'function') showNotice(text)
+            warn(text)
+            // The Host wrote nothing on a refusal; read the stored card back so
+            // the page shows it again with a usable 重载 button.
             refresh()
           })
           return true

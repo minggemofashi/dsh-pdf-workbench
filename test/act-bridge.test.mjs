@@ -89,6 +89,9 @@ ok('the pane actions are their own frozen list, never a chat turn',
     // 2026-12-14 (T-111): the exercise circle opens the 习题 picker; the press
     // itself asks nothing of the model.
     'exercise-solve',
+    // 2026-12-15: the note card's 重载 button — one direct Host call, never a
+    // chat turn.
+    'reload-card',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
   && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),

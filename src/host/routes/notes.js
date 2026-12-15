@@ -29,6 +29,7 @@ import { ocrPaths } from '../ocr.js'
 import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
+import { NOTE_RELOAD_BODY_MAX_BYTES, reloadNoteCard } from '../note-card-reload.js'
 import { cancelNoteTask, describeNoteCardErrors, NOTE_LOCATE_HINT_CHARS, NOTE_LOCATE_TEXT_CHARS, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
@@ -480,6 +481,10 @@ export function createNoteRoutes(context) {
   // The short answer-card call is bounded at 45 s; a test lowers it through the context.
   const answerCardMaxMs = Number(options !== null && options !== undefined ? options.answerCardTimeoutMs : 0)
   const answerCardTimeoutMs = Number.isFinite(answerCardMaxMs) && answerCardMaxMs > 0 ? answerCardMaxMs : undefined
+  // One card's reload is one bounded model call; a test lowers its deadline
+  // through the context, like the answer-card one.
+  const reloadMaxMs = Number(options !== null && options !== undefined ? options.noteReloadTimeoutMs : 0)
+  const noteReloadTimeoutMs = Number.isFinite(reloadMaxMs) && reloadMaxMs > 0 ? reloadMaxMs : undefined
   // The intent judgement is bounded at 20 s; a test lowers it through the context.
   const intentMaxMs = Number(options !== null && options !== undefined ? options.intentTimeoutMs : 0)
   const intentTimeoutMs = Number.isFinite(intentMaxMs) && intentMaxMs > 0 ? intentMaxMs : undefined
@@ -1440,6 +1445,70 @@ export function createNoteRoutes(context) {
           sendNoteHtml(response, bytes)
         } catch (error) {
           fail(response, 500, 'note-html-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+      // 2026-12-15: one note card's 重载. POST `{ book, code, address, katex? }`
+      // asks the Host to regenerate exactly that card's guide content with one
+      // short direct model call (`llm.stream`, low reasoning when advertised).
+      // It is deliberately not a `note-task` kind: no chapter single-flight
+      // slot, no hidden agent session, no task log. The module validates the
+      // reply with `validateNoteCards`, replaces only that card's `guide-card`
+      // slot(s) in place (keeping the block id, every other block and every
+      // prune/hidden state) and writes the notebook once, atomically; every
+      // failure before that write leaves the notebook untouched. The route owns
+      // only the request shape and the chapter/address gate; `katex` is the
+      // page-collected KaTeX error report, bounded inside the module.
+    {
+      path: `${PREFIX}/note-card-reload`,
+      async handler(request, response) {
+        if (!allows(request, response, 'POST')) return
+        if (!isSameOrigin(request)) {
+          fail(response, 403, 'cross-origin', '拒绝跨站写入')
+          return
+        }
+        const body = await mutationBody(request, response, NOTE_RELOAD_BODY_MAX_BYTES)
+        if (body === undefined) return
+        const record = bodyRecord(body)
+        const book = typeof record.book === 'string' ? record.book : ''
+        const code = typeof record.code === 'string' ? record.code.toLowerCase() : ''
+        const match = resolveChapter(await catalog(), book, code)
+        if (match.ok !== true) {
+          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+          return
+        }
+        const address = typeof record.address === 'string' ? record.address.trim() : ''
+        // A malformed or over-long address is a client bug; refuse it before
+        // any source/model read (the pattern is the same bounded P4 rule the
+        // notebook route uses, which is linear and cannot backtrack).
+        if (address === '' || address.length > 200 || !isNoteAddress(address)) {
+          fail(response, 400, 'bad-address', '地址不合法')
+          return
+        }
+        try {
+          const library = await activeLibrary()
+          const result = await reloadNoteCard({
+            library,
+            book: match.book.id,
+            code: match.chapter.code,
+            address,
+            katexErrors: typeof record.katex === 'string' ? record.katex : '',
+            services: sessionServices(),
+            timeoutMs: noteReloadTimeoutMs,
+          })
+          if (result.ok !== true) {
+            fail(response, result.status, result.code, result.message)
+            return
+          }
+          sendJson(response, 200, {
+            ok: true,
+            address: result.address,
+            blockId: result.blockId,
+            attempts: result.attempts,
+          })
+        } catch (error) {
+          fail(response, 500, 'reload-failed', String(error && error.message ? error.message : error))
         }
         return
       },

@@ -321,6 +321,12 @@ const EXAMPLE_GROUP_POSITIONS = new Set(['first', 'mid', 'last', 'only'])
  *     the whole run in one notebook request. A pressed button's default action
  *     and further bubbling are cancelled here, so a button that sits in a
  *     clickable card never reaches the `#addr-…` jump.
+ *   - A `reload-card` press (2026-12-15) additionally carries `katex`: the
+ *     clicked card's own `.katex-error` titles and sources, up to eight of
+ *     them, whitespace-collapsed and cut to 2000 characters, present only when
+ *     the page rendered an error. The pressed 重载 button is then disabled,
+ *     marked busy and labelled 「重载中…」 — only that one card changes; the
+ *     pane re-reads the whole page when the reload settles (or fails).
  *   - The one exception (2026-12-14, 片 II): a `toggle-example-group` press is
  *     answered **in the page**. It finds every `details[data-pdfdesk-run="…"]` of
  *     the run, closes them all when they are all open and opens them all
@@ -373,6 +379,9 @@ const BRIDGE_SCRIPT = `(function () {
   var RUN = /${BRIDGE_RUN_PATTERN}/;
   var TOGGLE_GROUP = '${BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP}';
   var ALLOW_OCR = 'allow-ocr';
+  var RELOAD = 'reload-card';
+  var KATEX_ERRORS_MAX = 8;
+  var KATEX_TEXT_LIMIT = 2000;
   var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
@@ -451,16 +460,44 @@ const BRIDGE_SCRIPT = `(function () {
     var exercises = String(button.getAttribute('data-pdfdesk-exercises') || '');
     if (EXERCISES.test(exercises)) message.exercises = exercises;
     if (pages !== '') message.pages = pages;
+    // 2026-12-15: a 重载 press carries the clicked card's own rendered KaTeX
+    // errors (if any) as one bounded report, so the Host can put the exact
+    // failing formula in the small prompt. Only this card's .katex-error
+    // nodes are read; no other card, no text outside the box.
+    if (action === RELOAD && box !== null && typeof box.querySelectorAll === 'function') {
+      var katex = '';
+      var broken = box.querySelectorAll('.katex-error');
+      for (var kIndex = 0; kIndex < broken.length && kIndex < KATEX_ERRORS_MAX; kIndex += 1) {
+        var item = broken[kIndex];
+        var katexTitle = typeof item.getAttribute === 'function' ? String(item.getAttribute('title') || '') : '';
+        var katexSource = typeof item.textContent === 'string' ? item.textContent : '';
+        if (katexSource === '' && typeof item.innerText === 'string') katexSource = item.innerText;
+        var katexLine = katexTitle + (katexSource === '' ? '' : (katexTitle === '' ? '' : ' ｜ ') + katexSource);
+        katexLine = katexLine.replace(/\\s+/g, ' ').trim();
+        if (katexLine === '') continue;
+        katex += (katex === '' ? '' : ' ; ') + katexLine;
+      }
+      katex = Array.from(katex).slice(0, KATEX_TEXT_LIMIT).join('');
+      if (katex !== '') message.katex = katex;
+    }
     window.parent.postMessage(message, '*');
     // A page action spends money (one OCR request per click), so the press
     // greys it out at once: a second click while the pane is working must not
     // buy the same pages twice. It is the pane that re-reads the page when the
     // job settles — the Host renders the button disabled while the job runs,
     // so a rebuilt page stays unclickable and no timer may re-enable it early.
-    if (button.disabled !== true && (pages !== '' || action === ALLOW_OCR)) {
+    if (button.disabled !== true && (pages !== '' || action === ALLOW_OCR || action === RELOAD)) {
       button.disabled = true;
       button.setAttribute('data-pdfdesk-busy', 'true');
       button.setAttribute('aria-busy', 'true');
+    }
+    // 重载 is the one action whose button is a word, so it says what it is
+    // doing: the pressed card — and only that card — shows 「重载中…」 until the
+    // pane re-reads the page (the whole page is rebuilt from the Host then).
+    if (action === RELOAD) {
+      button.textContent = '重载中…';
+      button.setAttribute('title', '正在重载这张卡…');
+      button.setAttribute('aria-label', '重载中…');
     }
   });
   // 2026-12-14 (片 II): the head row of an example run folds the run. One press
@@ -2827,6 +2864,28 @@ const ENTRY_ACTIONS = Object.freeze([
 ])
 
 /**
+ * The 重载 control of one note card (2026-12-15).
+ *
+ * It is a word pill instead of a circle because it is the one action on the
+ * row whose name the reader must not confuse with 重新生成 (the answer block's
+ * `answer-again`): 「重载」 says it reloads this card, not that it asks the
+ * model another question. Only the row that renders exactly one `guide-card`
+ * block gets it (`anchor.block !== ''`): a card with only 答疑/习题/插图
+ * content has no guide block for the Host to replace, and a row that merges
+ * several guide cards has no single block to name. The bridge marks the
+ * pressed button busy and turns its label into 「重载中…」 until the pane
+ * re-reads the page; the button carries the card address, never a block id.
+ * @param {{ address: string }} anchor - the callout's validated facts.
+ * @returns {string} the button HTML.
+ */
+function reloadCardButton(anchor) {
+  const title = '重载这张卡（只重生成这一卡的导读内容，不重跑整节）'
+  return `<button type="button" class="pdfdesk-act pdfdesk-act-reload"`
+    + ` data-pdfdesk-action="reload-card" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">重载</button>`
+}
+
+/**
  * The two action buttons one 条目 (its skeleton row) carries.
  *
  * Only the element that owns the `addr-…` id gets them: that element is the
@@ -2846,6 +2905,11 @@ function noteActionButton(callout, anchor, env) {
     ? env.pdfdesk.entryActions
     : []
   const buttons = [...ENTRY_ACTIONS, ...extra].map(act => actButtonHtml(act, anchor.address, ''))
+  // Only a row built from exactly one guide card can be reloaded in place: its
+  // block id is the one the Host keeps while swapping the content, and a row
+  // without one (only 答疑/习题/插图, or several guide cards merged) has no
+  // guide content the reload could target.
+  if (anchor.block !== '') buttons.push(reloadCardButton(anchor))
   return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
@@ -4941,6 +5005,37 @@ body { color: var(--note-text);
   padding-right: 112px; }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group.pdfdesk-example-group-act):has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
   padding-right: 138px; }
+/* 重载 (2026-12-15): a word pill rather than a 22px circle, so the row that
+   carries it reserves room for the pill and the circles before it. The pill
+   takes the last seat of the group, is 54px wide at rest and 60px while its
+   label is 「重载中…」; the reserve covers the busy width, so a press never
+   shifts the title. The math is the row's own gaps read from its right end:
+   4 (inset) + N x (22 + 4) + 4 + 60 + 8, plus 30 when the eye also sits
+   there. The nth-child is the pill's seat, so a companion's third circle
+   gets its own reserve on top of the two-button rules above. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload {
+  width: auto; min-width: 54px; height: 22px; padding: 0 8px; border-radius: 6px;
+  font-size: 11px; line-height: 22px; white-space: nowrap; }
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload:disabled {
+  opacity: .62; cursor: default; }
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload:disabled:hover {
+  background: color-mix(in srgb, var(--note-text) 6%, transparent); }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(3)) > .pdfdesk-co-title {
+  padding-right: 128px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(3)) > .pdfdesk-co-title {
+  padding-right: 158px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(4)) > .pdfdesk-co-title {
+  padding-right: 154px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(4)) > .pdfdesk-co-title {
+  padding-right: 184px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(5)) > .pdfdesk-co-title {
+  padding-right: 180px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(5)) > .pdfdesk-co-title {
+  padding-right: 210px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(6)) > .pdfdesk-co-title {
+  padding-right: 206px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(6)) > .pdfdesk-co-title {
+  padding-right: 236px; }
 /* Companion-owned page actions are ordinary text buttons at the top of a note
    page; they use the same bridge contract as every other in-page action. */
 .pdfdesk-doc .pdfdesk-ext-bar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
@@ -5117,6 +5212,11 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title,
   .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title {
     padding-right: 8px; }
+  /* The 重载 reserve is more specific than the reset above (its :has() names
+     the pill and its seat), so paper takes the row's right end back here. */
+  .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload) > .pdfdesk-co-title,
+  .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload) > .pdfdesk-co-title {
+    padding-right: 8px !important; }
   .pdfdesk-doc .pdfdesk-ex--stem { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-ex--sol { break-inside: auto; page-break-inside: auto; }
   .pdfdesk-doc pre { font-size: 9.5pt; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
