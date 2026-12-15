@@ -83,6 +83,15 @@ import { readSource, writeSource } from './stores/source.js'
 /** One generation may run this long before it is failed and cancelled. */
 export const NOTE_TASK_TIMEOUT_MS = 15 * 60 * 1000
 
+/**
+ * Reasoning effort the hidden note-generation branch asks for when the selected
+ * model advertises it. The task is mostly copying and classification; a full
+ * reasoning pass made one 26-card section spend 31k output tokens (621s in
+ * reasoning alone). Only this background branch is capped; visible chats keep
+ * the user's chosen effort.
+ */
+export const NOTE_TASK_REASONING_EFFORT = 'low'
+
 /** Creating the branch (preset mount) may take this long at most. */
 export const NOTE_TASK_SETUP_TIMEOUT_MS = 3 * 60 * 1000
 
@@ -3789,6 +3798,33 @@ export async function startNoteTask(input) {
 }
 
 /**
+ * Ask for the low reasoning effort when the selected model advertises it.
+ * A provider without that effort (or a failed metadata lookup) keeps the plain
+ * model selection, so this cap cannot turn a working model choice into an
+ * unsupported request. The user's deployment default is never changed.
+ * @param {object} services - the note task's session services.
+ * @param {{ provider: string, model: string }} model - the selected model route.
+ * @returns {Promise<{ provider: string, model: string, reasoningEffort?: string }>} the route to create with.
+ */
+async function withNoteTaskReasoning(services, model) {
+  const llm = services !== null && typeof services === 'object' ? services.llm : undefined
+  if (llm === undefined || llm === null || typeof llm.resolveModelInfo !== 'function') return model
+  let info = null
+  try {
+    info = await llm.resolveModelInfo(model.provider, model.model)
+  } catch {
+    return model
+  }
+  const efforts = info !== null && info !== undefined && info.reasoning !== undefined
+    && info.reasoning !== null && Array.isArray(info.reasoning.efforts)
+    ? info.reasoning.efforts
+    : []
+  const hit = efforts.find(item => item !== null && typeof item === 'object'
+    && String(item.id).toLowerCase() === NOTE_TASK_REASONING_EFFORT)
+  return hit === undefined ? model : { ...model, reasoningEffort: hit.id }
+}
+
+/**
  * The precondition checks and registration half of {@link startNoteTask}.
  * @param {object} input - the start request.
  * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
@@ -3848,6 +3884,7 @@ async function beginNoteTask(input) {
     || typeof model.model !== 'string' || model.model === '') {
     return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再生成笔记')
   }
+  model = await withNoteTaskReasoning(services, model)
   // 4. The address space. Building it may write the derived source record,
   //    exactly like the read-only chapter-source route would on its next read.
   const prepared = await ensureTaskSource({

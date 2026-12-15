@@ -712,6 +712,9 @@ export function apply(ctx, rawConfig) {
       agents: ctx.get('agents'),
       query: ctx.get('sessionQuery'),
       workspace: ctx.get('workspaceRegistry'),
+      // The hidden note generation asks this service for the selected model's
+      // advertised reasoning levels; it only reads metadata, never credentials.
+      llm: ctx.get('llm'),
       // A session created without a preset runs preset-free: only the globally
       // registered tools reach the model, so the hidden base session cannot
       // open its own chapter file. The registry is the only source of a

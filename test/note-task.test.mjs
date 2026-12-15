@@ -265,7 +265,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -319,6 +319,10 @@ const chapterTexts = {
   c20: COVERAGE_TEXT,
   c21: COVERAGE_TEXT,
   c22: SLIDE_TEXT,
+  // c23/c24: the background reasoning-effort checks only; kept apart from the
+  // chapters the generation/merge cases write so their notebooks stay pristine.
+  c23: GOOD_TEXT,
+  c24: GOOD_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -944,6 +948,34 @@ const WALK_REDO = '取 $A=\\{1,2\\}$：对 $1$ 与 $2$ 分别都有 $x\\in A\\Ri
   ok('a chapter with no model selection is a 503 no-model',
     missingModel.statusCode === 503 && missingModel.json.error.code === 'no-model', missingModel.json)
   ok('the no-model refusal created no session', noModel.state.created.length === 0)
+}
+
+/* ------------------------------------------------ background reasoning ---- */
+{
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  harness.services.llm = {
+    async resolveModelInfo() {
+      return { reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'max' }] } }
+    },
+  }
+  const started = await startTask(harness, 'book1', 'c23')
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('the hidden generation branch asks for the advertised low reasoning effort',
+    task.state === 'done'
+    && harness.state.created.some(item => item.agentOptions.reasoningEffort === 'low'),
+    harness.state.created.map(item => item.agentOptions))
+
+  const fallback = makeHarness({ output: CARD_OUTPUT })
+  fallback.services.llm = {
+    async resolveModelInfo() {
+      return { reasoning: { efforts: [{ id: 'high' }, { id: 'max' }] } }
+    },
+  }
+  const fallbackStarted = await startTask(fallback, 'book1', 'c24')
+  await waitTask(fallback, fallbackStarted.json.taskId, 'done')
+  ok('a model without a low effort keeps its default selection',
+    fallback.state.created.every(item => item.agentOptions.reasoningEffort === undefined),
+    fallback.state.created.map(item => item.agentOptions))
 }
 
 /* ------------------------------------------------ success + log -- */

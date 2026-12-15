@@ -5343,6 +5343,63 @@ ${scripts}</body>
  * ------------------------------------------------------------------------- */
 
 /**
+ * Wrap a standalone line of machine-written TeX that lost its math delimiters.
+ *
+ * Some copied/materialised exercise statements carry whole display equations
+ * as bare `\frac…` lines (no `$` delimiters). The Markdown math rules cannot see
+ * those lines, so they would reach the reader as raw TeX. Only obvious
+ * whole-line formulas are repaired: no dollars or code ticks, no CJK/fullwidth
+ * prose, at least one TeX command and one math operator, and no plain word of
+ * three letters outside a command. Fenced code and existing display math are
+ * copied through unchanged; `$`-delimited math is never touched.
+ * @param {unknown} source - Markdown after normalizeMathDelimiters.
+ * @returns {string} the source with obvious bare display lines wrapped.
+ */
+function wrapBareMathLines(source) {
+  const text = String(source ?? '').replace(/\r\n?/gu, '\n')
+  const lines = text.split('\n')
+  const out = []
+  let fence = null
+  let inDisplay = false
+  for (const line of lines) {
+    if (fence !== null) {
+      out.push(line)
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line)
+      if (close !== null && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null
+      continue
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line)
+    if (open !== null) {
+      out.push(line)
+      fence = open[1]
+      continue
+    }
+    const trimmed = line.trim()
+    if (inDisplay) {
+      out.push(line)
+      if (trimmed.endsWith('$$')) inDisplay = false
+      continue
+    }
+    if (trimmed.startsWith('$$')) {
+      out.push(line)
+      if (!(trimmed.length >= 4 && trimmed.endsWith('$$'))) inDisplay = true
+      continue
+    }
+    const indent = line.length - line.trimStart().length
+    if (indent > 3 || trimmed === '' || trimmed.includes('$') || trimmed.includes('`')
+      || !/\\[A-Za-z]+/u.test(trimmed)
+      || /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(trimmed)
+      || !/[=<>^_]/u.test(trimmed)
+      || /[A-Za-z]{3,}/u.test(trimmed.replace(/\\[A-Za-z]+/gu, ' '))) {
+      out.push(line)
+      continue
+    }
+    out.push(line.slice(0, indent) + '$$' + trimmed + '$$')
+  }
+  return out.join('\n')
+}
+
+/**
  * Normalise one document (or one fragment of it) for the parser.
  *
  * The same chain the whole document goes through: line endings and a BOM first,
@@ -5354,7 +5411,7 @@ ${scripts}</body>
  */
 function prepareDocumentSource(markdown) {
   const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
-  return prepareTableMath(prepareCalloutSource(prepareBoxSource(normalizeMathDelimiters(source))))
+  return prepareTableMath(prepareCalloutSource(prepareBoxSource(wrapBareMathLines(normalizeMathDelimiters(source)))))
 }
 
 /**

@@ -46,7 +46,7 @@ const HTML_META_FORMAT = 1
  * page's `##` count); a c17-style page rendered by 14 carries no 拆解 buttons
  * and is rendered once more on next open.
  */
-const HTML_RENDERER_VERSION = 15
+const HTML_RENDERER_VERSION = 16
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

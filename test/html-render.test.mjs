@@ -427,6 +427,25 @@ try {
     delimiterBody.includes('<code>' + bs + '(x' + bs + ')</code>')
     && delimiterBody.includes(bs + '[fenced' + bs + ']'), delimiterBody)
 
+  const bareMathSource = [
+    '下面一行没有定界符：',
+    '',
+    '1 + ' + bs + 'frac{' + bs + 'cos x}{1!} + ' + bs + 'cdots = e^{' + bs + 'cos x} ' + bs + 'cos(' + bs + 'sin x),',
+    '',
+    '行内代码 `' + bs + 'frac{a}{b}` 保持原样。',
+    '',
+    '```',
+    bs + 'frac{raw}{code}',
+    '```',
+  ].join('\n')
+  const bareMathBody = article(await renderMarkdownHtml(bareMathSource, { title: '裸公式' }))
+  ok('bare standalone formula line becomes display math',
+    bareMathBody.includes('class="katex-display"')
+    && !bareMathBody.includes('1 + ' + bs + 'frac{'), bareMathBody.slice(0, 1200))
+  ok('bare formula repair leaves code spans and fences literal',
+    bareMathBody.includes('<code>' + bs + 'frac{a}{b}</code>')
+    && bareMathBody.includes(bs + 'frac{raw}{code}'), bareMathBody.slice(-800))
+
   const html = await renderMarkdownHtml(source, { title: '基础 <测试>', assetDir: work })
   const body = article(html)
 
