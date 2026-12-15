@@ -165,6 +165,14 @@ function clickBridgeButton(html, attrs, disabled = false) {
   ok('registered note actions become bridge buttons beside the native pair',
     withExtBody.includes('data-pdfdesk-action="walk"') && withExtBody.includes('data-pdfdesk-action="ext-demo-logic"')
     && withExtBody.includes('aria-label="生成逻辑图"'), withExtBody.slice(0, 500))
+  const withExtGroup = /<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/u.exec(withExtBody)?.[1] ?? ''
+  ok('a registered note action adds a fourth circle before the reload icon (walk, check, companion, reload)',
+    (withExtGroup.match(/<button\b/gu) ?? []).length === 4
+    && withExtGroup.indexOf('data-pdfdesk-action="check"') < withExtGroup.indexOf('data-pdfdesk-action="ext-demo-logic"')
+    && withExtGroup.indexOf('data-pdfdesk-action="ext-demo-logic"') < withExtGroup.indexOf('data-pdfdesk-action="reload-card"')
+    && /<button[^>]*class="pdfdesk-act pdfdesk-act-reload"[^>]*><svg /u.test(withExtGroup)
+    && !withExtGroup.includes('>重载</button>'),
+    withExtGroup)
   ok('registered page actions render as a bar at the top of the bridge document',
     withExtBody.includes('pdfdesk-ext-bar') && withExtBody.includes('data-pdfdesk-action="ext-demo-map"')
     && withExtBody.indexOf('pdfdesk-ext-bar') < withExtBody.indexOf('pdfdesk-co '),

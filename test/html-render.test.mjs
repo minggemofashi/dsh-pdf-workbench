@@ -2033,6 +2033,131 @@ try {
     /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-example-group-act\) > \.pdfdesk-co-title \{\n  padding-right: 86px; \}/u.test(styleText)
     && /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-example-group-act\):has\(> \.pdfdesk-act-block\) > \.pdfdesk-co-title \{\n  padding-right: 112px; \}/u.test(styleText))
 
+  // ---- 重载 is a 22px icon circle (2026-12-15) ------------------------------
+  // The note card's 重载 control was a word pill; it is now the same 22px circle
+  // as every other card action, wearing the ring arrow and carrying the whole
+  // sentence in title/aria-label. The title row reserves exactly as many
+  // circles as it draws: walk + check + companions + reload + the block eye,
+  // plus an unfolded example run's own eye (8 + 26 x N from the row's end).
+  const RELOAD_TITLE = '重载这张卡（只重生成这一卡的导读内容，不重跑整节）'
+  const RELOAD_ICON = actIcon('<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>')
+  const reloadMarkup = address => '<button type="button" class="pdfdesk-act pdfdesk-act-reload"'
+    + ` data-pdfdesk-action="reload-card" data-pdfdesk-address="${address}"`
+    + ` title="${RELOAD_TITLE}" aria-label="${RELOAD_TITLE}">${RELOAD_ICON}</button>`
+  const reloadOne = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文', {
+    actions: true,
+    callouts: [{ address: 'thm-thm-1.1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
+  })
+  ok('重载 is the third 22px icon circle of a guide row: ring SVG, no word, full title/aria-label',
+    reloadOne.body.includes('<span class="pdfdesk-act-group">'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="walk" data-pdfdesk-address="thm-thm-1.1" title="按例子的证明" aria-label="按例子的证明">' + WALK_ICON + '</button>'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="check" data-pdfdesk-address="thm-thm-1.1" title="生成习题" aria-label="生成习题">' + CHECK_ICON + '</button>'
+      + reloadMarkup('thm-thm-1.1')
+      + '</span>')
+    && !reloadOne.body.includes('>重载</button>')
+    && reloadOne.body.includes('class="pdfdesk-act pdfdesk-act-block"'),
+    reloadOne.body.slice(0, 1000))
+  const reloadNoBlock = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文', {
+    actions: true,
+    callouts: [{ address: 'thm-thm-1.1', anchorId: true, block: '', hidden: false, link: '' }],
+  })
+  ok('a row without a single guide-card block id draws no reload circle',
+    reloadNoBlock.body.includes('data-pdfdesk-action="walk"') && !reloadNoBlock.body.includes('reload-card'))
+  const reloadNoBridge = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文', {
+    callouts: [{ address: 'thm-thm-1.1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
+  })
+  ok('a page without the bridge (print) draws no reload circle',
+    !reloadNoBridge.body.includes('reload-card') && !reloadNoBridge.body.includes(RELOAD_ICON))
+  const LOGIC_ACTION = { action: 'ext-demo-logic', label: '逻辑图', title: '生成逻辑图', icon: 'logic' }
+  const SECOND_ACTION = { action: 'ext-demo-two', label: '第二张', title: '第二张逻辑图', icon: 'logic' }
+  const groupButtonsOf = body => {
+    const group = /<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/u.exec(body)?.[1] ?? ''
+    return { group, count: (group.match(/<button\b/gu) ?? []).length }
+  }
+  const reloadWithOne = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文', {
+    actions: true, entryActions: [LOGIC_ACTION],
+    callouts: [{ address: 'thm-thm-1.1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
+  })
+  const oneGroup = groupButtonsOf(reloadWithOne.body)
+  ok('a companion action adds a fourth circle before the reload circle, which keeps the last seat',
+    oneGroup.count === 4
+    && oneGroup.group.indexOf('data-pdfdesk-action="check"') < oneGroup.group.indexOf('data-pdfdesk-action="ext-demo-logic"')
+    && oneGroup.group.indexOf('data-pdfdesk-action="ext-demo-logic"') < oneGroup.group.indexOf('data-pdfdesk-action="reload-card"')
+    && oneGroup.group.endsWith(reloadMarkup('thm-thm-1.1')),
+    oneGroup.group)
+  const reloadWithTwo = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文', {
+    actions: true, entryActions: [LOGIC_ACTION, SECOND_ACTION],
+    callouts: [{ address: 'thm-thm-1.1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
+  })
+  const twoGroup = groupButtonsOf(reloadWithTwo.body)
+  ok('two companion actions make five circles, with reload still the last one',
+    twoGroup.count === 5
+    && twoGroup.group.indexOf('data-pdfdesk-action="ext-demo-two"') < twoGroup.group.indexOf('data-pdfdesk-action="reload-card"')
+    && twoGroup.group.endsWith(reloadMarkup('thm-thm-1.1')),
+    twoGroup.group)
+  ok('the unfolded run\'s first card now draws the run eye, its 3 entry circles (with reload) and its block eye',
+    runBody.slice(0, runBody.indexOf('怎么用甲。')).includes('class="pdfdesk-act-group pdfdesk-example-group-act"')
+    && runBody.includes(reloadMarkup('thm-ex-1.1'))
+    && (runBody.slice(0, runBody.indexOf('怎么用甲。')).match(/data-pdfdesk-action=/gu) ?? []).length === 5,
+    runBody.slice(0, runBody.indexOf('怎么用甲。')))
+
+  // The reserve is read from the title's right end and must agree with the
+  // circles actually drawn: 4px inset + N x 22px + (N - 1) x 4px + 8px breath
+  // = 8 + 26 x N. The old pill's 128..236px reserves are gone with its width.
+  const reserveOf = selector => {
+    const at = styleText.indexOf(`${selector} {`)
+    if (at < 0) return NaN
+    const close = styleText.indexOf('}', at)
+    return Number(/padding-right: (\d+)px;/u.exec(styleText.slice(at, close))?.[1] ?? NaN)
+  }
+  const seatOf = selector => {
+    const at = styleText.indexOf(`${selector} {`)
+    if (at < 0) return NaN
+    const close = styleText.indexOf('}', at)
+    return Number(/right: calc\(var\(--co-pad-x\) \+ (\d+)px\);/u.exec(styleText.slice(at, close))?.[1] ?? NaN)
+  }
+  const plainReserveSelector = (n, eye) => `.pdfdesk-doc .pdfdesk-co${eye ? ':has(> .pdfdesk-act-block)' : ''}`
+    + `:has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(${n})) > .pdfdesk-co-title`
+  const runReserveSelector = (n, eye) => `.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act)${eye ? ':has(> .pdfdesk-act-block)' : ''}`
+    + `:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(${n})) > .pdfdesk-co-title`
+  const runSeatSelector = (n, eye) => `.pdfdesk-note .pdfdesk-co${eye ? ':has(> .pdfdesk-act-block)' : ''}`
+    + `:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(${n})) > .pdfdesk-act-group.pdfdesk-example-group-act`
+  const reserveRows = []
+  const seatRows = []
+  for (const n of [3, 4, 5, 6]) {
+    for (const eye of [false, true]) {
+      reserveRows.push({ name: `${n} circles${eye ? ' + eye' : ''}`, selector: plainReserveSelector(n, eye), want: 8 + 26 * (n + (eye ? 1 : 0)) })
+      reserveRows.push({ name: `run eye + ${n} circles${eye ? ' + eye' : ''}`, selector: runReserveSelector(n, eye), want: 8 + 26 * (n + 1 + (eye ? 1 : 0)) })
+      seatRows.push({ name: `run eye seat, ${n} circles${eye ? ' + eye' : ''}`, selector: runSeatSelector(n, eye), want: 26 * n + 4 + (eye ? 26 : 0) })
+    }
+  }
+  ok('the title reserve is exact for 3–6 circles, with and without the block eye or a run eye (8 + 26 x N)',
+    reserveRows.every(row => reserveOf(row.selector) === row.want),
+    reserveRows.filter(row => reserveOf(row.selector) !== row.want).map(row => ({ ...row, got: reserveOf(row.selector) })))
+  ok('the two-circle reserves stay untouched at 60px (86px with the eye) and the run\'s at 86px / 112px',
+    reserveOf('.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title') === 60
+    && reserveOf('.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title') === 86
+    && reserveOf('.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act) > .pdfdesk-co-title') === 86
+    && reserveOf('.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block) > .pdfdesk-co-title') === 112)
+  ok('the run eye sits 26px further left per extra entry circle and never lands on one',
+    seatOf('.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act)) > .pdfdesk-act-group.pdfdesk-example-group-act') === 56
+    && seatOf('.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act)) > .pdfdesk-act-group.pdfdesk-example-group-act') === 82
+    && seatRows.every(row => seatOf(row.selector) === row.want),
+    seatRows.filter(row => seatOf(row.selector) !== row.want).map(row => ({ ...row, got: seatOf(row.selector) })))
+  ok('the 重载 word-pill sizing and its reload-only nth-child reserves are gone',
+    !styleText.includes('min-width: 54px')
+    && !styleText.includes('.pdfdesk-act-reload:nth-child(')
+    && !/\.pdfdesk-act-reload[^{}]*\{[^{}]*(?:width: auto|font-size: 11px|line-height: 22px|white-space: nowrap)/u.test(styleText),
+    styleText.split('\n').filter(line => line.includes('pdfdesk-act-reload')).join('\n'))
+  ok('a busy 重载 icon turns in place, and prefers-reduced-motion stops the turn',
+    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act\.pdfdesk-act-reload\[data-pdfdesk-busy="true"\] > svg \{\n  animation: pdfdesk-reload-turn \.9s linear infinite; transform-origin: center; \}/u.test(styleText)
+    && styleText.includes('@keyframes pdfdesk-reload-turn { to { transform: rotate(360deg); } }')
+    && /@media \(prefers-reduced-motion: reduce\) \{\n  \.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act\.pdfdesk-act-reload\[data-pdfdesk-busy="true"\] > svg \{\n    animation: none; \}\n\}/u.test(styleText))
+  ok('paper gives the whole title reserve back even with extra circles and the reload icon',
+    printBlock !== null
+    && printBlock.body.includes('.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload) > .pdfdesk-co-title')
+    && /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-co-title \{ padding-right: 8px !important; \}/u.test(printBlock.body))
+
   // ---- one bigger card for a folded run (2026-12-14, 片 II) ------------------
   // A folded example (`[!例子]-`) is a `<details>`, so the run can no longer
   // carry the whole-run eye: hiding the cards would take away the rows the

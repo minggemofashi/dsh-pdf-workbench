@@ -22,10 +22,11 @@
  *   - every failure (invalid output twice, transport error, timeout, unknown /
  *     malformed / over-long address, changed card) writes nothing;
  *   - a scan chapter's prompt uses only the target address's own page text;
- *   - the shipped note page renders the 重载 button on a single-guide card, the
- *     bridge script posts `reload-card` with the card's `.katex-error` report,
- *     marks only the pressed button busy as 「重载中…」, and the client gate
- *     accepts the action while cutting an over-long report;
+ *   - the shipped note page renders the 重载 icon circle on a single-guide card,
+ *     the bridge script posts `reload-card` with the card's `.katex-error` report,
+ *     marks only the pressed button busy as 「重载中…」 while keeping its SVG
+ *     icon, and the client gate accepts the action while cutting an over-long
+ *     report; an ordinary word button without SVG keeps the old bridge path;
  *   - the new route is POST-only, same-origin, and refuses bad/over-long /
  *     unknown addresses before any model call.
  *
@@ -781,8 +782,14 @@ try {
     ok('the note page renders exactly one 重载 button: only the target card has a single guide-card block',
       reloadButtons.length === 1 && html.includes('data-pdfdesk-action="reload-card" data-pdfdesk-address="thm-thm-1.1"'),
       reloadButtons.length)
-    ok('the 重载 button is a visible word pill with a clear title/aria label',
-      /<button type="button" class="pdfdesk-act pdfdesk-act-reload" data-pdfdesk-action="reload-card" data-pdfdesk-address="thm-thm-1\.1" title="重载这张卡[^"]*" aria-label="重载这张卡[^"]*">重载<\/button>/u.test(html))
+    const reloadTitle = '重载这张卡（只重生成这一卡的导读内容，不重跑整节）'
+    const RELOAD_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+      + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+      + '<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/></svg>'
+    ok('without JS the 重载 button is a 22px icon circle: classes, data, title/aria-label and the ring SVG',
+      html.includes('<button type="button" class="pdfdesk-act pdfdesk-act-reload" data-pdfdesk-action="reload-card" data-pdfdesk-address="thm-thm-1.1" title="' + reloadTitle + '" aria-label="' + reloadTitle + '">' + RELOAD_ICON + '</button>')
+      && !html.includes('>重载</button>'),
+      html.slice(html.indexOf('pdfdesk-act-reload') - 120, html.indexOf('pdfdesk-act-reload') + 520))
     ok('the page rendered the bad formula as a KaTeX error node', html.includes('class="katex-error"'))
     ok('the figure and qa callouts and the qa-only card carry no 重载 button',
       (html.match(/class="pdfdesk-act pdfdesk-act-reload"/gu) ?? []).length === 1)
@@ -796,19 +803,22 @@ try {
     const withBlock = await renderMarkdownHtml('> [!定理] 定理 1.1\n> 正文', {
       title: 't', bridge: true, callouts: [{ address: 'thm-thm-1.1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
     })
-    ok('a guide row built from exactly one guide-card gets the 重载 button after the two circles',
+    ok('a guide row built from exactly one guide-card gets the 重载 icon circle after the two circles',
       withBlock.indexOf('data-pdfdesk-action="reload-card"') > withBlock.indexOf('data-pdfdesk-action="check"')
-      && withBlock.includes('>重载</button>'), withBlock.slice(withBlock.indexOf('pdfdesk-act-group'), withBlock.indexOf('pdfdesk-act-group') + 700))
+      && withBlock.includes('aria-label="' + reloadTitle + '">' + RELOAD_ICON + '</button>'),
+      withBlock.slice(withBlock.indexOf('pdfdesk-act-group'), withBlock.indexOf('pdfdesk-act-group') + 900))
 
-    const match = /<button([^>]*data-pdfdesk-action="reload-card"[^>]*)>([^<]*)<\/button>/u.exec(html)
+    const match = /<button([^>]*data-pdfdesk-action="reload-card"[^>]*)>([\s\S]*?)<\/button>/u.exec(html)
     const attrs = {}
     for (const attr of (match?.[1] ?? '').matchAll(/([a-z0-9-]+)="([^"]*)"/gu)) {
       attrs[attr[1]] = attr[2].replace(/&quot;/gu, '"').replace(/&amp;/gu, '&')
     }
-    ok('the shipped button carries the registerable attributes the bridge reads',
-      match !== null && match[2] === '重载' && attrs['data-pdfdesk-address'] === 'thm-thm-1.1'
-      && attrs['data-pdfdesk-action'] === 'reload-card' && attrs.title.startsWith('重载这张卡')
-      && attrs['aria-label'].startsWith('重载这张卡'), { attrs, label: match?.[2] })
+    ok('the shipped button carries the registerable attributes the bridge reads and its ring SVG icon',
+      match !== null && match[2] === RELOAD_ICON
+      && attrs.class === 'pdfdesk-act pdfdesk-act-reload'
+      && attrs['data-pdfdesk-address'] === 'thm-thm-1.1' && attrs['data-pdfdesk-action'] === 'reload-card'
+      && attrs.title === reloadTitle && attrs['aria-label'] === reloadTitle,
+      { attrs, inner: match?.[2]?.slice(0, 120) })
 
     const bridgeScript = (() => {
       const open = html.lastIndexOf('<script>')
@@ -818,7 +828,10 @@ try {
 
     /**
      * Run the shipped bridge body in a minimal fake DOM: the pressed reload
-     * button and its own card, with the given `.katex-error` nodes.
+     * button and its own card, with the given `.katex-error` nodes. The button
+     * keeps its inner HTML and text apart, and assigning textContent wipes the
+     * markup as a real DOM does — so the "SVG survived" assertion catches the
+     * old word-pill rewrite, which a plain string check could not.
      * @param {object[]} katexNodes - fake error nodes of this card.
      * @returns {{ posted: object[], button: object, prevented: number, stopped: number, selectors: string[] }} the observed click.
      */
@@ -826,12 +839,16 @@ try {
       const posted = []
       const listeners = { click: [] }
       const selectors = []
+      const content = { html: RELOAD_ICON, text: '' }
       const button = {
         attrs: { ...attrs },
         disabled: false,
-        innerText: '重载',
-        textContent: '重载',
         parent: null,
+        get innerHTML() { return content.html },
+        set innerHTML(value) { content.html = String(value) },
+        get textContent() { return content.text },
+        set textContent(value) { content.text = String(value); content.html = '' },
+        get innerText() { return content.text },
         getAttribute(name) { return button.attrs[name] === undefined ? null : String(button.attrs[name]) },
         setAttribute(name, value) { button.attrs[name] = String(value) },
         closest(selector) {
@@ -845,7 +862,7 @@ try {
         querySelectorAll() { return [] },
       }
       button.box = {
-        innerText: '定理 1.1 旧内容 重载',
+        innerText: '定理 1.1 旧内容',
         querySelectorAll(selector) {
           selectors.push(selector)
           if (selector === '.katex-error') return katexNodes
@@ -892,15 +909,85 @@ try {
       && typeof clicked.posted[0].katex === 'string' && clicked.posted[0].katex.includes('ParseError')
       && clicked.posted[0].katex.includes('\\tilde') && clicked.posted[0].katex.includes('\\int_c^\\tilde{\\omega}'),
       clicked.posted[0].katex)
-    ok('only the pressed card’s button becomes busy and visibly reads 重载中…',
+    ok('only the pressed card’s button becomes busy: disabled/busy, SVG kept, title and aria-label 重载中…',
       clicked.button.disabled === true && clicked.button.attrs['data-pdfdesk-busy'] === 'true'
-      && clicked.button.attrs['aria-busy'] === 'true' && clicked.button.textContent === '重载中…'
-      && clicked.button.attrs['aria-label'] === '重载中…' && clicked.button.attrs.title === '正在重载这张卡…',
+      && clicked.button.attrs['aria-busy'] === 'true'
+      && clicked.button.innerHTML === RELOAD_ICON && clicked.button.innerHTML.includes('<svg')
+      && clicked.button.textContent === ''
+      && clicked.button.attrs['aria-label'] === '重载中…' && clicked.button.attrs.title === '重载中…'
+      && clicked.button.attrs.class === 'pdfdesk-act pdfdesk-act-reload',
       clicked.button)
     const clean = clickReload([])
-    ok('without any KaTeX error the message has no katex field, and the busy state is the same',
+    ok('without any KaTeX error the message has no katex field, and the busy state keeps the icon too',
       clean.posted.length === 1 && clean.posted[0].action === 'reload-card'
-      && !('katex' in clean.posted[0]) && clean.button.textContent === '重载中…', clean.posted)
+      && !('katex' in clean.posted[0]) && clean.button.innerHTML === RELOAD_ICON
+      && clean.button.textContent === '' && clean.button.attrs.title === '重载中…'
+      && clean.button.attrs['aria-label'] === '重载中…', clean.posted)
+
+    // The generic bridge path for an ordinary word button stays as it was: a
+    // page action has no SVG, keeps its label and its (absent) title after the
+    // press, and still reports once then greys itself out.
+    const plainHtml = await renderMarkdownHtml('> [!定理] 定理 1.1\n> 正文', {
+      title: '普通按钮', bridge: true, note: true,
+      callouts: [{ address: 'thm-thm-1.1', anchorId: true, block: '', hidden: false, link: '' }],
+      pageAction: { action: 'allow-ocr', label: '仍然用当前 OCR 生成笔记' },
+    })
+    const plainTag = /<button([^>]*data-pdfdesk-action="allow-ocr"[^>]*)>([^<]*)<\/button>/u.exec(plainHtml)
+    const plainAttrs = {}
+    for (const attr of (plainTag?.[1] ?? '').matchAll(/([a-z0-9-]+)="([^"]*)"/gu)) {
+      plainAttrs[attr[1]] = attr[2].replace(/&quot;/gu, '"').replace(/&amp;/gu, '&')
+    }
+    const plainLabel = plainTag?.[2] ?? ''
+    const plainButton = {
+      attrs: { ...plainAttrs },
+      disabled: false,
+      innerText: plainLabel,
+      textContent: plainLabel,
+      parent: null,
+      getAttribute(name) { return plainButton.attrs[name] === undefined ? null : String(plainButton.attrs[name]) },
+      setAttribute(name, value) { plainButton.attrs[name] = String(value) },
+      closest(selector) {
+        for (const rule of selector.split(',').map(item => item.trim())) {
+          if (rule === '[data-pdfdesk-action]' && plainButton.attrs['data-pdfdesk-action'] !== undefined) return plainButton
+        }
+        return null
+      },
+      querySelectorAll() { return [] },
+    }
+    const plainPosted = []
+    const plainListeners = { click: [] }
+    const plainWindow = {
+      parent: { postMessage(message) { plainPosted.push(message) } },
+      addEventListener() {},
+      setTimeout() { return 1 },
+      requestAnimationFrame(callback) { callback(); return 1 },
+    }
+    const plainDocument = {
+      scrollingElement: null,
+      addEventListener(type, handler) { if (Array.isArray(plainListeners[type])) plainListeners[type].push(handler) },
+      getElementById() { return null },
+      querySelectorAll() { return [] },
+    }
+    vm.runInNewContext(bridgeScript, { window: plainWindow, document: plainDocument })
+    const plainEvent = {
+      target: plainButton,
+      prevented: 0,
+      stopped: 0,
+      preventDefault() { plainEvent.prevented += 1 },
+      stopPropagation() { plainEvent.stopped += 1 },
+    }
+    for (const handler of plainListeners.click) handler(plainEvent)
+    ok('an ordinary word button without SVG keeps the old bridge path: posts, greys out, never relabelled',
+      plainTag !== null && plainLabel === '仍然用当前 OCR 生成笔记'
+      && plainPosted.length === 1 && plainPosted[0].action === 'allow-ocr'
+      && plainPosted[0].text === plainLabel && plainPosted[0].address === ''
+      && plainEvent.prevented === 1 && plainEvent.stopped === 1
+      && plainButton.disabled === true && plainButton.attrs['data-pdfdesk-busy'] === 'true'
+      && plainButton.attrs['aria-busy'] === 'true'
+      && plainButton.innerText === plainLabel && plainButton.textContent === plainLabel
+      && plainButton.attrs.title === undefined && plainButton.attrs['aria-label'] === undefined
+      && plainButton.attrs.class === 'pdfdesk-page-act-btn',
+      { posted: plainPosted, attrs: plainButton.attrs })
 
     /* The parent gate: whitelist, address, optional bounded katex. */
     resetAddressFrames()

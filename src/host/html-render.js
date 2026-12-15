@@ -324,9 +324,11 @@ const EXAMPLE_GROUP_POSITIONS = new Set(['first', 'mid', 'last', 'only'])
  *   - A `reload-card` press (2026-12-15) additionally carries `katex`: the
  *     clicked card's own `.katex-error` titles and sources, up to eight of
  *     them, whitespace-collapsed and cut to 2000 characters, present only when
- *     the page rendered an error. The pressed 重载 button is then disabled,
- *     marked busy and labelled 「重载中…」 — only that one card changes; the
- *     pane re-reads the whole page when the reload settles (or fails).
+ *     the page rendered an error. The pressed 重载 button is then disabled and
+ *     marked busy (its title/aria-label read 「重载中…」); its ring icon stays in
+ *     place and turns while the press is in flight — only that one card
+ *     changes; the pane re-reads the whole page when the reload settles (or
+ *     fails).
  *   - The one exception (2026-12-14, 片 II): a `toggle-example-group` press is
  *     answered **in the page**. It finds every `details[data-pdfdesk-run="…"]` of
  *     the run, closes them all when they are all open and opens them all
@@ -491,12 +493,12 @@ const BRIDGE_SCRIPT = `(function () {
       button.setAttribute('data-pdfdesk-busy', 'true');
       button.setAttribute('aria-busy', 'true');
     }
-    // 重载 is the one action whose button is a word, so it says what it is
-    // doing: the pressed card — and only that card — shows 「重载中…」 until the
-    // pane re-reads the page (the whole page is rebuilt from the Host then).
+    // 重载 keeps its ring icon while the press is in flight (2026-12-15): the
+    // pressed card — and only that card — marks the button busy and spells out
+    // 「重载中…」 through title/aria-label. The CSS turns the icon until the pane
+    // re-reads the page (the whole page is rebuilt from the Host then).
     if (action === RELOAD) {
-      button.textContent = '重载中…';
-      button.setAttribute('title', '正在重载这张卡…');
+      button.setAttribute('title', '重载中…');
       button.setAttribute('aria-label', '重载中…');
     }
   });
@@ -2684,7 +2686,7 @@ const ACT_ICON_PATHS = Object.freeze({
   // 生成本节: a wand with a spark, the one action a section heading offers.
   spark: '<path d="M4 20l9-9"/><path d="M15 4l.9 2.1L18 7l-2.1.9L15 10l-.9-2.1L12 7l2.1-.9z"/>'
     + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
-  // 重新生成: a ring arrow, the answer block's way back through the same action.
+  // 重新生成 / 重载: a ring arrow, the way back through the same action.
   again: '<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>',
   // 逻辑图: two premises feeding one conclusion.
   logic: '<rect x="3.2" y="4" width="5.2" height="3.4" rx="1"/><rect x="15.6" y="16.6" width="5.2" height="3.4" rx="1"/>'
@@ -2866,15 +2868,16 @@ const ENTRY_ACTIONS = Object.freeze([
 /**
  * The 重载 control of one note card (2026-12-15).
  *
- * It is a word pill instead of a circle because it is the one action on the
- * row whose name the reader must not confuse with 重新生成 (the answer block's
- * `answer-again`): 「重载」 says it reloads this card, not that it asks the
- * model another question. Only the row that renders exactly one `guide-card`
- * block gets it (`anchor.block !== ''`): a card with only 答疑/习题/插图
- * content has no guide block for the Host to replace, and a row that merges
- * several guide cards has no single block to name. The bridge marks the
- * pressed button busy and turns its label into 「重载中…」 until the pane
- * re-reads the page; the button carries the card address, never a block id.
+ * It is the same 22px icon circle as the other card actions: the ring arrow
+ * (`again`) says "do this card again", and `title`/`aria-label` carry the whole
+ * sentence, so the row keeps one visual rhythm. Only the row that renders
+ * exactly one `guide-card` block gets it (`anchor.block !== ''`): a card with
+ * only 答疑/习题/插图 content has no guide block for the Host to replace, and a
+ * row that merges several guide cards has no single block to name. The bridge
+ * marks the pressed button busy, keeps its icon, and changes its
+ * title/aria-label to 「重载中…」 until the pane re-reads the page; the CSS turns
+ * the icon while busy (stopped under prefers-reduced-motion). The button
+ * carries the card address, never a block id.
  * @param {{ address: string }} anchor - the callout's validated facts.
  * @returns {string} the button HTML.
  */
@@ -2882,7 +2885,8 @@ function reloadCardButton(anchor) {
   const title = '重载这张卡（只重生成这一卡的导读内容，不重跑整节）'
   return `<button type="button" class="pdfdesk-act pdfdesk-act-reload"`
     + ` data-pdfdesk-action="reload-card" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
-    + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">重载</button>`
+    + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">`
+    + `${actIconHtml('again')}</button>`
 }
 
 /**
@@ -4990,52 +4994,87 @@ body { color: var(--note-text);
    well lifts it to 0,7,0, so the card that carries both keeps the far seat. */
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act)) > .pdfdesk-act-group.pdfdesk-example-group-act {
   right: calc(var(--co-pad-x) + 82px); }
+/* The seat follows the entry group's own width: each extra 22px circle and its
+   4px gap moves the run control 26px further left, so it never lands on the
+   reload circle or a companion's (56 -> 82 -> 108 -> 134 -> 160 without the
+   eye, 82 -> 108 -> 134 -> 160 -> 186 with it). */
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 82px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 108px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(4)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 108px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(4)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 134px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(5)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 134px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(5)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 160px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(6)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 160px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(6)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 186px); }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act) > .pdfdesk-co-title {
   padding-right: 86px; }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block) > .pdfdesk-co-title {
   padding-right: 112px; }
-/* A companion may add a third (or fourth) entry action. Each extra 22px circle
-   and its 4px gap needs 26px more reserve on the title row; the original
-   two-button rules above stay untouched for every page without a companion. */
+/* A companion may add a third (or fourth, fifth) entry action, and the reload
+   circle is the entry group's last seat. Each extra 22px circle and its 4px gap
+   needs 26px more reserve on the title row: 3 circles take 86px, 4 take 112px,
+   5 take 138px and 6 take 164px (8 + 26 x N read from the row's right end).
+   The original two-button rules above stay untouched for every page without an
+   extra circle. */
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
   padding-right: 86px; }
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
   padding-right: 112px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(4)) > .pdfdesk-co-title {
+  padding-right: 112px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(4)) > .pdfdesk-co-title {
+  padding-right: 138px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(5)) > .pdfdesk-co-title {
+  padding-right: 138px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(5)) > .pdfdesk-co-title {
+  padding-right: 164px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(6)) > .pdfdesk-co-title {
+  padding-right: 164px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(6)) > .pdfdesk-co-title {
+  padding-right: 190px; }
+/* An unfolded example run draws its whole-run eye just left of the entry
+   circles, so the first card's title reserves the same one extra circle: the
+   run eye plus 3 / 4 / 5 / 6 entry circles takes 112 / 138 / 164 / 190px
+   (138 / 164 / 190 / 216px with the block eye too). */
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
   padding-right: 112px; }
-.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group.pdfdesk-example-group-act):has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
   padding-right: 138px; }
-/* 重载 (2026-12-15): a word pill rather than a 22px circle, so the row that
-   carries it reserves room for the pill and the circles before it. The pill
-   takes the last seat of the group, is 54px wide at rest and 60px while its
-   label is 「重载中…」; the reserve covers the busy width, so a press never
-   shifts the title. The math is the row's own gaps read from its right end:
-   4 (inset) + N x (22 + 4) + 4 + 60 + 8, plus 30 when the eye also sits
-   there. The nth-child is the pill's seat, so a companion's third circle
-   gets its own reserve on top of the two-button rules above. */
-.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload {
-  width: auto; min-width: 54px; height: 22px; padding: 0 8px; border-radius: 6px;
-  font-size: 11px; line-height: 22px; white-space: nowrap; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(4)) > .pdfdesk-co-title {
+  padding-right: 138px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(4)) > .pdfdesk-co-title {
+  padding-right: 164px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(5)) > .pdfdesk-co-title {
+  padding-right: 164px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(5)) > .pdfdesk-co-title {
+  padding-right: 190px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(6)) > .pdfdesk-co-title {
+  padding-right: 190px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(6)) > .pdfdesk-co-title {
+  padding-right: 216px; }
+/* 重载 (2026-12-15) is the same 22px circle as the other card actions — the
+   ring arrow says "once more" — and the whole sentence lives in title/aria-label.
+   A busy press keeps the icon in place, takes the disabled wash and turns it
+   until the pane re-reads the page; reduced motion stops the turn. */
 .pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload:disabled {
   opacity: .62; cursor: default; }
 .pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload:disabled:hover {
   background: color-mix(in srgb, var(--note-text) 6%, transparent); }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(3)) > .pdfdesk-co-title {
-  padding-right: 128px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(3)) > .pdfdesk-co-title {
-  padding-right: 158px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(4)) > .pdfdesk-co-title {
-  padding-right: 154px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(4)) > .pdfdesk-co-title {
-  padding-right: 184px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(5)) > .pdfdesk-co-title {
-  padding-right: 180px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(5)) > .pdfdesk-co-title {
-  padding-right: 210px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(6)) > .pdfdesk-co-title {
-  padding-right: 206px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload:nth-child(6)) > .pdfdesk-co-title {
-  padding-right: 236px; }
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload[data-pdfdesk-busy="true"] > svg {
+  animation: pdfdesk-reload-turn .9s linear infinite; transform-origin: center; }
+@keyframes pdfdesk-reload-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload[data-pdfdesk-busy="true"] > svg {
+    animation: none; }
+}
 /* Companion-owned page actions are ordinary text buttons at the top of a note
    page; they use the same bridge contract as every other in-page action. */
 .pdfdesk-doc .pdfdesk-ext-bar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
@@ -5212,11 +5251,13 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title,
   .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title {
     padding-right: 8px; }
-  /* The 重载 reserve is more specific than the reset above (its :has() names
-     the pill and its seat), so paper takes the row's right end back here. */
+  /* The reload reserve, and every extra circle a companion or an example run
+     adds, lifts those selectors above the reset above. Paper still takes the
+     row's whole right end back here — whatever the number of circles. */
   .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act-reload) > .pdfdesk-co-title,
   .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act-reload) > .pdfdesk-co-title {
     padding-right: 8px !important; }
+  .pdfdesk-doc .pdfdesk-co > .pdfdesk-co-title { padding-right: 8px !important; }
   .pdfdesk-doc .pdfdesk-ex--stem { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-ex--sol { break-inside: auto; page-break-inside: auto; }
   .pdfdesk-doc pre { font-size: 9.5pt; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
