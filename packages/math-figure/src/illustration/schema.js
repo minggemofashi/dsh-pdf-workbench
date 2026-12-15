@@ -3,12 +3,15 @@
  * normalization.
  *
  * The model describes facts and structure, never drawing commands. Layout
- * coordinates are either explicit object grid cells or derived by the renderer;
- * everything here is synchronous, deterministic and dependency-free so the
- * same module runs in a browser and in plain Node.
+ * coordinates are either explicit object grid cells or derived by the renderer.
+ * Everything here is synchronous and deterministic. Plain labels need no
+ * dependency; a label with `$…$` / `$$…$$` is checked with the repository's
+ * vendored KaTeX so a bad formula is reported at its exact field path during
+ * validation instead of turning into a red error inside the SVG.
  *
  * @module math-figure/illustration/schema
  */
+import { validateLabelMath } from './math-text.js'
 
 /** The value of every document's `schema` field. */
 export const ILLUSTRATION_SCHEMA_VERSION = 'dsh.illustration/1'
@@ -185,6 +188,26 @@ function textAt(value, path, ctx, options = {}) {
 }
 
 /**
+ * Normalize a visible label/rule field and validate its math segments.
+ *
+ * Labels accept plain text with optional `$…$` inline / `$$…$$` display TeX.
+ * A bad formula is reported at this exact field path during validation — never
+ * left for the SVG renderer to paint as a red KaTeX error. Plain labels (the
+ * only thing older documents contain) take the old path unchanged.
+ *
+ * @param {unknown} value - raw label.
+ * @param {string} path - field path, e.g. `statements[0].label`.
+ * @param {{ errors: object[] }} ctx - validation context.
+ * @param {{ max?: number, multiline?: boolean, allowEmpty?: boolean }} [options] - text rules.
+ * @returns {string | null} normalized text, or null when the type was wrong.
+ */
+function labelAt(value, path, ctx, options = {}) {
+  const text = textAt(value, path, ctx, options)
+  if (text !== null && text !== '') validateLabelMath(text, path, ctx)
+  return text
+}
+
+/**
  * Parse an entity/document id and enforce uniqueness within `seen`.
  * @param {unknown} value - raw id.
  * @param {string} path - field path.
@@ -283,7 +306,7 @@ function commonAt(raw, kind, extraKeys, ctx) {
  */
 function optionalLabel(value, path, ctx) {
   if (value === undefined) return ''
-  const label = textAt(value, path, ctx, {
+  const label = labelAt(value, path, ctx, {
     max: ILLUSTRATION_LIMITS.common.labelLength,
     multiline: true,
     allowEmpty: true,
@@ -379,7 +402,7 @@ function argumentAt(raw, ctx) {
         fail(ctx, `${path}.kind`, 'invalid-enum', 'kind 只能是 given / assumption / claim / goal')
         kind = 'claim'
       }
-      const label = textAt(entry.label, `${path}.label`, ctx, {
+      const label = labelAt(entry.label, `${path}.label`, ctx, {
         max: ILLUSTRATION_LIMITS.common.labelLength,
         multiline: true,
       }) ?? ''
@@ -430,7 +453,7 @@ function argumentAt(raw, ctx) {
         fail(ctx, `${path}.kind`, 'invalid-enum', 'kind 只能是 infer / case / contradiction / discharge')
         kind = 'infer'
       }
-      const rule = textAt(entry.rule, `${path}.rule`, ctx, {
+      const rule = labelAt(entry.rule, `${path}.rule`, ctx, {
         max: ILLUSTRATION_LIMITS.common.labelLength,
         multiline: true,
       }) ?? ''
@@ -829,7 +852,7 @@ function commutativeAt(raw, ctx) {
       }
       onlyKeys(entry, ['id', 'label', 'shape', 'at'], path, ctx)
       const id = idAt(entry.id, `${path}.id`, ctx, objectIds)
-      const label = textAt(entry.label, `${path}.label`, ctx, {
+      const label = labelAt(entry.label, `${path}.label`, ctx, {
         max: ILLUSTRATION_LIMITS.common.labelLength,
         multiline: true,
       }) ?? ''
@@ -1103,7 +1126,7 @@ function mindmapAt(raw, ctx) {
         fail(ctx, `${path}.kind`, 'invalid-enum', `kind 只能是 ${MINDMAP_KINDS.join(' / ')}`)
         kind = 'concept'
       }
-      const label = textAt(entry.label, `${path}.label`, ctx, {
+      const label = labelAt(entry.label, `${path}.label`, ctx, {
         max: ILLUSTRATION_LIMITS.common.labelLength,
         multiline: true,
       }) ?? ''

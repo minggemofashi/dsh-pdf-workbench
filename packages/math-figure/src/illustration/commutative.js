@@ -12,6 +12,7 @@
 import { escapeXml, num } from '../svg.js'
 import { ILLUSTRATION_SCHEMA_VERSION } from './schema.js'
 import { layoutTextBox } from './text.js'
+import { layoutRichLabel, mathStyleElement, richLabelMarkup } from './rich-text.js'
 import {
   COLORS,
   arrowHead,
@@ -35,7 +36,7 @@ const LANE_STEP = 28
  */
 function layoutObjects(doc) {
   const objects = doc.objects.map(object => {
-    const box = layoutTextBox(object.label, {
+    const box = layoutRichLabel(object.label, {
       maxWidth: 190,
       minWidth: 22,
       paddingX: object.shape === 'box' ? 11 : 4,
@@ -45,12 +46,9 @@ function layoutObjects(doc) {
     })
     return {
       ...object,
+      box,
       w: box.width,
       h: box.height,
-      lines: box.lines,
-      lineWidths: box.lineWidths,
-      fontSize: box.fontSize,
-      lineHeight: box.lineHeight,
       paddingX: box.paddingX,
       paddingY: box.paddingY,
     }
@@ -232,7 +230,7 @@ export function renderCommutative(doc) {
 
     let label = null
     if (morphism.label !== undefined && morphism.label !== '') {
-      const box = layoutTextBox(morphism.label, {
+      const box = layoutRichLabel(morphism.label, {
         maxWidth: 128,
         minWidth: 18,
         paddingX: 4,
@@ -252,9 +250,8 @@ export function renderCommutative(doc) {
         h: box.height,
         cx: centre[0],
         cy: centre[1],
-        lines: box.lines,
-        fontSize: box.fontSize,
-        lineHeight: box.lineHeight,
+        box,
+        paddingX: box.paddingX,
         paddingY: box.paddingY,
       }
       includeRect(label.x - 2, label.y - 2, label.w + 4, label.h + 4)
@@ -307,6 +304,8 @@ export function renderCommutative(doc) {
   const shiftY = PADDING - minY
   const width = Math.ceil(maxX - minX + PADDING * 2)
   const height = Math.ceil(maxY - minY + PADDING * 2)
+  const usesMath = objects.some(object => object.box.math === true)
+    || arrowGeometry.some(item => item.label !== null && item.label.box.math === true)
 
   const objectBody = objects.map(object => {
     const box = object.shape === 'box'
@@ -321,13 +320,13 @@ export function renderCommutative(doc) {
         strokeWidth: 1.2,
       })
       : ''
-    const text = textBlock({
-      x: object.cx,
+    const text = richLabelMarkup(object.box, {
+      x: object.x + object.paddingX,
       top: object.y + object.paddingY,
-      lines: object.lines,
-      fontSize: object.fontSize,
-      lineHeight: object.lineHeight,
+      width: object.w - object.paddingX * 2,
+      height: object.box.textHeight,
       fill: COLORS.ink,
+      align: 'center',
     })
     return `<g data-mi-id="${escapeXml(object.id)}" data-mi-role="object" data-mi-at="${object.at[0]},${object.at[1]}" data-mi-shape="${object.shape}">${box}${text}</g>`
   }).join('')
@@ -368,13 +367,13 @@ export function renderCommutative(doc) {
         fill: COLORS.bg,
         stroke: 'none',
       })
-      + textBlock({
-        x: label.cx,
+      + richLabelMarkup(label.box, {
+        x: label.x + label.paddingX,
         top: label.y + label.paddingY,
-        lines: label.lines,
-        fontSize: label.fontSize,
-        lineHeight: label.lineHeight,
+        width: label.w - label.paddingX * 2,
+        height: label.box.textHeight,
         fill: COLORS.ink,
+        align: 'center',
       })
       + '</g>'
   }).join('')
@@ -417,6 +416,7 @@ export function renderCommutative(doc) {
     kind: 'commutative',
     id: doc.id,
     schema: ILLUSTRATION_SCHEMA_VERSION,
+    head: usesMath ? mathStyleElement() : '',
     body: `<g transform="translate(${num(shiftX)} ${num(shiftY)})" data-mi-layer="content-shifted">`
       + `<g data-mi-layer="objects">${objectBody}</g>`
       + `<g data-mi-layer="morphisms">${arrowBody}</g>`

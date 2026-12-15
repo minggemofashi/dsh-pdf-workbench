@@ -1,10 +1,13 @@
 /**
- * Dependency-free math illustration renderer: public surface.
+ * Math illustration renderer: public surface.
  *
- * The same ESM module runs in a browser and in Node. Inputs are semantic JSON
- * in the `dsh.illustration/1` envelope; output is deterministic SVG plus its
- * measured size. No scripts, network requests, fonts, KaTeX or graph-layout
- * libraries are involved.
+ * Runs in Node. Inputs are semantic JSON in the `dsh.illustration/1` envelope;
+ * output is deterministic SVG plus its measured size. Plain labels are SVG
+ * `<text>` with the system font stack. A label with `$…$` / `$$…$$` is parsed
+ * with the repository's vendored KaTeX during validation and drawn as
+ * renderer-generated KaTeX HTML inside a `<foreignObject>`; its scoped CSS and
+ * WOFF2 fonts (data URLs) are baked into the same SVG, so there are no scripts
+ * and no network requests. Media/layout libraries are not involved.
  *
  * @module math-figure/illustration
  */

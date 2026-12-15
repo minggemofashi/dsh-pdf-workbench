@@ -1,11 +1,11 @@
 /**
  * Deterministic plain-text measurement and wrapping.
  *
- * First-release illustration labels are plain text (Unicode math symbols are
- * welcome, KaTeX is not). The approximate em widths below are deliberately
- * simple and identical in browser and Node: CJK/fullwidth glyphs are 1em,
- * Latin is 0.58em, spaces are narrower, and other symbols are 0.68em. Layout is
- * computed from these widths only, never from DOM measurements.
+ * This module measures and wraps the plain-text parts of a label. The
+ * approximate em widths below are deliberately simple and identical in browser
+ * and Node: CJK/fullwidth glyphs are 1em, Latin is 0.58em, spaces are narrower,
+ * and other symbols are 0.68em. Labels that contain `$…$` / `$$…$$` mix these
+ * widths with `math-measure.js`; layout never depends on DOM measurements.
  *
  * @module math-figure/illustration/text
  */

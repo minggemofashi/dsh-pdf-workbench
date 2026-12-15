@@ -23,6 +23,21 @@ import {
   measureText,
   wrapText,
 } from '../packages/math-figure/src/illustration/text.js'
+import {
+  layoutRichLabel,
+  mathStyleElement,
+  renderRichLabelHtml,
+} from '../packages/math-figure/src/illustration/rich-text.js'
+import {
+  mathExtents,
+  mathStyleSheet,
+  splitLabel,
+} from '../packages/math-figure/src/illustration/math-text.js'
+import { estimateMathWidth } from '../packages/math-figure/src/illustration/math-measure.js'
+import { renderMarkdownHtml } from '../src/host/html-render.js'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 let checks = 0
 let failures = 0
@@ -75,6 +90,206 @@ function groupOf(svg, attribute, value) {
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
   const match = svg.match(new RegExp(`<g[^>]*${attribute}="${escaped}"[^>]*>[\\s\\S]*?<\\/g>`, 'u'))
   return match === null ? '' : match[0]
+}
+
+/** Attributes of one opening tag, as a plain object. */
+function tagAttrs(tag) {
+  const attrs = {}
+  for (const match of tag.matchAll(/([A-Za-z_:][-A-Za-z0-9_:.]*)="([^"]*)"/gu)) attrs[match[1]] = match[2]
+  return attrs
+}
+
+/**
+ * A math SVG is self-contained: the only URLs are W3C namespace ids and
+ * `data:font/woff2` payloads, there is no script/handler/link, and every
+ * formula is renderer-generated KaTeX HTML inside the SVG's own markup.
+ */
+function safeMathSvg(svg) {
+  if (!svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')) return false
+  if (/<(script|iframe|object|embed|image|link|meta|base|form|video|audio)\b/iu.test(svg)) return false
+  if (/(?:href|src)\s*=/iu.test(svg)) return false
+  if (/\son[a-z]+\s*=/iu.test(svg)) return false
+  if (/javascript:|@import|expression\(/iu.test(svg)) return false
+  const external = [...svg.matchAll(/https?:\/\/[^\s"'<>)]+/gu)].map(match => match[0])
+  if (!external.every(url => url.startsWith('http://www.w3.org/'))) return false
+  const urls = [...svg.matchAll(/url\(([^)]*)\)/gu)].map(match => match[1].trim())
+  if (urls.length === 0 || !urls.every(url => url.startsWith('data:font/woff2;base64,'))) return false
+  // Base64 payloads can contain the letter run "NaN"; only geometry is checked.
+  if (/NaN|Infinity|undefined/u.test(svg.replace(/<style>[\s\S]*?<\/style>/gu, ''))) return false
+  return svg.includes('fill="#fffdf9"')
+    && svg.includes('data-mi-layer="math-style"')
+    && svg.includes('class="mi-math"')
+}
+
+/**
+ * Sample one orthogonal M/L/Q path into a polyline (quadratic corners sampled
+ * at quarter steps). Argument paths never contain a cubic C command.
+ */
+function pathPolyline(d) {
+  const tokens = d.match(/[MLQ]|-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/giu) ?? []
+  let index = 0
+  let command = ''
+  let current = [0, 0]
+  const points = []
+  const read = () => {
+    const value = Number(tokens[index])
+    index += 1
+    return value
+  }
+  while (index < tokens.length) {
+    if (/^[MLQ]$/iu.test(tokens[index])) {
+      command = tokens[index].toUpperCase()
+      index += 1
+    }
+    if (command === 'M') {
+      current = [read(), read()]
+      points.push(current)
+      command = 'L'
+    } else if (command === 'L') {
+      current = [read(), read()]
+      points.push(current)
+    } else if (command === 'Q') {
+      const control = [read(), read()]
+      const end = [read(), read()]
+      for (let t = 0.25; t <= 1.0001; t += 0.25) {
+        const mt = 1 - t
+        points.push([
+          mt * mt * current[0] + 2 * mt * t * control[0] + t * t * end[0],
+          mt * mt * current[1] + 2 * mt * t * control[1] + t * t * end[1],
+        ])
+      }
+      current = end
+    } else {
+      throw new Error(`unexpected path command ${command}`)
+    }
+  }
+  return points
+}
+
+/**
+ * Parse an argument SVG into nodes (from the node rects), edges (path, sampled
+ * polyline, arrow tip and arrow count). Plain-label documents are expected
+ * here, so a node group contains no nested `<g>`.
+ */
+function argumentGeometry(svg) {
+  const nodes = []
+  for (const match of svg.matchAll(/<g class="mi-(statement|step)"([^>]*)>([\s\S]*?)<\/g>/gu)) {
+    const attrs = tagAttrs(match[2])
+    const rect = /<rect [^>]*>/u.exec(match[3])
+    if (rect === null) continue
+    const box = tagAttrs(rect[0])
+    nodes.push({
+      id: attrs['data-mi-id'] ?? attrs['data-mi-step'],
+      role: match[1],
+      x: Number(box.x),
+      y: Number(box.y),
+      w: Number(box.width),
+      h: Number(box.height),
+    })
+  }
+  const nodeById = new Map(nodes.map(node => [node.id, node]))
+  const edges = []
+  for (const match of svg.matchAll(/<g data-mi-edge="([^"]*)"[^>]*data-mi-role="([^"]*)" data-mi-from="([^"]*)" data-mi-to="([^"]*)"[^>]*>([\s\S]*?)<\/g>/gu)) {
+    const path = /<path d="([^"]*)"/u.exec(match[5])
+    const polygon = /<polygon points="([^"]*)"/u.exec(match[5])
+    const d = path === null ? '' : path[1]
+    edges.push({
+      key: match[1],
+      role: match[2],
+      from: match[3],
+      to: match[4],
+      d,
+      points: d === '' ? [] : pathPolyline(d),
+      tip: polygon === null ? null : polygon[1].split(' ')[0].split(',').map(Number),
+      arrows: count(match[5], '<polygon'),
+    })
+  }
+  return { nodes, nodeById, edges }
+}
+
+/** Whether segment a→b enters a rectangle inset by `inset` (Liang–Barsky). */
+function segmentEntersRect(a, b, rect, inset = 1) {
+  const minX = rect.x + inset
+  const maxX = rect.x + rect.w - inset
+  const minY = rect.y + inset
+  const maxY = rect.y + rect.h - inset
+  if (minX >= maxX || minY >= maxY) return false
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  let t0 = 0
+  let t1 = 1
+  const p = [-dx, dx, -dy, dy]
+  const q = [a[0] - minX, maxX - a[0], a[1] - minY, maxY - a[1]]
+  for (let k = 0; k < 4; k += 1) {
+    if (Math.abs(p[k]) < 1e-12) {
+      if (q[k] < 0) return false
+      continue
+    }
+    const t = q[k] / p[k]
+    if (p[k] < 0) {
+      if (t > t1) return false
+      if (t > t0) t0 = t
+    } else {
+      if (t < t0) return false
+      if (t < t1) t1 = t
+    }
+  }
+  return t0 <= t1
+}
+
+/** Edge segments that enter some node's box (endpoints excluded by the inset). */
+function edgesThroughNodes(geometry) {
+  const hits = []
+  for (const edge of geometry.edges) {
+    for (let index = 0; index < edge.points.length - 1; index += 1) {
+      for (const node of geometry.nodes) {
+        if (segmentEntersRect(edge.points[index], edge.points[index + 1], node, 1)) {
+          hits.push(`${edge.key}@${index}→${node.id}`)
+        }
+      }
+    }
+  }
+  return hits
+}
+
+/** Pairs of arrow tips into the same target that sit closer than `minimum` px. */
+function crowdedTips(geometry, minimum = 12) {
+  const byTarget = new Map()
+  for (const edge of geometry.edges) {
+    if (edge.tip === null) continue
+    if (!byTarget.has(edge.to)) byTarget.set(edge.to, [])
+    byTarget.get(edge.to).push({ key: edge.key, tip: edge.tip })
+  }
+  const problems = []
+  for (const [target, list] of byTarget) {
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const distance = Math.hypot(list[i].tip[0] - list[j].tip[0], list[i].tip[1] - list[j].tip[1])
+        if (distance < minimum) problems.push(`${target}:${list[i].key}/${list[j].key}=${distance.toFixed(1)}`)
+      }
+    }
+  }
+  return problems
+}
+
+/** Whether nodes pairwise overlap (with `gap` px of air) or leave the canvas. */
+function layoutProblems(geometry, width, height) {
+  const problems = []
+  for (let i = 0; i < geometry.nodes.length; i += 1) {
+    for (let j = i + 1; j < geometry.nodes.length; j += 1) {
+      const a = geometry.nodes[i]
+      const b = geometry.nodes[j]
+      if (a.x < b.x + b.w + 2 && b.x < a.x + a.w + 2 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2) {
+        problems.push(`overlap ${a.id}/${b.id}`)
+      }
+    }
+  }
+  for (const node of geometry.nodes) {
+    if (node.x < -1e-6 || node.y < -1e-6 || node.x + node.w > width + 1e-6 || node.y + node.h > height + 1e-6) {
+      problems.push(`outside ${node.id}`)
+    }
+  }
+  return problems
 }
 
 /* ------------------------------------------------------------- sample docs -- */
@@ -792,6 +1007,7 @@ ok('numeric limits are sane',
 /* --------------------------------------------------------------- prompt guide -- */
 
 {
+  const exampleDocs = {}
   for (const kind of ILLUSTRATION_KINDS) {
     const guide = illustrationPromptGuide(kind)
     ok(`${kind} prompt guide is concise Chinese with JSON-only instruction`,
@@ -799,8 +1015,12 @@ ok('numeric limits are sane',
       && guide.includes('只输出一个 JSON 对象')
       && guide.includes(ILLUSTRATION_SCHEMA_VERSION)
       && guide.includes(`kind="${kind}"`)
-      && guide.includes('Unicode 数学符号')
-      && guide.includes('禁止 LaTeX')
+      && guide.includes('KaTeX')
+      && guide.includes('$…$')
+      && guide.includes('$$…$$')
+      && guide.includes('trust:false')
+      && guide.includes('\\href')
+      && !guide.includes('禁止 LaTeX、$…$')
       && guide.includes('不要编造')
       && guide.includes('JSON')
       && !guide.includes('undefined'),
@@ -812,17 +1032,33 @@ ok('numeric limits are sane',
     } catch {
       example = null
     }
+    exampleDocs[kind] = example
     const exampleVerdict = example === null ? { ok: false, errors: [{ code: 'parse' }] } : validateIllustration(example)
     ok(`${kind} prompt guide embeds a valid JSON example`,
       example !== null && example.kind === kind && exampleVerdict.ok,
       exampleVerdict.errors)
   }
+  ok('all three guide examples demonstrate KaTeX math',
+    exampleDocs.argument.statements.some(statement => statement.label.includes('$'))
+    && exampleDocs.argument.steps.some(step => step.rule.includes('$'))
+    && exampleDocs.commutative.objects.some(object => object.label.includes('$'))
+    && exampleDocs.commutative.morphisms.some(morphism => morphism.label.includes('$'))
+    && exampleDocs.mindmap.nodes.some(node => node.label.includes('$')))
+  ok('the argument guide example shows both inline and display formulas',
+    exampleDocs.argument.statements.some(statement => /\$[^$]+\$/u.test(statement.label))
+    && exampleDocs.argument.statements.some(statement => /\$\$[^$]+\$\$/u.test(statement.label)))
   const argumentGuide = illustrationPromptGuide('argument')
   ok('argument guide names hyperedges, evidence and no-invention rules',
     argumentGuide.includes('超边')
     && argumentGuide.includes('evidence')
     && argumentGuide.includes('不要跳过必要步骤或编造依据')
     && argumentGuide.includes('恰好一个 goal'))
+  ok('the argument guide explains math labels and the trust limits',
+    argumentGuide.includes('行内公式用 $…$')
+    && argumentGuide.includes('独立公式用 $$…$$')
+    && argumentGuide.includes('trust:false')
+    && argumentGuide.includes('字面美元符号')
+    && argumentGuide.includes('title 用纯文本'))
   const commGuide = illustrationPromptGuide('commutative')
   ok('commutative guide explains templates, cells and the arrow schema',
     commGuide.includes('layout.template')
@@ -841,6 +1077,535 @@ ok('numeric limits are sane',
     guideThrew = error instanceof RangeError
   }
   ok('unknown prompt-guide kind throws RangeError', guideThrew)
+}
+
+/* ------------------------------------------------------- math label parsing -- */
+
+{
+  const inline = splitLabel('设 $f:P\\to\\mathbb{R}$，且 $x>0$。')
+  ok('splitLabel separates text from $…$ inline math',
+    inline.error === null
+    && inline.segments.length === 5
+    && inline.segments[1].type === 'math'
+    && inline.segments[1].display === false
+    && inline.segments[1].tex === 'f:P\\to\\mathbb{R}'
+    && inline.segments[3].tex === 'x>0',
+    inline)
+  const both = splitLabel('由 $x$ 与 $$y^{2}$$ 得')
+  const bothMath = both.segments.filter(segment => segment.type === 'math')
+  ok('splitLabel recognises $$…$$ display math between text runs',
+    both.error === null
+    && bothMath.length === 2
+    && bothMath[0].display === false
+    && bothMath[1].display === true
+    && bothMath[1].tex === 'y^{2}',
+    both)
+  const dollar = splitLabel('价格 \\$5，且 $x>0$')
+  ok('a backslash-dollar is literal text and does not open math',
+    dollar.error === null
+    && dollar.segments[0].type === 'text'
+    && dollar.segments[0].value.includes('$5')
+    && dollar.segments.some(segment => segment.type === 'math' && segment.tex === 'x>0'),
+    dollar)
+  ok('splitLabel reports unmatched $ and $$ delimiters instead of guessing',
+    splitLabel('缺 $x').error?.code === 'unclosed-math'
+    && splitLabel('缺 $$x$').error?.code === 'unclosed-math'
+    && splitLabel('缺 $x$ 但 $$y').error?.code === 'unclosed-math')
+  const plainParsed = splitLabel('g∘f 是单射')
+  ok('a plain label has no math and no error',
+    plainParsed.hasMath === false && plainParsed.error === null && plainParsed.segments.length === 1)
+}
+
+/* ------------------------------------------------ math label validation -- */
+
+const mathScope = { level: 'card', book: 'real-analysis', chapter: 'c17', address: 'thm-1' }
+const mathArgument = {
+  schema: ILLUSTRATION_SCHEMA_VERSION,
+  kind: 'argument',
+  id: 'arg-math-labels',
+  title: '含参积分连续性',
+  scope: mathScope,
+  target: 'goal',
+  statements: [
+    { id: 'g1', kind: 'given', label: '设 $f:P\\to\\mathbb{R}$' },
+    { id: 'g2', kind: 'given', label: '已知 $\\tilde{\\omega}\\in U$' },
+    { id: 'goal', kind: 'goal', label: '$$F(y)=\\int_a^b f(x,y)\\,dx$$ 在 $[c,d]$ 上连续' },
+  ],
+  steps: [{
+    id: 's1',
+    kind: 'infer',
+    premises: ['g1', 'g2'],
+    conclusion: 'goal',
+    rule: '由 $\\varepsilon$–$\\delta$ 语言',
+    evidence: [{ kind: 'note-block', block: 'blk-12' }],
+  }],
+}
+
+{
+  const verdict = validateIllustration(mathArgument)
+  ok('labels with inline and display TeX validate', verdict.ok && verdict.errors.length === 0, verdict.errors)
+  const normalized = normalizeIllustration(mathArgument)
+  ok('normalization keeps the TeX source untouched',
+    normalized.statements[0].label === '设 $f:P\\to\\mathbb{R}$'
+    && normalized.statements[2].label === '$$F(y)=\\int_a^b f(x,y)\\,dx$$ 在 $[c,d]$ 上连续'
+    && normalized.steps[0].rule === '由 $\\varepsilon$–$\\delta$ 语言')
+
+  const badLabel = clone(mathArgument)
+  badLabel.statements[0].label = '设 $\\int_c^\\tilde{\\omega}$'
+  const badLabelVerdict = validateIllustration(badLabel)
+  const badLabelError = badLabelVerdict.errors.find(error => error.code === 'invalid-math')
+  ok('bad TeX in a statement label is an invalid-math error at statements[0].label',
+    !badLabelVerdict.ok && hasError(badLabelVerdict, 'invalid-math', 'statements[0].label'), badLabelVerdict.errors)
+  ok('the invalid-math message carries the KaTeX reason and the formula excerpt',
+    badLabelError !== undefined
+    && badLabelError.path === 'statements[0].label'
+    && /KaTeX/u.test(badLabelError.message)
+    && badLabelError.message.includes('\\tilde'),
+    badLabelError)
+  let renderThrew = null
+  try {
+    renderIllustrationSvg(badLabel)
+  } catch (error) {
+    renderThrew = error
+  }
+  ok('rendering bad TeX throws during validation with the same field path (never paints a red error)',
+    renderThrew instanceof IllustrationValidationError
+    && renderThrew.errors.some(error => error.path === 'statements[0].label' && error.code === 'invalid-math'))
+
+  const badRule = clone(mathArgument)
+  badRule.steps[0].rule = '由 $x^$ 得'
+  ok('bad TeX in step.rule reports steps[0].rule',
+    hasError(validateIllustration(badRule), 'invalid-math', 'steps[0].rule'))
+
+  const badObject = clone(commutative)
+  badObject.objects[0].label = '$\\frac{a}{$'
+  ok('bad TeX in an object label reports objects[0].label',
+    hasError(validateIllustration(badObject), 'invalid-math', 'objects[0].label'))
+
+  const badMorphism = clone(commutative)
+  badMorphism.morphisms[0].label = '$x^$'
+  ok('bad TeX in a morphism label reports morphisms[0].label',
+    hasError(validateIllustration(badMorphism), 'invalid-math', 'morphisms[0].label'))
+
+  const badNode = clone(mindmap)
+  badNode.nodes[0].label = '$\\sqrt{$'
+  ok('bad TeX in a mind-map node label reports nodes[0].label',
+    hasError(validateIllustration(badNode), 'invalid-math', 'nodes[0].label'))
+
+  const unclosed = clone(mathArgument)
+  unclosed.statements[0].label = '设 $f:P\\to\\mathbb{R}'
+  ok('an unterminated $ is an unclosed-math error at its field path',
+    hasError(validateIllustration(unclosed), 'unclosed-math', 'statements[0].label'))
+
+  const emptyMath = clone(mathArgument)
+  emptyMath.statements[1].label = '空 $ $ 与 $$$$ 公式'
+  const emptyVerdict = validateIllustration(emptyMath)
+  ok('empty math segments are rejected at the field path',
+    codes(emptyVerdict).filter(code => code === 'empty-math').length === 2
+    && emptyVerdict.errors.every(error => error.path === 'statements[1].label'),
+    emptyVerdict.errors)
+
+  for (const command of ['\\href{https://evil.example}{x}', '\\url{https://evil.example}', '\\htmlClass{leak}{x}', '\\includegraphics{x.png}']) {
+    const dangerous = clone(mathArgument)
+    dangerous.statements[0].label = `看 $${command}$ 这里`
+    const dangerousVerdict = validateIllustration(dangerous)
+    ok(`trust-requiring command is rejected at the field path: ${command}`,
+      !dangerousVerdict.ok && hasError(dangerousVerdict, 'untrusted-math', 'statements[0].label'),
+      dangerousVerdict.errors)
+  }
+
+  const literalDollar = clone(mathArgument)
+  literalDollar.statements[0].label = '价格 \\$5，且 $x>0$'
+  ok('a literal \\$ stays text and coexists with inline math',
+    validateIllustration(literalDollar).ok === true
+    && renderIllustrationSvg(literalDollar).svg.includes('$5'),
+    validateIllustration(literalDollar).errors)
+
+  const hostileMath = clone(mathArgument)
+  hostileMath.statements[0].label = '设 $x<y$ 且 <b>& "q"'
+  const hostileVerdict = validateIllustration(hostileMath)
+  const hostileDrawing = hostileVerdict.ok ? renderIllustrationSvg(hostileMath) : null
+  ok('text next to math is XML/HTML escaped and the SVG stays self-contained',
+    hostileVerdict.ok && hostileDrawing !== null
+    && safeMathSvg(hostileDrawing.svg)
+    && hostileDrawing.svg.includes('&lt;b&gt;')
+    && !hostileDrawing.svg.includes('<b>')
+    && hostileDrawing.svg.includes('&amp;'),
+    hostileVerdict.errors)
+
+  const plainDollar = {
+    schema: ILLUSTRATION_SCHEMA_VERSION,
+    kind: 'argument',
+    id: 'arg-plain-dollar',
+    title: '字面美元',
+    scope: mathScope,
+    target: 'goal',
+    statements: [
+      { id: 'g1', kind: 'given', label: '价格 \\$5' },
+      { id: 'goal', kind: 'goal', label: '结论' },
+    ],
+    steps: [{ id: 's1', kind: 'infer', premises: ['g1'], conclusion: 'goal', rule: '规则' }],
+  }
+  const plainDollarDrawing = renderIllustrationSvg(plainDollar)
+  ok('a plain label with an escaped dollar renders the dollar, not the backslash',
+    validateIllustration(plainDollar).ok
+    && plainDollarDrawing.svg.includes('价格 $5')
+    && !plainDollarDrawing.svg.includes('\\$5')
+    && !plainDollarDrawing.svg.includes('<foreignObject'))
+}
+
+/* ----------------------------------- math label rendering and SVG budget -- */
+
+{
+  const drawing = renderIllustrationSvg(mathArgument)
+  const svg = drawing.svg
+  const bytes = Buffer.byteLength(svg, 'utf8')
+  const base64Length = Buffer.from(svg, 'utf8').toString('base64').length
+  ok('a math argument renders KaTeX HTML for every inline and display segment',
+    count(svg, 'class="katex"') === 6
+    && count(svg, 'class="katex-display"') === 1
+    && count(svg, 'data-mi-role="math-label"') === 4
+    && count(svg, '<foreignObject') === 5,
+    { katex: count(svg, 'class="katex"'), display: count(svg, 'class="katex-display"'), labels: count(svg, 'data-mi-role="math-label"') })
+  ok('the inline formula is not marked as display math',
+    !groupOf(svg, 'data-mi-id', 'g1').includes('katex-display')
+    && groupOf(svg, 'data-mi-id', 'goal').includes('katex-display'))
+  ok('math labels keep the evidence footer and semantic attributes',
+    svg.includes('data-mi-evidence="note-block:blk-12"')
+    && svg.includes('证据：blk-12')
+    && count(svg, 'data-mi-edge=') === 3
+    && count(svg, 'class="mi-statement"') === 3
+    && count(svg, 'class="mi-step"') === 1)
+  ok('the math SVG is safe and self-contained', safeMathSvg(svg))
+  ok('each figure carries exactly one scoped KaTeX style carrier and all 20 WOFF2 fonts',
+    count(svg, 'data-mi-layer="math-style"') === 1
+    && count(svg, '@font-face{') === 20
+    && count(svg, 'url(data:font/woff2;base64,') === 20
+    && svg.includes('.mi-math .katex')
+    && !/(?:^|\})body\{/u.test(svg))
+  ok('the math argument is deterministic', drawing.svg === renderIllustrationSvg(mathArgument).svg)
+  ok('a math figure fits the 2MB note inlining cap (raw and base64)',
+    bytes < 2 * 1024 * 1024 && base64Length < 2 * 1024 * 1024 && bytes > 100000,
+    { bytes, base64: base64Length })
+
+  const style = mathStyleSheet()
+  ok('the embedded stylesheet scopes every KaTeX rule under .mi-math and drops the page body rule',
+    style.includes('.mi-math .katex')
+    && !/(?:^|\})body\{/u.test(style)
+    && !style.includes('@import')
+    && style.includes('font-display:block'))
+  ok('all 20 vendored KaTeX faces are embedded as data:font/woff2 URLs',
+    count(style, '@font-face{') === 20 && count(style, 'url(data:font/woff2;base64,') === 20)
+  ok('the style carrier is a single inert foreignObject',
+    mathStyleElement().startsWith('<foreignObject x="0" y="0" width="1" height="1"')
+    && mathStyleElement().includes('pointer-events="none"'))
+
+  // Note pipeline: the core accepts the .svg as a local image, inlines it as a
+  // base64 data URL (its 2MB check is on the SVG file size) and keeps the v1
+  // image embed contract. This does not require a browser.
+  const dir = mkdtempSync(join(tmpdir(), 'math-figure-illustration-'))
+  try {
+    writeFileSync(join(dir, 'fig-math.svg'), svg, 'utf8')
+    const html = await renderMarkdownHtml('> [!图] 含参积分的连续性\n>\n> ![图](fig-math.svg)\n', {
+      title: '含参积分的连续性',
+      assetDir: dir,
+    })
+    const embedded = /<img class="pdfdesk-image" src="data:image\/svg\+xml;base64,([^"]+)" alt="图">/u.exec(html)
+    ok('the core note renderer inlines the math SVG as a data-URL image (under the 2MB cap)',
+      embedded !== null && !html.includes('未能内联'))
+    const decoded = embedded === null ? '' : Buffer.from(embedded[1], 'base64').toString('utf8')
+    ok('the inlined data URL round-trips byte-for-byte to the rendered math SVG',
+      decoded === svg)
+    ok('the base64 data URL in the note page is under 2MB',
+      embedded !== null && embedded[1].length < 2 * 1024 * 1024,
+      { base64: embedded?.[1]?.length ?? 0 })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/* -------------------------------------- math in commutative and mind maps -- */
+
+{
+  const mathCommutative = clone(commutative)
+  mathCommutative.id = 'comm-math-labels'
+  mathCommutative.objects[0].label = '$A\\otimes_C B$'
+  mathCommutative.objects[1].label = '$\\mathbb{R}^n$'
+  mathCommutative.morphisms[0].label = '$\\pi_1$'
+  mathCommutative.morphisms[1].label = '$\\int_c^{\\tilde{\\omega}}$'
+  const commVerdict = validateIllustration(mathCommutative)
+  const commDrawing = renderIllustrationSvg(mathCommutative)
+  ok('commutative objects and morphisms accept math labels',
+    commVerdict.ok && safeMathSvg(commDrawing.svg)
+    && count(commDrawing.svg, 'class="katex"') === 4
+    && count(commDrawing.svg, 'data-mi-role="object"') === 4
+    && count(commDrawing.svg, 'data-mi-role="morphism"') === 4
+    && count(commDrawing.svg, 'data-mi-role="math-label"') === 4,
+    { errors: commVerdict.errors, katex: count(commDrawing.svg, 'class="katex"') })
+  ok('a math morphism keeps the raw label in its semantic attribute (with the tex inside)',
+    commDrawing.svg.includes('data-mi-label="$\\int_c^{\\tilde{\\omega}}$"')
+    && commDrawing.svg.includes('data-mi-cell="pb"')
+    && commDrawing.svg.includes('拉回'))
+  ok('commutative math SVG stays under the 2MB cap', Buffer.byteLength(commDrawing.svg, 'utf8') < 2 * 1024 * 1024)
+
+  const mathMindmap = clone(mindmap)
+  mathMindmap.id = 'map-math-labels'
+  mathMindmap.nodes[0].label = '含参积分 $I(y)=\\int_a^b f(x,y)\\,dx$'
+  mathMindmap.nodes[2].label = '连续：$F(y)\\to F(y_0)$'
+  const mapVerdict = validateIllustration(mathMindmap)
+  const mapDrawing = renderIllustrationSvg(mathMindmap)
+  ok('mind-map node labels accept inline and display math',
+    mapVerdict.ok && safeMathSvg(mapDrawing.svg)
+    && count(mapDrawing.svg, 'class="katex"') === 2
+    && count(mapDrawing.svg, 'data-mi-role="node"') === 8
+    && count(mapDrawing.svg, 'data-mi-role="math-label"') === 2
+    && mapDrawing.svg.includes('data-mi-refs="blk-12"'),
+    { errors: mapVerdict.errors, katex: count(mapDrawing.svg, 'class="katex"') })
+  ok('mind-map math SVG stays under the 2MB cap', Buffer.byteLength(mapDrawing.svg, 'utf8') < 2 * 1024 * 1024)
+
+  const mathDisplayMap = clone(mindmap)
+  mathDisplayMap.nodes[0].label = '$$\\sum_{k=1}^n k=\\frac{n(n+1)}{2}$$'
+  ok('a display formula on a dark chapter node is wrapped in its own centred block',
+    validateIllustration(mathDisplayMap).ok
+    && count(renderIllustrationSvg(mathDisplayMap).svg, 'class="katex-display"') === 1)
+}
+
+/* ------------------------------------------------ inline math label layout -- */
+
+{
+  const box = layoutRichLabel('由 $x^2+1$ 与 $$\\frac{a}{b}$$ 得', {
+    maxWidth: 220, paddingX: 10, paddingY: 7, fontSize: 13, lineHeight: 19,
+  })
+  ok('a math label lays out inline and display formulas on their own lines with real heights',
+    box.math === true
+    && box.layoutLines.length === 3
+    && box.layoutLines[0].kind === 'text'
+    && box.layoutLines[1].kind === 'display'
+    && box.layoutLines[2].kind === 'text'
+    && box.lineHeights[1] > box.lineHeight
+    && box.height === box.textHeight + 14,
+    box.layoutLines.map(line => ({ kind: line.kind, height: line.height })))
+  const html = renderRichLabelHtml(box, { fill: '#1f2933', fontWeight: 400 })
+  ok('the math label HTML is explicit about colour, font size and line heights',
+    html.includes('class="mi-math"')
+    && html.includes('color:#1f2933')
+    && html.includes('font-size:13px')
+    && html.includes('mi-math-display')
+    && html.includes('class="katex"'))
+  ok('math label colour is explicit, so white text works on the dark chapter node',
+    renderRichLabelHtml(box, { fill: '#ffffff', fontWeight: 700 }).includes('color:#ffffff'))
+
+  const longRich = layoutRichLabel('任取 $x\\in A$，并把这一长串关于 $\\varepsilon$ 与 $\\delta$ 的说明继续写下去直到需要换行', {
+    maxWidth: 180, paddingX: 10, paddingY: 7, fontSize: 13, lineHeight: 19,
+  })
+  ok('a long math label wraps between atoms into several lines',
+    longRich.math === true
+    && longRich.layoutLines.length > 1
+    && longRich.lineHeights.length === longRich.layoutLines.length
+    && longRich.lineWidths.every(width => Number.isFinite(width) && width > 0),
+    { lines: longRich.layoutLines.length, widths: longRich.lineWidths })
+  ok('every formula is rendered exactly once in the math label HTML',
+    count(renderRichLabelHtml(longRich), 'class="katex"') === 3)
+
+  const wideFormula = layoutRichLabel('$$\\int_0^1\\int_0^1\\int_0^1 f(x,y,z)\\,dx\\,dy\\,dz$$', {
+    maxWidth: 120, paddingX: 8, paddingY: 6, fontSize: 13, lineHeight: 19,
+  })
+  ok('an unbreakable formula wider than maxWidth widens its box instead of being clipped',
+    wideFormula.math === true
+    && wideFormula.layoutLines.length === 1
+    && wideFormula.layoutLines[0].kind === 'display'
+    && wideFormula.width > 120)
+
+  const plainOptions = { maxWidth: 200, paddingX: 11, paddingY: 8, fontSize: 13, lineHeight: 19 }
+  const plainRich = layoutRichLabel('紧集上连续函数一致连续', plainOptions)
+  const legacy = layoutTextBox('紧集上连续函数一致连续', plainOptions)
+  ok('a plain label in layoutRichLabel is the legacy layout, unchanged',
+    plainRich.math === false
+    && plainRich.width === legacy.width
+    && plainRich.height === legacy.height
+    && JSON.stringify(plainRich.lines) === JSON.stringify(legacy.lines))
+
+  const shortWidth = estimateMathWidth('x', false, 13)
+  const longWidth = estimateMathWidth('F(y)=\\int_a^b f(x,y)\\,dx', false, 13)
+  const tall = mathExtents('<span class="katex-strut" style="height:1.5em;vertical-align:-0.5em;"></span>')
+  ok('formula width estimation is finite, positive and grows with the formula',
+    Number.isFinite(shortWidth) && Number.isFinite(longWidth)
+    && shortWidth > 0 && longWidth > shortWidth * 2)
+  ok('formula extents are read from KaTeX struts',
+    tall.ascentEm === 1 && tall.depthEm === 0.5 && tall.totalEm === 1.5)
+}
+
+/* ------------------------------------- argument geometry: orthogonal edges -- */
+
+{
+  const scope = { level: 'card', book: 'b', chapter: 'c01', address: 'thm-1' }
+  const makeArgument = (id, statements, steps, extra = {}) => ({
+    schema: ILLUSTRATION_SCHEMA_VERSION,
+    kind: 'argument',
+    id,
+    title: id,
+    scope,
+    target: 'goal',
+    statements,
+    steps,
+    ...extra,
+  })
+  const fanin = makeArgument('geom-fanin', [
+    { id: 'p1', kind: 'given', label: '前提一' },
+    { id: 'p2', kind: 'given', label: '前提二' },
+    { id: 'p3', kind: 'given', label: '前提三' },
+    { id: 'goal', kind: 'goal', label: '结论' },
+  ], [{ id: 's1', kind: 'infer', premises: ['p1', 'p2', 'p3'], conclusion: 'goal', rule: '推出' }])
+
+  const fanDrawing = renderIllustrationSvg(fanin)
+  const fan = argumentGeometry(fanDrawing.svg)
+  const step = fan.nodeById.get('s1')
+  const tips = ['p1', 'p2', 'p3'].map(from => fan.edges.find(edge => edge.from === from).tip)
+  ok('three-premise fan-in has one single-arrow edge per premise plus the conclusion',
+    fan.nodes.length === 5 && fan.edges.length === 4
+    && fan.edges.every(edge => edge.arrows === 1)
+    && fan.edges.filter(edge => edge.to === 's1').length === 3)
+  ok('all three premise arrows land on the step top edge, inside its width and clear of the corners',
+    tips.every(tip => tip !== null
+      && Math.abs(tip[1] - step.y) < 0.01
+      && tip[0] >= step.x + 10 && tip[0] <= step.x + step.w - 10),
+    { step, tips })
+  ok('fan-in arrow tips are evenly spaced (>= 19px apart) and ordered like their sources',
+    crowdedTips(fan, 19).length === 0
+    && Math.abs(tips[1][0] - (step.x + step.w / 2)) < 0.01
+    && tips[0][0] < tips[1][0] && tips[1][0] < tips[2][0]
+    && fan.nodeById.get('p1').x < fan.nodeById.get('p2').x
+    && fan.nodeById.get('p2').x < fan.nodeById.get('p3').x,
+    { tips, step })
+  const middle = fan.edges.find(edge => edge.from === 'p2')
+  const middleCoords = /^M ([\d.]+) ([\d.]+) L ([\d.]+) ([\d.]+)$/u.exec(middle.d)
+  ok('the middle premise runs straight down: an aligned port pair is a single vertical L, no bend',
+    middleCoords !== null
+    && middleCoords[1] === middleCoords[3]
+    && Number(middleCoords[4]) > Number(middleCoords[2]),
+    middle.d)
+  ok('argument edges are orthogonal with rounded corners — never a cubic S-curve',
+    fan.edges.every(edge => !/[Cc]/.test(edge.d))
+    && fan.edges.filter(edge => / Q /.test(edge.d)).length === 2
+    && fan.edges.filter(edge => / Q /.test(edge.d)).every(edge => count(edge.d, ' Q ') === 2),
+    fan.edges.map(edge => edge.d))
+  ok('no argument edge segment enters any node box (fan-in)',
+    edgesThroughNodes(fan).length === 0, edgesThroughNodes(fan))
+  ok('fan-in nodes do not overlap and stay inside the canvas',
+    layoutProblems(fan, fanDrawing.width, fanDrawing.height).length === 0,
+    layoutProblems(fan, fanDrawing.width, fanDrawing.height))
+
+  const single = clone(fanin)
+  single.statements = single.statements.filter(statement => statement.id === 'p1' || statement.id === 'goal')
+  single.steps[0].premises = ['p1']
+  const singleStep = argumentGeometry(renderIllustrationSvg(single).svg).nodeById.get('s1')
+  ok('a three-premise chip widens for its ports compared with the same rule on one premise',
+    step.w > singleStep.w && step.w >= 64 && singleStep.w >= 58,
+    { three: step.w, one: singleStep.w })
+
+  const fanLR = clone(fanin)
+  fanLR.layout = { rankdir: 'LR' }
+  const lrDrawing = renderIllustrationSvg(fanLR)
+  const lr = argumentGeometry(lrDrawing.svg)
+  const lrStep = lr.nodeById.get('s1')
+  const lrTips = ['p1', 'p2', 'p3'].map(from => lr.edges.find(edge => edge.from === from).tip)
+  ok('LR fan-in enters the chip left edge through three spaced ports on a taller chip',
+    lrTips.length === 3
+    && lrTips.every(tip => Math.abs(tip[0] - lrStep.x) < 0.01
+      && tip[1] >= lrStep.y + 10 && tip[1] <= lrStep.y + lrStep.h - 10)
+    && crowdedTips(lr, 19).length === 0
+    && lrStep.h >= 64,
+    { step: lrStep, tips: lrTips })
+  ok('the LR layout is wider than tall, orthogonal and collision-free',
+    lrDrawing.width > lrDrawing.height
+    && lr.edges.every(edge => !/[Cc]/.test(edge.d))
+    && edgesThroughNodes(lr).length === 0
+    && layoutProblems(lr, lrDrawing.width, lrDrawing.height).length === 0)
+
+  // Long chain: 8 statements and 7 steps → 15 nodes, 14 straight vertical runs.
+  const chainStatements = [{ id: 'x0', kind: 'given', label: '起点' }]
+  const chainSteps = []
+  for (let index = 1; index <= 7; index += 1) {
+    chainStatements.push({ id: `x${index}`, kind: index === 7 ? 'goal' : 'claim', label: index === 7 ? '终点' : `中间结论 ${index}` })
+  }
+  for (let index = 1; index <= 7; index += 1) {
+    chainSteps.push({ id: `t${index}`, kind: 'infer', premises: [`x${index - 1}`], conclusion: `x${index}`, rule: '一步推理' })
+  }
+  const chainDrawing = renderIllustrationSvg(makeArgument('geom-chain', chainStatements, chainSteps, { target: 'x7' }))
+  const chain = argumentGeometry(chainDrawing.svg)
+  ok('a long chain keeps every node on one straight vertical track',
+    chain.nodes.length === 15 && chain.edges.length === 14
+    && chain.edges.every(edge => !/ Q /.test(edge.d) && /^M [\d.]+ [\d.]+ L [\d.]+ [\d.]+$/u.test(edge.d)),
+    chain.edges.filter(edge => / Q /.test(edge.d)).map(edge => edge.d))
+  ok('the long chain grows vertically without overlaps, node crossings or crowded arrow tips',
+    chainDrawing.height > 600
+    && edgesThroughNodes(chain).length === 0
+    && crowdedTips(chain, 19).length === 0
+    && layoutProblems(chain, chainDrawing.width, chainDrawing.height).length === 0)
+
+  // Two groups of three premises converge into chips, then into a shared step.
+  const twoStatements = []
+  const twoSteps = []
+  for (let index = 0; index < 3; index += 1) twoStatements.push({ id: `a${index}`, kind: 'given', label: `左侧前提 ${index}` })
+  for (let index = 0; index < 3; index += 1) twoStatements.push({ id: `b${index}`, kind: 'given', label: `右侧前提 ${index}` })
+  twoStatements.push({ id: 'c1', kind: 'claim', label: '中间结论一' })
+  twoStatements.push({ id: 'c2', kind: 'claim', label: '中间结论二' })
+  twoStatements.push({ id: 'goal', kind: 'goal', label: '最终目标' })
+  twoSteps.push({ id: 's1', kind: 'infer', premises: ['a0', 'a1', 'a2'], conclusion: 'c1', rule: '第一组' })
+  twoSteps.push({ id: 's2', kind: 'infer', premises: ['b0', 'b1', 'b2'], conclusion: 'c2', rule: '第二组' })
+  twoSteps.push({ id: 's3', kind: 'infer', premises: ['c1', 'c2'], conclusion: 'goal', rule: '合并' })
+  const twoDrawing = renderIllustrationSvg(makeArgument('geom-two-fanin', twoStatements, twoSteps))
+  const two = argumentGeometry(twoDrawing.svg)
+  ok('multi-group figure: 12 nodes, 11 edges and every arrow lands on its target boundary',
+    two.nodes.length === 12 && two.edges.length === 11
+    && two.edges.every(edge => {
+      const target = two.nodeById.get(edge.to)
+      const [x, y] = edge.tip
+      const onTop = Math.abs(y - target.y) < 0.01 && x >= target.x - 0.01 && x <= target.x + target.w + 0.01
+      return onTop
+    }),
+    two.edges.map(edge => `${edge.key}:${edge.tip}`))
+  ok('multi-group figure: no segment enters a node, no tip pairs touch, no nodes overlap',
+    edgesThroughNodes(two).length === 0
+    && crowdedTips(two, 19).length === 0
+    && layoutProblems(two, twoDrawing.width, twoDrawing.height).length === 0,
+    { hits: edgesThroughNodes(two), crowded: crowdedTips(two, 19) })
+
+  // Eight premises into one chip: the chip must widen and keep ports apart.
+  const eightStatements = []
+  for (let index = 0; index < 8; index += 1) eightStatements.push({ id: `m${index}`, kind: 'given', label: `前提 ${index}` })
+  eightStatements.push({ id: 'goal', kind: 'goal', label: '结论' })
+  const eightDrawing = renderIllustrationSvg(makeArgument('geom-fan8', eightStatements, [{
+    id: 's1', kind: 'infer', premises: eightStatements.filter(statement => statement.kind === 'given').map(statement => statement.id), conclusion: 'goal', rule: '八个前提共同推出',
+  }]))
+  const eight = argumentGeometry(eightDrawing.svg)
+  const eightStep = eight.nodeById.get('s1')
+  const eightTips = eight.edges.filter(edge => edge.to === 's1').map(edge => edge.tip)
+  const eightGaps = eightTips.map(tip => tip[0]).sort((a, b) => a - b).slice(1).map((x, index, list) => x - (index === 0 ? Math.min(...eightTips.map(tip => tip[0])) : list[index - 1]))
+  ok('an eight-premise fan-in widens its chip and keeps all eight arrow tips >= 19px apart',
+    eightTips.length === 8
+    && eightStep.w >= 164
+    && eightTips.every(tip => tip[0] >= eightStep.x + 10 && tip[0] <= eightStep.x + eightStep.w - 10)
+    && eightGaps.every(gap => gap >= 19)
+    && crowdedTips(eight, 19).length === 0
+    && edgesThroughNodes(eight).length === 0,
+    { width: eightStep.w, gaps: eightGaps })
+
+  // The original mixed sample includes a discharge edge and dummy nodes for a
+  // long edge across five ranks.
+  const mixedDrawing = renderIllustrationSvg(argument)
+  const mixed = argumentGeometry(mixedDrawing.svg)
+  ok('the mixed sample (long discharge edge through dummies) has no edge through a node or crowded tips',
+    mixed.nodes.length === 8 && mixed.edges.length === 8
+    && edgesThroughNodes(mixed).length === 0
+    && crowdedTips(mixed, 12).length === 0
+    && layoutProblems(mixed, mixedDrawing.width, mixedDrawing.height).length === 0,
+    { hits: edgesThroughNodes(mixed), crowded: crowdedTips(mixed, 12) })
+  ok('the mixed sample has only orthogonal rounded paths (no cubic Bezier at all)',
+    mixed.edges.every(edge => !/[Cc]/.test(edge.d))
+    && mixed.edges.some(edge => / Q /.test(edge.d))
+    && mixed.edges.some(edge => !/ Q /.test(edge.d)),
+    mixed.edges.map(edge => edge.d))
 }
 
 console.log(`\n${checks} checks`)

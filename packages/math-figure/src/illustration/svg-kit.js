@@ -2,9 +2,12 @@
  * Tiny SVG toolkit for the illustration renderers.
  *
  * Output is deliberately plain SVG: shapes, paths, polygons and text with
- * presentation attributes only. No scripts, stylesheets, markers, filters,
- * external URLs or foreignObject. The system font stack keeps the same file
- * readable in a browser, an iframe and a print view without any bundled font.
+ * presentation attributes only. No scripts, markers, filters or external URLs.
+ * Plain labels stay SVG `<text>` with the system font stack, so old documents
+ * never need a font. A document that uses `$…$` math adds one self-contained
+ * HTML `<style>` (scoped KaTeX CSS + data-URL WOFF2 fonts) and one
+ * `<foreignObject>` per math label; the text itself still all comes from the
+ * renderer, never from user HTML.
  *
  * @module math-figure/illustration/svg-kit
  */
@@ -148,7 +151,7 @@ export function boxEdgePoint(rect, dx, dy) {
 
 /**
  * Wrap a complete drawing in a standalone SVG document.
- * @param {{ width: number, height: number, title: string, desc: string, kind: string, id: string, schema: string, body: string }} options - document parts.
+ * @param {{ width: number, height: number, title: string, desc: string, kind: string, id: string, schema: string, body: string, head?: string }} options - document parts; `head` is renderer-generated style/carrier markup placed after the background.
  * @returns {string} complete SVG markup.
  */
 export function svgDocument(options) {
@@ -161,6 +164,7 @@ export function svgDocument(options) {
     + `<title id="${titleId}">${escapeXml(options.title)}</title>`
     + `<desc id="${descId}">${escapeXml(options.desc)}</desc>`
     + `<rect x="0" y="0" width="${width}" height="${height}" fill="${COLORS.bg}"/>`
+    + (options.head ?? '')
     + `<g font-family="${FONT_STACK}" data-mi-layer="content">${options.body}</g>`
     + '</svg>'
 }

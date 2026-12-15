@@ -11,7 +11,8 @@
  */
 import { escapeXml, num } from '../svg.js'
 import { ILLUSTRATION_SCHEMA_VERSION } from './schema.js'
-import { layoutTextBox, wrapText } from './text.js'
+import { wrapText } from './text.js'
+import { layoutRichLabel, mathStyleElement, richLabelMarkup } from './rich-text.js'
 import { COLORS, roundedRect, svgDocument, textBlock } from './svg-kit.js'
 
 const PADDING = 26
@@ -75,7 +76,7 @@ const KIND_STYLE = Object.freeze({
  */
 function measureNode(source) {
   const style = KIND_STYLE[source.kind] ?? KIND_STYLE.concept
-  const label = layoutTextBox(source.label, {
+  const label = layoutRichLabel(source.label, {
     maxWidth: style.maxWidth,
     minWidth: style.minWidth,
     paddingX: style.paddingX,
@@ -97,9 +98,11 @@ function measureNode(source) {
       height: lines.length * FOOTER_LINE,
     }
   }
-  const width = Math.min(style.maxWidth, Math.max(label.width, footer === null
+  const naturalWidth = Math.max(label.width, footer === null
     ? 0
-    : Math.ceil(footer.width + style.paddingX * 2 + 1e-6)))
+    : Math.ceil(footer.width + style.paddingX * 2 + 1e-6))
+  // A formula wider than the usual cap widens its node instead of being clipped.
+  const width = label.math ? naturalWidth : Math.min(style.maxWidth, naturalWidth)
   const labelAreaHeight = style.paddingY + label.textHeight
   const height = labelAreaHeight + style.paddingY + (footer === null ? 0 : 2 + footer.height)
   return {
@@ -112,6 +115,7 @@ function measureNode(source) {
     x: 0,
     y: 0,
     label: {
+      box: label,
       lines: label.lines,
       fontSize: label.fontSize,
       lineHeight: label.lineHeight,
@@ -206,6 +210,7 @@ export function renderMindmap(doc) {
   }
   walkEdges(root)
 
+  const usesMath = [...nodes.values()].some(node => node.label.box.math === true)
   const nodeBody = [...nodes.values()].map(node => {
     const style = node.style
     const rect = roundedRect({
@@ -218,14 +223,14 @@ export function renderMindmap(doc) {
       stroke: style.stroke,
       strokeWidth: node.kind === 'chapter' ? 1.5 : 1.15,
     })
-    const label = textBlock({
-      x: node.cx,
+    const label = richLabelMarkup(node.label.box, {
+      x: node.x + style.paddingX,
       top: node.y + node.label.topOffset,
-      lines: node.label.lines,
-      fontSize: node.label.fontSize,
-      lineHeight: node.label.lineHeight,
+      width: node.w - style.paddingX * 2,
+      height: node.label.box.textHeight,
       fill: style.text,
       fontWeight: style.weight,
+      align: 'center',
     })
     let footer = ''
     if (node.footer !== null) {
@@ -255,6 +260,7 @@ export function renderMindmap(doc) {
     kind: 'mindmap',
     id: doc.id,
     schema: ILLUSTRATION_SCHEMA_VERSION,
+    head: usesMath ? mathStyleElement() : '',
     body: `<g data-mi-layer="edges">${edgeBody.join('')}</g><g data-mi-layer="nodes">${nodeBody}</g>`,
   })
   return { svg, width, height }
