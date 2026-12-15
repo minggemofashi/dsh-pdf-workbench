@@ -414,7 +414,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [5, 5])
+  [enOcr.parserVersion, PARSER_VERSION], [6, 6])
 
 /* --------------------------- parser v4: one printed section, one entry -- */
 // The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed

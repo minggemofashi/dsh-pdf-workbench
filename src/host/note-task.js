@@ -76,6 +76,7 @@ import {
 import { writeNoteLog } from './note-log.js'
 import { projectNoteMarkdown } from './note-projection.js'
 import { ocrAllowFor, ocrPaths, readOcrAllow } from './ocr.js'
+import { maskIncompletePages } from './reading-units.js'
 import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
 
@@ -662,7 +663,7 @@ async function readOcrCandidate(libraryDir, book, code) {
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ ok: true, provider: 'text' | 'ocr', text: string, quality: 'ok' | 'low', mtimeMs: number, scan: boolean } | { ok: false, status: number, code: string, message: string }>} the choice or the refusal.
+ * @returns {Promise<{ ok: true, provider: 'text' | 'ocr', text: string, quality: 'ok' | 'low', mtimeMs: number, scan: boolean, needsReview?: number[] } | { ok: false, status: number, code: string, message: string }>} the choice or the refusal.
  */
 async function chooseNoteText(libraryDir, book, code) {
   const textPath = chapterTextPath(libraryDir, book, code)
@@ -683,7 +684,7 @@ async function chooseNoteText(libraryDir, book, code) {
     return refuse(409, 'no-ocr', '这是扫描章：需要先完成 OCR，且识别质量可用（覆盖率 ≥80% 且没有待复核页）')
   }
   if (ocrUsable && ocr !== null) {
-    return { ok: true, provider: 'ocr', text: ocr.markdown, quality: 'ok', mtimeMs: ocr.mtimeMs, scan }
+    return { ok: true, provider: 'ocr', text: ocr.markdown, quality: 'ok', mtimeMs: ocr.mtimeMs, scan, needsReview: ocr.needsReview }
   }
   if (text === null || textInfo === null) {
     // Unreachable: the refusals above cover every case without a usable text
@@ -804,7 +805,11 @@ export function describeNoteCardErrors(errors) {
 function addressLine(address, entry) {
   const title = String(entry.title ?? '').replace(/\s+/gu, ' ').slice(0, 240)
   const page = Number(entry.page) > 0 ? `p.${Math.round(Number(entry.page))}` : ''
-  return `${address} | ${entry.kind} | ${title} | ${page}`
+  // A slide/handout point row is a theorem-family record with kind `point`,
+  // but its index kind is `guide` (it owns a free-form 要点 card, not a
+  // theorem card). Show the real row type so the model can tell them apart.
+  const kind = entry.family === 'theorem' && entry.record?.kind === 'point' ? 'point' : entry.kind
+  return `${address} | ${kind} | ${title} | ${page}`
 }
 
 /**
@@ -858,6 +863,7 @@ export function noteTaskPrompt(input) {
     lines.push(line)
     chars += line.length + 1
   }
+  const pointAddresses = entries.filter(([address]) => address.startsWith('point-')).map(([address]) => address)
   const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
   const label = section === null ? '' : sectionLabelOf(section)
   const fromPage = section === null ? 0 : Math.max(1, Math.round(Number(section.page)) || 1)
@@ -880,6 +886,11 @@ export function noteTaskPrompt(input) {
     '地址必须逐字复制；proof/step 地址本身已包含 thm-/lem-/cor- 段（例：`proof-thm-thm-2.3.2`），不要删掉任何一段；不确定就少写。',
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
+    ...(pointAddresses.length === 0 ? [] : [
+      `本节索引里有 ${pointAddresses.length} 个 point-… 地址（kind 记作 point）：它们是幻灯片/讲义按页分组的『要点卡』，不是定理、定义或例。每个 point 地址都必须写一张 guide-card：fields.name 是 4–12 字小标题；text 按该组页码范围，把概念、结论、推导步骤、条件、公式与数值按原文顺序写成逐条要点（可去掉重复句，不能只剩一句结论）。这一类正文没有别的地方可写，不要跳过任何 point 地址。`,
+      '要点卡示例：{"address":"point-…","blocks":[{"type":"guide-card","fields":{"name":"导体的静电平衡"},"text":"- …\\n- …"}]}',
+    ]),
+    ...(pointAddresses.length === 0 ? [] : ['']),
     'blocks 类型（只用下面两种：guide-card 与 guide-gap；不要输出 qa、guide-derivation、exercise）：',
 '- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（一句话，≤200 字，中文按字计、$…$ 或 $$…$$ 里的公式不计；只写这条定理的哪一条/哪个条件、用在哪一步、于是得到什么，可以带 1–2 个关键式子，不要复述题面、不要写计算过程、不要写「于是这个例子说明了…」这类空话）。例子的 guide-card 不要写 text、不要抄原文——原文在页面上本来就有；不写 condition/conclusion/trigger。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。笔记只收定义、定理、例子；书上的背景、历史、前言式叙述（这门学科为什么要研究它、本章如何安排之类）一律不要写进任何卡片——这类内容由答疑去讲，用户要求时才由「收入笔记」落成问答卡，且不超过 300 字、讲故事式、形象简明。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
@@ -1616,7 +1627,7 @@ function capLogText(value, limit) {
 /* ------------------------------------------------------- 使用总结 (usage) -- */
 
 /** The source kinds the note TOC lists as reference cards. */
-const USAGE_TOC_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex', 'exr'])
+const USAGE_TOC_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex', 'exr', 'point'])
 
 /**
  * The plain text of one block (its `text` and named fields), for structure
@@ -3734,7 +3745,13 @@ async function beginNoteTask(input) {
   if (chosen.scan && scanMap.trim() === '') {
     return refuse(409, 'no-text', '扫描章还没有快速浏览地图：请先重建本章共享前缀，再生成笔记')
   }
-  const chapterText = chosen.text
+  // An OCR page the recogniser flagged (finish_reason !== 'stop') is masked in
+  // the text the model reads: c18's page 17 was 19k characters of `**+**` and
+  // would otherwise eat the whole section budget. The source record above was
+  // built from the original text, so addresses/page windows are unchanged.
+  const chapterText = chosen.provider === 'ocr'
+    ? maskIncompletePages(chosen.text, chosen.needsReview)
+    : chosen.text
   // 3. The model route. Without one the branch would be created only to fail.
   let model = null
   try {
@@ -3812,7 +3829,7 @@ async function beginNoteTask(input) {
     }
     sectionAddresses = noteSectionAddresses(prepared.source, target, range)
     if (!chosen.scan) {
-      const sliced = sliceChapterTextByPages(chosen.text, range.page, range.pageEnd)
+      const sliced = sliceChapterTextByPages(chapterText, range.page, range.pageEnd)
       if (sliced.marked && sliced.text !== '') {
         sectionText = sliced.text
         slice = 'pages'
@@ -3828,7 +3845,7 @@ async function beginNoteTask(input) {
     // chapter map, so the model does not spend its first steps re-reading them
     // with pdf_text. A miss is not an error: the prompt keeps the old fallback.
     if (chosen.scan) {
-      scanSection = await readSectionScanText(library.libraryDir, book, code, chosen, target)
+      scanSection = await readSectionScanText(library.libraryDir, book, code, { ...chosen, text: chapterText }, target)
     }
   }
   // `only` and the section window intersect: a run that asked for both may

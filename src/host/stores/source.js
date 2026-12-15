@@ -31,7 +31,9 @@ export const SOURCE_FORMAT = 1
 export const SOURCE_VERSION = 1
 
 /** Every kind a theorem-like row may carry; anything else is stored as `thm`. */
-const KINDS = new Set(['thm', 'def', 'lem', 'cor', 'prop', 'ex', 'ax', 'exr'])
+// `point` (2026-12-15): a slide/handout page-group "要点" row. It shares the
+// theorem table shape (id, page, pageEnd) but is not a printed theorem.
+const KINDS = new Set(['thm', 'def', 'lem', 'cor', 'prop', 'ex', 'ax', 'exr', 'point'])
 
 /** One path segment: no separators, no traversal, no drive colon. */
 const SEGMENT = /^[^\\/:*?"<>|]{1,200}$/u

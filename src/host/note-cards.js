@@ -200,6 +200,8 @@ const THEOREM_CARD_KINDS = new Map([
   ['def', 'definition'],
   ['ex', 'example'],
   ['exr', 'exercise'],
+  // A slide/handout page-group card: free-form 要点 text, not a printed theorem.
+  ['point', 'guide'],
 ])
 
 /** Theorem `kind` → printed label. */
@@ -212,6 +214,7 @@ const THEOREM_LABELS = new Map([
   ['def', '定义'],
   ['ex', '例'],
   ['exr', '习题'],
+  ['point', '要点'],
 ])
 
 /** A Markdown fence line: ```` ``` ````, ```` ```json ````, or `~~~`. */

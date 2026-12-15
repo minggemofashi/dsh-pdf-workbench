@@ -174,6 +174,42 @@ const COVERAGE_TEXT = [
 const COVERAGE_MISSING = ['thm-thm-1.3', 'thm-thm-1.7', 'thm-thm-1.11', 'thm-thm-1.15']
 
 /**
+ * A slide-shaped chapter (2026-12-15): only `18-1`-style section numbers,
+ * a contents page, and almost no theorem labels. The reading-unit layer has
+ * to find the two sections and give each page group a point address.
+ */
+const SLIDE_TEXT = [
+  '## 第 1 页',
+  '',
+  '# 本章导览',
+  '',
+  '本章从静电学的基本现象讲起。',
+  '',
+  '## 第 2 页',
+  '',
+  '## 目录',
+  '',
+  '18-1 静电场中的导体',
+  '',
+  '18-2 静电场中的电介质',
+  '',
+  '18-3 电容 电容器',
+  '',
+  ...Array.from({ length: 12 }, (_, index) => [
+    `## 第 ${3 + index} 页`,
+    '',
+    index === 0 ? '# 18-1 静电场中的导体' : `第 ${3 + index} 页的幻灯片要点 ${index}。`,
+    '',
+  ].join('\n')),
+  ...Array.from({ length: 10 }, (_, index) => [
+    `## 第 ${15 + index} 页`,
+    '',
+    index === 0 ? '# 18-2 静电场中的电介质' : `第 ${15 + index} 页的电介质要点 ${index}。`,
+    '',
+  ].join('\n')),
+].join('\n')
+
+/**
  * One section with 24 addressed entries: the section card plus 15 定理 and 8
  * 习题 (`exr`). The note task never writes 习题, and the section's own row is a
  * heading rather than a card (2026-12-14), so 15 addresses are expected.
@@ -229,7 +265,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -282,6 +318,7 @@ const chapterTexts = {
   // written by `coverageSource`, the text only has to be a usable chapter.
   c20: COVERAGE_TEXT,
   c21: COVERAGE_TEXT,
+  c22: SLIDE_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -1773,6 +1810,18 @@ ok('a rerun fills missing classes without duplicating the first block',
       allowedTask.state === 'done' && allowedTask.code === 'c14'
       && allowedLog.prefix.provider === 'ocr' && allowedLog.prefix.scan === true, allowedLog.prefix)
   }
+  const maskedHarness = makeHarness({ output: CARD_OUTPUT })
+  const maskedStart = await startTask(maskedHarness, 'book1', 'c14', { scope: 'section', section: '1.1' })
+  ok('an allowed scan section starts with its reading unit',
+    maskedStart.statusCode === 202, maskedStart.json)
+  if (maskedStart.statusCode === 202) {
+    await waitTask(maskedHarness, maskedStart.json.taskId, 'done')
+    ok('the allowed scan masks its needsReview page in the section text',
+      typeof maskedHarness.state.sectionText === 'string'
+      && maskedHarness.state.sectionText.includes('第 2 页 OCR 未完整识别，本页内容未提供')
+      && !maskedHarness.state.sectionText.includes('推论 1.2 空集是唯一的。'),
+      maskedHarness.state.sectionText)
+  }
 }
 
 /* ------------------------ scan section: its own pages, no pdf_text -- */
@@ -2854,6 +2903,55 @@ ok('a rerun fills missing classes without duplicating the first block',
     && built.prompt.includes('留『待写』并计入覆盖报告'), built.prompt.slice(0, 1600))
   ok('the prompt index count excludes the 8 exercise addresses',
     built.addresses === 16 && built.listed === 16, { addresses: built.addresses, listed: built.listed })
+}
+
+/* ------------------------- slide chapter: reading units + point cards -- */
+{
+  const slideSource = buildSourceRecord({
+    book: 'book1', code: 'c22', text: SLIDE_TEXT, provider: 'text', quality: 'ok', pdf: null,
+  })
+  const slidePoints = slideSource.theorems.filter(theorem => theorem.kind === 'point')
+  const firstSection = slideSource.sections.find(section => section.number === '18.1')
+  const firstPoints = slidePoints.filter(theorem => theorem.page >= 3 && theorem.page <= 14)
+  ok('the slide chapter is parsed into 18.1 / 18.2 reading units with point addresses',
+    firstSection !== undefined && firstSection.page === 3
+    && slideSource.sections.some(section => section.number === '18.2' && section.page === 15)
+    && firstPoints.length === 1 && firstPoints[0].pageEnd === 14, {
+      sections: slideSource.sections.map(section => [section.id, section.page]),
+      points: slidePoints.map(theorem => [theorem.id, theorem.page, theorem.pageEnd]),
+    })
+
+  const slideHarness = makeHarness({
+    output: JSON.stringify({
+      address: firstPoints[0].id,
+      blocks: [{
+        type: 'guide-card',
+        fields: { name: '导体静电平衡' },
+        text: '- 静电感应\n- 静电平衡时导体内部场强为零',
+      }],
+    }),
+  })
+  const slideStarted = await startTask(slideHarness, 'book1', 'c22', { scope: 'section', section: firstSection.id })
+  ok('a slide section starts by its reading-unit id',
+    slideStarted.statusCode === 202 && typeof slideStarted.json.taskId === 'string', slideStarted.json)
+  const slideTask = await waitTask(slideHarness, slideStarted.json.taskId, 'done')
+  const slideLog = await waitTaskLog(slideHarness, slideStarted.json.taskId)
+  ok('the slide section prompt offers only this unit\'s point and requires its 要点 card',
+    slideLog.prompt.includes(`${firstPoints[0].id} | point | 要点 第 3–14 页 | p.3`)
+    && slideLog.prompt.includes('每个 point 地址都必须写一张 guide-card')
+    && slideLog.prompt.includes('第 3–14 页')
+    && slideLog.prompt.includes('共 2 个') // s-18.1 + point-18.1-1
+    && !slideLog.prompt.includes('point-18.2-1'), slideLog.prompt.slice(-1200))
+  ok('the slide task writes its point card and reports 1/1 coverage',
+    slideTask.state === 'done' && slideTask.coverage?.expected === 1 && slideTask.coverage?.written === 1
+    && slideTask.coverage?.missing?.length === 0, slideTask.coverage)
+  const slideNotebook = await readChapterNotebook(slideHarness, 'c22')
+  const pointCard = slideNotebook.cards.find(card => card.address === firstPoints[0].id)
+  ok('the point card is a guide card titled by its page group',
+    pointCard !== undefined && pointCard.kind === 'guide' && pointCard.title === '要点 第 3–14 页'
+    && pointCard.blocks[0]?.fields?.name === '导体静电平衡', pointCard)
+  ok('the slide task does not write the next unit\'s point address',
+    slideNotebook.cards.every(card => card.address !== 'point-18.2-1'), slideNotebook.cards.map(card => card.address))
 }
 
 /* --------------------------------------------------- done-report -- */

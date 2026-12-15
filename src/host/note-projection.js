@@ -211,7 +211,9 @@ const TOC_LIMIT = 200
  * Proofs and steps are theorem-family cards too, but their records have no
  * `kind`, so they stay out — a TOC of every proof would bury the sections.
  */
-const TOC_SOURCE_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex', 'exr'])
+// `point` (2026-12-15): a slide/handout page-group 要点 row. It is a normal
+// 待写 / 条目 reference on the skeleton, just not a printed theorem.
+const TOC_SOURCE_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex', 'exr', 'point'])
 
 /** The prefix `html-render.js` uses for a note-card address anchor. */
 const ADDRESS_ANCHOR_PREFIX = 'addr-'

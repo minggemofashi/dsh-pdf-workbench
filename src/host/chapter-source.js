@@ -30,6 +30,7 @@
  *
  * @module dsh-pdf-workbench/chapter-source
  */
+import { applyReadingUnits } from './reading-units.js'
 
 /** On-disk schema version of a source record. */
 export const SOURCE_FORMAT = 1
@@ -42,7 +43,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 5
+export const PARSER_VERSION = 6
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -1142,7 +1143,10 @@ function readPdf(value) {
  */
 export function buildSourceRecord(input) {
   const source = input !== null && typeof input === 'object' ? input : {}
-  const parsed = parseChapterSource(source)
+  // Slides and handouts often have no `1.1`-style section number. When the
+  // ordinary parser found (almost) no section, the reading-unit layer adds
+  // the page-based units and `point` addresses (parser generation 6).
+  const parsed = applyReadingUnits(parseChapterSource(source), typeof source.text === 'string' ? source.text : '')
   return {
     format: SOURCE_FORMAT,
     version: SOURCE_VERSION,
