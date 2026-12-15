@@ -68,7 +68,7 @@
 dsh plugin add dsh-pdf-workbench@2.0.0
 ```
 
-完整说明见 [README](README.md) 与 [完整使用手册](docs/USER-GUIDE.md)。
+完整说明见 [README](README.md)。
 
 ## v1.8.0（2026-12-08）
 

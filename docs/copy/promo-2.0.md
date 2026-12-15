@@ -1,14 +1,16 @@
 # 2.0 宣传面清单（发布时照着做）
 
-> 2026-12-14。仓库内能做的已落到 `README.md`、`docs/USER-GUIDE.md`、`locale/*.json`、`package.json`、截图与 `docs/DETAIL.md`。
+> 2026-12-14。仓库内能做的已落到 `README.md`、`locale/*.json`、`package.json`、截图与 `docs/DETAIL.md`。
 >
 > **发布后状态（2026-12-14 晚）**：2.0.0 已发 GitHub Release（zip + tgz）与 npm；GitHub About 的 description / homepage / topics 已填。市场 PR [#23112](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/23112) 仍 open（等待上游合并与 Sync READMEs）；dshfind 仍显示旧缓存（1.8.0 / 暂无描述）。下面第 2、3 节的「待发布时手工填」保留为当时清单，实际执行记录见 `docs/changes/v2.0.0.md` 的 CI 发布记录。
+>
+> **2026-12-15 更新**：用户要求 README 改回手册式——开篇先讲「和 AI 对话」、功能一览、最近三版的更新说明，详细操作全部留在 README；`docs/USER-GUIDE.md` 已并回 README，只留指针。市场 PR 已合并，dshfind 已更新到 2.0.0。
 
 ## 1. 已经落到仓库里的
 
-- `README.md`：落地页（定位 → 主图 → 三步开始 → 2.0 笔记 / 答疑 / 习题 / HTML 分栏 → 完整 PDF 能力 → 适合谁 → 环境 → 作者手记 → 更新反馈）。
-- `docs/USER-GUIDE.md`：完整使用手册（原来的长内容搬到这里，并更新 2.0 口径）。
-- `docs/copy/readme-rules.md`：README 规则改为落地页 + 手册的 2.0 规则；旧的固定骨架停用。
+- `README.md`：手册式（和 AI 边读边问 → 功能一览 → 最近三个版本的更新说明 → 开始之前 → 完整操作手册）。
+- `docs/USER-GUIDE.md`：已并回 README，只保留指向 README 的指针（2026-12-15）。
+- `docs/copy/readme-rules.md`：README 规则按 2026-12-15 用户要求改回手册式。
 - `package.json`：description / keywords 更新（version 仍是 1.8.0，等 CI 发版时升 2.0.0）。
 - `locale/zh.json`、`locale/en.json`：`meta.title`、`meta.description` 更新；`meta.detail` 仍指向 `docs/DETAIL.md`，预览图换成新的主图。
 - `screenshots.json` + `assets/screenshot-*.jpg`：10 张 1600×1000 新 UI 截图；删除旧 UI 截图；`screenshot-home.jpg` 已遮掉本机路径。
