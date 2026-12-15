@@ -27,6 +27,7 @@ import { GITHUB_URL, PYTHON_URL, TEXLIVE_URL } from '../../shared/links.js'
 import { format, translate } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, STORAGE_KEEP_DAYS_KEY } from '../../shared/storage-keys.js'
+import { figureAddonAvailable } from './addons.js'
 import {
   SHORTCUT_ACTIONS, WORKFLOWS, bindingLabel, bindingList, bindingOf, isPortableSetting, loadAiCatalog,
   readAiChoice, readImportSplitChoice, readOutputMode, readPageCacheLimit, readPrefBool, readShortcutBindings,
@@ -163,6 +164,88 @@ import {
           : null)
     }
 
+    /**
+     * The rows of the AI models tab, in display order. 整章翻译 and 阅读器会话
+     * always exist; 绘图 belongs to the optional dsh-math-figure add-on, so its
+     * row (and the note that says when it calls a model) only appears while the
+     * add-on list reports it installed and enabled.
+     * @param {object[]} addons - rows from `GET /pdfdesk/addons`.
+     * @returns {Array<{ kind: string, label: string, imagesOnly: boolean, hintKey?: string }>} the rows.
+     */
+    function aiModelRows(addons) {
+      const rows = [
+        { kind: 'translate', label: format('settingsAiTranslate'), imagesOnly: true },
+        { kind: 'session', label: format('settingsAiSession'), imagesOnly: false },
+      ]
+      if (figureAddonAvailable(addons)) {
+        rows.push({ kind: 'figure', label: format('settingsAiFigure'), imagesOnly: false, hintKey: 'settingsAiFigureHint' })
+      }
+      return rows
+    }
+
+    /**
+     * One AI feature's row: follow the deployment default or pin one model from
+     * the inventory DSH actually exposes. `row.hintKey` adds its note below the
+     * row (绘图 explains that it only calls a model on a click). Exported so
+     * the plain-Node render can pin the gated row and both choice states.
+     * @param {{ row: { kind: string, label: string, imagesOnly?: boolean, hintKey?: string }, catalog: object, choice: object, onChoose: Function }} props - the row, the model inventory, the stored choice and its writer.
+     * @returns {import('react').ReactElement} the row and its optional note.
+     */
+    function AiModelRow(props) {
+      const { row, catalog, choice, onChoose } = props
+      const following = choice.mode !== 'pinned'
+      const current = following ? catalog.default : choice
+      const currentValue = current === null || current === undefined ? '' : `${current.provider}|${current.model}`
+      const groups = catalog.providers.map(provider => ({
+        provider,
+        models: (Array.isArray(provider.models) ? provider.models : []).filter(model => row.imagesOnly !== true
+          || (Array.isArray(model.modalities) && model.modalities.includes('image'))),
+      })).filter(group => group.models.length > 0)
+      const known = groups.some(group => group.models.some(model => `${group.provider.id}|${model.id}` === currentValue))
+      return h(React.Fragment, null,
+        h('div', { className: 'md-settings-row' },
+          h('span', { title: format('settingsAiHint') }, row.label),
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small',
+            title: format('settingsAiFollowHint'),
+            onClick: () => {
+              if (!following) {
+                onChoose(row.kind, { mode: 'follow' })
+                return
+              }
+              if (catalog.default !== null) {
+                onChoose(row.kind, {
+                  mode: 'pinned',
+                  provider: catalog.default.provider,
+                  model: catalog.default.model,
+                })
+              }
+            },
+          }, `${format('settingsAiFollow')}：${following ? format('settingsAiOn') : format('settingsAiOff')}`),
+          h('select', {
+            className: 'md-settings-input',
+            value: currentValue,
+            'aria-label': row.label,
+            onChange: event => {
+              const parts = String(event.target.value).split('|')
+              if (parts.length !== 2 || parts[0] === '') return
+              onChoose(row.kind, { mode: 'pinned', provider: parts[0], model: parts[1] })
+            },
+          },
+            currentValue === '' ? h('option', { value: '' }, format('settingsAiNoDefault')) : null,
+            currentValue !== '' && !known
+              ? h('option', { value: currentValue }, `${current.provider} / ${current.model}`)
+              : null,
+            groups.map(group => h('optgroup', { key: group.provider.id, label: group.provider.name },
+              group.models.map(model => h('option', {
+                key: `${group.provider.id}|${model.id}`,
+                value: `${group.provider.id}|${model.id}`,
+              }, model.name))))
+          )
+        ),
+        row.hintKey === undefined ? null : h('p', { className: 'md-settings-note' }, format(row.hintKey)))
+    }
+
     function SettingsDialog(props) {
       const hostUi = useHostUi()
       const paper = usePaperMode()
@@ -235,6 +318,7 @@ import {
       const [aiChoices, setAiChoices] = useState(() => ({
         translate: readAiChoice('translate'),
         session: readAiChoice('session'),
+        figure: readAiChoice('figure'),
       }))
       const [aiProbe, setAiProbe] = useState(null)
       const [aiProbeBusy, setAiProbeBusy] = useState(false)
@@ -1855,14 +1939,11 @@ import {
           })
         )
       )
-      // One row per AI feature. Each row follows the deployment default or pins
-      // one model from the providers DSH actually has; the choice is stored per
-      // feature, never written back to DSH.
-      const aiRows = [
-        { kind: 'translate', label: format('settingsAiTranslate'), imagesOnly: true },
-        { kind: 'session', label: format('settingsAiSession'), imagesOnly: false },
-      ]
-      const aiValue = (provider, model) => `${provider}|${model}`
+      // One row per AI feature (see `aiModelRows`: the figure row only exists
+      // while its add-on is installed and enabled). Each row follows the
+      // deployment default or pins one model from the providers DSH actually
+      // has; the choice is stored per feature, never written back to DSH.
+      const aiRows = aiModelRows(props.addons)
       const aiPane = h(React.Fragment, null,
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('settingsAiHeading')),
@@ -1880,58 +1961,13 @@ import {
               h('p', { className: 'md-settings-note' }, format('settingsAiHint')),
               h('p', { className: 'md-settings-note' }, format('settingsAiStorage')),
               h('p', { className: 'md-settings-note' }, format('settingsAiDisclaimer')),
-              ...aiRows.map(row => {
-                const choice = aiChoices[row.kind]
-                const following = choice.mode !== 'pinned'
-                const current = following ? aiCatalog.default : choice
-                const currentValue = current === null ? '' : aiValue(current.provider, current.model)
-                const groups = aiCatalog.providers.map(provider => ({
-                  provider,
-                  models: provider.models.filter(model => row.imagesOnly !== true
-                    || (Array.isArray(model.modalities) && model.modalities.includes('image'))),
-                })).filter(group => group.models.length > 0)
-                const known = groups.some(group => group.models.some(model => aiValue(group.provider.id, model.id) === currentValue))
-                return h('div', { key: row.kind, className: 'md-settings-row' },
-                  h('span', { title: format('settingsAiHint') }, row.label),
-                  h(KitButton, {
-                    type: 'button', className: 'md-btn md-btn-small',
-                    title: format('settingsAiFollowHint'),
-                    onClick: () => {
-                      if (!following) {
-                        chooseAi(row.kind, { mode: 'follow' })
-                        return
-                      }
-                      if (aiCatalog.default !== null) {
-                        chooseAi(row.kind, {
-                          mode: 'pinned',
-                          provider: aiCatalog.default.provider,
-                          model: aiCatalog.default.model,
-                        })
-                      }
-                    },
-                  }, `${format('settingsAiFollow')}：${following ? format('settingsAiOn') : format('settingsAiOff')}`),
-                  h('select', {
-                    className: 'md-settings-input',
-                    value: currentValue,
-                    'aria-label': row.label,
-                    onChange: event => {
-                      const parts = String(event.target.value).split('|')
-                      if (parts.length !== 2 || parts[0] === '') return
-                      chooseAi(row.kind, { mode: 'pinned', provider: parts[0], model: parts[1] })
-                    },
-                  },
-                    currentValue === '' ? h('option', { value: '' }, format('settingsAiNoDefault')) : null,
-                    currentValue !== '' && !known
-                      ? h('option', { value: currentValue }, `${current.provider} / ${current.model}`)
-                      : null,
-                    groups.map(group => h('optgroup', { key: group.provider.id, label: group.provider.name },
-                      group.models.map(model => h('option', {
-                        key: aiValue(group.provider.id, model.id),
-                        value: aiValue(group.provider.id, model.id),
-                      }, model.name))))
-                  )
-                )
-              }),
+              ...aiRows.map(row => h(AiModelRow, {
+                key: row.kind,
+                row,
+                catalog: aiCatalog,
+                choice: aiChoices[row.kind],
+                onChoose: chooseAi,
+              })),
               aiCatalog.failures.length === 0
                 ? null
                 : h('p', { className: 'md-settings-note' },
@@ -2028,7 +2064,9 @@ import {
     }
 
 export {
+  AiModelRow,
   HeatLevelField,
   HeatmapStyleField,
   SettingsDialog,
+  aiModelRows,
 }

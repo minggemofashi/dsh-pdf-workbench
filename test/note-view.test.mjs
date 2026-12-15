@@ -1,5 +1,5 @@
 /**
- * N4: the saved chapter-notes view (全程 / 精品 + print), client half.
+ * N4: the saved chapter-notes view (全部 / 节选 + print), client half.
  *
  *   node test/note-view.test.mjs
  *
@@ -209,7 +209,7 @@ ok('the zone panel spans the notes row, not a narrow box',
   && zonePanelHtml.includes('left:8px')
   && !zonePanelHtml.includes('top:56px'), zonePanelHtml.slice(0, 500))
 ok('both views are offered with a pressed state',
-  zonePanelHtml.includes('>全程</button>') && zonePanelHtml.includes('>精品</button>')
+  zonePanelHtml.includes('>全部</button>') && zonePanelHtml.includes('>节选</button>')
   && zonePanelHtml.includes('aria-pressed="true"') && zonePanelHtml.includes('aria-pressed="false"'), zonePanelHtml.slice(0, 700))
 ok('the panel reads the Host page', zonePanelHtml.includes('正在读取笔记…'))
 ok('print starts disabled while the page loads', /<button[^>]*disabled=""[^>]*>打印<\/button>/u.test(zonePanelHtml), zonePanelHtml.slice(-500))
@@ -272,8 +272,8 @@ ok('a lit tab entry reads as pressed',
 ok('the notebook stage is exported for the two surfaces', typeof NoteViewStage === 'function')
 const stageHtml = renderToStaticMarkup(createElement(NoteViewStage, { bookId: 'b', code: 'c', fill: false, active: true }))
 ok('the tab stage carries its own view switch and print',
-  stageHtml.includes('md-note-stage') && stageHtml.includes('>全程</button>')
-  && stageHtml.includes('>精品</button>') && stageHtml.includes('>打印</button>'), stageHtml.slice(0, 600))
+  stageHtml.includes('md-note-stage') && stageHtml.includes('>全部</button>')
+  && stageHtml.includes('>节选</button>') && stageHtml.includes('>打印</button>'), stageHtml.slice(0, 600))
 ok('the tab stage has no close button of its own', !stageHtml.includes('md-note-view-panel'))
 // B2 (2026-12-11): the stage is also the generation surface; with no task it
 // keeps B1's saved page and always ends on the fixed action footer.
@@ -497,8 +497,14 @@ const NOTE_VIEW_KEYS = [
 ok('every view key exists in zh', NOTE_VIEW_KEYS.every(key => typeof zh[key] === 'string' && zh[key] !== ''))
 ok('every view key exists in en', NOTE_VIEW_KEYS.every(key => typeof en[key] === 'string' && en[key] !== ''))
 ok('the view names are the agreed copy',
-  zh.noteViewFull === '全程' && zh.noteViewPolished === '精品'
+  zh.noteViewFull === '全部' && zh.noteViewPolished === '节选'
+  && zh.noteViewHint.includes('全部 / 节选')
+  && en.noteViewFull === 'All' && en.noteViewPolished === 'Excerpts'
+  && en.noteViewHint.includes('all / excerpts')
   && zh.noteView === '查看笔记' && zh.noteViewFailed.includes('{message}'))
+ok('the gallery entry stays out of the saved-notes switch while the add-on is unknown',
+  !stageHtml.includes('本章图库') && !zonePanelHtml.includes('本章图库'),
+  { stage: stageHtml.slice(0, 500), panel: zonePanelHtml.slice(0, 700) })
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 process.exit(failures === 0 ? 0 : 1)

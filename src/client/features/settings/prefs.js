@@ -62,12 +62,16 @@ import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY
       { id: 'math', labelKey: 'workflowMath', descKey: 'workflowMathDesc' },
     ])
 
-    /** The stored model choice of one AI feature, keyed by feature. */
-    const AI_CHOICE_KEYS = { translate: 'pdfdesk:ai:translate', session: 'pdfdesk:ai:session' }
+    /**
+     * The stored model choice of one AI feature, keyed by feature. The
+     * illustration workbench (dsh-math-figure) reads `pdfdesk:ai:figure` itself
+     * when it builds a generation request; this bundle only writes it.
+     */
+    const AI_CHOICE_KEYS = { translate: 'pdfdesk:ai:translate', session: 'pdfdesk:ai:session', figure: 'pdfdesk:ai:figure' }
 
     /**
      * The model choice one AI feature remembers.
-     * @param {string} kind - translate | session.
+     * @param {string} kind - translate | session | figure.
      * @returns {{ mode: 'follow' } | { mode: 'pinned', provider: string, model: string }} the choice.
      */
     function readAiChoice(kind) {
@@ -88,7 +92,7 @@ import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY
 
     /**
      * Remember the model choice of one AI feature.
-     * @param {string} kind - translate | session.
+     * @param {string} kind - translate | session | figure.
      * @param {object} choice - the choice to store.
      * @returns {void}
      */

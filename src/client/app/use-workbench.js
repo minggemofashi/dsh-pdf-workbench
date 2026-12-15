@@ -1170,7 +1170,19 @@ import { setSettingsHandler } from './settings-request.js'
         addonBusy,
         addonError,
         installAddon,
+        refreshAddons,
       } = useAddons({ showNotice })
+
+      // The Settings dialog is where the add-on state is read, so re-read it
+      // whenever that dialog opens: an add-on installed, enabled or disabled in
+      // the DSH Plugin Manager while this page stayed mounted is then seen by
+      // the AI 绘图 row and by the notes' 本章图库 entry (both read `addons`).
+      // Installing from the dialog already refreshes the rows itself.
+      useEffect(() => {
+        if (!settingsOpen) return undefined
+        void refreshAddons()
+        return undefined
+      }, [settingsOpen, refreshAddons])
 
 
       /** Load the bundled sample library's manifest once the libraries page opens. */      useEffect(() => {

@@ -12,6 +12,7 @@ import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
 import { ExercisePicker, pickerActBody, pickerSubmitBody } from '../../features/notes/exercise-picker.js'
+import { figureAddonAvailable } from '../../features/settings/addons.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
 import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
@@ -50,6 +51,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
      */
     function ReaderPaneBody(paneProps) {
       const {
+        addons,
         artifacts,
         backToShelf,
         book,
@@ -92,6 +94,10 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
 
       const bookId = reader === null ? '' : reader.bookId
       const code = reader === null ? '' : reader.code
+      // Illustration entries (the notes page's 本章图库 and the add-on's own
+      // page buttons) belong to the optional dsh-math-figure bundle: only show
+      // them while the add-on list says it is installed and enabled.
+      const figureAddon = figureAddonAvailable(addons)
       // The chapter's printed page range (`11-17`) lives in the catalog, not in
       // the reader's state: the address menu reads it from here to show the
       // book's own page beside the chapter's. A book without a row (a produced
@@ -1206,6 +1212,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           code,
           fill: false,
           active: true,
+          figureAddon,
           // N6b-3: the single column has no second pane, so the click goes to
           // the original PDF page through `openNoteAddress`; the split wires
           // the same resolver to its own panes.
@@ -1241,6 +1248,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // N2b/N3: the same note-page revision the single column's stage key
           // carries, so a hide/restore made in a pane's notes page re-reads there.
           noteRevision: notePageRevision,
+          // The illustration entries ride the same add-on gate as the reader
+          // bar and the notebook stage.
+          figureAddon,
           // S4: a 拆解 answer in the chat pane rewrites this chapter's produced
           // page, and both panes read this one counter for their html tab.
           artifactRevision,
@@ -1298,6 +1308,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // opens/focuses the notebook beside the document instead of mounting
           // the N2c panel; the other half keeps the PDF being read.
           onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 0 : 1),
+          figureAddon,
           onBilingual: openBilingual,
           onStartChat: openChat,
           onEnvRequired: setEnvPrompt,

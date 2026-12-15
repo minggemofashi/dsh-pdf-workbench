@@ -13,6 +13,20 @@ import { format } from '../../shared/locale.js'
 import { useCallback, useEffect, useState } from '../../shared/react.js'
 
 /**
+ * Whether the optional illustration bundle (`dsh-math-figure`) is installed
+ * and enabled right now. Everything illustration-specific on the workbench is
+ * gated on this: without the bundle there is no workbench to open and no model
+ * choice to make. An unreadable list or an unknown state counts as unavailable.
+ * @param {object[]} addons - rows from `GET /pdfdesk/addons`.
+ * @returns {boolean} true only when the row says installed and not disabled.
+ */
+export function figureAddonAvailable(addons) {
+  if (!Array.isArray(addons)) return false
+  const row = addons.find(item => item !== null && typeof item === 'object' && item.key === 'math-figure')
+  return row !== undefined && row.installed === true && row.enabled !== false
+}
+
+/**
  * @param {{ showNotice: Function }} deps - the page's transient notice line.
  * @returns {{ addons: object[], addonBusy: string, addonError: string, installAddon: Function, refreshAddons: Function }} the add-on state and verbs.
  */

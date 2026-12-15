@@ -128,7 +128,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
      * own `doc:<file name>` key, the same key the 100% reader uses; its
      * questions and translation wait for P3's session choice (boss 2026-12-10
      * 10:0x).
-     * @param {{ useTabInfo: Function, pane?: object, menuKey?: string, onOpenNotebook?: Function, onBilingual?: Function, pages?: string }} props - the slot's tab information hook, the pane's document, the split pane's unique menu key, its notebook-tab opener, the split pane's 双语 opener, and the document's printed page range.
+     * @param {{ useTabInfo: Function, pane?: object, menuKey?: string, onOpenNotebook?: Function, onBilingual?: Function, pages?: string, figureAddon?: boolean }} props - the slot's tab information hook, the pane's document, the split pane's unique menu key, its notebook-tab opener, the split pane's 双语 opener, the document's printed page range and whether the illustration add-on is available.
      * @returns {import('react').ReactElement} the preview.
      */
     function SidePdfView(props) {
@@ -2581,6 +2581,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             // The row owns the review entry and its panel; the view entry
             // drops the nested copy it keeps for the 100% reader bar.
             review: false,
+            figureAddon: props.figureAddon === true,
           }),
           h(NotesReviewButton, {
             key: `note-review|${chapterKey(bookId, code)}|${notesReviewRevision}`,

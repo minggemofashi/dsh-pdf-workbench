@@ -659,6 +659,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   pageJump?: { index: number, page: number, nonce: number, tabId: string } | null,
      *   onPageJumpConsumed?: Function,
      *   noteRevision?: number, onNoteWritten?: Function,
+     *   figureAddon?: boolean,
      *   artifactRevision?: number, onArtifactWritten?: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
@@ -1043,6 +1044,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       fill: true,
                       active: true,
                       onOpenAddress: noteAddress,
+                      figureAddon: props.figureAddon === true,
                     })
                     : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
@@ -1058,6 +1060,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // the pane index keeps two panes on one chapter apart, so a menu
                 // action always runs against the pane it was opened in.
                 menuKey: `${props.bookId}:${props.code}:pane:${props.index}`,
+                // The pane's notes row uses the same illustration gate as the
+                // notebook stage it can open.
+                figureAddon: props.figureAddon === true,
                 pane: {
                   // Another chapter's PDF reads from that chapter, not from the
                   // one the workspace is about (P3 W2).
@@ -1106,6 +1111,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      *   bookChapters?: Array<object>, onNotice?: Function, onOpenPage?: Function, onHtmlAction?: Function,
      *   noteRevision?: number, onNoteWritten?: Function,
+     *   figureAddon?: boolean,
      *   artifactRevision?: number, onArtifactWritten?: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
@@ -1744,6 +1750,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             bookTitle: props.bookTitle,
             // N2b/N3: the page's note-page revision, part of the notebook stage key.
             noteRevision: props.noteRevision,
+            // The illustration entries follow the add-on gate from the page.
+            figureAddon: props.figureAddon === true,
             // S4: the produced-page revision, part of the html tab's iframe key.
             artifactRevision: props.artifactRevision,
             onArtifactWritten: props.onArtifactWritten,
@@ -1807,6 +1815,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             bookTitle: props.bookTitle,
             // N2b/N3: the page's note-page revision, part of the notebook stage key.
             noteRevision: props.noteRevision,
+            // The illustration entries follow the add-on gate from the page.
+            figureAddon: props.figureAddon === true,
             // S4: the produced-page revision, part of the html tab's iframe key.
             artifactRevision: props.artifactRevision,
             onArtifactWritten: props.onArtifactWritten,

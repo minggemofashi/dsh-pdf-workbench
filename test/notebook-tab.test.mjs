@@ -4,7 +4,7 @@
  *   node test/notebook-tab.test.mjs
  *
  * Boss's pick: the chapter's saved notes page is a **tab**, in the 100% column
- * and in a split pane, and one tab switches 全程 / 精品 inside itself. This test
+ * and in a split pane, and one tab switches 全部 / 节选 inside itself. This test
  * pins the client half of that contract, plain Node only:
  *   1. `notebook` is a version-1 tab kind: no name, one id per chapter, and no
  *      reader target (so it is never opened as a document);
@@ -333,8 +333,8 @@ if (renderToStaticMarkup !== null) {
   })
   const paneHtml = renderToStaticMarkup(createElement(SplitPane, paneProps([readerTab, notebookTab], 1)))
   ok('a split pane draws the notebook stage in the tab', paneHtml.includes('md-note-stage'), paneHtml.slice(0, 400))
-  ok('the pane stage starts on the 全程 projection', paneHtml.includes('data-note-view="full"'), paneHtml.slice(0, 500))
-  ok('the pane stage offers both views', paneHtml.includes('>全程<') && paneHtml.includes('>精品<'), paneHtml.slice(0, 800))
+  ok('the pane stage starts on the 全部 projection', paneHtml.includes('data-note-view="full"'), paneHtml.slice(0, 500))
+  ok('the pane stage offers both views', paneHtml.includes('>全部<') && paneHtml.includes('>节选<'), paneHtml.slice(0, 800))
   ok('the pane draws no artifact iframe for the notebook', !paneHtml.includes('<iframe'), paneHtml.indexOf('<iframe'))
   ok('the pane draws no PDF viewer either', !paneHtml.includes('class="md-side"'), paneHtml.indexOf('md-side'))
   ok('the pane strip names the notebook tab', paneHtml.includes('title="笔记"'), paneHtml.slice(0, 700))

@@ -6,7 +6,7 @@
  * Boss's pick: one press on the reader/side entry lights the 笔记 tab and
  * starts the chapter task there, the same tab renders the accumulating cards
  * as the throttled `note-preview` page, and when the task ends it becomes the
- * official 全程 / 精品 page. Plain Node only:
+ * official 全部 / 节选 page. Plain Node only:
  *
  *   1. `task-store.js` is the hand-over — one in-memory `book|code` map, a
  *      pending record before the POST, the mapped failure after a 409, a
@@ -284,7 +284,7 @@ const rebuildTag = html => [...html.matchAll(/<button[^>]*>/gu)]
 ok('with no task the stage shows the saved page', savedHtml.includes('正在读取笔记…'), savedHtml.slice(0, 400))
 ok('the saved stage has no live status line', !savedHtml.includes('data-note-task'), savedHtml.slice(0, 300))
 ok('the saved stage keeps both views',
-  savedHtml.includes('>全程</button>') && savedHtml.includes('>精品</button>'), savedHtml.slice(0, 500))
+  savedHtml.includes('>全部</button>') && savedHtml.includes('>节选</button>'), savedHtml.slice(0, 500))
 ok('the stage footer is always on screen and holds the three notebook actions',
   savedHtml.includes('md-note-stage-footer') && savedHtml.includes(zh.noteOrganize)
   && savedHtml.includes(zh.noteRebuild) && savedHtml.includes(zh.insightsDelete), savedHtml.slice(-500))

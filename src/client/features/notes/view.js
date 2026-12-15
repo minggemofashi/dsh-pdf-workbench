@@ -1,5 +1,5 @@
 /**
- * The saved chapter notes view (N4): 全程 / 精品 as one printable page.
+ * The saved chapter notes view (N4): 全部 / 节选 as one printable page.
  *
  * The generated notebook is not re-rendered in the browser. The Host projects
  * it (`projectNoteMarkdown`) and hands back one self-contained HTML document,
@@ -17,7 +17,7 @@
  * @module dsh-pdf-workbench/client/features/notes/view
  */
 import { errorText, requestRaw } from '../../shared/api.js'
-import { NOTEBOOK_CHANGED_EVENT } from '../../shared/events.js'
+import { EXTENSION_ACTION_EVENT, NOTEBOOK_CHANGED_EVENT } from '../../shared/events.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
@@ -66,6 +66,16 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
      * replaced is never written back by an older response.
      */
     const noteHtmlPending = new Map()
+
+    /**
+     * Whether the cached pages were built while the illustration add-on was
+     * available; `null` until a page is read. The Host embeds the companion's
+     * note/page buttons in the page, so a page cached under the other add-on
+     * state must not be shown (its buttons and this surface's gallery entry
+     * would disagree). `syncNoteHtmlFigureAddon` owns this stamp.
+     * @type {boolean | null}
+     */
+    let noteHtmlFigureAddon = null
 
     /**
      * The floating layer's chrome: the N2c panel's tokens, no new rules. This is
@@ -348,6 +358,22 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
     function clearNoteHtmlCache() {
       noteHtmlCache.clear()
       noteHtmlPending.clear()
+      noteHtmlFigureAddon = null
+    }
+
+    /**
+     * Record the add-on state the next page is read under and drop the cached
+     * pages when it changed. A mounted note view calls this before its fetch
+     * effect and re-reads when it returns true.
+     * @param {boolean} available - whether dsh-math-figure is installed and enabled.
+     * @returns {boolean} true when cached pages were dropped.
+     */
+    function syncNoteHtmlFigureAddon(available) {
+      const next = available === true
+      const changed = noteHtmlFigureAddon !== null && noteHtmlFigureAddon !== next
+      if (changed) clearNoteHtmlCache()
+      noteHtmlFigureAddon = next
+      return changed
     }
 
     /**
@@ -497,6 +523,56 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
      */
     function noteViewLabel(view) {
       return view === 'polished' ? format('noteViewPolished') : format('noteViewFull')
+    }
+
+    /**
+     * The event detail that opens the illustration workbench's chapter gallery.
+     * The optional add-on's browser bridge listens for the shared extension
+     * event; the same shape the note page's own companion buttons announce.
+     * @param {string} bookId - the open book.
+     * @param {string} code - the open chapter.
+     * @returns {{ action: string, bookId: string, code: string, address: string, text: string }} the detail.
+     */
+    function figureGalleryDetail(bookId, code) {
+      return {
+        action: 'ext-math-figure-gallery',
+        bookId: textOf(bookId),
+        code: textOf(code),
+        address: '',
+        text: format('figureGallery'),
+      }
+    }
+
+    /**
+     * Ask the optional illustration add-on to open this chapter's gallery. No
+     * listener (add-on missing or disabled) leaves this a no-op; the entry is
+     * only rendered while the add-on is available.
+     * @param {string} bookId - the open book.
+     * @param {string} code - the open chapter.
+     * @returns {boolean} true when the event was dispatched.
+     */
+    function openFigureGallery(bookId, code) {
+      if (typeof window === 'undefined' || typeof CustomEvent !== 'function') return false
+      window.dispatchEvent(new CustomEvent(EXTENSION_ACTION_EVENT, { detail: figureGalleryDetail(bookId, code) }))
+      return true
+    }
+
+    /**
+     * The 本章图库 entry that sits beside the 全部 / 节选 switch while the
+     * optional illustration add-on is available. Hook-free so the plain-Node
+     * test can press it and inspect the dispatched event.
+     * @param {{ bookId: string, code: string }} props - the open chapter.
+     * @returns {import('react').ReactElement} the entry.
+     */
+    function FigureGalleryButton(props) {
+      const bookId = textOf(props.bookId)
+      const code = textOf(props.code)
+      return h(KitButton, {
+        type: 'button',
+        className: 'md-btn md-btn-small md-note-gallery',
+        title: format('figureGalleryHint'),
+        onClick: () => { openFigureGallery(bookId, code) },
+      }, format('figureGallery'))
     }
 
     /**
@@ -656,13 +732,14 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
      * The floating note reader: view switch, the Host page, print and close.
      * `zone` is set by the side toolbar's notes row: the panel then uses the
      * full-width zone geometry.
-     * @param {{ bookId: string, code: string, onClose: Function, zone?: boolean }} props - the chapter, the close handler and the optional zone anchor.
+     * @param {{ bookId: string, code: string, onClose: Function, zone?: boolean, figureAddon?: boolean }} props - the chapter, the close handler, the optional zone anchor and whether the illustration add-on is available.
      * @returns {import('react').ReactElement} the panel.
      */
     function NoteViewPanel(props) {
       const bookId = textOf(props.bookId)
       const code = textOf(props.code)
       const close = typeof props.onClose === 'function' ? props.onClose : () => {}
+      const figureAddon = props.figureAddon === true
       const [view, setView] = useState('full')
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
       const [blocked, setBlocked] = useState('')
@@ -681,6 +758,13 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         if (node !== null && node !== undefined && typeof node.focus === 'function') node.focus()
       }, [])
 
+      // An add-on state change invalidates the cached projection: its buttons
+      // were rendered by the add-on, and the gallery entry above follows the
+      // same prop. Drop the page before the fetch effect below runs.
+      useEffect(() => {
+        syncNoteHtmlFigureAddon(figureAddon)
+      }, [figureAddon, bookId, code])
+
       // One projection at a time: switching the view asks the Host for the
       // other page. The cleanup means a slow answer for the view the user left
       // cannot replace the one now on screen.
@@ -696,7 +780,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           setPage({ state: 'failed', html: '', error: errorText(reason) })
         })
         return () => { cancelled = true }
-      }, [bookId, code, view])
+      }, [bookId, code, view, figureAddon])
 
       // The same print path the print dialog uses: the Host page is a complete
       // document, so its own window owns the print dialog. `allow-modals` is
@@ -761,7 +845,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             className: 'md-btn md-btn-small',
             'aria-pressed': view === item ? 'true' : 'false',
             onClick: () => setView(item),
-          }, noteViewLabel(item)))
+          }, noteViewLabel(item))),
+          figureAddon
+            ? h(FigureGalleryButton, { bookId, code })
+            : null
         ),
         content,
         blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked),
@@ -789,7 +876,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
      * button opens this tab and starts the task; `task-store.js` says which job
      * the chapter owns, so the stage polls it, renders the accumulating cards
      * through the existing throttled `note-preview` page, and finally reads the
-     * finished `note-html` projection (全程 / 精品, switchable at any time).
+     * finished `note-html` projection (全部 / 节选, switchable at any time).
      * Before the first complete card exists the middle shows the Host's live
      * `progress` (elapsed seconds · characters / lines received) with an
      * indeterminate bar, so a 120-second turn is never an empty page.
@@ -800,7 +887,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
      * generation's only entry is the reader top bar, and the support log is
      * shown as the model's 「使用总结」 above the footer.
      *
-     * @param {{ bookId: string, code: string, fill?: boolean, active?: boolean, onOpenAddress?: Function }} props - the chapter, the surface, whether it is the lit tab and the bridge's open-address verb.
+     * @param {{ bookId: string, code: string, fill?: boolean, active?: boolean, onOpenAddress?: Function, figureAddon?: boolean }} props - the chapter, the surface, whether it is the lit tab, the bridge's open-address verb and whether the illustration add-on is available.
      * @returns {import('react').ReactElement} the stage.
      */
     function NoteViewStage(props) {
@@ -808,6 +895,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const code = textOf(props.code)
       const fill = props.fill === true
       const active = props.active !== false
+      const figureAddon = props.figureAddon === true
       const [view, setView] = useState('full')
       const [record, setRecord] = useState(() => getNoteTask(bookId, code))
       const [task, setTask] = useState(null)
@@ -836,7 +924,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const [quotePick, setQuotePick] = useState(null)
       const frame = useRef(null)
       const frameOff = useRef(null)
-      // The 全程 and 精品 pages are two different documents, so each keeps its
+      // The 全部 and 节选 pages are two different documents, so each keeps its
       // own reading place (`note|book|code|view`); switching the view must not
       // drop the reader at the top of the other projection.
       const noteScrollKey = scrollMemoryKey('note', bookId, code, view)
@@ -863,6 +951,15 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         window.addEventListener(NOTEBOOK_CHANGED_EVENT, onChanged)
         return () => window.removeEventListener(NOTEBOOK_CHANGED_EVENT, onChanged)
       }, [bookId, code])
+
+      // The illustration add-on came or went while this page stayed mounted:
+      // its buttons are part of the cached Host page, so drop that page and
+      // read the current projection again (the toolbar entry uses the same
+      // prop). A fresh mount also lands here and drops a page cached under the
+      // previous add-on state.
+      useEffect(() => {
+        if (syncNoteHtmlFigureAddon(figureAddon)) setNotebookRevision(value => value + 1)
+      }, [figureAddon, bookId, code])
 
       /**
        * The frame's ref callback: a stable function, so React does not detach
@@ -1093,7 +1190,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
 
       // The task just wrote the chapter's notebook: drop the page cached before
       // it started and read the official projection again, in whichever view is
-      // showing. Switching 全程 / 精品 after done also lands here.
+      // showing. Switching 全部 / 节选 after done also lands here.
       useEffect(() => {
         if (!active || !done) return undefined
         let cancelled = false
@@ -1420,7 +1517,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
               className: 'md-btn md-btn-small md-note-view-tab',
               'aria-pressed': view === item ? 'true' : 'false',
               onClick: () => setView(item),
-            }, noteViewLabel(item)))),
+            }, noteViewLabel(item))),
+            figureAddon
+              ? h(FigureGalleryButton, { bookId, code })
+              : null),
           h('span', { style: { flex: '1 1 auto' } }),
           h(KitButton, {
             type: 'button',
@@ -1506,7 +1606,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
      * a tab there. The floating panel (and its print button) then stays out of
      * the way; `active` marks the tab as the one being shown. The right column
      * has no tab strip, so it keeps the panel.
-     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, review?: boolean, onToggleReview?: Function, zone?: boolean, onOpen?: Function, active?: boolean, reviewOpen?: boolean, onClose?: Function }} props - the open chapter and the optional controlled state.
+     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, review?: boolean, onToggleReview?: Function, zone?: boolean, onOpen?: Function, active?: boolean, reviewOpen?: boolean, onClose?: Function, figureAddon?: boolean }} props - the open chapter, the optional controlled state and whether the illustration add-on is available.
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteViewButton(props) {
@@ -1579,6 +1679,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             bookId,
             code,
             zone: props.zone === true,
+            figureAddon: props.figureAddon === true,
             onClose: closeView,
           })
           : null,
@@ -1596,6 +1697,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
     }
 
 export {
+  FigureGalleryButton,
   NOTE_VIEW_TIMEOUT_MS,
   NOTE_VIEWS,
   NoteStageProgress,
@@ -1607,6 +1709,7 @@ export {
   clearNoteHtmlCache,
   fetchNoteHtml,
   forgetNoteHtml,
+  figureGalleryDetail,
   noteHtmlKey,
   noteHtmlPath,
   notePreviewPauseText,
@@ -1614,4 +1717,6 @@ export {
   noteProgressText,
   noteStageMode,
   noteStageStatus,
+  openFigureGallery,
+  syncNoteHtmlFigureAddon,
 }
