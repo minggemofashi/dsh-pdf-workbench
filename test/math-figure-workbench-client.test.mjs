@@ -36,6 +36,16 @@ function ok(name, condition, detail) {
 
 /* ------------------------------------------------------------------ fake DOM -- */
 
+function selectorMatches(node, selector) {
+  const match = /^([a-zA-Z][\w-]*)?(?:\.([\w-]+))?$/u.exec(String(selector))
+  if (!match || (match[1] === undefined && match[2] === undefined)) return false
+  const wantedTag = match[1] ? match[1].toUpperCase() : ''
+  const wantedClass = match[2] || ''
+  const tagOk = wantedTag === '' || node.tagName === wantedTag
+  const classOk = wantedClass === '' || (node.classList && node.classList.contains(wantedClass))
+  return tagOk && classOk
+}
+
 class FakeElement {
   constructor(tag) {
     this.tagName = String(tag || 'div').toUpperCase()
@@ -111,6 +121,8 @@ class FakeElement {
     for (const child of this.children) child.parentNode = null
     this.children = []
     this._text = ''
+    this._innerHTML = ''
+    this._svgNode = null
     for (const node of nodes) this.appendChild(node)
   }
   setAttribute(name, value) { this._attributes.set(String(name), String(value)) }
@@ -126,22 +138,25 @@ class FakeElement {
   }
   dispatch(type, event = {}) {
     const evt = { target: this, currentTarget: this, preventDefault() {}, stopPropagation() {}, ...event }
-    for (const fn of [...(this._listeners.get(type) || [])]) fn(evt)
+    let stopped = false
+    evt.stopPropagation = () => { stopped = true }
+    // Bubble through parents like a real click would, so delegated list
+    // handlers (gallery rows, trash restore) are exercised.
+    let node = this
+    while (node && !stopped) {
+      evt.currentTarget = node
+      for (const fn of [...(node._listeners.get(type) || [])]) fn(evt)
+      node = node.parentNode
+    }
     return evt
   }
   click() { return this.dispatch('click', {}) }
   focus() {}
   closest(selector) {
-    const match = /^([a-zA-Z][\w-]*)?(?:\.([\w-]+))?$/u.exec(String(selector))
-    if (!match) return null
-    const wantedTag = match[1] ? match[1].toUpperCase() : ''
-    const wantedClass = match[2] || ''
     let node = this
     while (node) {
       if (node.isFragment) return null
-      const tagOk = wantedTag === '' || node.tagName === wantedTag
-      const classOk = wantedClass === '' || node.classList.contains(wantedClass)
-      if (tagOk && classOk) return node
+      if (selectorMatches(node, selector)) return node
       node = node.parentNode
     }
     return null
@@ -150,6 +165,7 @@ class FakeElement {
     if (selector === 'svg' && this._svgNode) return this._svgNode
     for (const child of this.children) {
       if (typeof child.querySelector !== 'function') continue
+      if (selectorMatches(child, selector)) return child
       const found = child.querySelector(selector)
       if (found) return found
     }
@@ -162,11 +178,33 @@ class FakeElement {
 
 function createFakeDocument(html) {
   const tagById = new Map()
-  for (const match of html.matchAll(/<([a-zA-Z][\w-]*)[^>]*\bid="([^"]+)"/gu)) tagById.set(match[2], match[1])
+  const attrsById = new Map()
+  for (const match of html.matchAll(/<([a-zA-Z][\w-]*)([^>]*)\bid="([^"]+)"([^>]*)>/gu)) {
+    tagById.set(match[3], match[1])
+    attrsById.set(match[3], `${match[2]} ${match[4]}`)
+  }
   const elements = new Map()
   for (const [id, tag] of tagById) {
     const el = new FakeElement(tag)
     el.id = id
+    // Copy static attributes so aria-label/title/type/hidden match the real page.
+    for (const attr of (attrsById.get(id) || '').matchAll(/([a-zA-Z][\w:-]*)(?:="([^"]*)")?/gu)) {
+      const name = attr[1]
+      const value = attr[2]
+      if (name === 'id') continue
+      if (value === undefined) {
+        if (name === 'hidden') el.hidden = true
+        else if (name === 'disabled') el.disabled = true
+        else el.setAttribute(name, '')
+        continue
+      }
+      el.setAttribute(name, value)
+      if (name === 'title') el.title = value
+      if (name === 'value') el.value = value
+      if (name === 'type') el.type = value
+      if (name === 'hidden') el.hidden = true
+      if (name === 'disabled') el.disabled = true
+    }
     elements.set(id, el)
   }
   const document = {
@@ -255,13 +293,28 @@ function createFetch(router) {
   return { fetchImpl, requests }
 }
 
+function createFakeStorage(seed = {}) {
+  const data = new Map(Object.entries(seed))
+  return {
+    getItem(key) { return data.has(String(key)) ? data.get(String(key)) : null },
+    setItem(key, value) { data.set(String(key), String(value)) },
+    removeItem(key) { data.delete(String(key)) },
+  }
+}
+
 const DOM_IDS = [...uiHtml.matchAll(/\bid="([^"]+)"/gu)].map(match => match[1])
 
 /** Boot the real ui.html inline script with fake DOM, timers and fetch. */
-function bootWorkbench(router) {
+function bootWorkbench(router, options = {}) {
   const { document, elements } = createFakeDocument(uiHtml)
   const clock = createClock()
   const fetch = createFetch(router)
+  const storage = createFakeStorage(options.storage || {})
+  // Countdown tests need Date.now() to move with the fake timer clock.
+  class FakeDate extends Date {
+    constructor(...args) { if (args.length === 0) super(clock.now); else super(...args) }
+    static now() { return clock.now }
+  }
   const parentMessages = []
   const windowListeners = new Map()
   const fakeParent = { postMessage(data, targetOrigin) { parentMessages.push({ data, targetOrigin }) } }
@@ -280,11 +333,14 @@ function bootWorkbench(router) {
     clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval,
     clearInterval: clock.clearInterval,
+    localStorage: storage,
   }
   const sandbox = {
     window,
     document,
     fetch: fetch.fetchImpl,
+    Date: FakeDate,
+    localStorage: storage,
     URLSearchParams,
     AbortController,
     console,
@@ -305,7 +361,18 @@ function bootWorkbench(router) {
   const click = async id => { el(id).dispatch('click', {}); await settle() }
   const submit = async id => { el(id).dispatch('submit', {}); await settle() }
   const advance = async ms => { await clock.advance(ms); await settle() }
-  const galleryRows = () => el('galleryList').children.filter(child => child.tagName === 'BUTTON')
+  const galleryRows = () => el('galleryList').children.filter(child => child.classList && child.classList.contains('gallery-row'))
+  const galleryRowButton = row => (row ? row.children.find(child => child.classList.contains('gallery-item')) || null : null)
+  const galleryDeleteButton = row => (row ? row.children.find(child => child.classList.contains('gallery-delete')) || null : null)
+  const trashRows = () => el('trashList').children.filter(child => child.classList && child.classList.contains('trash-item'))
+  const trashRestoreButton = row => (row ? row.children.find(child => child.classList.contains('trash-restore')) || null : null)
+  const trashRemaining = row => (row ? row.querySelector('.trash-remaining') : null)
+  const clickEl = async element => { element.dispatch('click', {}); await settle() }
+  const setTarget = async value => {
+    el('targetSelect').value = value
+    el('targetSelect').dispatch('change', {})
+    await settle()
+  }
   const rowText = row => row.textContent
   const signalsAborted = () => fetch.requests.filter(request => request.signal && request.signal.aborted).length
   const calls = (method, pathname) => fetch.requests.filter(request => {
@@ -314,7 +381,9 @@ function bootWorkbench(router) {
   })
   return {
     elements, el, window, clock, fetch, requests: fetch.requests, parentMessages, sendMessage,
-    open, parentClose, click, submit, advance, settle, galleryRows, rowText, signalsAborted, calls,
+    open, parentClose, click, submit, advance, settle, galleryRows, galleryRowButton, galleryDeleteButton,
+    trashRows, trashRestoreButton, trashRemaining, clickEl, setTarget, rowText, signalsAborted, calls,
+    storage,
   }
 }
 
@@ -353,6 +422,7 @@ function draftFigure(id, title = '已知推出结论') {
     svg: SVG,
     width: 120,
     height: 80,
+    usedIn: [],
     createdAt: now,
     updatedAt: now,
   }
@@ -369,6 +439,7 @@ function placeholderMeta(id, status = 'generating', extra = {}) {
     code: 'c01',
     width: 0,
     height: 0,
+    usedIn: [],
     createdAt: now,
     updatedAt: now,
     ...extra,
@@ -392,6 +463,22 @@ const MINDMAP_PAYLOAD = {
   address: '',
   text: '本章思维导图',
 }
+const GALLERY_PAYLOAD = {
+  action: 'ext-math-figure-gallery',
+  bookId: 'book-a',
+  code: 'c01',
+  address: '',
+  text: '本章图库',
+}
+const TARGETS = [
+  { address: 'thm-1.1', title: '已知推出结论', page: 3, kind: 'theorem' },
+  { address: 'thm-1.2', title: '另一条目', page: 5, kind: 'theorem' },
+]
+const USED_ONE = [{ address: 'thm-1.1', blockId: 'blk-aaaaaaaa', title: '图', cardTitle: '已知推出结论' }]
+const USED_TWO = [
+  { address: 'thm-1.1', blockId: 'blk-aaaaaaaa', title: '图', cardTitle: '已知推出结论' },
+  { address: 'thm-1.2', blockId: 'blk-bbbbbbbb', title: '图', cardTitle: '另一条目' },
+]
 const JOB_ID = 'fig-0123456789abcdef'
 function acceptedJob(overrides = {}) {
   const now = 1_700_000_000_000
@@ -416,7 +503,7 @@ function acceptedJob(overrides = {}) {
   const wb = bootWorkbench(request => {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
-      return { status: 200, body: { ok: true, items: [] } }
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
       return { status: 500, body: { ok: false, error: { code: 'must-not-generate', message: 'opening must not generate' } } }
@@ -440,7 +527,7 @@ function acceptedJob(overrides = {}) {
   const wb = bootWorkbench(request => {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
-      return { status: 200, body: { ok: true, items: [] } }
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
       return { status: 500, body: { ok: false, error: { code: 'must-not-generate', message: 'opening must not generate' } } }
@@ -451,7 +538,8 @@ function acceptedJob(overrides = {}) {
   ok('pointing at the chapter mindmap entry only prepares context and gallery, never auto-generates',
     wb.calls('POST', '/math-figure/generate').length === 0
     && wb.el('btnMindmap').hidden === false && wb.el('btnMindmap').disabled === false
-    && wb.el('btnArgument').hidden === true
+    && wb.el('btnArgument').hidden === false && wb.el('btnArgument').disabled === true
+    && wb.el('btnCommutative').hidden === false && wb.el('btnCommutative').disabled === true
     && wb.el('stageLoading').hidden === true,
     { requests: wb.requests.map(r => `${r.method} ${r.path}`) })
 }
@@ -466,7 +554,7 @@ function acceptedJob(overrides = {}) {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
       const items = listPhase === 'empty' ? [] : listPhase === 'generating' ? [placeholderMeta(JOB_ID)] : [figureMeta(completed)]
-      return { status: 200, body: { ok: true, items } }
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
       return {
@@ -568,7 +656,7 @@ function acceptedJob(overrides = {}) {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
       const items = jobPhase === 'generating' ? [placeholderMeta(JOB_ID)] : [figureMeta(completed)]
-      return { status: 200, body: { ok: true, items } }
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
       return { status: 500, body: { ok: false, error: { code: 'must-not-generate', message: 'refresh must not generate' } } }
@@ -593,7 +681,7 @@ function acceptedJob(overrides = {}) {
   ok('the gallery exposes the generating row while the job is still running',
     wb.galleryRows().length === 1
     && wb.rowText(wb.galleryRows()[0]).includes('生成中')
-    && wb.galleryRows()[0].disabled === true)
+    && wb.galleryRowButton(wb.galleryRows()[0]).disabled === true)
   jobPhase = 'done'
   await wb.advance(1200)
   ok('after reload the same poll finishes into the recovered result and refreshed gallery',
@@ -620,7 +708,7 @@ function acceptedJob(overrides = {}) {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
       const items = phase === 'failed' ? [failedMeta] : phase === 'done' ? [figureMeta(completed)] : []
-      return { status: 200, body: { ok: true, items } }
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
       if (request.body && request.body.retryOf === JOB_ID) phase = 'retrying'
@@ -669,7 +757,7 @@ function acceptedJob(overrides = {}) {
   ok('the failed placeholder appears in the refreshed gallery with its error title',
     wb.galleryRows().length === 1
     && wb.rowText(wb.galleryRows()[0]).includes('生成失败')
-    && wb.galleryRows()[0].disabled === false)
+    && wb.galleryRowButton(wb.galleryRows()[0]).disabled === false)
 
   // Reopen the context: failure must survive a replay (no auto regenerate, still visible).
   await wb.parentClose()
@@ -719,7 +807,7 @@ function acceptedJob(overrides = {}) {
   const wb = bootWorkbench(request => {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
-      return { status: 200, body: { ok: true, items: [phase === 'failed' ? figureMeta(failedFigure) : figureMeta(figure)] } }
+      return { status: 200, body: { ok: true, items: [phase === 'failed' ? figureMeta(failedFigure) : figureMeta(figure)], targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
       return { status: 202, body: { ok: true, jobId: JOB_ID, job: acceptedJob({ mode: 'revise', instruction: '把标题改得更短' }), figure: figureMeta(figure) } }
@@ -775,7 +863,7 @@ function acceptedJob(overrides = {}) {
   const wb2 = bootWorkbench(request => {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
-      return { status: 200, body: { ok: true, items: [figureMeta(failedFigure)] } }
+      return { status: 200, body: { ok: true, items: [figureMeta(failedFigure)], targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
       return { status: 200, body: { ok: true, figure: failedFigure } }
@@ -802,7 +890,7 @@ function acceptedJob(overrides = {}) {
   const wb = bootWorkbench(request => {
     const url = new URL(request.path, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
-      return { status: 200, body: { ok: true, items } }
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
     }
     if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
       return { status: 202, body: { ok: true, jobId: JOB_ID, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
@@ -841,6 +929,964 @@ function acceptedJob(overrides = {}) {
     && wb.el('figureTitle').textContent === '切换上下文后找回的图'
     && wb.rowText(wb.galleryRows()[0]).includes('切换上下文后找回的图')
     && wb.calls('POST', '/math-figure/generate').length === 1)
+}
+
+/* ------------------- gallery entry: calm browsing, target needed to draw -- */
+
+{
+  let jobPhase = 'generating'
+  const completed = draftFigure(JOB_ID, '图库入口新画的图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          items: [figureMeta(draftFigure('fig-entry-1', '旧草稿甲')), figureMeta(draftFigure('fig-entry-2', '旧草稿乙'))],
+          targets: TARGETS,
+          trashCount: 0,
+        },
+      }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      const id = url.searchParams.get('id')
+      return { status: 200, body: { ok: true, figure: id === JOB_ID ? completed : draftFigure(id, '旧草稿甲') } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return {
+        status: 202,
+        body: { ok: true, jobId: JOB_ID, job: acceptedJob({ address: request.body.address }), figure: placeholderMeta(JOB_ID, 'generating', { address: request.body.address }) },
+      }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      if (jobPhase === 'generating') {
+        return { status: 200, body: { ok: true, job: acceptedJob({ address: 'thm-1.2' }), figure: placeholderMeta(JOB_ID, 'generating', { address: 'thm-1.2' }) } }
+      }
+      return { status: 200, body: { ok: true, job: acceptedJob({ address: 'thm-1.2', state: 'done' }), figure: figureMeta(completed) } }
+    }
+    return undefined
+  })
+  await wb.open(GALLERY_PAYLOAD)
+  ok('the gallery entry opens in browsing mode: existing drafts are listed but never auto-selected and nothing is generated',
+    wb.calls('GET', '/math-figure/figures').length === 1
+    && wb.calls('GET', '/math-figure/figure').length === 0
+    && wb.calls('POST', '/math-figure/generate').length === 0
+    && wb.galleryRows().length === 2
+    && wb.el('stageEmpty').hidden === false
+    && wb.el('figureTitle').textContent === '还没有选中插图',
+    { requests: wb.requests.map(r => `${r.method} ${r.path}`), title: wb.el('figureTitle').textContent })
+  ok('the gallery entry has no default target, so logic/commutative stay disabled with a hint while the mindmap stays available',
+    wb.el('targetSelect').value === ''
+    && wb.el('btnArgument').hidden === false && wb.el('btnArgument').disabled === true
+    && wb.el('btnCommutative').hidden === false && wb.el('btnCommutative').disabled === true
+    && wb.el('btnMindmap').disabled === false
+    && wb.el('targetHint').textContent.includes('请选择目标条目'),
+    { target: wb.el('targetSelect').value, hint: wb.el('targetHint').textContent })
+  const options = wb.el('targetSelect').children.filter(child => child.tagName === 'OPTION')
+  ok('the target selector lists every server target with its address',
+    options.length === 3
+    && options[1].value === 'thm-1.1' && options[1].textContent.includes('已知推出结论')
+    && options[2].value === 'thm-1.2' && options[2].textContent.includes('另一条目'),
+    options.map(option => `${option.value}:${option.textContent}`))
+  await wb.setTarget('thm-1.2')
+  ok('choosing a target enables drawing at that card and says where the new figure will go',
+    wb.el('targetSelect').value === 'thm-1.2'
+    && wb.el('btnArgument').disabled === false && wb.el('btnCommutative').disabled === false
+    && wb.el('targetHint').textContent.includes('写到这个条目'),
+    wb.el('targetHint').textContent)
+  await wb.click('btnArgument')
+  const firstPost = wb.calls('POST', '/math-figure/generate')[0]
+  ok('logical-figure generation from the gallery entry posts the chosen target address, never the empty context address',
+    wb.calls('POST', '/math-figure/generate').length === 1
+    && firstPost && firstPost.body.address === 'thm-1.2'
+    && firstPost.body.kind === 'argument'
+    && firstPost.body.choice && firstPost.body.choice.mode === 'follow',
+    firstPost && firstPost.body)
+  // A same-context replay must not reset the target selection or abort the job.
+  await wb.open(GALLERY_PAYLOAD)
+  ok('replaying the same gallery context keeps the chosen target and re-attaches without aborting or re-posting',
+    wb.el('targetSelect').value === 'thm-1.2'
+    && wb.calls('POST', '/math-figure/generate').length === 1
+    && wb.signalsAborted() === 0
+    && wb.calls('GET', '/math-figure/job').length === 1
+    && wb.el('stageLoading').hidden === false,
+    { posts: wb.calls('POST', '/math-figure/generate').length, jobs: wb.calls('GET', '/math-figure/job').length, aborted: wb.signalsAborted() })
+  jobPhase = 'done'
+  await wb.advance(1200)
+  ok('the gallery-entry job finishes into the preview without any extra generate',
+    wb.el('previewWrap').hidden === false
+    && wb.el('figureTitle').textContent === '图库入口新画的图'
+    && wb.calls('POST', '/math-figure/generate').length === 1,
+    { title: wb.el('figureTitle').textContent })
+}
+
+/* ------------------ target defaults, re-selection and empty targets -- */
+
+{
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: [TARGETS[1]], trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 202, body: { ok: true, jobId: JOB_ID, job: acceptedJob({ address: request.body.address }), figure: placeholderMeta(JOB_ID) } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      return { status: 200, body: { ok: true, job: acceptedJob({ address: 'thm-1.2' }), figure: placeholderMeta(JOB_ID) } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('a card context whose address is not a target starts with no target and disabled draw buttons',
+    wb.el('targetSelect').value === ''
+    && wb.el('btnArgument').disabled === true && wb.el('btnCommutative').disabled === true
+    && wb.el('targetHint').textContent.includes('请选择目标条目'),
+    { target: wb.el('targetSelect').value, hint: wb.el('targetHint').textContent })
+  await wb.setTarget('thm-1.2')
+  await wb.click('btnArgument')
+  const body = wb.calls('POST', '/math-figure/generate')[0]?.body
+  ok('after choosing a target the logic button posts that target instead of the card context address',
+    wb.calls('POST', '/math-figure/generate').length === 1 && body && body.address === 'thm-1.2',
+    body)
+}
+{
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: [], trashCount: 0 } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('empty targets show a hint and disable logic/commutative; the mindmap button stays usable',
+    wb.el('targetBar').hidden === false
+    && wb.el('targetSelect').disabled === true
+    && wb.el('targetHint').textContent.includes('还没有可插入的笔记卡片')
+    && wb.el('btnArgument').disabled === true && wb.el('btnCommutative').disabled === true
+    && wb.el('btnMindmap').disabled === false
+    && wb.calls('POST', '/math-figure/generate').length === 0,
+    { hint: wb.el('targetHint').textContent })
+}
+{
+  let targets = TARGETS.concat([{ address: 'thm-1.3', title: '第三张卡', page: 7, kind: 'theorem' }])
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(draftFigure('fig-target-1', '目标图'))], targets, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: draftFigure('fig-target-1', '目标图') } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('a card context defaults to its own address when that address is a target',
+    wb.el('targetSelect').value === 'thm-1.1' && wb.el('btnArgument').disabled === false)
+  await wb.setTarget('thm-1.3')
+  targets = TARGETS
+  await wb.open(CARD_PAYLOAD)
+  ok('when the chosen target disappears, the selection falls back to the context address and the hint says so',
+    wb.el('targetSelect').value === 'thm-1.1'
+    && wb.el('targetHint').textContent.includes('已改回')
+    && wb.el('btnArgument').disabled === false,
+    { target: wb.el('targetSelect').value, hint: wb.el('targetHint').textContent })
+  await wb.setTarget('thm-1.2')
+  targets = []
+  await wb.open(CARD_PAYLOAD)
+  ok('when no targets remain the selection clears with a hint and disabled draw buttons',
+    wb.el('targetSelect').value === ''
+    && wb.el('targetHint').textContent.includes('还没有可插入的笔记卡片')
+    && wb.el('btnArgument').disabled === true && wb.el('btnCommutative').disabled === true,
+    { target: wb.el('targetSelect').value, hint: wb.el('targetHint').textContent })
+}
+
+/* ------------- draft/failed placeholders delete directly; generating cannot -- */
+
+{
+  const rows = [draftFigure('fig-draft-1', '草稿甲'), draftFigure('fig-draft-2', '草稿乙')]
+  let trashCount = 0
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: rows.map(figureMeta), targets: TARGETS, trashCount } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      const found = rows.find(figure => figure.id === url.searchParams.get('id'))
+      return { status: 200, body: { ok: true, figure: found } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/trash') {
+      const index = rows.findIndex(figure => figure.id === request.body.id)
+      if (index !== -1) rows.splice(index, 1)
+      trashCount += 1
+      return { status: 200, body: { ok: true, figure: figureMeta(rows[0] || draftFigure('gone', 'gone')), expiresAt: 1_700_000_300_000 } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('a matched draft is selected on open and the insert box shows the default target',
+    wb.el('figureTitle').textContent === '草稿甲'
+    && wb.el('insertTargetNote').textContent.includes('已知推出结论（thm-1.1）')
+    && wb.el('btnInsert').disabled === false
+    && wb.el('targetSelect').value === 'thm-1.1',
+    { target: wb.el('insertTargetNote').textContent })
+  const beforeDelete = wb.requests.length
+  await wb.clickEl(wb.galleryDeleteButton(wb.galleryRows()[0]))
+  const deleteFlow = wb.requests.slice(beforeDelete).map(request => {
+    const url = new URL(request.path, 'http://localhost')
+    return `${request.method} ${url.pathname}`
+  })
+  ok('deleting a draft needs no confirmation: it posts /trash directly and never calls delete-block or DELETE /delete',
+    wb.el('confirmBackdrop').hidden === true
+    && deleteFlow[0] === 'POST /math-figure/trash'
+    && wb.calls('POST', '/math-figure/trash').length === 1
+    && wb.calls('POST', '/math-figure/trash')[0].body.id === 'fig-draft-1'
+    && wb.calls('POST', '/pdfdesk/notebook').length === 0
+    && wb.calls('POST', '/math-figure/delete').length === 0
+    && wb.calls('DELETE', '/math-figure/delete').length === 0,
+    { flow: deleteFlow, trash: wb.calls('POST', '/math-figure/trash').map(request => request.body) })
+  ok('the deleted selected figure clears the stage and editor and posts pdfdesk-ext:changed',
+    wb.el('stageEmpty').hidden === false
+    && wb.el('editorForm').hidden === true
+    && wb.el('previewWrap').hidden === true
+    && wb.el('preview').innerHTML === ''
+    && wb.el('figureTitle').textContent === '还没有选中插图'
+    && wb.parentMessages.some(message => message.data && message.data.type === 'pdfdesk-ext:changed'
+      && message.data.payload.bookId === 'book-a' && message.data.payload.code === 'c01'),
+    { messages: wb.parentMessages.map(message => message.data && message.data.type), title: wb.el('figureTitle').textContent })
+  ok('the banner says the figure can be restored within 5 minutes and the trash counter follows',
+    wb.el('banner').hidden === false
+    && wb.el('bannerText').textContent.includes('已移到回收站')
+    && wb.el('bannerText').textContent.includes('5 分钟内可恢复')
+    && wb.el('btnTrashToggle').textContent === '回收站 (1)'
+    && wb.galleryRows().length === 1
+    && wb.rowText(wb.galleryRows()[0]).includes('草稿乙'),
+    { banner: wb.el('bannerText').textContent, toggle: wb.el('btnTrashToggle').textContent })
+}
+{
+  let items = [placeholderMeta('fig-failed-1', 'failed', { title: '', error: { code: 'invalid-document', message: '生成失败示例' } })]
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/trash') {
+      items = []
+      return { status: 200, body: { ok: true, expiresAt: 1_700_000_300_000 } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('a failed placeholder shows its durable error and an enabled delete button',
+    wb.el('stageFailed').hidden === false
+    && wb.galleryRows().length === 1
+    && wb.galleryDeleteButton(wb.galleryRows()[0]).disabled === false)
+  await wb.clickEl(wb.galleryDeleteButton(wb.galleryRows()[0]))
+  ok('a failed placeholder is deleted directly (no confirm) with the 5-minute restore banner',
+    wb.el('confirmBackdrop').hidden === true
+    && wb.calls('POST', '/math-figure/trash').length === 1
+    && wb.el('bannerText').textContent.includes('5 分钟内可恢复')
+    && wb.el('stageFailed').hidden === true
+    && wb.el('stageEmpty').hidden === false,
+    { banner: wb.el('bannerText').textContent })
+}
+{
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [placeholderMeta(JOB_ID, 'generating')], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      return { status: 200, body: { ok: true, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/trash') {
+      return { status: 409, body: { ok: false, error: { code: 'job-in-progress', message: '生成中不可删除' } } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  const row = wb.galleryRows()[0]
+  ok('a generating row cannot be deleted: its delete button is disabled with an explanation',
+    wb.galleryDeleteButton(row).disabled === true
+    && wb.galleryDeleteButton(row).title.includes('生成中')
+    && wb.el('stageLoading').hidden === false)
+  await wb.clickEl(wb.galleryDeleteButton(row))
+  ok('an attempted delete of a generating row never calls /trash', wb.calls('POST', '/math-figure/trash').length === 0)
+}
+
+/* ---------- insert at chosen target, block-first delete, trash, restore ------ */
+
+{
+  const figureId = 'fig-insert-1'
+  let figure = draftFigure(figureId, '待插入的图')
+  let blocks = []
+  let blockSeq = 0
+  const trash = new Map()
+  const titleOf = address => (TARGETS.find(target => target.address === address) || {}).title || address
+  const usedInOf = id => blocks
+    .filter(block => block.text.includes(`(${id}.svg)`))
+    .map(block => ({ address: block.address, blockId: block.blockId, title: block.title, cardTitle: titleOf(block.address) }))
+  const withUsedIn = f => ({ ...f, usedIn: usedInOf(f.id) })
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      const items = figure && !figure.deleted ? [figureMeta(withUsedIn(figure))] : []
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: trash.size } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      if (!figure || figure.deleted || url.searchParams.get('id') !== figure.id) {
+        return { status: 404, body: { ok: false, error: { code: 'figure-not-found', message: '没有找到这张图' } } }
+      }
+      return { status: 200, body: { ok: true, figure: withUsedIn(figure) } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/save') {
+      const doc = request.body.doc
+      figure = { ...figure, doc, title: doc.title, status: request.body.status }
+      return { status: 200, body: { ok: true, figure: withUsedIn(figure) } }
+    }
+    if (request.method === 'POST' && url.pathname === '/pdfdesk/notebook') {
+      const body = request.body
+      if (body.action === 'add-block') {
+        blockSeq += 1
+        blocks.push({ address: body.address, blockId: `blk-new-${blockSeq}`, title: body.block.title, text: body.block.text })
+        return { status: 200, body: { ok: true } }
+      }
+      if (body.action === 'delete-block') {
+        const index = blocks.findIndex(block => block.address === body.address && block.blockId === body.blockId)
+        if (index === -1) return { status: 404, body: { ok: false, error: { code: 'no-block', message: '这张卡上没有这个块' } } }
+        blocks.splice(index, 1)
+        return { status: 200, body: { ok: true } }
+      }
+      return { status: 400, body: { ok: false, error: { code: 'invalid-action', message: '未知操作' } } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/trash') {
+      if (usedInOf(request.body.id).length > 0) {
+        return { status: 409, body: { ok: false, error: { code: 'used-in-note', message: '这张图还插在笔记里，请先从笔记移除图块再删除' } } }
+      }
+      if (!figure || figure.deleted || figure.id !== request.body.id) {
+        return { status: 404, body: { ok: false, error: { code: 'figure-not-found', message: '没有找到这张图' } } }
+      }
+      trash.set(figure.id, { ...withUsedIn(figure), deletedAt: 1_700_000_000_000, expiresAt: 1_700_000_300_000 })
+      figure = { ...figure, deleted: true }
+      return { status: 200, body: { ok: true, figure: figureMeta(withUsedIn(figure)), expiresAt: 1_700_000_300_000 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/trash') {
+      const items = [...trash.values()].map(item => ({
+        id: item.id,
+        kind: item.kind,
+        title: item.title,
+        status: item.status,
+        deletedAt: item.deletedAt,
+        expiresAt: item.expiresAt,
+        remainingMs: 300000,
+      }))
+      return { status: 200, body: { ok: true, items, ttlMs: 300000 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/restore') {
+      const item = trash.get(request.body.id)
+      if (!item) return { status: 404, body: { ok: false, error: { code: 'not-in-trash', message: '这张图不在回收站里' } } }
+      trash.delete(request.body.id)
+      figure = { ...item, deleted: false }
+      return { status: 200, body: { ok: true, figure: figureMeta(withUsedIn(figure)) } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('a draft that matches the open card is selected and the insert box shows the default target',
+    wb.el('figureTitle').textContent === '待插入的图'
+    && wb.el('insertTargetNote').textContent.includes('已知推出结论（thm-1.1）')
+    && wb.el('btnInsert').disabled === false,
+    wb.el('insertTargetNote').textContent)
+  await wb.setTarget('thm-1.2')
+  ok('the insert box follows the chosen target',
+    wb.el('targetSelect').value === 'thm-1.2'
+    && wb.el('insertTargetNote').textContent.includes('另一条目（thm-1.2）'),
+    wb.el('insertTargetNote').textContent)
+  const beforeConfirm = wb.requests.length
+  await wb.click('btnInsert')
+  ok('inserting asks for confirmation and names the exact target before writing anything',
+    wb.el('confirmBackdrop').hidden === false
+    && wb.el('confirmTitle').textContent === '确认插入笔记'
+    && wb.el('confirmList').textContent.includes('另一条目（thm-1.2）')
+    && wb.requests.length === beforeConfirm
+    && wb.calls('POST', '/math-figure/save').length === 0,
+    { title: wb.el('confirmTitle').textContent, list: wb.el('confirmList').textContent, requests: wb.requests.length - beforeConfirm })
+  await wb.click('btnConfirmCancel')
+  ok('cancelling the insert confirmation writes nothing at all',
+    wb.el('confirmBackdrop').hidden === true
+    && wb.requests.length === beforeConfirm
+    && wb.el('figureTitle').textContent === '待插入的图')
+  await wb.click('btnInsert')
+  await wb.click('btnConfirmOk')
+  await wb.settle()
+  const insertFlow = wb.requests.slice(beforeConfirm)
+  const insertSteps = insertFlow.map(request => `${request.method} ${new URL(request.path, 'http://localhost').pathname}`)
+  ok('confirming inserts in order: save draft, add-block at the chosen target, save confirmed, then re-read usedIn',
+    insertSteps.length === 5
+    && insertSteps[0] === 'POST /math-figure/save'
+    && insertSteps[1] === 'POST /pdfdesk/notebook'
+    && insertSteps[2] === 'POST /math-figure/save'
+    && insertSteps[3] === 'GET /math-figure/figure'
+    && insertSteps[4] === 'GET /math-figure/figures',
+    insertSteps)
+  const draftSave = insertFlow[0].body
+  const addBlock = insertFlow[1].body
+  const confirmSave = insertFlow[2].body
+  ok('the block is added at the chosen target while the figure doc scope stays untouched',
+    addBlock.action === 'add-block'
+    && addBlock.address === 'thm-1.2'
+    && addBlock.book === 'book-a' && addBlock.code === 'c01'
+    && addBlock.block.type === 'figure'
+    && addBlock.block.text === '![图](fig-insert-1.svg)'
+    && addBlock.block.title === '待插入的图'
+    && draftSave.status === 'draft' && draftSave.doc.scope.address === 'thm-1.1'
+    && confirmSave.status === 'confirmed' && confirmSave.doc.scope.address === 'thm-1.1',
+    { addBlock, draftStatus: draftSave.status, scope: draftSave.doc.scope })
+  ok('after insertion the figure is marked usedIn, shows where it went and blocks a duplicate insert',
+    wb.el('btnInsert').disabled === true
+    && wb.el('btnInsert').textContent === '已插入笔记'
+    && wb.el('insertNote').textContent.includes('已插入到：')
+    && wb.el('insertNote').textContent.includes('另一条目（thm-1.2）')
+    && wb.el('insertTargetNote').textContent.includes('另一条目（thm-1.2）')
+    && wb.galleryRows().length === 1
+    && wb.rowText(wb.galleryRows()[0]).includes('已插入笔记'),
+    { note: wb.el('insertNote').textContent, row: wb.rowText(wb.galleryRows()[0]) })
+  ok('the parent is told that the note gained a figure block (inserted keeps its old payload shape)',
+    wb.parentMessages.some(message => message.data && message.data.type === 'pdfdesk-ext:inserted'
+      && message.data.payload.bookId === 'book-a' && message.data.payload.code === 'c01'
+      && message.data.payload.address === 'thm-1.2'),
+    wb.parentMessages)
+
+  // Deleting the inserted figure: custom confirm that lists the affected card.
+  const deleteButton = wb.galleryDeleteButton(wb.galleryRows()[0])
+  const beforeDeleteConfirm = wb.requests.length
+  await wb.clickEl(deleteButton)
+  ok('deleting a figure with usedIn opens a custom confirmation listing the affected card and the restore caveat',
+    wb.el('confirmBackdrop').hidden === false
+    && wb.el('confirmTitle').textContent === '删除已插入笔记的图？'
+    && wb.el('confirmList').textContent.includes('另一条目（thm-1.2）')
+    && wb.el('confirmNote').textContent === '确认后立即移除笔记里的对应图块；回收站恢复只回图库，不自动放回笔记。'
+    && wb.el('btnConfirmOk').textContent === '移除图块并删除'
+    && wb.requests.length === beforeDeleteConfirm
+    && wb.calls('POST', '/math-figure/trash').length === 0,
+    { list: wb.el('confirmList').textContent, note: wb.el('confirmNote').textContent })
+  ok('the confirmation is a custom dialog, not window.confirm',
+    !inlineScript.includes('window.confirm') && !uiHtml.includes('window.confirm'))
+  await wb.click('btnConfirmCancel')
+  ok('cancelling the delete confirmation removes nothing from the note or the gallery',
+    wb.el('confirmBackdrop').hidden === true
+    && wb.requests.length === beforeDeleteConfirm
+    && wb.galleryRows().length === 1
+    && wb.el('figureTitle').textContent === '待插入的图')
+  await wb.clickEl(deleteButton)
+  await wb.click('btnConfirmOk')
+  await wb.settle()
+  const deleteFlow = wb.requests.slice(beforeDeleteConfirm)
+  const deleteSteps = deleteFlow.map(request => `${request.method} ${new URL(request.path, 'http://localhost').pathname}`)
+  const blockDelete = deleteFlow.find(request => request.method === 'POST' && new URL(request.path, 'http://localhost').pathname === '/pdfdesk/notebook')
+  const trashPost = deleteFlow.find(request => request.method === 'POST' && new URL(request.path, 'http://localhost').pathname === '/math-figure/trash')
+  ok('deleting an inserted figure removes its note block first and only then POSTs /trash',
+    deleteSteps[0] === 'POST /pdfdesk/notebook'
+    && deleteSteps[1] === 'POST /math-figure/trash'
+    && blockDelete && blockDelete.body.action === 'delete-block'
+    && trashPost && trashPost.body.book === 'book-a' && trashPost.body.code === 'c01' && trashPost.body.id === 'fig-insert-1',
+    { steps: deleteSteps, blockBody: blockDelete && blockDelete.body, trashBody: trashPost && trashPost.body })
+  ok('the delete-block body identifies the exact card and block id',
+    blockDelete.body.book === 'book-a' && blockDelete.body.code === 'c01'
+    && blockDelete.body.address === 'thm-1.2' && blockDelete.body.blockId === 'blk-new-1')
+  ok('the selected figure is cleared from the stage/editor after deletion',
+    wb.el('stageEmpty').hidden === false
+    && wb.el('editorForm').hidden === true
+    && wb.el('previewWrap').hidden === true
+    && wb.el('preview').innerHTML === ''
+    && wb.el('figureTitle').textContent === '还没有选中插图',
+    { title: wb.el('figureTitle').textContent, empty: wb.el('stageEmpty').hidden })
+  ok('deleting an inserted figure posts pdfdesk-ext:changed with the chapter context and the banner promises 5-minute restore',
+    wb.parentMessages.some(message => message.data && message.data.type === 'pdfdesk-ext:changed'
+      && message.data.payload.bookId === 'book-a' && message.data.payload.code === 'c01'
+      && message.data.payload.address === 'thm-1.2')
+    && wb.el('bannerText').textContent.includes('已移除笔记图块并移到回收站')
+    && wb.el('bannerText').textContent.includes('5 分钟内可恢复')
+    && wb.el('btnTrashToggle').textContent === '回收站 (1)'
+    && wb.galleryRows().length === 0,
+    { banner: wb.el('bannerText').textContent, toggle: wb.el('btnTrashToggle').textContent })
+  ok('the workbench never falls back to the legacy /delete endpoint',
+    wb.calls('POST', '/math-figure/delete').length === 0 && wb.calls('DELETE', '/math-figure/delete').length === 0)
+
+  // Trash view: server remainingMs countdown, restore, then re-insert.
+  await wb.click('btnTrashToggle')
+  ok('the trash toggle loads GET /trash and shows the server countdown and restore note',
+    wb.calls('GET', '/math-figure/trash').length === 1
+    && wb.trashRows().length === 1
+    && wb.rowText(wb.trashRows()[0]).includes('待插入的图')
+    && wb.trashRemaining(wb.trashRows()[0]).textContent === '剩余 5:00'
+    && wb.el('galleryTitle').textContent === '回收站'
+    && wb.el('galleryCount').textContent === '1 项'
+    && wb.el('btnTrashToggle').textContent === '返回图库'
+    && wb.el('trashHint').hidden === false
+    && wb.el('trashHint').textContent.includes('恢复只回图库，不自动放回笔记')
+    && wb.el('trashList').hidden === false
+    && wb.el('galleryList').hidden === true,
+    { rows: wb.trashRows().length, remaining: wb.trashRemaining(wb.trashRows()[0])?.textContent })
+  await wb.advance(1000)
+  ok('the trash countdown ticks down from the server remainingMs (not from expiresAt / the local wall clock)',
+    wb.trashRemaining(wb.trashRows()[0]).textContent === '剩余 4:59',
+    wb.trashRemaining(wb.trashRows()[0]).textContent)
+  await wb.advance(1000)
+  ok('the countdown keeps ticking without any new request',
+    wb.trashRemaining(wb.trashRows()[0]).textContent === '剩余 4:58'
+    && wb.calls('GET', '/math-figure/trash').length === 1,
+    wb.trashRemaining(wb.trashRows()[0]).textContent)
+  const notebookBeforeRestore = wb.calls('POST', '/pdfdesk/notebook').length
+  const beforeRestore = wb.requests.length
+  await wb.clickEl(wb.trashRestoreButton(wb.trashRows()[0]))
+  await wb.settle()
+  const restoreFlow = wb.requests.slice(beforeRestore).map(request => `${request.method} ${new URL(request.path, 'http://localhost').pathname}`)
+  ok('restoring POSTs /restore, refreshes both trash and gallery, and removes the item from the trash list',
+    restoreFlow[0] === 'POST /math-figure/restore'
+    && restoreFlow.includes('GET /math-figure/trash')
+    && restoreFlow.includes('GET /math-figure/figures')
+    && wb.calls('POST', '/math-figure/restore')[0].body.id === 'fig-insert-1'
+    && wb.trashRows().length === 0
+    && wb.el('trashEmpty').hidden === false
+    && wb.el('trashEmpty').textContent.includes('回收站是空的')
+    && wb.el('galleryCount').textContent === '0 项'
+    && wb.el('bannerText').textContent.includes('已恢复到本章图库')
+    && wb.el('bannerText').textContent.includes('不会自动放回笔记'),
+    { flow: restoreFlow, banner: wb.el('bannerText').textContent })
+  ok('restore never writes a note block',
+    wb.calls('POST', '/pdfdesk/notebook').length === notebookBeforeRestore)
+  await wb.click('btnTrashToggle')
+  ok('switching back shows the restored figure in the gallery with the trash counter at zero',
+    wb.el('galleryTitle').textContent === '本章图库'
+    && wb.galleryRows().length === 1
+    && wb.rowText(wb.galleryRows()[0]).includes('待插入的图')
+    && wb.el('btnTrashToggle').textContent === '回收站 (0)'
+    && wb.el('trashList').hidden === true)
+  await wb.clickEl(wb.galleryRowButton(wb.galleryRows()[0]))
+  ok('a restored figure whose usedIn is empty can be inserted again even though its status is still confirmed',
+    wb.el('figureTitle').textContent === '待插入的图'
+    && wb.el('btnInsert').disabled === false
+    && wb.el('btnInsert').textContent === '确认插入笔记'
+    && !wb.el('insertNote').textContent.includes('已插入到')
+    && wb.el('insertTargetNote').textContent.includes('另一条目（thm-1.2）'),
+    { note: wb.el('insertNote').textContent, btn: wb.el('btnInsert').textContent })
+  await wb.click('btnInsert')
+  ok('re-inserting the restored figure asks for target confirmation again',
+    wb.el('confirmBackdrop').hidden === false
+    && wb.el('confirmList').textContent.includes('另一条目（thm-1.2）'))
+  await wb.click('btnConfirmOk')
+  await wb.settle()
+  const addBlockPosts = wb.calls('POST', '/pdfdesk/notebook').filter(request => request.body.action === 'add-block')
+  ok('the restored figure is inserted again at the same target with a fresh block id',
+    addBlockPosts.length === 2
+    && addBlockPosts[1].body.address === 'thm-1.2'
+    && wb.el('btnInsert').disabled === true
+    && wb.el('btnInsert').textContent === '已插入笔记'
+    && wb.el('insertNote').textContent.includes('已插入到：另一条目（thm-1.2）'),
+    { addBlock: addBlockPosts.map(request => request.body), note: wb.el('insertNote').textContent })
+}
+
+/* -------------------- a failed block removal aborts before /trash ----------- */
+
+{
+  const figureId = 'fig-linked-1'
+  const linked = { ...draftFigure(figureId, '已插入的图'), status: 'confirmed' }
+  let blocks = [
+    { address: 'thm-1.1', blockId: 'blk-aaaaaaaa', title: '图' },
+    { address: 'thm-1.2', blockId: 'blk-bbbbbbbb', title: '图' },
+  ]
+  const usedInNow = () => blocks.map(block => ({ ...block, cardTitle: (TARGETS.find(target => target.address === block.address) || {}).title || block.address }))
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [{ ...figureMeta(linked), usedIn: usedInNow() }], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: { ...linked, usedIn: usedInNow() } } }
+    }
+    if (request.method === 'POST' && url.pathname === '/pdfdesk/notebook') {
+      if (request.body.action !== 'delete-block') return { status: 400, body: { ok: false, error: { message: '意外操作' } } }
+      if (request.body.address === 'thm-1.2') {
+        return { status: 500, body: { ok: false, error: { code: 'block-delete-failed', message: '图块删除服务异常' } } }
+      }
+      blocks = blocks.filter(block => !(block.address === request.body.address && block.blockId === request.body.blockId))
+      return { status: 200, body: { ok: true } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/trash') {
+      return { status: 200, body: { ok: true } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('a figure with two usedIn entries shows both inserted locations and disables the insert button',
+    wb.el('btnInsert').disabled === true
+    && wb.el('insertNote').textContent.includes('已插入到：')
+    && wb.el('insertNote').textContent.includes('已知推出结论（thm-1.1）')
+    && wb.el('insertNote').textContent.includes('另一条目（thm-1.2）'),
+    wb.el('insertNote').textContent)
+  await wb.clickEl(wb.galleryDeleteButton(wb.galleryRows()[0]))
+  ok('the delete confirmation lists both affected cards before any request is sent',
+    wb.el('confirmList').children.length === 2
+    && wb.el('confirmList').textContent.includes('已知推出结论（thm-1.1）')
+    && wb.el('confirmList').textContent.includes('另一条目（thm-1.2）')
+    && wb.calls('POST', '/pdfdesk/notebook').length === 0
+    && wb.calls('POST', '/math-figure/trash').length === 0,
+    wb.el('confirmList').textContent)
+  await wb.click('btnConfirmOk')
+  await wb.settle()
+  const notebookPosts = wb.calls('POST', '/pdfdesk/notebook')
+  ok('blocks are removed one at a time in order and a failure stops before /trash is called',
+    notebookPosts.length === 2
+    && notebookPosts[0].body.address === 'thm-1.1' && notebookPosts[0].body.blockId === 'blk-aaaaaaaa'
+    && notebookPosts[1].body.address === 'thm-1.2' && notebookPosts[1].body.blockId === 'blk-bbbbbbbb'
+    && wb.calls('POST', '/math-figure/trash').length === 0,
+    { notebook: notebookPosts.map(request => request.body), trash: wb.calls('POST', '/math-figure/trash').length })
+  ok('a failed block removal keeps the figure in the gallery and says it was not moved to the trash',
+    wb.el('bannerText').textContent.includes('移除笔记图块失败')
+    && wb.el('bannerText').textContent.includes('图块删除服务异常')
+    && wb.el('bannerText').textContent.includes('已移除 1 个图块')
+    && wb.el('bannerText').textContent.includes('图稿仍在图库中，尚未移入回收站')
+    && wb.galleryRows().length === 1
+    && wb.el('figureTitle').textContent === '已插入的图',
+    wb.el('bannerText').textContent)
+  ok('the partially changed note is announced to the parent even though the figure stayed',
+    wb.parentMessages.some(message => message.data && message.data.type === 'pdfdesk-ext:changed'
+      && message.data.payload.bookId === 'book-a' && message.data.payload.code === 'c01'))
+  ok('the gallery refresh syncs the remaining usedIn into the selected figure',
+    wb.el('insertNote').textContent.includes('另一条目（thm-1.2）')
+    && !wb.el('insertNote').textContent.includes('已知推出结论（thm-1.1）')
+    && wb.el('btnInsert').disabled === true,
+    wb.el('insertNote').textContent)
+}
+
+/* ---------- a 409 used-in-note from /trash fails safe and reveals usedIn ----- */
+
+{
+  let fresh = false
+  const linked = { ...draftFigure('fig-stale-1', '被引用的图'), status: 'confirmed' }
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [{ ...figureMeta(linked), usedIn: fresh ? USED_ONE : [] }], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: { ...linked, usedIn: fresh ? USED_ONE : [] } } }
+    }
+    if (request.method === 'POST' && url.pathname === '/pdfdesk/notebook') {
+      return { status: 409, body: { ok: false, error: { code: 'block-delete-unexpected', message: '不应调用 delete-block' } } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/trash') {
+      fresh = true
+      return { status: 409, body: { ok: false, error: { code: 'used-in-note', message: '这张图还插在笔记里，请先从笔记移除图块再删除' } } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  await wb.clickEl(wb.galleryDeleteButton(wb.galleryRows()[0]))
+  ok('a 409 used-in-note from /trash is reported as a failure and never loses the figure',
+    wb.calls('POST', '/math-figure/trash').length === 1
+    && wb.el('bannerText').textContent.includes('这张图还插在笔记里')
+    && wb.el('bannerText').textContent.includes('图稿仍在图库中')
+    && wb.galleryRows().length === 1
+    && wb.el('figureTitle').textContent === '被引用的图',
+    { banner: wb.el('bannerText').textContent, rows: wb.galleryRows().length })
+  ok('the refreshed gallery reveals the real usedIn, marks the row and requires confirmation on the next delete',
+    wb.rowText(wb.galleryRows()[0]).includes('已插入笔记')
+    && wb.calls('GET', '/math-figure/figures').length >= 2
+    && wb.el('insertNote').textContent.includes('已插入到：已知推出结论（thm-1.1）'))
+  await wb.clickEl(wb.galleryDeleteButton(wb.galleryRows()[0]))
+  ok('after the refresh, deleting the referenced figure opens the confirmation instead of calling trash again',
+    wb.el('confirmBackdrop').hidden === false
+    && wb.calls('POST', '/math-figure/trash').length === 1
+    && wb.calls('POST', '/pdfdesk/notebook').length === 0,
+    { confirm: wb.el('confirmBackdrop').hidden, trash: wb.calls('POST', '/math-figure/trash').length })
+}
+
+/* --------------- a failed confirmed save keeps pendingConfirm / no duplicate -- */
+
+{
+  const figureId = 'fig-pending-1'
+  let figure = draftFigure(figureId, '确认失败的图')
+  let blocks = []
+  let failConfirm = true
+  const usedInNow = () => blocks.map(block => ({
+    address: block.address,
+    blockId: block.blockId,
+    title: block.title,
+    cardTitle: (TARGETS.find(target => target.address === block.address) || {}).title || block.address,
+  }))
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [{ ...figureMeta(figure), usedIn: usedInNow() }], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: { ...figure, usedIn: usedInNow() } } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/save') {
+      if (request.body.status === 'confirmed') {
+        if (failConfirm) {
+          failConfirm = false
+          return { status: 500, body: { ok: false, error: { code: 'disk', message: '确认状态保存失败' } } }
+        }
+        figure = { ...figure, doc: request.body.doc, status: 'confirmed' }
+        return { status: 200, body: { ok: true, figure: { ...figure, usedIn: usedInNow() } } }
+      }
+      figure = { ...figure, doc: request.body.doc, title: request.body.doc.title }
+      return { status: 200, body: { ok: true, figure: { ...figure, usedIn: usedInNow() } } }
+    }
+    if (request.method === 'POST' && url.pathname === '/pdfdesk/notebook') {
+      if (request.body.action === 'add-block') {
+        blocks.push({ address: request.body.address, blockId: 'blk-pending-1', title: request.body.block.title, text: request.body.block.text })
+        return { status: 200, body: { ok: true } }
+      }
+      return { status: 400, body: { ok: false, error: { message: '意外操作' } } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  await wb.click('btnInsert')
+  await wb.click('btnConfirmOk')
+  await wb.settle()
+  ok('a failed confirmed-save keeps one pending record, says the block was already written and offers a retry',
+    wb.el('bannerText').textContent.includes('保存“已确认”状态失败')
+    && wb.el('btnInsert').textContent === '重试保存确认'
+    && wb.el('btnInsert').disabled === false
+    && wb.el('insertNote').textContent.includes('重试只会补存状态，不会重复插入')
+    && wb.calls('POST', '/pdfdesk/notebook').length === 1
+    && wb.calls('POST', '/math-figure/save').length === 2,
+    { banner: wb.el('bannerText').textContent, btn: wb.el('btnInsert').textContent })
+  const savesBeforeRetry = wb.calls('POST', '/math-figure/save').length
+  await wb.click('btnInsert')
+  await wb.settle()
+  ok('retrying the confirmation skips the dialog, does not add a second block, and completes the insert',
+    wb.el('confirmBackdrop').hidden === true
+    && wb.calls('POST', '/pdfdesk/notebook').length === 1
+    && wb.calls('POST', '/math-figure/save').length === savesBeforeRetry + 1
+    && wb.el('btnInsert').disabled === true
+    && wb.el('btnInsert').textContent === '已插入笔记'
+    && wb.el('insertNote').textContent.includes('已插入到：已知推出结论（thm-1.1）'),
+    { saves: wb.calls('POST', '/math-figure/save').length, note: wb.el('insertNote').textContent })
+}
+
+/* --------------------- trash expiry: countdown reaches zero, auto-removed ---- */
+
+{
+  let trashReads = 0
+  const expiredMeta = { id: 'fig-exp-1', kind: 'argument', title: '快过期的图', status: 'draft', deletedAt: 1, expiresAt: 2, remainingMs: 2500 }
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: trashReads >= 2 ? 0 : 1 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/trash') {
+      trashReads += 1
+      if (trashReads >= 2) return { status: 200, body: { ok: true, items: [], ttlMs: 300000 } }
+      return { status: 200, body: { ok: true, items: [expiredMeta], ttlMs: 300000 } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('an unexpired trash count from /figures shows on the gallery toggle',
+    wb.el('btnTrashToggle').textContent === '回收站 (1)')
+  await wb.click('btnTrashToggle')
+  ok('the trash row starts from the server remainingMs (2.5s shows as 0:03)',
+    wb.trashRows().length === 1
+    && wb.trashRemaining(wb.trashRows()[0]).textContent === '剩余 0:03',
+    wb.trashRemaining(wb.trashRows()[0])?.textContent)
+  await wb.advance(2000)
+  ok('the countdown is still visible just before expiry',
+    wb.trashRows().length === 1
+    && wb.trashRemaining(wb.trashRows()[0]).textContent === '剩余 0:01',
+    wb.trashRemaining(wb.trashRows()[0])?.textContent)
+  await wb.advance(1000)
+  ok('an expired row is removed automatically, the empty state appears and the server lists are refreshed',
+    wb.trashRows().length === 0
+    && wb.el('trashEmpty').hidden === false
+    && wb.el('trashEmpty').textContent.includes('回收站是空的')
+    && wb.el('galleryCount').textContent === '0 项'
+    && wb.calls('GET', '/math-figure/trash').length === 2
+    && wb.calls('GET', '/math-figure/figures').length === 2,
+    { rows: wb.trashRows().length, trashGets: wb.calls('GET', '/math-figure/trash').length, figureGets: wb.calls('GET', '/math-figure/figures').length })
+  ok('the trash ticker stops once the trash is empty', wb.clock.pending() === 0, { timers: wb.clock.pending() })
+  await wb.click('btnTrashToggle')
+  ok('after expiry the gallery toggle reads 回收站 (0)',
+    wb.el('btnTrashToggle').textContent === '回收站 (0)' && wb.el('galleryTitle').textContent === '本章图库')
+}
+
+/* --------------------------------- AI choice: pinned / follow / malformed ---- */
+
+{
+  let phase = 'generating'
+  const completed = draftFigure(JOB_ID, '模型生成的图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: phase === 'done' ? [figureMeta(completed)] : [], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      const revise = typeof request.body.instruction === 'string' && request.body.instruction !== ''
+      return {
+        status: 202,
+        body: {
+          ok: true,
+          jobId: JOB_ID,
+          job: acceptedJob({ mode: revise ? 'revise' : 'new', instruction: revise ? request.body.instruction : '' }),
+          figure: placeholderMeta(JOB_ID),
+        },
+      }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      if (phase === 'done') return { status: 200, body: { ok: true, job: acceptedJob({ state: 'done' }), figure: figureMeta(completed) } }
+      return { status: 200, body: { ok: true, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: completed } }
+    }
+    return undefined
+  }, { storage: { 'pdfdesk:ai:figure': JSON.stringify({ mode: 'pinned', provider: 'provider-x', model: 'model-y' }) } })
+  await wb.open(CARD_PAYLOAD)
+  ok('opening a card context preselects the card address when it is a target, with logic/commutative enabled',
+    wb.el('targetSelect').value === 'thm-1.1'
+    && wb.el('btnArgument').disabled === false
+    && wb.el('btnCommutative').disabled === false)
+  await wb.click('btnArgument')
+  const newChoice = wb.calls('POST', '/math-figure/generate')[0]?.body.choice
+  ok('a pinned AI figure model is sent as choice on the new-generation request',
+    newChoice && newChoice.mode === 'pinned' && newChoice.provider === 'provider-x' && newChoice.model === 'model-y',
+    newChoice)
+  phase = 'done'
+  await wb.advance(1200)
+  wb.el('instructionInput').value = '把标题改得更短'
+  await wb.submit('reviseForm')
+  const revisePost = wb.calls('POST', '/math-figure/generate')[1]
+  ok('the same pinned choice is sent on the revision request too',
+    revisePost && revisePost.body.choice
+    && revisePost.body.choice.mode === 'pinned'
+    && revisePost.body.choice.provider === 'provider-x'
+    && revisePost.body.choice.model === 'model-y',
+    revisePost && revisePost.body.choice)
+}
+{
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 202, body: { ok: true, jobId: JOB_ID, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+    }
+    return undefined
+  }, { storage: { 'pdfdesk:ai:figure': '{not-json' } })
+  await wb.open(CARD_PAYLOAD)
+  await wb.click('btnArgument')
+  const choice = wb.calls('POST', '/math-figure/generate')[0]?.body.choice
+  ok('a malformed stored choice falls back to {mode:"follow"} without failing generation',
+    choice && choice.mode === 'follow' && choice.provider === undefined && wb.el('stageLoading').hidden === false,
+    choice)
+}
+{
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 202, body: { ok: true, jobId: JOB_ID, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+    }
+    return undefined
+  }, { storage: { 'pdfdesk:ai:figure': JSON.stringify({ mode: 'pinned', provider: 'provider-x', model: '   ' }) } })
+  await wb.open(CARD_PAYLOAD)
+  await wb.click('btnArgument')
+  const choice = wb.calls('POST', '/math-figure/generate')[0]?.body.choice
+  ok('a pinned choice with an empty provider/model falls back to follow',
+    choice && choice.mode === 'follow' && choice.provider === undefined,
+    choice)
+}
+
+/* ---------------------------- preview zoom: relative, resets, accessible ---- */
+
+{
+  const SVG2 = SVG.replace('A → B', 'C → D')
+  const first = draftFigure('fig-zoom-1', '缩放第一张')
+  const second = { ...draftFigure('fig-zoom-2', '缩放第二张'), svg: SVG2 }
+  const byId = id => (id === second.id ? second : first)
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first), figureMeta(second)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: byId(url.searchParams.get('id')) } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  const svgNode = () => wb.el('preview').querySelector('svg')
+  ok('the selected figure starts at 100% fit: minus/fit disabled, plus enabled, with aria/title labels',
+    wb.el('zoomPercent').textContent === '100%'
+    && svgNode().style.width === '100%'
+    && svgNode().style.maxWidth === '100%'
+    && wb.el('preview').classList.contains('is-zoomed') === false
+    && wb.el('btnZoomOut').disabled === true && wb.el('btnZoomFit').disabled === true && wb.el('btnZoomIn').disabled === false
+    && wb.el('btnZoomIn').getAttribute('aria-label') === '放大预览' && wb.el('btnZoomIn').title === '放大预览'
+    && wb.el('btnZoomOut').getAttribute('aria-label') === '缩小预览' && wb.el('btnZoomOut').title === '缩小预览'
+    && wb.el('btnZoomFit').getAttribute('aria-label') === '适应宽度' && wb.el('btnZoomFit').title.includes('适应宽度')
+    && wb.el('zoomPercent').getAttribute('aria-live') === 'polite',
+    { percent: wb.el('zoomPercent').textContent, width: svgNode().style.width })
+  ok('the preview SVG markup is the trusted renderer output, unchanged by the zoom controls',
+    wb.el('preview').innerHTML === SVG)
+  await wb.click('btnZoomIn')
+  ok('zooming in scales the SVG to 125% of the fit width, marks the preview scrollable and leaves the SVG content untouched',
+    wb.el('zoomPercent').textContent === '125%'
+    && svgNode().style.width === '125%'
+    && svgNode().style.maxWidth === 'none'
+    && wb.el('preview').classList.contains('is-zoomed') === true
+    && wb.el('preview').innerHTML === SVG
+    && wb.el('btnZoomOut').disabled === false
+    && wb.el('btnZoomFit').disabled === false,
+    { percent: wb.el('zoomPercent').textContent, width: svgNode().style.width, cls: wb.el('preview').className })
+  for (let i = 0; i < 8; i += 1) await wb.click('btnZoomIn')
+  ok('zoom is capped at 400% and the plus button disables at the cap',
+    wb.el('zoomPercent').textContent === '400%'
+    && svgNode().style.width === '400%'
+    && wb.el('btnZoomIn').disabled === true,
+    wb.el('zoomPercent').textContent)
+  await wb.click('btnZoomOut')
+  ok('zooming out steps back to 300% and re-enables the plus button',
+    wb.el('zoomPercent').textContent === '300%'
+    && wb.el('btnZoomIn').disabled === false)
+  await wb.click('btnZoomFit')
+  ok('fit resets to 100%, restores max-width and removes the scroll class',
+    wb.el('zoomPercent').textContent === '100%'
+    && svgNode().style.width === '100%'
+    && svgNode().style.maxWidth === '100%'
+    && wb.el('preview').classList.contains('is-zoomed') === false
+    && wb.el('btnZoomOut').disabled === true && wb.el('btnZoomFit').disabled === true)
+  await wb.click('btnZoomIn')
+  await wb.click('btnZoomIn')
+  ok('two steps land at 150% before switching figures', wb.el('zoomPercent').textContent === '150%')
+  await wb.clickEl(wb.galleryRowButton(wb.galleryRows()[1]))
+  ok('switching to another figure resets the zoom to 100% fit and swaps in its SVG',
+    wb.el('figureTitle').textContent === '缩放第二张'
+    && wb.el('zoomPercent').textContent === '100%'
+    && wb.el('preview').classList.contains('is-zoomed') === false
+    && wb.el('preview').innerHTML === SVG2
+    && svgNode().style.width === '100%'
+    && wb.el('btnZoomOut').disabled === true,
+    { percent: wb.el('zoomPercent').textContent, title: wb.el('figureTitle').textContent })
+  await wb.click('btnZoomIn')
+  await wb.clickEl(wb.galleryRowButton(wb.galleryRows()[1]))
+  ok('re-selecting the same figure also resets the zoom to fit',
+    wb.el('zoomPercent').textContent === '100%'
+    && wb.el('preview').classList.contains('is-zoomed') === false
+    && wb.el('btnZoomOut').disabled === true,
+    wb.el('zoomPercent').textContent)
+  ok('the preview pane keeps overflow:auto and has a dedicated zoomed layout so the left/top edge stays reachable',
+    /\.preview \{[^}]*overflow: auto;/u.test(uiHtml)
+    && /\.preview\.is-zoomed \{/u.test(uiHtml)
+    && /\.preview-tools \{/u.test(uiHtml))
 }
 
 /* ---------------------------------------- overlay bridge: hide, never reset -- */
@@ -966,6 +2012,26 @@ function acceptedJob(overrides = {}) {
   ok('a different action while open forwards its payload to the same frame (the page handles replay/reset)',
     frame.contentWindow.messages.length === 2
     && frame.contentWindow.messages[1].data.payload.action === 'ext-math-figure-mindmap')
+
+  // A companion that removed note blocks (deleting an inserted figure) announces
+  // `changed`; it refreshes the open note just like the original `inserted` notice.
+  const notebookEvents = []
+  fakeWindow.addEventListener('pdfdesk:notebook-changed', event => notebookEvents.push(event.detail))
+  for (const fn of [...(windowListeners.get('message') || [])]) {
+    fn({ source: frame.contentWindow, data: { type: 'pdfdesk-ext:inserted', payload: { bookId: 'book-a', code: 'c01', address: 'thm-1.1' } } })
+  }
+  for (const fn of [...(windowListeners.get('message') || [])]) {
+    fn({ source: frame.contentWindow, data: { type: 'pdfdesk-ext:changed', payload: { bookId: 'book-a', code: 'c01', address: 'thm-1.2' } } })
+  }
+  ok('both inserted and changed notices from the frame dispatch pdfdesk:notebook-changed (old inserted behavior kept)',
+    notebookEvents.length === 2
+    && notebookEvents[0].bookId === 'book-a' && notebookEvents[0].code === 'c01' && notebookEvents[0].address === 'thm-1.1' && notebookEvents[0].source === 'math-figure'
+    && notebookEvents[1].bookId === 'book-a' && notebookEvents[1].code === 'c01' && notebookEvents[1].address === 'thm-1.2' && notebookEvents[1].source === 'math-figure',
+    notebookEvents)
+  for (const fn of [...(windowListeners.get('message') || [])]) {
+    fn({ source: frame.contentWindow, data: { type: 'pdfdesk-ext:changed', payload: { bookId: 42 } } })
+  }
+  ok('a changed notice with a malformed payload is ignored', notebookEvents.length === 2, notebookEvents)
 }
 
 /* ------------------------------------------------------------------- done -- */

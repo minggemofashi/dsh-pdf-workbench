@@ -28,7 +28,9 @@ import {
   listFigures as listStoredFigures,
   newFigureId,
   readFigure as readStoredFigure,
+  restoreFigure as restoreStoredFigure,
   setFigureJob,
+  trashFigure as trashStoredFigure,
   writeFigure,
   writeFigurePlaceholder,
 } from './illustration-store.js'
@@ -58,6 +60,13 @@ export const ILLUSTRATION_BODY_LIMIT = 512 * 1024
  * for the same context reuses its job and never counts against this cap.
  */
 export const ILLUSTRATION_MAX_JOBS = 3
+
+/**
+ * How long a soft-deleted figure stays in the recycle bin before its JSON and
+ * SVG are purged. The service accepts `{clock, trashTtlMs}` options so tests
+ * can exercise the TTL deterministically.
+ */
+export const ILLUSTRATION_TRASH_TTL_MS = 300000
 
 const MAX_INSTRUCTION_CHARS = 2000
 const MAX_CURRENT_CHARS = 12000
@@ -189,6 +198,25 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   const llmOf = dependency('llm', 'llm')
   const defaultModelOf = dependency('defaultModel', 'agentDefaultModel')
   const connectionOf = dependency('connection', 'connection')
+  const clock = typeof options.clock === 'function' ? options.clock : () => Date.now()
+  const requestedTtl = Number(options.trashTtlMs ?? options.ttlMs)
+  const trashTtlMs = Number.isFinite(requestedTtl) && requestedTtl >= 0
+    ? Math.round(requestedTtl)
+    : ILLUSTRATION_TRASH_TTL_MS
+
+  /**
+   * Current epoch ms from the injectable clock (falling back to real time when
+   * the injected clock throws or yields no usable number).
+   * @returns {number} epoch milliseconds.
+   */
+  function nowMs() {
+    try {
+      const value = Number(clock())
+      return Number.isFinite(value) && value > 0 ? Math.round(value) : Date.now()
+    } catch {
+      return Date.now()
+    }
+  }
 
   /**
    * Background jobs owned by this service instance. Persisted placeholders are
@@ -256,18 +284,105 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   }
 
   /**
-   * List one chapter's figures, newest first.
+   * Whether one stored figure is currently in the recycle bin.
+   * @param {object|null} figure - stored figure metadata.
+   * @returns {boolean} true when it carries a `deletedAt` stamp.
+   */
+  function isTrashed(figure) {
+    return isRecord(figure) && typeof figure.deletedAt === 'number' && figure.deletedAt > 0
+  }
+
+  /**
+   * @param {object} figure - a trashed figure metadata row.
+   * @returns {number} epoch ms at which the row is purged.
+   */
+  function trashExpiresAt(figure) {
+    return figure.deletedAt + trashTtlMs
+  }
+
+  /**
+   * @param {string} text - literal text.
+   * @returns {string} a regex-safe literal.
+   */
+  function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  }
+
+  /**
+   * Where a figure is actually inserted in the notebook: every `figure` block
+   * whose Markdown references `<id>.svg`. This is the truth for "已插入" — not
+   * the figure's status — so a hidden block still counts until its block is
+   * physically removed. A card may carry several figure blocks, and the same
+   * figure may appear in several cards.
+   * @param {object} notebook - chapter notebook from `chapterOf`.
+   * @param {string} id - figure id.
+   * @returns {Array<{address: string, blockId: string, title: string, cardTitle: string}>} usages.
+   */
+  function usedInOf(notebook, id) {
+    const cards = isRecord(notebook) && Array.isArray(notebook.cards) ? notebook.cards : []
+    if (!isFigureId(id)) return []
+    const reference = new RegExp(`(?:^|[^A-Za-z0-9_-])${escapeRegExp(id)}\\.svg(?![A-Za-z0-9_-])`, 'u')
+    const used = []
+    for (const card of cards) {
+      if (!isRecord(card) || typeof card.address !== 'string' || card.address.trim() === '') continue
+      const blocks = Array.isArray(card.blocks) ? card.blocks : []
+      for (const block of blocks) {
+        if (!isRecord(block) || block.type !== 'figure') continue
+        if (typeof block.text !== 'string' || !reference.test(block.text)) continue
+        used.push({
+          address: card.address.trim(),
+          blockId: typeof block.id === 'string' ? block.id : '',
+          title: typeof block.title === 'string' ? block.title : '',
+          cardTitle: typeof card.title === 'string' ? card.title : '',
+        })
+      }
+    }
+    return used
+  }
+
+  /**
+   * The existing notebook cards a new figure or insertion may target, in
+   * notebook order. Only cards already in the notebook are listed (never source
+   * addresses); pruning flags do not remove a card from this list.
+   * @param {object} notebook - chapter notebook from `chapterOf`.
+   * @returns {Array<{address: string, title: string, page: number, kind: string}>} targets.
+   */
+  function targetsOf(notebook) {
+    const cards = isRecord(notebook) && Array.isArray(notebook.cards) ? notebook.cards : []
+    const targets = []
+    const seen = new Set()
+    for (const card of cards) {
+      if (!isRecord(card) || typeof card.address !== 'string') continue
+      const address = card.address.trim()
+      if (address === '' || seen.has(address)) continue
+      seen.add(address)
+      const page = Number(card.page)
+      targets.push({
+        address,
+        title: typeof card.title === 'string' ? card.title : '',
+        page: Number.isFinite(page) && page > 0 ? Math.round(page) : 0,
+        kind: typeof card.kind === 'string' ? card.kind : '',
+      })
+    }
+    return targets
+  }
+
+  /**
+   * List one chapter's figures, newest first (recycled rows excluded). Each row
+   * carries its live `usedIn` truth from the notebook.
    * @param {string} book - canonical book id.
    * @param {string} code - canonical chapter code.
    * @returns {Promise<object[]>} metadata rows.
    */
   async function listFigures(book, code) {
     const context = await chapterOf(book, code)
-    return await listChapterFigures(context)
+    const rows = await listChapterFigures(context)
+    return rows.map(row => ({ ...row, usedIn: usedInOf(context.notebook, row.id) }))
   }
 
   /**
-   * Read one figure including document and SVG.
+   * Read one figure including document and SVG. Recycled figures are hidden from
+   * this read (`/figure` answers 404); the recycle bin lists them separately.
    * @param {string} book - canonical book id.
    * @param {string} code - canonical chapter code.
    * @param {string} id - figure id.
@@ -278,11 +393,12 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     const context = await chapterOf(book, code)
     let figure = await readStoredFigure(context.library, context.book, context.code, id)
     if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    if (isTrashed(figure)) fail(404, 'figure-not-found', '这张图在回收站里，请先在回收站恢复')
     if (needsReconcile(figure)) {
       figure = await reconcileFigure(context, figure)
       if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
     }
-    return figure
+    return { ...figure, usedIn: usedInOf(context.notebook, figure.id) }
   }
 
   /**
@@ -352,6 +468,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     }
     let figure = await readStoredFigure(context.library, context.book, context.code, id)
     if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    if (isTrashed(figure)) fail(404, 'figure-not-found', '这张图在回收站里，请先在回收站恢复')
     if (needsReconcile(figure)) {
       figure = await reconcileFigure(context, figure)
       if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
@@ -466,8 +583,10 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     const context = await chapterOf(input.book, input.code)
     if (activeJobs.has(doc.id)) fail(409, 'job-in-progress', '这张图正在后台生成或修改，请等待任务结束后再保存')
     const existing = await readStoredFigure(context.library, context.book, context.code, doc.id)
-    if (existing !== null && existing.status === 'generating') {
-      fail(409, 'job-in-progress', '这张图正在后台生成，请等待任务结束后再保存')
+    if (isTrashed(existing)) fail(409, 'figure-trashed', '这张图在回收站里，请先从回收站恢复再保存')
+    if (existing !== null && (existing.status === 'generating'
+      || (isRecord(existing.job) && existing.job.state === 'generating'))) {
+      fail(409, 'job-in-progress', '这张图正在后台生成或修改，请等待任务结束后再保存')
     }
     const finalStatus = status === null ? (existing === null ? 'draft' : existing.status) : status
     const checked = checkDoc(doc)
@@ -485,7 +604,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     })
     const stored = await readStoredFigure(context.library, context.book, context.code, doc.id)
     if (stored === null) fail(500, 'store-failed', '图已写入但无法读回')
-    return stored
+    return { ...stored, usedIn: usedInOf(context.notebook, stored.id) }
   }
 
   /**
@@ -501,6 +620,158 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   }
 
   /**
+   * Move one figure to the recycle bin: a soft delete that leaves its JSON, SVG
+   * and status intact for the TTL. A figure still referenced by a notebook
+   * figure block is refused (`409 used-in-note`): the client removes the blocks
+   * first so a restoration cannot silently resurrect a dangling reference.
+   * @param {object} input - `{book,code,id}`.
+   * @returns {Promise<{figure: object, expiresAt: number}>} recycled metadata and its expiry.
+   */
+  async function trashFigure(input) {
+    if (!isRecord(input)) fail(400, 'invalid-body', '请求体必须是 JSON 对象')
+    if (!isFigureId(input.id)) fail(400, 'invalid-id', '图 id 不合法')
+    const context = await chapterOf(input.book, input.code)
+    const running = activeJobs.get(input.id)
+    if (running !== undefined && running.book === context.book && running.code === context.code) {
+      fail(409, 'job-in-progress', '这张图正在后台生成或修改，请等待任务结束后再删除')
+    }
+    const existing = await readStoredFigure(context.library, context.book, context.code, input.id)
+    if (existing === null) fail(404, 'figure-not-found', '没有找到这张图')
+    if (isTrashed(existing)) {
+      // A stale recycle-bin row past its TTL is purged here too, so re-posting
+      // trash can never keep an expired record alive.
+      if (trashExpiresAt(existing) <= nowMs()) {
+        await deleteFigure(context.library, context.book, context.code, input.id)
+        fail(404, 'figure-not-found', '这张图在回收站里已过期，已自动清除')
+      }
+      fail(404, 'already-trashed', '这张图已经在回收站里了')
+    }
+    if (existing.status === 'generating' || (isRecord(existing.job) && existing.job.state === 'generating')) {
+      fail(409, 'job-in-progress', '这张图正在后台生成或修改，请等待任务结束后再删除')
+    }
+    // The notebook snapshot comes from the fresh chapterContext above: a figure
+    // that is still referenced (even by a hidden block) cannot be recycled,
+    // otherwise restoring it would duplicate or dangle an insertion.
+    if (usedInOf(context.notebook, input.id).length > 0) {
+      fail(409, 'used-in-note', '这张图还插在笔记里，请先从笔记移除图块再删除')
+    }
+    const raced = activeJobs.get(input.id)
+    if (raced !== undefined && raced.book === context.book && raced.code === context.code) {
+      fail(409, 'job-in-progress', '这张图正在后台生成或修改，请等待任务结束后再删除')
+    }
+    const deletedAt = nowMs()
+    let figure
+    try {
+      figure = await trashStoredFigure(context.library, context.book, context.code, input.id, deletedAt)
+    } catch (error) {
+      fail(500, 'store-failed', `无法移到回收站：${safeMessage(error)}`)
+    }
+    if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    return { figure, expiresAt: deletedAt + trashTtlMs }
+  }
+
+  /**
+   * Restore one recycled figure: clear `deletedAt` and keep its original id,
+   * document, SVG and status (draft stays draft, confirmed stays confirmed).
+   * Past the TTL the files are purged and the restore answers 410. Restoring
+   * never writes the notebook — `usedIn` stays the client's truth for insertion.
+   * @param {object} input - `{book,code,id}`.
+   * @returns {Promise<{figure: object}>} restored metadata.
+   */
+  async function restoreFigure(input) {
+    if (!isRecord(input)) fail(400, 'invalid-body', '请求体必须是 JSON 对象')
+    if (!isFigureId(input.id)) fail(400, 'invalid-id', '图 id 不合法')
+    const context = await chapterOf(input.book, input.code)
+    const existing = await readStoredFigure(context.library, context.book, context.code, input.id)
+    if (existing === null) fail(404, 'figure-not-found', '没有找到这张图')
+    if (!isTrashed(existing)) fail(404, 'not-in-trash', '这张图不在回收站里')
+    if (trashExpiresAt(existing) <= nowMs()) {
+      await deleteFigure(context.library, context.book, context.code, input.id)
+      fail(410, 'trash-expired', '这张图在回收站里已过期，已自动清除，无法恢复')
+    }
+    let figure
+    try {
+      figure = await restoreStoredFigure(context.library, context.book, context.code, input.id)
+    } catch (error) {
+      fail(500, 'store-failed', `无法恢复：${safeMessage(error)}`)
+    }
+    if (figure === null) fail(404, 'figure-not-found', '没有找到这张图')
+    return { figure }
+  }
+
+  /**
+   * The recycle bin for one chapter. Expired rows are purged (JSON + SVG) before
+   * listing, so neither the items nor `trashCount` ever include stale rows.
+   * @param {string} book - canonical book id.
+   * @param {string} code - canonical chapter code.
+   * @returns {Promise<{items: object[], ttlMs: number}>} live trash entries and the TTL.
+   */
+  async function listTrash(book, code) {
+    const context = await chapterOf(book, code)
+    const at = nowMs()
+    const rows = await listStoredFigures(context.library, context.book, context.code, { includeDeleted: true })
+    const items = []
+    for (const row of rows) {
+      if (!isTrashed(row)) continue
+      const expiresAt = trashExpiresAt(row)
+      if (expiresAt <= at) {
+        await deleteFigure(context.library, context.book, context.code, row.id)
+        continue
+      }
+      items.push({
+        id: row.id,
+        kind: row.kind,
+        title: row.title,
+        status: row.status,
+        deletedAt: row.deletedAt,
+        expiresAt,
+        remainingMs: expiresAt - at,
+      })
+    }
+    items.sort((left, right) => right.deletedAt - left.deletedAt || left.id.localeCompare(right.id))
+    return { items, ttlMs: trashTtlMs }
+  }
+
+  /**
+   * Count (and purge) expired recycle-bin rows for the gallery payload.
+   * @param {object} context - canonical chapter context.
+   * @returns {Promise<number>} live recycled rows.
+   */
+  async function liveTrashCount(context) {
+    const at = nowMs()
+    const rows = await listStoredFigures(context.library, context.book, context.code, { includeDeleted: true })
+    let count = 0
+    for (const row of rows) {
+      if (!isTrashed(row)) continue
+      if (trashExpiresAt(row) <= at) {
+        await deleteFigure(context.library, context.book, context.code, row.id)
+        continue
+      }
+      count += 1
+    }
+    return count
+  }
+
+  /**
+   * The `/figures` payload pieces: active rows with their live `usedIn`, the
+   * existing notebook cards available as targets, and the live recycle count.
+   * Expired trash is purged as a side effect so `trashCount` never counts it.
+   * @param {string} book - canonical book id.
+   * @param {string} code - canonical chapter code.
+   * @returns {Promise<{items: object[], targets: object[], trashCount: number}>} gallery data.
+   */
+  async function galleryOf(book, code) {
+    const context = await chapterOf(book, code)
+    const rows = await listChapterFigures(context)
+    const trashCount = await liveTrashCount(context)
+    return {
+      items: rows.map(row => ({ ...row, usedIn: usedInOf(context.notebook, row.id) })),
+      targets: targetsOf(context.notebook),
+      trashCount,
+    }
+  }
+
+  /**
    * Validate a revision source, object or stored id.
    * @param {object} context - canonical chapter context.
    * @param {unknown} raw - `current` from the request.
@@ -512,7 +783,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     if (typeof raw === 'string') {
       if (!isFigureId(raw)) fail(400, 'invalid-current', '当前图的 id 不合法')
       const stored = await readStoredFigure(context.library, context.book, context.code, raw)
-      if (stored === null) fail(404, 'figure-not-found', '要修改的图已经不存在')
+      if (stored === null || isTrashed(stored)) fail(404, 'figure-not-found', '要修改的图已经不存在')
       current = stored.doc
     } else if (isRecord(raw)) {
       current = raw
@@ -644,7 +915,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     } else {
       lines.push(`scope 必须是 ${JSON.stringify({ level: 'card', book: context.book, chapter: context.code, address })}。`)
     }
-    lines.push('所有标签都使用纯 Unicode 文字（中文及普通数学符号均可），不要写 LaTeX、KaTeX、Markdown、HTML；每条标签要短而可读，并忠实于笔记内容。')
+    lines.push('标签（label）和推理依据（rule）可以写短中文，并鼓励把真正的数学式写成标准 KaTeX：行内公式用 $…$（如 "设 $f:P\\to\\mathbb{R}$"），独立公式用 $$…$$（如 "$$F(y)=\\int_a^b f(x,y)\\,dx$$"）；上下标必须用花括号（$x^{2}$、$\\int_c^{\\tilde{\\omega}}$），不要用 Unicode 字符拼凑上下标或积分限。不要把裸 TeX（没有 $ 包裹的反斜杠命令）写进文字；字面美元符号写 \\$。公式要能被 KaTeX 解析；始终以 trust:false 渲染，禁止 \\href、\\url、\\includegraphics、\\htmlClass、\\htmlId、\\htmlStyle、\\htmlData 等需要信任的命令，也不要写 Markdown、HTML、自定义宏或 \\begin{document}。title 用纯文本，不要放 $…$。每条标签最多 120 字，短而可读，并忠实于笔记内容。')
     lines.push(`【格式说明：${kind}】\n${guide}`)
     if (currentDoc !== null) {
       lines.push('这是修改任务。请在 current 的基础上按本次要求做最小必要修改，保留 id、kind、schema，并保证所有引用仍然自洽。')
@@ -726,11 +997,27 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
   }
 
   /**
+   * The model a generation request's `choice` pins. The shape is the workbench's
+   * AI choice: `{mode:'follow'}` follows the deployment default and
+   * `{mode:'pinned',provider,model}` pins one model when both fields are
+   * non-empty. Missing/malformed/incomplete choices fall back to the default.
+   * @param {unknown} value - request `choice`.
+   * @returns {{provider: string, model: string}|null} pinned selection, or null.
+   */
+  function pinnedSelectionOf(value) {
+    if (!isRecord(value) || value.mode !== 'pinned') return null
+    const provider = typeof value.provider === 'string' ? value.provider.trim() : ''
+    const model = typeof value.model === 'string' ? value.model.trim() : ''
+    if (provider === '' || model === '') return null
+    return { provider, model }
+  }
+
+  /**
    * Validate one generation/revision request and resolve everything needed to
    * run it: trusted chapter context, bounded notes, and the selected model.
    * No model call and no write happen here, so both the synchronous legacy path
    * and the background job path share one contract.
-   * @param {object} raw - `{book,code,kind,address?,instruction?,current?,retryOf?}`.
+   * @param {object} raw - `{book,code,kind,address?,instruction?,current?,retryOf?,choice?}`.
    * @returns {Promise<object>} the resolved generation input.
    */
   async function resolveGeneration(raw) {
@@ -749,6 +1036,14 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
 
     const context = await chapterOf(raw.book, raw.code)
     const current = await currentDocOf(context, raw.current)
+    if (current !== null) {
+      // A figure in the recycle bin cannot be revised: only an explicit restore
+      // brings it back, and a revision must never silently un-delete it.
+      const storedCurrent = await readStoredFigure(context.library, context.book, context.code, current.id)
+      if (storedCurrent !== null && isTrashed(storedCurrent)) {
+        fail(404, 'figure-not-found', '要修改的图已经不存在')
+      }
+    }
     if (current !== null && current.kind !== kind) {
       fail(400, 'kind-mismatch', '修改现有图时不能更改图类型')
     }
@@ -767,20 +1062,26 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     if (llm === undefined || llm === null || typeof llm.stream !== 'function') {
       fail(503, 'no-model', '模型服务尚未就绪，请稍后再试')
     }
-    let selection
-    try {
-      const defaultModel = defaultModelOf()
-      selection = defaultModel !== undefined && defaultModel !== null
-        && typeof defaultModel.currentSelection === 'function'
-        ? defaultModel.currentSelection()
-        : null
-    } catch (error) {
-      fail(503, 'no-model', `无法读取当前默认模型：${safeMessage(error)}`)
+    // An explicit pinned choice wins for this request only; everything else
+    // (follow, missing, malformed or incomplete) uses the live DSH default.
+    // The global default is only read, never written.
+    let selection = pinnedSelectionOf(raw.choice)
+    if (selection === null) {
+      try {
+        const defaultModel = defaultModelOf()
+        selection = defaultModel !== undefined && defaultModel !== null
+          && typeof defaultModel.currentSelection === 'function'
+          ? defaultModel.currentSelection()
+          : null
+      } catch (error) {
+        fail(503, 'no-model', `无法读取当前默认模型：${safeMessage(error)}`)
+      }
+      if (!isRecord(selection) || typeof selection.provider !== 'string' || selection.provider === ''
+        || typeof selection.model !== 'string' || selection.model === '') {
+        fail(503, 'no-model', '没有可用的默认模型，请先在设置中选择模型')
+      }
     }
-    if (!isRecord(selection) || typeof selection.provider !== 'string' || selection.provider === ''
-      || typeof selection.model !== 'string' || selection.model === '') {
-      fail(503, 'no-model', '没有可用的默认模型，请先在设置中选择模型')
-    }
+    selection = { provider: selection.provider, model: selection.model }
     let info = null
     if (typeof llm.resolveModelInfo === 'function') {
       try {
@@ -850,7 +1151,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
         const checked = checkDoc(candidate)
         if (checked.verdict.ok && checked.rendered !== undefined) {
           const savedAddress = kind === 'mindmap' ? '' : (address || scopeAddressOf(candidate) || scopeAddressOf(current))
-          return await writeFigure(context.library, context.book, context.code, {
+          const saved = await writeFigure(context.library, context.book, context.code, {
             id,
             doc: candidate,
             svg: checked.rendered.svg,
@@ -859,6 +1160,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
             status: 'draft',
             address: savedAddress,
           })
+          return { ...saved, usedIn: usedInOf(context.notebook, id) }
         }
         lastProblem = errorsText(checked.verdict.errors)
       }
@@ -871,7 +1173,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
    * Generate one draft document synchronously and store it with its SVG.
    * Kept as the legacy synchronous contract (`mode: 'sync'` on the route and
    * the exported service method).
-   * @param {object} raw - `{book,code,kind,address?,instruction?,current?}`.
+   * @param {object} raw - `{book,code,kind,address?,instruction?,current?,choice?}`.
    * @returns {Promise<object>} the stored figure.
    */
   async function generateFigure(raw) {
@@ -897,6 +1199,10 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
       book: job.book,
       code: job.code,
       startedAt: job.startedAt,
+      ...(typeof job.provider === 'string' && job.provider !== ''
+        && typeof job.model === 'string' && job.model !== ''
+        ? { model: { provider: job.provider, model: job.model } }
+        : {}),
       ...(typeof job.finishedAt === 'number' && job.finishedAt > 0 ? { finishedAt: job.finishedAt } : {}),
       ...(isRecord(job.error) ? { error: job.error } : {}),
       ...(job.mode === 'revise' && typeof job.instruction === 'string' && job.instruction !== ''
@@ -985,7 +1291,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
    * once accepted, all model/validation/save work runs detached from the HTTP
    * response and its result or failure is persisted.
    *
-   * @param {object} raw - `{book,code,kind,address?,instruction?,current?,retryOf?}`.
+   * @param {object} raw - `{book,code,kind,address?,instruction?,current?,retryOf?,choice?}`.
    * @returns {Promise<{job: object, figure: object|null, deduplicated: boolean}>} accepted job.
    */
   async function startGenerateJob(raw) {
@@ -1057,6 +1363,10 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
       startedAt: now,
       state: 'generating',
       instruction: mode === 'revise' ? instruction : '',
+      // The resolved model of this job, kept in memory only (and mirrored in
+      // the active job view). The deployment default is never changed.
+      provider: input.selection.provider,
+      model: input.selection.model,
       key,
       placeholderMeta: null,
     }
@@ -1346,8 +1656,40 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
       }
       if (path === `${base}/figures`) {
         if (!allowsMethod(response, method, 'GET')) return
-        const items = await listFigures(url.searchParams.get('book') ?? '', url.searchParams.get('code') ?? '')
-        sendJson(response, 200, { ok: true, items })
+        const gallery = await galleryOf(url.searchParams.get('book') ?? '', url.searchParams.get('code') ?? '')
+        sendJson(response, 200, {
+          ok: true,
+          items: gallery.items,
+          targets: gallery.targets,
+          trashCount: gallery.trashCount,
+        })
+        return
+      }
+      if (path === `${base}/trash`) {
+        if (method === 'GET') {
+          const listing = await listTrash(url.searchParams.get('book') ?? '', url.searchParams.get('code') ?? '')
+          sendJson(response, 200, { ok: true, items: listing.items, ttlMs: listing.ttlMs })
+          return
+        }
+        if (method === 'POST') {
+          if (!isSameOriginRequest(request)) fail(403, 'cross-origin', '拒绝跨站写入')
+          const body = await readBody(request)
+          const result = await trashFigure(body)
+          sendJson(response, 200, { ok: true, figure: result.figure, expiresAt: result.expiresAt })
+          return
+        }
+        sendJson(response, 405, {
+          ok: false,
+          error: { code: 'method-not-allowed', message: '这个接口只接受 GET 或 POST' },
+        })
+        return
+      }
+      if (path === `${base}/restore`) {
+        if (!allowsMethod(response, method, 'POST')) return
+        if (!isSameOriginRequest(request)) fail(403, 'cross-origin', '拒绝跨站写入')
+        const body = await readBody(request)
+        const result = await restoreFigure(body)
+        sendJson(response, 200, { ok: true, figure: result.figure })
         return
       }
       if (path === `${base}/figure`) {
@@ -1420,6 +1762,9 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
     generateFigure,
     startGenerateJob,
     deleteFigure: removeFigure,
+    trashFigure,
+    restoreFigure,
+    listTrash,
     extension: ILLUSTRATION_EXTENSION,
   }
 }
@@ -1427,7 +1772,7 @@ export function createIllustrationService(ctxOrOptions = {}, maybeOptions = {}) 
 /**
  * Build only the prefix handler for `ctx.webServer.register`.
  * @param {object} ctx - Cordis plugin context.
- * @param {object} [options] - injectable deps for tests (desk, llm, defaultModel, packagesDir, connection).
+ * @param {object} [options] - injectable deps for tests (desk, llm, defaultModel, packagesDir, connection, clock, trashTtlMs).
  * @returns {(request: object, response: object) => Promise<void>} the HTTP handler.
  */
 export function createIllustrationRouteHandler(ctx, options = {}) {

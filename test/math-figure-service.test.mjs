@@ -286,6 +286,11 @@ try {
   const empty = await call(service, { path: '/math-figure/figures', query: { book: 'book-a', code: 'c01' } })
   ok('figures lists an empty chapter as items:[]', empty.status === 200 && empty.json?.ok === true
     && Array.isArray(empty.json.items) && empty.json.items.length === 0)
+  ok('the gallery payload also carries targets from notebook.cards and trashCount 0',
+    JSON.stringify(empty.json.targets) === JSON.stringify([
+      { address: 'thm-1.1', title: '定理 1.1', page: 2, kind: 'theorem' },
+      { address: 'def-1.2', title: '定义 1.2', page: 0, kind: 'definition' },
+    ]) && empty.json.trashCount === 0, empty.json)
 
   /* ---- save / list / read / re-render / confirm / delete ---- */
   const newDoc = argumentDoc()
@@ -317,7 +322,8 @@ try {
   const listed = await call(service, { path: '/math-figure/figures', query: { book: 'book-a', code: 'c01' } })
   ok('list shows one metadata row without doc or svg',
     listed.json?.items?.length === 1 && listed.json.items[0].id === first.id
-    && listed.json.items[0].doc === undefined && listed.json.items[0].svg === undefined)
+    && listed.json.items[0].doc === undefined && listed.json.items[0].svg === undefined
+    && Array.isArray(listed.json.items[0].usedIn) && listed.json.items[0].usedIn.length === 0)
   const got = await call(service, {
     path: '/math-figure/figure', query: { book: 'book-a', code: 'c01', id: first.id },
   })
@@ -417,6 +423,12 @@ try {
     && !prompt1.includes('另一张卡片独有文本_OMEGA')
     && prompt1.includes('statements') && prompt1.includes('dsh.illustration/1')
     && prompt1.includes('"address":"thm-1.1"'))
+  ok('the prompt encourages KaTeX labels and no longer forbids LaTeX/KaTeX',
+    prompt1.includes('KaTeX') && prompt1.includes('$…$') && prompt1.includes('$$…$$')
+    && prompt1.includes('花括号') && prompt1.includes('trust:false') && prompt1.includes('\\href')
+    && prompt1.includes('title 用纯文本')
+    && !prompt1.includes('不要写 LaTeX') && !prompt1.includes('纯 Unicode 文字')
+    && !prompt1.includes('不使用 KaTeX'), prompt1.slice(0, 240))
   const afterOne = await call(service, { path: '/math-figure/figures', query: { book: 'book-a', code: 'c01' } })
   ok('generate adds one row', afterOne.json.items.length === oneBefore.json.items.length + 1)
 

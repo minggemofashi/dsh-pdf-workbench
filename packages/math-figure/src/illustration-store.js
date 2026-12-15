@@ -7,6 +7,10 @@
  * directory the workbench resolves note image references against, so a figure
  * referenced by a note travels with the library backup.
  *
+ * A soft-deleted ("recycled") figure carries an optional `deletedAt` epoch and
+ * keeps both files until the service's TTL purge; `listFigures` hides it unless
+ * the caller asks for deleted rows (`{includeDeleted: true}`).
+ *
  * @module math-figure/illustration-store
  */
 import { randomUUID } from 'node:crypto'
@@ -203,6 +207,7 @@ export function figureMeta(record) {
     height: record.height === undefined ? 0 : record.height,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    ...(record.deletedAt === undefined ? {} : { deletedAt: record.deletedAt }),
     ...(record.error === undefined ? {} : { error: record.error }),
     ...(record.job === undefined ? {} : { job: record.job }),
   }
@@ -228,6 +233,7 @@ function recordOf(parsed, book, code, id) {
   }
   const error = errorOf(parsed.error)
   const job = jobOf(parsed.job)
+  const deletedAt = stampOf(parsed.deletedAt)
   return {
     id,
     kind: parsed.kind,
@@ -241,6 +247,7 @@ function recordOf(parsed, book, code, id) {
     height,
     createdAt: stampOf(parsed.createdAt),
     updatedAt: stampOf(parsed.updatedAt),
+    ...(deletedAt > 0 ? { deletedAt } : {}),
     ...(error === null ? {} : { error }),
     ...(job === null ? {} : { job }),
   }
@@ -278,15 +285,18 @@ export async function readFigure(target, book, code, id) {
 }
 
 /**
- * List figure metadata newest first.
+ * List figure metadata newest first. Soft-deleted rows are hidden by default;
+ * pass `{includeDeleted: true}` for the recycle bin / TTL purge.
  * @param {{libraryDir: string}|string} target - library entry or root.
  * @param {string} book - canonical book id.
  * @param {string} code - canonical chapter code.
+ * @param {{includeDeleted?: boolean}} [options] - include recycled rows when true.
  * @returns {Promise<object[]>} metadata rows.
  */
-export async function listFigures(target, book, code) {
+export async function listFigures(target, book, code, options = {}) {
   const dir = illustrationDir(target, book, code)
   if (dir === '') return []
+  const includeDeleted = isRecord(options) && options.includeDeleted === true
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
@@ -301,7 +311,7 @@ export async function listFigures(target, book, code) {
     try {
       const parsed = JSON.parse(await readFile(join(dir, entry.name), 'utf8'))
       const record = recordOf(parsed, book, code, id)
-      if (record !== null) items.push(figureMeta(record))
+      if (record !== null && (includeDeleted || record.deletedAt === undefined)) items.push(figureMeta(record))
     } catch {
       // A damaged or foreign JSON row does not break the rest of the list.
     }
@@ -349,6 +359,9 @@ export async function writeFigure(target, book, code, input) {
     height,
     createdAt: existing === null || existing.createdAt === 0 ? now : existing.createdAt,
     updatedAt: now,
+    // A soft-deleted row stays in the recycle bin even if a racing job write
+    // lands after the trash; only an explicit restore clears `deletedAt`.
+    ...(existing !== null && existing.deletedAt !== undefined ? { deletedAt: existing.deletedAt } : {}),
   }
   const json = `${JSON.stringify(record, null, 2)}\n`
   await mkdir(dirname(paths.json), { recursive: true })
@@ -428,6 +441,7 @@ export async function writeFigurePlaceholder(target, book, code, input) {
   const createdAt = stampOf(input.createdAt) || stampOf(raw?.createdAt) || now
   const updatedAt = stampOf(input.updatedAt) || now
   const error = errorOf(input.error)
+  const deletedAt = stampOf(raw?.deletedAt)
   const record = {
     format: ILLUSTRATION_FORMAT,
     id: input.id,
@@ -439,6 +453,7 @@ export async function writeFigurePlaceholder(target, book, code, input) {
     code,
     createdAt,
     updatedAt,
+    ...(deletedAt > 0 ? { deletedAt } : {}),
     ...(error === null ? {} : { error }),
   }
   await writeJsonRecord(paths, record)
@@ -513,6 +528,58 @@ export async function failFigurePlaceholder(target, book, code, id, error) {
   const written = await readRawRecord(paths, book, code, id)
   const parsed = written === null ? null : recordOf(written, book, code, id)
   return parsed === null ? null : figureMeta(parsed)
+}
+
+/**
+ * Soft-delete one figure: stamp `deletedAt` on its JSON record and leave the
+ * document, SVG and draft/confirmed/failed status untouched. The files are only
+ * removed later by the TTL purge (or by the legacy hard `deleteFigure`).
+ *
+ * @param {{libraryDir: string}|string} target - library entry or root.
+ * @param {string} book - canonical book id.
+ * @param {string} code - canonical chapter code.
+ * @param {string} id - figure id.
+ * @param {number} [deletedAt] - epoch ms to record.
+ * @returns {Promise<object|null>} updated metadata (with `deletedAt`), or null when missing/unusable.
+ */
+export async function trashFigure(target, book, code, id, deletedAt = Date.now()) {
+  if (!isFigureId(id)) return null
+  const paths = figurePaths(target, book, code, id)
+  if (paths === null) return null
+  const raw = await readRawRecord(paths, book, code, id)
+  if (raw === null) return null
+  const at = stampOf(deletedAt)
+  if (at === 0) throw Object.assign(new Error('回收时间不合法'), { code: 'invalid-time' })
+  await writeJsonRecord(paths, { ...raw, deletedAt: at })
+  const written = await readRawRecord(paths, book, code, id)
+  const parsed = written === null ? null : recordOf(written, book, code, id)
+  if (parsed === null) throw Object.assign(new Error('回收站写入后无法读回'), { code: 'store-failed' })
+  return figureMeta(parsed)
+}
+
+/**
+ * Clear the `deletedAt` stamp so the same figure (same id, document, SVG and
+ * status) is listed again. Restoring never touches the notebook.
+ *
+ * @param {{libraryDir: string}|string} target - library entry or root.
+ * @param {string} book - canonical book id.
+ * @param {string} code - canonical chapter code.
+ * @param {string} id - figure id.
+ * @returns {Promise<object|null>} updated metadata, or null when missing/unusable.
+ */
+export async function restoreFigure(target, book, code, id) {
+  if (!isFigureId(id)) return null
+  const paths = figurePaths(target, book, code, id)
+  if (paths === null) return null
+  const raw = await readRawRecord(paths, book, code, id)
+  if (raw === null) return null
+  const next = { ...raw }
+  delete next.deletedAt
+  await writeJsonRecord(paths, next)
+  const written = await readRawRecord(paths, book, code, id)
+  const parsed = written === null ? null : recordOf(written, book, code, id)
+  if (parsed === null) throw Object.assign(new Error('恢复写入后无法读回'), { code: 'store-failed' })
+  return figureMeta(parsed)
 }
 
 /**

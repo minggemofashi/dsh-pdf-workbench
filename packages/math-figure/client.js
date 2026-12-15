@@ -5,7 +5,7 @@
  * `/math-figure/ui`. The workbench's note page cannot host the editor (it runs
  * in a sandboxed iframe), so this tiny bridge mounts one app-level overlay on
  * demand, forwards the pressed extension action to that page and refreshes an
- * open note when the page reports a successful insertion.
+ * open note when the page reports a successful insertion or removed blocks.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-math-figure',
@@ -114,7 +114,10 @@ window.__ModuleLoader__.load({
           closeOverlay()
           return
         }
-        if (data.type === 'pdfdesk-ext:inserted') {
+        // `inserted` announces a new figure block; `changed` also covers the
+        // figure blocks removed when an inserted figure is deleted from the
+        // gallery. Both mean "an open note in this chapter should re-read".
+        if (data.type === 'pdfdesk-ext:inserted' || data.type === 'pdfdesk-ext:changed') {
           const detail = data.payload !== null && typeof data.payload === 'object' ? data.payload : {}
           if (typeof detail.bookId !== 'string' || typeof detail.code !== 'string') return
           window.dispatchEvent(new CustomEvent(NOTEBOOK_CHANGED_EVENT, {

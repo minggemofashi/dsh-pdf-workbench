@@ -23,6 +23,7 @@
       --focus: #1f2328;
       --error-bg: #f4f4f5;
       --error-border: #aeb5bd;
+      --backdrop: rgba(17, 20, 24, 0.34);
       --shadow: 0 1px 2px rgba(17, 20, 24, 0.04), 0 8px 24px rgba(17, 20, 24, 0.045);
       --font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
       --font-mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
@@ -42,7 +43,7 @@
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
     }
-    button, input, textarea { font: inherit; color: inherit; }
+    button, input, select, textarea { font: inherit; color: inherit; }
     button { appearance: none; }
     ::selection { background: #d9dde3; }
 
@@ -96,6 +97,37 @@
     }
     .toolbar { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
     .toolbar-label { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+
+    /* Target picker: one master control shared by new-draw and insert */
+    .target-bar {
+      flex: 0 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      min-width: 0;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .target-label { flex: 0 0 auto; color: var(--text-sub); font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .target-select {
+      flex: 0 1 340px;
+      min-width: 0;
+      min-height: 34px;
+      padding: 6px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .target-select:disabled { background: #f4f5f7; color: var(--text-muted); cursor: not-allowed; }
+    .target-hint { flex: 1 1 220px; min-width: 0; }
+
     .icon-btn {
       flex: 0 0 auto;
       display: inline-grid;
@@ -242,6 +274,7 @@
 
     /* Gallery */
     .gallery { display: flex; flex-direction: column; overflow: hidden; }
+    .gallery .panel-head { flex-wrap: wrap; }
     .gallery-notice {
       flex-direction: column;
       gap: 8px;
@@ -264,6 +297,10 @@
       padding: 8px;
       overflow-y: auto;
     }
+    .gallery-head-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .trash-toggle { align-self: center; flex: 0 0 auto; padding: 4px 8px; border-radius: 6px; text-decoration: none; }
+    .trash-toggle:hover:not(:disabled) { background: var(--surface-hover); }
+    .trash-toggle[aria-pressed="true"] { background: var(--surface-active); }
     .gallery-empty {
       margin: 0;
       padding: 16px 16px 8px;
@@ -287,6 +324,24 @@
     .gallery-item:hover:not(:disabled) { background: var(--surface-subtle); }
     .gallery-item.is-active { background: var(--surface-active); border-color: var(--border-strong); }
     .gallery-item:disabled { opacity: 0.62; cursor: default; }
+    .gallery-row { display: flex; align-items: stretch; gap: 4px; min-width: 0; border-radius: 8px; }
+    .gallery-row .gallery-item { flex: 1 1 auto; width: auto; min-width: 0; }
+    .gallery-delete {
+      flex: 0 0 auto;
+      align-self: center;
+      min-height: 30px;
+      padding: 4px 8px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.4;
+      cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .gallery-delete:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+    .gallery-delete:disabled { opacity: 0.4; cursor: not-allowed; }
     .gallery-item-title {
       color: var(--text);
       font-size: 14px;
@@ -310,6 +365,23 @@
     .pill.is-confirmed { background: #e4e7ea; color: var(--text); font-weight: 600; }
     .pill.is-generating { background: #eef1f5; color: var(--text); }
     .pill.is-failed { background: #e9eaec; color: var(--text); font-weight: 600; }
+
+    /* Trash list */
+    .trash-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-subtle);
+    }
+    .trash-item-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .trash-item-title { color: var(--text); font-size: 14px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+    .trash-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .trash-remaining { color: var(--text-muted); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .trash-restore { flex: 0 0 auto; min-height: 30px; padding: 5px 10px; font-size: 12px; }
 
     /* Preview stage */
     .stage { display: flex; flex-direction: column; overflow: hidden; }
@@ -375,7 +447,24 @@
     .loading-dots span:nth-child(3) { animation-delay: 300ms; }
     .loading-elapsed { margin: 0; color: var(--text-sub); font-size: 14px; line-height: 1.6; font-variant-numeric: tabular-nums; }
     .loading-note { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
-    .preview-wrap { flex: 1 1 auto; display: flex; min-width: 0; min-height: 0; }
+    .preview-wrap { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+    .preview-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+    .zoom-btn {
+      min-height: 28px;
+      padding: 3px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      line-height: 1.4;
+      cursor: pointer;
+      transition: background-color 150ms ease;
+    }
+    .zoom-btn:hover:not(:disabled) { background: var(--surface-hover); }
+    .zoom-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .zoom-btn.zoom-step { width: 30px; padding: 0; font-size: 16px; }
+    .zoom-percent { min-width: 44px; text-align: center; color: var(--text-sub); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
     .preview {
       flex: 1 1 auto;
       display: flex;
@@ -391,6 +480,8 @@
       color: var(--text-muted);
     }
     .preview svg { display: block; flex: 0 0 auto; width: 100%; max-width: 100%; height: auto; margin: auto; }
+    .preview.is-zoomed { align-items: flex-start; justify-content: flex-start; }
+    .preview.is-zoomed svg { margin: 0; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes dot-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 
@@ -447,6 +538,56 @@
     }
     .insert-box { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
     .insert-box h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.45; }
+    .insert-target { margin: 0; color: var(--text-sub); font-size: 12px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+
+    /* Custom confirm dialog (insert target / delete an inserted figure) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--backdrop);
+    }
+    .modal {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: min(460px, 100%);
+      max-height: min(80vh, 560px);
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
+    .modal-text { margin: 0; color: var(--text-sub); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+    .modal-list {
+      margin: 0;
+      padding: 8px 12px 8px 28px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.7;
+    }
+    .modal-note {
+      margin: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: #f1f3f5;
+      color: var(--text-sub);
+      font-size: 12px;
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
     @media (max-width: 860px) {
       html, body { height: auto; min-height: 100%; }
@@ -456,6 +597,8 @@
       .brand { flex: 1 1 100%; }
       .toolbar { flex: 1 1 auto; justify-content: flex-start; }
       .icon-btn { margin-left: auto; }
+      .target-bar { padding: 8px 12px; }
+      .target-select { flex: 1 1 200px; }
       .workspace { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
       .gallery { overflow: visible; }
       .gallery-list { flex: 0 1 auto; max-height: 224px; overflow-y: auto; }
@@ -473,10 +616,12 @@
       .panel-head { padding: 16px 12px 12px; }
       .editor-form { padding: 12px; }
       .preview { padding: 12px; }
+      .modal { padding: 16px; }
+      .modal-actions { flex-wrap: wrap; }
     }
     @media (prefers-reduced-motion: reduce) {
       .spinner, .loading-dots span { animation-duration: 1ms; animation-iteration-count: 1; }
-      .btn, .icon-btn, .gallery-item { transition: none; }
+      .btn, .icon-btn, .gallery-item, .gallery-delete, .zoom-btn { transition: none; }
     }
   </style>
 </head>
@@ -499,6 +644,12 @@
       <button type="button" class="icon-btn" id="btnClose" aria-label="关闭" title="关闭">×</button>
     </header>
 
+    <div class="target-bar" id="targetBar" hidden>
+      <label class="target-label" for="targetSelect">目标条目</label>
+      <select class="target-select" id="targetSelect" aria-describedby="targetHint"></select>
+      <p class="field-hint target-hint" id="targetHint" aria-live="polite"></p>
+    </div>
+
     <div class="banner" id="banner" role="alert" hidden>
       <span class="banner-text" id="bannerText"></span>
       <button type="button" class="banner-close" id="btnBannerDismiss" aria-label="关闭错误提示" title="关闭错误提示">×</button>
@@ -507,8 +658,11 @@
     <main class="workspace" id="workspace">
       <aside class="panel gallery" aria-labelledby="galleryTitle">
         <div class="panel-head">
-          <h2 id="galleryTitle">本章图库</h2>
-          <span class="count" id="galleryCount"></span>
+          <div class="gallery-head-title">
+            <h2 id="galleryTitle">本章图库</h2>
+            <span class="count" id="galleryCount"></span>
+          </div>
+          <button type="button" class="link-btn trash-toggle" id="btnTrashToggle" aria-pressed="false" title="查看回收站（5 分钟内可恢复）">回收站 (0)</button>
         </div>
         <div class="gallery-notice" id="galleryNotice" hidden>
           <span id="galleryNoticeText"></span>
@@ -516,6 +670,9 @@
         </div>
         <p class="gallery-empty" id="galleryEmpty">请从笔记页的按钮打开</p>
         <div class="gallery-list" id="galleryList" aria-label="已保存的插图"></div>
+        <p class="gallery-empty" id="trashHint" hidden>回收站里的图稿保留 5 分钟，过期自动清除；恢复只回图库，不自动放回笔记。</p>
+        <p class="gallery-empty" id="trashEmpty" hidden></p>
+        <div class="gallery-list" id="trashList" aria-label="回收站里的图稿" hidden></div>
       </aside>
 
       <section class="panel stage" id="stage" aria-labelledby="figureTitle">
@@ -547,6 +704,12 @@
             <button type="button" class="btn btn-primary" id="btnRetryJob">重试</button>
           </div>
           <div class="preview-wrap" id="previewWrap" hidden>
+            <div class="preview-tools" id="zoomTools" role="group" aria-label="预览缩放">
+              <button type="button" class="zoom-btn zoom-step" id="btnZoomOut" aria-label="缩小预览" title="缩小预览">−</button>
+              <button type="button" class="zoom-btn" id="btnZoomFit" aria-label="适应宽度" title="适应宽度（100%）">适应</button>
+              <button type="button" class="zoom-btn zoom-step" id="btnZoomIn" aria-label="放大预览" title="放大预览">+</button>
+              <span class="zoom-percent" id="zoomPercent" aria-live="polite" title="相对适应宽度的缩放比例">100%</span>
+            </div>
             <div class="preview" id="preview" aria-label="插图预览"></div>
           </div>
         </div>
@@ -592,12 +755,26 @@
 
           <section class="insert-box" id="insertBox" aria-labelledby="insertHeading">
             <h3 id="insertHeading">插入笔记</h3>
+            <p class="insert-target" id="insertTargetNote" aria-live="polite"></p>
             <p class="field-hint" id="insertNote" aria-live="polite"></p>
             <button type="button" class="btn btn-primary btn-block" id="btnInsert">确认插入笔记</button>
           </section>
         </div>
       </aside>
     </main>
+
+    <div class="modal-backdrop" id="confirmBackdrop" hidden>
+      <div class="modal" id="confirmDialog" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+        <h2 class="modal-title" id="confirmTitle"></h2>
+        <p class="modal-text" id="confirmText"></p>
+        <ul class="modal-list" id="confirmList" hidden></ul>
+        <p class="modal-note" id="confirmNote" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="btnConfirmCancel">取消</button>
+          <button type="button" class="btn btn-primary" id="btnConfirmOk">确认</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -610,6 +787,8 @@
         job: '/math-figure/job',
         generate: '/math-figure/generate',
         save: '/math-figure/save',
+        trash: '/math-figure/trash',
+        restore: '/math-figure/restore',
         notebook: '/pdfdesk/notebook',
       });
       var KIND_LABELS = Object.freeze({
@@ -638,7 +817,12 @@
       var REVISE_NOTE = 'AI 正在重画这张图，通常需要几十秒；可以关闭工作台，生成会在后台继续。';
       var NO_CONTEXT_TEXT = '请从笔记页的按钮打开';
       var MINDMAP_INSERT_NOTE = '章导图保存在本章图库，从笔记页顶部按钮打开';
-      var INSERTED_TEXT = '已插入到笔记卡片下方';
+      var GALLERY_ACTION = 'ext-math-figure-gallery';
+      var AI_FIGURE_CHOICE_KEY = 'pdfdesk:ai:figure';
+      var TRASH_TTL_FALLBACK_MS = 300000;
+      var ZOOM_MIN = 100;
+      var ZOOM_MAX = 400;
+      var ZOOM_STEPS = [100, 125, 150, 175, 200, 250, 300, 400];
 
       /** Resolve one element once; the markup above is part of this same file. */
       function byId(id) { return document.getElementById(id); }
@@ -654,12 +838,20 @@
         banner: byId('banner'),
         bannerText: byId('bannerText'),
         btnBannerDismiss: byId('btnBannerDismiss'),
+        targetBar: byId('targetBar'),
+        targetSelect: byId('targetSelect'),
+        targetHint: byId('targetHint'),
+        galleryTitle: byId('galleryTitle'),
         galleryCount: byId('galleryCount'),
+        btnTrashToggle: byId('btnTrashToggle'),
         galleryNotice: byId('galleryNotice'),
         galleryNoticeText: byId('galleryNoticeText'),
         btnGalleryRetry: byId('btnGalleryRetry'),
         galleryEmpty: byId('galleryEmpty'),
         galleryList: byId('galleryList'),
+        trashHint: byId('trashHint'),
+        trashEmpty: byId('trashEmpty'),
+        trashList: byId('trashList'),
         stage: byId('stage'),
         stageEyebrow: byId('stageEyebrow'),
         figureTitle: byId('figureTitle'),
@@ -678,6 +870,10 @@
         btnRetryJob: byId('btnRetryJob'),
         previewWrap: byId('previewWrap'),
         preview: byId('preview'),
+        btnZoomOut: byId('btnZoomOut'),
+        btnZoomFit: byId('btnZoomFit'),
+        btnZoomIn: byId('btnZoomIn'),
+        zoomPercent: byId('zoomPercent'),
         editorState: byId('editorState'),
         editorEmpty: byId('editorEmpty'),
         editorForm: byId('editorForm'),
@@ -693,8 +889,17 @@
         btnApply: byId('btnApply'),
         editorFeedback: byId('editorFeedback'),
         insertBox: byId('insertBox'),
+        insertTargetNote: byId('insertTargetNote'),
         insertNote: byId('insertNote'),
         btnInsert: byId('btnInsert'),
+        confirmBackdrop: byId('confirmBackdrop'),
+        confirmDialog: byId('confirmDialog'),
+        confirmTitle: byId('confirmTitle'),
+        confirmText: byId('confirmText'),
+        confirmList: byId('confirmList'),
+        confirmNote: byId('confirmNote'),
+        btnConfirmCancel: byId('btnConfirmCancel'),
+        btnConfirmOk: byId('btnConfirmOk'),
       };
 
       /*
@@ -711,6 +916,24 @@
         galleryLoading: false,
         galleryError: '',
         gallerySeq: 0,
+        targets: [],
+        targetAddress: '',
+        targetTouched: false,
+        targetNotice: '',
+        targetOptionsKey: null,
+        galleryView: 'gallery', // 'gallery' | 'trash'
+        trash: [],
+        trashLoaded: false,
+        trashLoading: false,
+        trashError: '',
+        trashSeq: 0,
+        trashCount: 0,
+        trashTtlMs: TRASH_TTL_FALLBACK_MS,
+        trashReceivedAt: 0,
+        trashTimer: null,
+        trashTimeEls: {},
+        zoom: ZOOM_MIN,
+        confirm: null, // { kind: 'insert', ... } | { kind: 'delete', ... } | null
         figure: null,
         selectedId: '',
         busy: null, // null | 'generate' | 'revise' | 'select' | 'save' | 'insert'
@@ -861,6 +1084,142 @@
           return state.context.address;
         }
         return '';
+      }
+
+      /** Every active note reference reported by the server for one figure. */
+      function figureUsedIn(figure) {
+        return figure && Array.isArray(figure.usedIn) ? normalizeUsedIn(figure.usedIn) : [];
+      }
+
+      /** The note is the truth for "already inserted"; confirmed status alone never blocks a re-insert. */
+      function figureIsInserted(figure) {
+        return figureUsedIn(figure).length > 0;
+      }
+
+      function normalizeUsedIn(raw) {
+        var list = [];
+        if (!Array.isArray(raw)) return list;
+        raw.forEach(function (entry) {
+          if (!entry || typeof entry !== 'object') return;
+          var address = typeof entry.address === 'string' ? entry.address.trim() : '';
+          if (address === '') return;
+          list.push({
+            address: address,
+            blockId: typeof entry.blockId === 'string' ? entry.blockId : '',
+            title: typeof entry.title === 'string' ? entry.title : '',
+            cardTitle: typeof entry.cardTitle === 'string' ? entry.cardTitle : '',
+          });
+        });
+        return list;
+      }
+
+      function normalizeTargets(raw) {
+        var list = [];
+        var seen = {};
+        if (!Array.isArray(raw)) return list;
+        raw.forEach(function (entry) {
+          if (!entry || typeof entry !== 'object') return;
+          var address = typeof entry.address === 'string' ? entry.address.trim() : '';
+          if (address === '' || seen[address]) return;
+          seen[address] = true;
+          list.push({
+            address: address,
+            title: typeof entry.title === 'string' ? entry.title : '',
+            page: typeof entry.page === 'number' && isFinite(entry.page) ? entry.page : 0,
+            kind: typeof entry.kind === 'string' ? entry.kind : '',
+          });
+        });
+        return list;
+      }
+
+      function targetByAddress(address) {
+        for (var index = 0; index < state.targets.length; index += 1) {
+          if (state.targets[index].address === address) return state.targets[index];
+        }
+        return null;
+      }
+
+      function targetLabelFor(address) {
+        var target = targetByAddress(address);
+        var title = target && target.title ? target.title : '';
+        return title !== '' && title !== address ? title + '（' + address + '）' : address;
+      }
+
+      /** Best label for one `usedIn` entry: card title first, then block title, then address. */
+      function usedInLabel(entry) {
+        var target = targetByAddress(entry.address);
+        var title = (target && target.title) || entry.cardTitle || '';
+        return title !== '' && title !== entry.address ? title + '（' + entry.address + '）' : entry.address;
+      }
+
+      /** Unique affected cards for the delete confirmation, counting blocks per card. */
+      function usedInCardLabels(usedIn) {
+        var order = [];
+        var counts = {};
+        var first = {};
+        usedIn.forEach(function (entry) {
+          if (counts[entry.address] === undefined) {
+            counts[entry.address] = 0;
+            first[entry.address] = entry;
+            order.push(entry.address);
+          }
+          counts[entry.address] += 1;
+        });
+        return order.map(function (address) {
+          var label = usedInLabel(first[address]);
+          return counts[address] > 1 ? label + '（' + counts[address] + ' 个图块）' : label;
+        });
+      }
+
+      function defaultTargetAddress(context, targets) {
+        if (!context || typeof context.address !== 'string' || context.address === '') return '';
+        for (var index = 0; index < targets.length; index += 1) {
+          if (targets[index].address === context.address) return context.address;
+        }
+        return '';
+      }
+
+      /** Read the user's illustration model choice without ever failing the request. */
+      function aiFigureChoice() {
+        try {
+          var storage = null;
+          try { storage = window.localStorage; } catch (_) { storage = null; }
+          if (!storage || typeof storage.getItem !== 'function') return { mode: 'follow' };
+          var raw = storage.getItem(AI_FIGURE_CHOICE_KEY);
+          if (typeof raw !== 'string' || raw.trim() === '') return { mode: 'follow' };
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && parsed.mode === 'pinned'
+            && typeof parsed.provider === 'string' && parsed.provider.trim() !== ''
+            && typeof parsed.model === 'string' && parsed.model.trim() !== '') {
+            return { mode: 'pinned', provider: parsed.provider.trim(), model: parsed.model.trim() };
+          }
+        } catch (_) { /* Malformed storage follows the DSH default. */ }
+        return { mode: 'follow' };
+      }
+
+      function trashTtlMinutes() {
+        return Math.max(1, Math.round(numberOr(state.trashTtlMs, TRASH_TTL_FALLBACK_MS) / 60000));
+      }
+
+      function isTrashView() {
+        return state.galleryView === 'trash';
+      }
+
+      function formatRemaining(ms) {
+        var total = Math.max(0, Math.ceil(ms / 1000));
+        var minutes = Math.floor(total / 60);
+        var seconds = total % 60;
+        return '剩余 ' + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+      }
+
+      function trashRemainingMs(item) {
+        var base = typeof item.remainingMs === 'number' && isFinite(item.remainingMs) ? item.remainingMs : 0;
+        var elapsed = Math.max(0, Date.now() - state.trashReceivedAt);
+        return base - elapsed;
+      }
+
+      function trashRemainingText(item) {
+        return formatRemaining(trashRemainingMs(item));
       }
 
       function figureInputTitle(figure) {
@@ -1020,30 +1379,122 @@
         els.contextText.textContent = text;
         els.contextText.title = text;
         els.toolbar.hidden = !ready;
-        els.btnArgument.hidden = !(ready && state.context.address);
-        els.btnCommutative.hidden = !(ready && state.context.address);
+        els.btnArgument.hidden = !ready;
+        els.btnCommutative.hidden = !ready;
         els.btnMindmap.hidden = !ready;
         var disabled = !!state.busy || !ready;
-        els.btnArgument.disabled = disabled;
-        els.btnCommutative.disabled = disabled;
+        els.btnArgument.disabled = disabled || state.targetAddress === '';
+        els.btnCommutative.disabled = disabled || state.targetAddress === '';
         els.btnMindmap.disabled = disabled;
+      }
+
+      /** Master target control: shared by new-draw and insert. */
+      function renderTargetPicker() {
+        var ready = contextReady();
+        els.targetBar.hidden = !ready;
+        if (!ready) {
+          els.targetHint.textContent = '';
+          els.targetSelect.disabled = true;
+          return;
+        }
+        var key = (state.targets.length === 0 ? 'empty|' : 'list|') + state.targets.map(function (target) {
+          return target.address + '\u0001' + target.title;
+        }).join('\u0002');
+        if (key !== state.targetOptionsKey) {
+          state.targetOptionsKey = key;
+          var fragment = document.createDocumentFragment();
+          var placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = state.targets.length === 0 ? '没有可选的目标条目' : '请选择目标条目…';
+          fragment.appendChild(placeholder);
+          state.targets.forEach(function (target) {
+            var option = document.createElement('option');
+            option.value = target.address;
+            option.textContent = target.title !== '' ? target.title + '（' + target.address + '）' : target.address;
+            fragment.appendChild(option);
+          });
+          els.targetSelect.replaceChildren(fragment);
+        }
+        els.targetSelect.disabled = state.targets.length === 0 || !!state.busy;
+        els.targetSelect.value = state.targetAddress;
+        var hint = '';
+        if (state.targets.length === 0) {
+          hint = state.galleryLoading && !state.galleryLoaded
+            ? '正在载入目标条目…'
+            : '当前章节还没有可插入的笔记卡片；请先在笔记里生成卡片，再来新画或插入。';
+        } else if (state.targetNotice !== '') {
+          hint = state.targetNotice;
+        } else if (state.targetAddress === '') {
+          hint = '请选择目标条目：新画逻辑图/交换图和插入笔记都要用到它。';
+        } else {
+          hint = '新画的逻辑图/交换图和插入笔记都会写到这个条目。';
+        }
+        els.targetHint.textContent = hint;
+      }
+
+      /** Reconcile the chosen target with the latest targets list from /figures. */
+      function reconcileTargets() {
+        var addresses = state.targets.map(function (target) { return target.address; });
+        var previous = state.targetAddress;
+        if (previous !== '' && addresses.indexOf(previous) === -1) {
+          var fallback = defaultTargetAddress(state.context, state.targets);
+          state.targetAddress = fallback;
+          state.targetTouched = fallback !== '';
+          state.targetNotice = '之前选择的目标条目已不在笔记里，'
+            + (fallback !== '' ? '已改回当前笔记的条目，请确认目标。' : '请重新选择目标条目。');
+          return;
+        }
+        if (previous !== '' && state.targetNotice !== '') state.targetNotice = '';
+        if (!state.targetTouched) state.targetAddress = defaultTargetAddress(state.context, state.targets);
+      }
+
+      function syncSelectedUsedIn() {
+        var figure = state.figure;
+        if (!figure || typeof figure.id !== 'string' || figure.id === '') return;
+        for (var index = 0; index < state.gallery.length; index += 1) {
+          var row = state.gallery[index];
+          if (row && row.id === figure.id) {
+            if (Array.isArray(row.usedIn)) figure.usedIn = normalizeUsedIn(row.usedIn);
+            return;
+          }
+        }
       }
 
       /** Rebuild the gallery in exactly the order the API returned. */
       function renderGallery() {
         var ready = contextReady();
+        var trashView = isTrashView();
+        els.galleryTitle.textContent = trashView ? '回收站' : '本章图库';
         if (!ready) {
           els.galleryCount.textContent = '';
+        } else if (trashView) {
+          els.galleryCount.textContent = state.trashLoaded ? state.trash.length + ' 项' : (state.trashLoading ? '载入中' : '');
         } else if (state.galleryLoading) {
           els.galleryCount.textContent = state.galleryLoaded ? state.gallery.length + ' 张' : '载入中';
         } else {
           els.galleryCount.textContent = state.galleryLoaded ? state.gallery.length + ' 张' : '';
         }
+        els.btnTrashToggle.textContent = trashView ? '返回图库' : '回收站 (' + state.trashCount + ')';
+        els.btnTrashToggle.setAttribute('aria-pressed', trashView ? 'true' : 'false');
+        els.btnTrashToggle.setAttribute('aria-label', trashView ? '返回本章图库' : '查看回收站，共 ' + state.trashCount + ' 项');
+        els.btnTrashToggle.title = trashView ? '返回本章图库' : '查看回收站（' + trashTtlMinutes() + ' 分钟内可恢复）';
+        els.btnTrashToggle.disabled = !ready;
 
-        var showNotice = ready && state.galleryError !== '';
+        var activeError = trashView ? state.trashError : state.galleryError;
+        var showNotice = ready && activeError !== '';
         els.galleryNotice.hidden = !showNotice;
-        els.galleryNoticeText.textContent = showNotice ? sentence('图库载入失败：' + state.galleryError) : '';
-        els.btnGalleryRetry.disabled = state.galleryLoading;
+        els.galleryNoticeText.textContent = showNotice
+          ? sentence((trashView ? '回收站载入失败：' : '图库载入失败：') + activeError)
+          : '';
+        els.btnGalleryRetry.disabled = trashView ? state.trashLoading : state.galleryLoading;
+
+        if (trashView) {
+          els.galleryList.hidden = true;
+          els.galleryEmpty.hidden = true;
+          els.galleryEmpty.textContent = '';
+          return;
+        }
+        els.galleryList.hidden = false;
 
         var fragment = document.createDocumentFragment();
         state.gallery.forEach(function (meta) {
@@ -1067,7 +1518,8 @@
           var fallbackTitle = '未命名插图';
           if (meta.status === 'generating') fallbackTitle = GENERATING_LABELS[meta.kind] || '正在生成';
           else if (meta.status === 'failed') fallbackTitle = kindLabel(meta.kind) + '（未生成）';
-          title.textContent = typeof meta.title === 'string' && meta.title !== '' ? meta.title : fallbackTitle;
+          var titleText = typeof meta.title === 'string' && meta.title !== '' ? meta.title : fallbackTitle;
+          title.textContent = titleText;
 
           var metaLine = document.createElement('span');
           metaLine.className = 'gallery-item-meta';
@@ -1090,10 +1542,33 @@
             failedPill.textContent = '修改失败';
             metaLine.appendChild(failedPill);
           }
+          if (figureUsedIn(meta).length > 0) {
+            var usedPill = document.createElement('span');
+            usedPill.className = 'pill is-confirmed';
+            usedPill.textContent = '已插入笔记';
+            metaLine.appendChild(usedPill);
+          }
 
           button.appendChild(title);
           button.appendChild(metaLine);
-          fragment.appendChild(button);
+
+          // A row is a div with a main button and an independent delete button;
+          // buttons never nest, so both actions stay keyboard reachable.
+          var row = document.createElement('div');
+          row.className = 'gallery-row';
+          row.setAttribute('data-row-id', id);
+          row.appendChild(button);
+          var remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'gallery-delete';
+          remove.setAttribute('data-delete-id', id);
+          remove.textContent = '删除';
+          var rowRunning = meta.status === 'generating' || !!rowJob;
+          remove.disabled = !!state.busy || id === '' || rowRunning;
+          remove.title = rowRunning ? '生成中，暂时不能删除' : '删除这张图（移到回收站，可恢复）';
+          remove.setAttribute('aria-label', rowRunning ? '生成中，暂时不能删除' : '删除《' + titleText + '》');
+          row.appendChild(remove);
+          fragment.appendChild(row);
         });
         els.galleryList.replaceChildren(fragment);
 
@@ -1107,6 +1582,270 @@
         }
         els.galleryEmpty.hidden = emptyText === '';
         els.galleryEmpty.textContent = emptyText;
+      }
+
+      /* ---- Trash view: server-driven list, countdown and restore ---- */
+
+      function stopTrashTicker() {
+        if (state.trashTimer !== null) {
+          window.clearInterval(state.trashTimer);
+          state.trashTimer = null;
+        }
+      }
+
+      function ensureTrashTicker() {
+        if (!isTrashView() || state.trash.length === 0) {
+          stopTrashTicker();
+          return;
+        }
+        if (state.trashTimer !== null) return;
+        state.trashTimer = window.setInterval(tickTrash, 1000);
+      }
+
+      /** Count down from the server-provided remainingMs; drop expired rows and resync. */
+      function tickTrash() {
+        if (!isTrashView()) {
+          stopTrashTicker();
+          return;
+        }
+        var kept = [];
+        var expired = false;
+        state.trash.forEach(function (item) {
+          var left = trashRemainingMs(item);
+          if (left <= 0) {
+            expired = true;
+            return;
+          }
+          kept.push(item);
+          var label = state.trashTimeEls[item.id];
+          if (label) label.textContent = formatRemaining(left);
+        });
+        if (!expired) return;
+        state.trash = kept;
+        state.trashCount = kept.length;
+        if (kept.length === 0) stopTrashTicker();
+        renderGallery();
+        renderTrash();
+        var epoch = state.epoch;
+        void loadTrash(epoch);
+        void loadGallery(epoch);
+      }
+
+      async function loadTrash(epoch) {
+        if (epoch !== state.epoch) return;
+        var context = state.context;
+        if (!contextReady()) { renderGallery(); renderTrash(); return; }
+        var seq = ++state.trashSeq;
+        var signal = state.controller.signal;
+        state.trashLoading = true;
+        state.trashError = '';
+        renderGallery();
+        renderTrash();
+        try {
+          var query = new URLSearchParams({ book: context.bookId, code: context.code }).toString();
+          var data = await requestJson(ENDPOINTS.trash + '?' + query, { signal: signal });
+          if (epoch !== state.epoch || seq !== state.trashSeq) return;
+          var items = [];
+          (Array.isArray(data.items) ? data.items : []).forEach(function (entry) {
+            if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string' || entry.id === '') return;
+            items.push({
+              id: entry.id,
+              kind: typeof entry.kind === 'string' ? entry.kind : '',
+              title: typeof entry.title === 'string' ? entry.title : '',
+              status: typeof entry.status === 'string' ? entry.status : 'draft',
+              deletedAt: entry.deletedAt,
+              expiresAt: entry.expiresAt,
+              remainingMs: typeof entry.remainingMs === 'number' && isFinite(entry.remainingMs) ? entry.remainingMs : 0,
+            });
+          });
+          state.trash = items;
+          state.trashLoaded = true;
+          state.trashCount = items.length;
+          state.trashTtlMs = numberOr(data.ttlMs, state.trashTtlMs);
+          state.trashReceivedAt = Date.now();
+          if (isTrashView()) ensureTrashTicker(); else stopTrashTicker();
+          renderGallery();
+          renderTrash();
+        } catch (error) {
+          if (epoch !== state.epoch || seq !== state.trashSeq || isAbortError(error)) return;
+          state.trashError = error.message || '请求失败，请稍后重试。';
+        } finally {
+          if (epoch === state.epoch && seq === state.trashSeq) {
+            state.trashLoading = false;
+            renderGallery();
+            renderTrash();
+          }
+        }
+      }
+
+      function setGalleryView(view) {
+        var next = view === 'trash' ? 'trash' : 'gallery';
+        if (state.galleryView === next) return;
+        state.galleryView = next;
+        if (next === 'trash') {
+          state.trashError = '';
+        } else {
+          stopTrashTicker();
+        }
+        renderGallery();
+        renderTrash();
+        if (next === 'trash') void loadTrash(state.epoch);
+      }
+
+      function renderTrash() {
+        var ready = contextReady();
+        var trashView = isTrashView();
+        els.trashHint.hidden = !trashView;
+        els.trashHint.textContent = '回收站里的图稿保留 ' + trashTtlMinutes()
+          + ' 分钟，过期自动清除；恢复只回图库，不自动放回笔记。';
+        if (!trashView) {
+          els.trashList.hidden = true;
+          els.trashEmpty.hidden = true;
+          state.trashTimeEls = {};
+          return;
+        }
+        els.trashList.hidden = false;
+        state.trashTimeEls = {};
+        var fragment = document.createDocumentFragment();
+        state.trash.forEach(function (item) {
+          if (!item || typeof item.id !== 'string' || item.id === '') return;
+          var row = document.createElement('div');
+          row.className = 'trash-item';
+          row.setAttribute('data-id', item.id);
+          var main = document.createElement('div');
+          main.className = 'trash-item-main';
+          var title = document.createElement('span');
+          title.className = 'trash-item-title';
+          title.textContent = typeof item.title === 'string' && item.title !== ''
+            ? item.title
+            : (item.status === 'failed' ? kindLabel(item.kind) + '（未生成）' : '未命名插图');
+          var meta = document.createElement('span');
+          meta.className = 'trash-item-meta';
+          var kind = document.createElement('span');
+          kind.className = 'pill';
+          kind.textContent = kindLabel(item.kind);
+          var remaining = document.createElement('span');
+          remaining.className = 'trash-remaining';
+          remaining.setAttribute('data-remaining-id', item.id);
+          remaining.textContent = trashRemainingText(item);
+          state.trashTimeEls[item.id] = remaining;
+          meta.appendChild(kind);
+          meta.appendChild(remaining);
+          main.appendChild(title);
+          main.appendChild(meta);
+          var restore = document.createElement('button');
+          restore.type = 'button';
+          restore.className = 'btn btn-secondary trash-restore';
+          restore.setAttribute('data-restore-id', item.id);
+          restore.textContent = state.busy === 'restore' ? '恢复中…' : '恢复';
+          restore.disabled = !!state.busy;
+          restore.title = '恢复到本章图库（不自动放回笔记）';
+          restore.setAttribute('aria-label', '恢复《' + title.textContent + '》到本章图库');
+          row.appendChild(main);
+          row.appendChild(restore);
+          fragment.appendChild(row);
+        });
+        els.trashList.replaceChildren(fragment);
+        var emptyText = '';
+        if (!ready) {
+          emptyText = NO_CONTEXT_TEXT;
+        } else if (state.trash.length === 0 && state.trashError === '' && state.trashLoading) {
+          emptyText = '正在载入回收站…';
+        } else if (state.trash.length === 0 && state.trashError === '') {
+          emptyText = '回收站是空的。删除的草稿和生成失败的图稿会在这里保留 '
+            + trashTtlMinutes() + ' 分钟，可随时恢复。';
+        }
+        els.trashEmpty.hidden = emptyText === '';
+        els.trashEmpty.textContent = emptyText;
+        ensureTrashTicker();
+      }
+
+      /* ---- Preview zoom relative to the fit width ---- */
+
+      /** Scale the trusted SVG relative to the fit width; never touch its content. */
+      function applyPreviewZoom() {
+        var zoom = state.zoom;
+        var zoomed = zoom > ZOOM_MIN;
+        if (zoomed) els.preview.classList.add('is-zoomed');
+        else els.preview.classList.remove('is-zoomed');
+        var root = els.preview.querySelector('svg');
+        if (root) {
+          root.style.display = 'block';
+          root.style.width = zoom + '%';
+          root.style.maxWidth = zoomed ? 'none' : '100%';
+          root.style.height = 'auto';
+          root.style.margin = zoomed ? '0' : 'auto';
+        }
+        els.zoomPercent.textContent = zoom + '%';
+        els.btnZoomOut.disabled = zoom <= ZOOM_MIN;
+        els.btnZoomFit.disabled = zoom <= ZOOM_MIN;
+        els.btnZoomIn.disabled = zoom >= ZOOM_MAX;
+      }
+
+      function resetPreviewZoom() {
+        state.zoom = ZOOM_MIN;
+        if (els.preview) {
+          try { els.preview.scrollTop = 0; els.preview.scrollLeft = 0; } catch (_) { /* not scrollable */ }
+        }
+      }
+
+      function setPreviewZoom(next) {
+        var value = Number(next);
+        if (!isFinite(value)) value = ZOOM_MIN;
+        state.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, value));
+        applyPreviewZoom();
+      }
+
+      function stepPreviewZoom(direction) {
+        if (!state.figure) return;
+        var index;
+        if (direction > 0) {
+          for (index = 0; index < ZOOM_STEPS.length; index += 1) {
+            if (ZOOM_STEPS[index] > state.zoom) { setPreviewZoom(ZOOM_STEPS[index]); return; }
+          }
+          setPreviewZoom(ZOOM_MAX);
+          return;
+        }
+        for (index = ZOOM_STEPS.length - 1; index >= 0; index -= 1) {
+          if (ZOOM_STEPS[index] < state.zoom) { setPreviewZoom(ZOOM_STEPS[index]); return; }
+        }
+        setPreviewZoom(ZOOM_MIN);
+      }
+
+      function fitPreviewZoom() {
+        if (!state.figure) return;
+        setPreviewZoom(ZOOM_MIN);
+        try { els.preview.scrollTop = 0; els.preview.scrollLeft = 0; } catch (_) { /* not scrollable */ }
+      }
+
+      /* ---- Custom confirm dialog ---- */
+
+      function openConfirm(config) {
+        state.confirm = config;
+        els.confirmTitle.textContent = config.heading || '';
+        els.confirmText.textContent = config.text || '';
+        var items = Array.isArray(config.items) ? config.items : [];
+        var fragment = document.createDocumentFragment();
+        items.forEach(function (text) {
+          var item = document.createElement('li');
+          item.textContent = text;
+          fragment.appendChild(item);
+        });
+        els.confirmList.replaceChildren(fragment);
+        els.confirmList.hidden = items.length === 0;
+        els.confirmNote.textContent = config.note || '';
+        els.confirmNote.hidden = (config.note || '') === '';
+        els.btnConfirmOk.textContent = config.okText || '确认';
+        els.btnConfirmCancel.textContent = '取消';
+        els.btnConfirmOk.disabled = false;
+        els.btnConfirmCancel.disabled = false;
+        els.confirmBackdrop.hidden = false;
+        if (typeof els.btnConfirmCancel.focus === 'function') els.btnConfirmCancel.focus();
+      }
+
+      function closeConfirm() {
+        state.confirm = null;
+        els.confirmBackdrop.hidden = true;
       }
 
       /** Update the preview stage. The trusted renderer SVG is the only innerHTML. */
@@ -1187,6 +1926,7 @@
               state.lastSvg = null;
             }
           }
+          applyPreviewZoom();
           return;
         }
 
@@ -1229,47 +1969,60 @@
         els.btnApply.disabled = busy;
         els.btnApply.textContent = state.busy === 'save' ? '正在应用…' : '应用并重绘';
 
-        var address = figureAddress(figure);
         var isMindmap = figure.kind === 'mindmap';
-        var insertable = !isMindmap && address !== '';
+        var pending = !!(state.pendingConfirm && state.pendingConfirm.figureId === figure.id
+          && figure.status !== 'confirmed');
+        var usedIn = figureUsedIn(figure);
         els.insertBox.hidden = false;
 
         if (isMindmap) {
           els.btnInsert.hidden = true;
+          els.insertTargetNote.textContent = '';
           els.insertNote.textContent = MINDMAP_INSERT_NOTE;
           return;
         }
-        if (!insertable) {
-          els.btnInsert.hidden = true;
-          els.insertNote.textContent = '这张图没有关联笔记卡片，保存在本章图库中。';
-          return;
-        }
 
-        var pending = state.pendingConfirm && state.pendingConfirm.figureId === figure.id
-          && figure.status !== 'confirmed';
+        var shownTarget = pending && state.pendingConfirm.address ? state.pendingConfirm.address : state.targetAddress;
+        if (shownTarget !== '') {
+          els.insertTargetNote.textContent = '目标条目：' + targetLabelFor(shownTarget);
+        } else if (state.targets.length === 0) {
+          els.insertTargetNote.textContent = '当前章节还没有可插入的笔记卡片。';
+        } else {
+          els.insertTargetNote.textContent = '还没有选择目标条目。';
+        }
         els.btnInsert.hidden = false;
 
-        if (figure.status === 'confirmed') {
-          els.insertNote.textContent = INSERTED_TEXT;
-          els.btnInsert.disabled = true;
-          els.btnInsert.textContent = '已插入笔记';
-          return;
-        }
         if (pending) {
           els.insertNote.textContent = '图已写入笔记，但确认状态尚未保存。重试只会补存状态，不会重复插入。';
           els.btnInsert.disabled = busy;
           els.btnInsert.textContent = state.busy === 'insert' ? '正在保存确认…' : '重试保存确认';
           return;
         }
-        els.insertNote.textContent = '插入前会自动保存当前图稿，可在笔记卡片下方查看。';
+        if (usedIn.length > 0) {
+          els.insertNote.textContent = '已插入到：' + usedIn.map(usedInLabel).join('、') + '。';
+          els.btnInsert.disabled = true;
+          els.btnInsert.textContent = '已插入笔记';
+          return;
+        }
+        if (state.targetAddress === '') {
+          els.insertNote.textContent = state.targets.length === 0
+            ? '当前章节还没有可插入的笔记卡片；请先在笔记里生成卡片。'
+            : '请先在上方选择目标条目，再插入笔记。';
+          els.btnInsert.disabled = true;
+          els.btnInsert.textContent = '确认插入笔记';
+          return;
+        }
+        els.insertNote.textContent = '插入前会保存当前图稿，并写入所选目标条目下方。';
         els.btnInsert.disabled = busy;
         els.btnInsert.textContent = state.busy === 'insert' ? '正在插入…' : '确认插入笔记';
       }
 
       function renderAll() {
         renderContextAndToolbar();
+        renderTargetPicker();
         setBanner(state.banner);
         renderGallery();
+        renderTrash();
         renderStage();
         renderEditorState();
         renderFieldErrors();
@@ -1282,8 +2035,17 @@
        */
       function showFigure(figure, options) {
         var opts = options || {};
+        var previous = state.figure;
         state.figure = figure && typeof figure === 'object' ? figure : null;
         state.selectedId = state.figure && typeof state.figure.id === 'string' ? state.figure.id : '';
+        // Fit the preview again whenever a different picture appears or a new
+        // selection/result arrives; an edit or insert that leaves the SVG
+        // untouched keeps the reader's current zoom.
+        if (opts.resetZoom === true || !previous || !state.figure
+          || previous.id !== state.figure.id || previous.svg !== state.figure.svg) {
+          resetPreviewZoom();
+        }
+        if (state.figure && !Array.isArray(state.figure.usedIn)) syncSelectedUsedIn();
         state.jobFailure = null;
         state.fieldErrors = { title: '', edit: '', revise: '' };
         state.editorFeedback = typeof opts.feedback === 'string' ? opts.feedback : '';
@@ -1301,7 +2063,7 @@
               state.pendingConfirm = {
                 figureId: state.figure.id,
                 doc: state.figure.doc,
-                address: figureAddress(state.figure) || state.pendingConfirm.address,
+                address: state.pendingConfirm.address || figureAddress(state.figure),
               };
             }
           }
@@ -1317,8 +2079,10 @@
           try { state.controller.abort(); } catch (_) { /* already settled */ }
         }
         stopLoadingTimer();
+        stopTrashTicker();
         state.controller = new AbortController();
         state.gallerySeq += 1;
+        state.trashSeq += 1;
         state.busy = null;
         state.loading = null;
         state.activeJob = null;
@@ -1333,6 +2097,22 @@
         state.galleryLoaded = false;
         state.galleryLoading = false;
         state.galleryError = '';
+        state.targets = [];
+        state.targetAddress = '';
+        state.targetTouched = false;
+        state.targetNotice = '';
+        state.targetOptionsKey = null;
+        state.galleryView = 'gallery';
+        state.trash = [];
+        state.trashLoaded = false;
+        state.trashLoading = false;
+        state.trashError = '';
+        state.trashCount = 0;
+        state.trashTtlMs = TRASH_TTL_FALLBACK_MS;
+        state.trashReceivedAt = 0;
+        state.trashTimeEls = {};
+        state.zoom = ZOOM_MIN;
+        closeConfirm();
         state.figure = null;
         state.selectedId = '';
         state.banner = '';
@@ -1345,6 +2125,7 @@
         els.titleInput.value = '';
         els.docInput.value = '';
         els.instructionInput.value = '';
+        els.preview.classList.remove('is-zoomed');
         els.advancedPanel.open = false;
         renderAll();
       }
@@ -1438,7 +2219,7 @@
           state.activeJob = null;
           state.jobFailure = null;
           state.banner = '';
-          showFigure(figure, { feedback: active.mode === 'revise' ? '已按修改要求生成新版本。' : '' });
+          showFigure(figure, { feedback: active.mode === 'revise' ? '已按修改要求生成新版本。' : '', resetZoom: true });
           void loadGallery(epoch);
         } catch (error) {
           if (epoch !== state.epoch || isAbortError(error)) return;
@@ -1491,10 +2272,17 @@
       function resumeCandidate(items) {
         var context = state.context;
         if (!context || !Array.isArray(items)) return null;
+        var galleryMode = context.action === GALLERY_ACTION;
         var wantedKind = ACTION_KINDS[context.action] || '';
         for (var index = 0; index < items.length; index += 1) {
           var row = items[index];
           if (!row || typeof row !== 'object') continue;
+          // The chapter gallery entry is a calm browsing mode: never auto-pick
+          // an old draft or failure, but still re-attach to a running job.
+          if (galleryMode) {
+            if (activeJobFromRow(row)) return row;
+            continue;
+          }
           if (wantedKind === 'mindmap') {
             if (row.kind === 'mindmap') return row;
             continue;
@@ -1558,6 +2346,8 @@
         state.galleryLoading = true;
         state.galleryError = '';
         renderGallery();
+        renderTrash();
+        renderTargetPicker();
         try {
           var query = new URLSearchParams({ book: context.bookId, code: context.code }).toString();
           var data = await requestJson(ENDPOINTS.figures + '?' + query, { signal: signal });
@@ -1565,8 +2355,14 @@
           state.gallery = Array.isArray(data.items) ? data.items : [];
           state.galleryLoaded = true;
           state.galleryError = '';
+          state.targets = normalizeTargets(data.targets);
+          if (typeof data.trashCount === 'number' && isFinite(data.trashCount) && data.trashCount >= 0) {
+            state.trashCount = Math.floor(data.trashCount);
+          }
+          reconcileTargets();
+          syncSelectedUsedIn();
           if (epoch === state.epoch && seq === state.gallerySeq) {
-            renderGallery();
+            renderAll();
             afterGalleryLoaded(epoch);
           }
         } catch (error) {
@@ -1575,7 +2371,7 @@
         } finally {
           if (epoch === state.epoch && seq === state.gallerySeq) {
             state.galleryLoading = false;
-            renderGallery();
+            renderAll();
           }
         }
       }
@@ -1589,7 +2385,7 @@
         var context = state.context;
         var epoch = state.epoch;
         if (!contextReady() || state.busy || state.activeJob || !GENERATING_LABELS[kind]) return;
-        var address = context.address;
+        var address = state.targetAddress;
         if (typeof retryAddress === 'string' && retryAddress !== '') address = retryAddress;
         if (kind === 'mindmap') address = '';
         if (kind !== 'mindmap' && !address) return;
@@ -1602,7 +2398,7 @@
         startLoading(GENERATING_LABELS[kind], JOB_NOTE, Date.now());
         renderAll();
 
-        var body = { book: context.bookId, code: context.code, kind: kind };
+        var body = { book: context.bookId, code: context.code, kind: kind, choice: aiFigureChoice() };
         if (kind !== 'mindmap') body.address = address;
         if (typeof retryOf === 'string' && retryOf !== '') body.retryOf = retryOf;
         try {
@@ -1622,7 +2418,7 @@
           var figure = expectFigure(data);
           clearBusy();
           state.banner = '';
-          showFigure(figure, { feedback: '' });
+          showFigure(figure, { feedback: '', resetZoom: true });
           void loadGallery(epoch);
         } catch (error) {
           if (epoch !== state.epoch || isAbortError(error)) return;
@@ -1668,7 +2464,7 @@
             renderAll();
             return;
           }
-          showFigure(figure, { feedback: '' });
+          showFigure(figure, { feedback: '', resetZoom: true });
           if (failure && failure.mode === 'revise') {
             state.jobFailure = failure;
             state.banner = sentence('上次修改失败：' + failure.message) + '原来的图稿仍保留，可以修改要求后再试。';
@@ -1702,6 +2498,7 @@
           kind: figure.kind,
           current: figure.doc,
           instruction: instruction,
+          choice: aiFigureChoice(),
         };
         if (address !== '') body.address = address;
 
@@ -1729,7 +2526,7 @@
           var next = expectFigure(data);
           clearBusy();
           state.banner = '';
-          showFigure(next, { feedback: '已按修改要求生成新版本。' });
+          showFigure(next, { feedback: '已按修改要求生成新版本。', resetZoom: true });
           void loadGallery(epoch);
         } catch (error) {
           if (epoch !== state.epoch || isAbortError(error)) return;
@@ -1744,6 +2541,11 @@
       function retryFailedJob() {
         var failure = state.jobFailure;
         if (!failure || failure.mode !== 'new' || state.busy || state.activeJob) return;
+        if (failure.kind !== 'mindmap' && failure.address !== '' && targetByAddress(failure.address)) {
+          state.targetAddress = failure.address;
+          state.targetTouched = true;
+          state.targetNotice = '';
+        }
         void generateNew(failure.kind, failure.id, failure.address);
       }
 
@@ -1817,26 +2619,49 @@
         }
       }
 
+      /** Tell the parent that figure blocks were removed from the open note. */
+      function notifyParentChanged(bookId, code, address) {
+        if (!window.parent || window.parent === window) return;
+        try {
+          window.parent.postMessage({
+            type: 'pdfdesk-ext:changed',
+            payload: { bookId: bookId, code: code, address: address },
+          }, '*');
+        } catch (_) {
+          // The note was already changed; a detached parent must not undo that.
+        }
+      }
+
       /**
-       * Insert the selected card-scoped figure beneath its note card.
+       * Insert the selected figure beneath the chosen target card.
        *   a. save draft; b. add a figure block through the notebook API;
-       *   c. save confirmed; then tell the parent to refresh the open note.
+       *   c. save confirmed; d. re-read usedIn so the UI shows where it went.
        * If b succeeds and c fails, keep a pendingConfirm record so a retry only
        * re-saves the confirmation and never inserts a duplicate block.
        */
-      async function insertFigure() {
+      async function insertFigure(addressOverride) {
         var context = state.context;
         var epoch = state.epoch;
         if (!contextReady() || state.busy) return;
         var figure = state.figure;
-        if (!figure || figure.kind === 'mindmap' || figure.status === 'confirmed') return;
-        var address = figureAddress(figure);
-        if (address === '') return;
+        if (!figure) return;
 
         var pending = state.pendingConfirm && state.pendingConfirm.figureId === figure.id
           ? state.pendingConfirm
           : null;
         var retryingConfirm = !!(pending && pending.doc);
+        if (figure.kind === 'mindmap' || (!retryingConfirm && figureIsInserted(figure))) return;
+        var address = typeof addressOverride === 'string' && addressOverride !== ''
+          ? addressOverride
+          : state.targetAddress;
+        if (retryingConfirm) address = pending.address || address;
+        if (address === '') return;
+        if (!retryingConfirm && !targetByAddress(address)) {
+          state.banner = '目标条目已不在笔记里，请重新选择目标后再插入。';
+          renderAll();
+          void loadGallery(epoch);
+          return;
+        }
 
         state.busy = 'insert';
         state.banner = '';
@@ -1862,7 +2687,6 @@
               throw new Error('保存结果缺少图稿 id，无法插入笔记。');
             }
             doc = draft.doc && typeof draft.doc === 'object' ? draft.doc : figure.doc;
-            targetAddress = figureAddress(draft) || address;
             state.figure = draft;
             state.selectedId = draft.id;
           } catch (error) {
@@ -1873,8 +2697,7 @@
             return;
           }
 
-          // b. Append the figure block below the card. The address is the figure's
-          // own card address (falling back to the open card context).
+          // b. Append the figure block below the chosen target card.
           var markdown = '![图](' + draft.id + '.svg)';
           try {
             await requestJson(ENDPOINTS.notebook, {
@@ -1915,6 +2738,8 @@
           });
           if (epoch !== state.epoch) return;
           var confirmed = expectFigure(confirmedData);
+          confirmed = await figureWithFreshUsedIn(confirmed, targetAddress, epoch);
+          if (epoch !== state.epoch) return;
           clearBusy();
           state.banner = '';
           showFigure(confirmed, { feedback: '' });
@@ -1931,6 +2756,236 @@
         }
       }
 
+      /**
+       * After a confirmed save, re-read the figure so `usedIn` reflects the block
+       * that was just inserted. If the read fails, keep the insert button blocked
+       * with a provisional location until loadGallery brings the real block ids.
+       */
+      async function figureWithFreshUsedIn(base, targetAddress, epoch) {
+        var context = state.context;
+        try {
+          var query = new URLSearchParams({ book: context.bookId, code: context.code, id: base.id }).toString();
+          var data = await requestJson(ENDPOINTS.figure + '?' + query, { signal: state.controller.signal });
+          if (epoch !== state.epoch) return base;
+          var fresh = expectFigure(data);
+          if (Array.isArray(fresh.usedIn)) return fresh;
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return base;
+        }
+        if (Array.isArray(base.usedIn) && base.usedIn.length > 0) return base;
+        var copy = {};
+        Object.keys(base).forEach(function (key) { copy[key] = base[key]; });
+        copy.usedIn = [{ address: targetAddress, blockId: '', title: '', cardTitle: '' }];
+        return copy;
+      }
+
+      /** Drop one figure from local state; clear the stage/editor when it was selected. */
+      function removeFigureLocally(id) {
+        state.gallery = state.gallery.filter(function (item) { return !item || item.id !== id; });
+        if (state.selectedId !== id && !(state.figure && state.figure.id === id)) return;
+        state.figure = null;
+        state.selectedId = '';
+        state.jobFailure = null;
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        state.lastSvg = null;
+        state.pendingConfirm = null;
+        resetPreviewZoom();
+        els.preview.replaceChildren();
+        els.preview.classList.remove('is-zoomed');
+        els.titleInput.value = '';
+        els.docInput.value = '';
+        els.instructionInput.value = '';
+        els.advancedPanel.open = false;
+      }
+
+      /** Move a figure without note references straight into the trash. */
+      async function trashFigure(id) {
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!contextReady() || state.busy || typeof id !== 'string' || id === '') return;
+        state.busy = 'delete';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        renderAll();
+        try {
+          await requestJson(ENDPOINTS.trash, {
+            method: 'POST',
+            body: { book: context.bookId, code: context.code, id: id },
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          clearBusy();
+          removeFigureLocally(id);
+          state.trashCount += 1;
+          state.banner = '已移到回收站，' + trashTtlMinutes() + ' 分钟内可恢复。';
+          renderAll();
+          notifyParentChanged(context.bookId, context.code, context.address || '');
+          void loadGallery(epoch);
+          if (state.trashLoaded || isTrashView()) void loadTrash(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.banner = sentence('移到回收站失败：' + error.message) + '图稿仍在图库中。';
+          renderAll();
+          void loadGallery(epoch);
+        }
+      }
+
+      /**
+       * Delete a figure that is still inserted in the note: remove every figure
+       * block through the notebook API first, and only then move the figure into
+       * the trash. A failed block removal aborts before the figure is lost.
+       */
+      async function deleteInsertedFigure(id, usedIn) {
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!contextReady() || state.busy) return;
+        var entries = normalizeUsedIn(usedIn);
+        if (entries.length === 0) { void trashFigure(id); return; }
+        if (entries.some(function (entry) { return entry.blockId === ''; })) {
+          state.banner = '无法定位笔记里的图块编号，尚未删除；请刷新图库后再试。';
+          renderAll();
+          void loadGallery(epoch);
+          return;
+        }
+        state.busy = 'delete';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        renderAll();
+
+        var removed = 0;
+        try {
+          for (var index = 0; index < entries.length; index += 1) {
+            await requestJson(ENDPOINTS.notebook, {
+              method: 'POST',
+              body: {
+                action: 'delete-block',
+                book: context.bookId,
+                code: context.code,
+                address: entries[index].address,
+                blockId: entries[index].blockId,
+              },
+              signal: state.controller.signal,
+            });
+            if (epoch !== state.epoch) return;
+            removed += 1;
+          }
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          // Earlier delete-block calls already changed the note; let it re-read
+          // even though the figure itself has not been moved to the trash.
+          if (removed > 0) notifyParentChanged(context.bookId, context.code, entries[0].address);
+          state.banner = sentence('移除笔记图块失败：' + error.message)
+            + (removed > 0 ? '已移除 ' + removed + ' 个图块，其余未动；' : '')
+            + '图稿仍在图库中，尚未移入回收站。';
+          renderAll();
+          void loadGallery(epoch);
+          if (state.trashLoaded || isTrashView()) void loadTrash(epoch);
+          return;
+        }
+
+        // The note has changed from here on; let an open note re-read before trash.
+        notifyParentChanged(context.bookId, context.code, entries[0].address);
+
+        try {
+          await requestJson(ENDPOINTS.trash, {
+            method: 'POST',
+            body: { book: context.bookId, code: context.code, id: id },
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          clearBusy();
+          removeFigureLocally(id);
+          state.trashCount += 1;
+          state.banner = '已移除笔记图块并移到回收站，' + trashTtlMinutes() + ' 分钟内可恢复。';
+          renderAll();
+          void loadGallery(epoch);
+          if (state.trashLoaded || isTrashView()) void loadTrash(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.banner = sentence('笔记图块已移除，但移入回收站失败：' + error.message)
+            + (error && error.code === 'used-in-note' ? '这张图仍被笔记引用；' : '')
+            + '图稿仍在图库中，可刷新后重试。';
+          renderAll();
+          void loadGallery(epoch);
+        }
+      }
+
+      /** Decide whether a gallery delete is direct or needs the custom confirmation. */
+      function requestDelete(id) {
+        if (!contextReady() || state.busy || typeof id !== 'string' || id === '') return;
+        var row = null;
+        for (var index = 0; index < state.gallery.length; index += 1) {
+          if (state.gallery[index] && state.gallery[index].id === id) { row = state.gallery[index]; break; }
+        }
+        if (!row) return;
+        if (activeJobFromRow(row)) {
+          state.banner = '这张图还在生成中，暂时不能删除。';
+          renderAll();
+          return;
+        }
+        var usedIn = normalizeUsedIn(row.usedIn);
+        if (usedIn.length === 0) { void trashFigure(id); return; }
+        var titleText = typeof row.title === 'string' && row.title !== ''
+          ? row.title
+          : (row.status === 'failed' ? kindLabel(row.kind) + '（未生成）' : '未命名插图');
+        openConfirm({
+          kind: 'delete',
+          id: id,
+          usedIn: usedIn,
+          heading: '删除已插入笔记的图？',
+          text: '《' + titleText + '》已插入以下笔记卡片，删除会同时移除卡片里的对应图块：',
+          items: usedInCardLabels(usedIn),
+          note: '确认后立即移除笔记里的对应图块；回收站恢复只回图库，不自动放回笔记。',
+          okText: '移除图块并删除',
+        });
+      }
+
+      /** Restore one trashed figure back to the gallery (never back to the note). */
+      async function restoreFigure(id) {
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!contextReady() || state.busy || typeof id !== 'string' || id === '') return;
+        state.busy = 'restore';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        renderAll();
+        try {
+          await requestJson(ENDPOINTS.restore, {
+            method: 'POST',
+            body: { book: context.bookId, code: context.code, id: id },
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          clearBusy();
+          state.trash = state.trash.filter(function (item) { return !item || item.id !== id; });
+          state.trashCount = state.trash.length;
+          state.banner = '已恢复到本章图库；不会自动放回笔记。';
+          renderAll();
+          void loadTrash(epoch);
+          void loadGallery(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          if (error && error.status === 410) {
+            state.trash = state.trash.filter(function (item) { return !item || item.id !== id; });
+            state.trashCount = state.trash.length;
+            state.banner = sentence('这张图已超过 ' + trashTtlMinutes() + ' 分钟可恢复时间，已从回收站清除。');
+          } else {
+            state.banner = sentence('恢复失败：' + error.message) + '图稿仍在回收站中，可稍后重试。';
+          }
+          renderAll();
+          void loadTrash(epoch);
+          void loadGallery(epoch);
+        }
+      }
+
       function handleOpen(payload) {
         var context = normalizeOpenPayload(payload);
         if (!context.bookId || !context.code) {
@@ -1941,6 +2996,8 @@
           // Replay/reopen: keep the frame's state, the poll timer and the
           // in-flight job. Query the same job again instead of starting (and
           // paying for) a new one. A different action alone is still a replay.
+          // The chapter gallery entry always lands on the gallery view.
+          if (context.action === GALLERY_ACTION && isTrashView()) setGalleryView('gallery');
           if (state.activeJob) {
             if (!state.pollInFlight) {
               stopJobPolling();
@@ -1962,6 +3019,33 @@
         // Closing the overlay only hides it in the parent. Deliberately keep
         // the context, figure, poll timer and in-flight job untouched so a
         // reopen can pick the same job back up without aborting it or paying twice.
+      }
+
+      /** Ask for confirmation and show the exact target before inserting. */
+      function openInsertConfirm() {
+        var figure = state.figure;
+        if (!figure || figure.kind === 'mindmap') return;
+        var pending = state.pendingConfirm && state.pendingConfirm.figureId === figure.id
+          && figure.status !== 'confirmed';
+        if (pending) { void insertFigure(); return; }
+        if (figureIsInserted(figure)) return;
+        if (state.targetAddress === '') return;
+        if (!targetByAddress(state.targetAddress)) {
+          state.banner = '目标条目已不在笔记里，请重新选择目标后再插入。';
+          renderAll();
+          void loadGallery(state.epoch);
+          return;
+        }
+        openConfirm({
+          kind: 'insert',
+          figureId: figure.id,
+          address: state.targetAddress,
+          heading: '确认插入笔记',
+          text: '将《' + figureDisplayTitle(figure) + '》插入到目标条目：',
+          items: [targetLabelFor(state.targetAddress)],
+          note: '插入成功后这张图会显示“已插入”，不会重复插入。',
+          okText: '确认插入',
+        });
       }
 
       // ---- Event wiring -------------------------------------------------------
@@ -1989,16 +3073,45 @@
         setBanner('');
       });
       els.btnGalleryRetry.addEventListener('click', function () {
+        if (isTrashView()) {
+          if (state.trashLoading) return;
+          void loadTrash(state.epoch);
+          return;
+        }
         if (state.galleryLoading) return;
         void loadGallery(state.epoch);
       });
+      els.btnTrashToggle.addEventListener('click', function () {
+        if (!contextReady()) return;
+        setGalleryView(isTrashView() ? 'gallery' : 'trash');
+      });
       els.galleryList.addEventListener('click', function (event) {
         var target = event.target && typeof event.target.closest === 'function'
-          ? event.target.closest('button.gallery-item')
+          ? event.target.closest('button')
           : null;
         if (!target || target.disabled || state.busy) return;
+        if (target.classList.contains('gallery-delete')) {
+          var deleteId = target.getAttribute('data-delete-id');
+          if (deleteId) requestDelete(deleteId);
+          return;
+        }
+        if (!target.classList.contains('gallery-item')) return;
         var id = target.getAttribute('data-id');
         if (id) void selectFigure(id);
+      });
+      els.trashList.addEventListener('click', function (event) {
+        var target = event.target && typeof event.target.closest === 'function'
+          ? event.target.closest('button.trash-restore')
+          : null;
+        if (!target || target.disabled || state.busy) return;
+        var id = target.getAttribute('data-restore-id');
+        if (id) void restoreFigure(id);
+      });
+      els.targetSelect.addEventListener('change', function () {
+        state.targetAddress = typeof els.targetSelect.value === 'string' ? els.targetSelect.value : '';
+        state.targetTouched = true;
+        state.targetNotice = '';
+        renderAll();
       });
       els.reviseForm.addEventListener('submit', function (event) {
         event.preventDefault();
@@ -2011,7 +3124,34 @@
       });
       els.btnInsert.addEventListener('click', function () {
         if (state.busy) return;
-        void insertFigure();
+        openInsertConfirm();
+      });
+      els.btnZoomOut.addEventListener('click', function () {
+        stepPreviewZoom(-1);
+      });
+      els.btnZoomFit.addEventListener('click', function () {
+        fitPreviewZoom();
+      });
+      els.btnZoomIn.addEventListener('click', function () {
+        stepPreviewZoom(1);
+      });
+      els.btnConfirmCancel.addEventListener('click', function () {
+        closeConfirm();
+      });
+      els.btnConfirmOk.addEventListener('click', function () {
+        var confirm = state.confirm;
+        if (!confirm || state.busy) return;
+        closeConfirm();
+        if (confirm.kind === 'insert') {
+          void insertFigure(confirm.address);
+          return;
+        }
+        if (confirm.kind === 'delete') {
+          void deleteInsertedFigure(confirm.id, confirm.usedIn);
+        }
+      });
+      els.confirmBackdrop.addEventListener('click', function (event) {
+        if (event.target === els.confirmBackdrop) closeConfirm();
       });
 
       els.titleInput.addEventListener('input', function () {
@@ -2033,6 +3173,9 @@
         } else if (data.type === 'pdfdesk-ext:close') {
           handleParentClose();
         }
+      });
+      window.addEventListener('keydown', function (event) {
+        if (event && event.key === 'Escape' && state.confirm) closeConfirm();
       });
 
       // Initial paint before any open message: a calm, content-only workbench.
