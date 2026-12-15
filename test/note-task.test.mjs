@@ -1047,6 +1047,11 @@ ok('the accepted batch is written to the chapter notebook',
     log.prompt.includes('禁止裸写') && log.prompt.includes('Ind_H^G')
     && log.prompt.includes('$\\operatorname{Ind}_H^G f(s)=\\frac1h\\sum_{t\\in G}f(t^{-1}st)$')
     && log.prompt.includes('只把公式放进 $…$'), log.prompt?.slice(0, 600))
+  ok('the prompt sent to the model carries the mid-sentence $$ ban and the a)/b) one-per-line rule',
+    log.prompt.includes('同一句/同一段里的公式只能用单个 `$…$`')
+    && log.prompt.includes('不得输出裸 `$` 或未配对的 `$$`')
+    && log.prompt.includes('每一项必须单独起一行')
+    && log.prompt.includes('禁止把 a) b) 挤在同一句/同一行里'), log.prompt?.slice(0, 600))
   ok('the log records the prefix provider, section kind and counts',
     log.prefix.provider === 'text' && log.prefix.scan === false
     && log.section.kind === 'chapter-text'
@@ -1785,6 +1790,28 @@ ok('a rerun fills missing classes without duplicating the first block',
     // 2026-12-14: 例子卡不再有 fields，写法口径改成「name/example（例）」。
     && built.prompt.includes('guide-card 的 name/text（定理/定义）与 name/example（例）'),
     built.prompt.slice(0, 1600))
+  ok('the math-writing rule forbids $$ inside a sentence and gives the real c17 counterexample plus inline/standalone positives',
+    built.prompt.includes('同一句/同一段里的公式只能用单个 `$…$`')
+    && built.prompt.includes('`$$…$$` 前后必须是换行、独占一行')
+    && built.prompt.includes('不得输出裸 `$` 或未配对的 `$$`')
+    && built.prompt.includes('平移算子：$$(T_{t_0} f)(t) := f(t - t_0).$$ 如果等式 $$A(T_{t_0} f) = T_{t_0}(Af)$$')
+    && built.prompt.includes('句内写 `平移算子 $T_{t_0}$ 满足…`')
+    && built.prompt.includes('或让 `$$…$$` 独占一行：`$$A(T_{t_0} f) = T_{t_0}(Af)$$`'),
+    built.prompt.slice(0, 2200))
+  ok('the prompt puts a)/b)/c), (i)(ii)(iii), 1) 2) 3) and （a）（b） items on separate lines, and **如果**/**则** too',
+    built.prompt.includes('`a)` `b)` `c)`')
+    && built.prompt.includes('`(i)(ii)(iii)`')
+    && built.prompt.includes('`1)` `2)` `3)`')
+    && built.prompt.includes('`（a）` `（b）`')
+    && built.prompt.includes('每一项必须单独起一行')
+    && built.prompt.includes('JSON 字符串里用 \\n 分隔')
+    && built.prompt.includes('禁止把 a) b) 挤在同一句/同一行里')
+    && built.prompt.includes('`**如果**`、`**则**` 等引导词也各自独立成行')
+    && built.prompt.includes('a) b) c) 等并列条件/步骤也逐项单独成行，每项之间同样写 \\n'),
+    built.prompt.slice(0, 2200))
+  ok('the note prompt no longer asks for plain Unicode or bans LaTeX',
+    !built.prompt.includes('纯 Unicode') && !built.prompt.includes('不要写 LaTeX')
+    && !built.prompt.includes('禁 LaTeX') && !built.prompt.includes('不用 LaTeX'), built.prompt.slice(0, 2200))
   ok('the limits line keeps text at 20000 and counts name as an 8000-char field',
     built.prompt.includes('每块 text ≤20000 字')
     && built.prompt.includes('fields 里每个字段（含 name）≤8000 字'), built.prompt.slice(0, 1600))

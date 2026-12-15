@@ -348,6 +348,23 @@ const MAX_EXAMPLE_GROUP_BLOCKS = 50
  */
 const BLOCK_LINK = /^[^\\/:*?"<>|]{1,160}$/u
 
+/**
+ * The id shape of a companion illustration (2026-12-15): the same short id the
+ * math-figure schema and store accept, `fig-…` by convention but any
+ * `[A-Za-z][A-Za-z0-9_-]{0,31}` is legal. Only an id of this shape may reach
+ * the page as `data-pdfdesk-figure` and the bridge's `figure` field.
+ */
+const FIGURE_IMAGE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/u
+
+/**
+ * One Markdown image reference in a figure block's text: `![alt](target)` with
+ * an optional title after the target and the target optionally in angle
+ * brackets. The alt is one line and the target may hold no whitespace or
+ * parentheses, so `matchAll` visits one reference at a time; the extraction
+ * accepts only the whole target `<id>.svg` (a bare file name, no path).
+ */
+const FIGURE_IMAGE = /!\[[^\]\r\n]*\]\(\s*(?:<([^<>\r\n]+)>|([^()\s]+))(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\)))?\s*\)/gu
+
 /** The headline of a link card whose block carries no title. */
 const LINK_TITLE = '习题'
 
@@ -466,6 +483,10 @@ function chineseNumberOf(value) {
  * @property {string} [label] - the row's own short name (`习题一`), present only
  *   on an exercise group row: the circle quotes it as the product's 习题 number
  *   and as the button's label.
+ * @property {string} [figure] - the companion illustration id, present only on a
+ *   `figure` callout whose block text carries a valid `![…](<id>.svg)` image
+ *   reference (2026-12-15): the page makes the figure card open the illustration
+ *   panel at this id. Every other callout keeps its exact old shape.
  */
 
 /**
@@ -1183,6 +1204,34 @@ function blockLinkOf(block) {
 }
 
 /**
+ * The companion illustration id a `figure` block's Markdown image refers to, or
+ * '' for every other block and every unusable reference (2026-12-15).
+ *
+ * A figure block's whole body is the image the illustration workbench wrote:
+ * `![图](fig-6f91ec74a5e346d9.svg)`. Only a `figure` block takes part — the
+ * same `fig-….svg` text in a guide card or a figure block whose image lives
+ * elsewhere is not a workbench figure — and only the target that is exactly
+ * `<id>.svg` with {@link FIGURE_IMAGE_ID}'s shape counts: a directory, scheme,
+ * query or an id with punctuation is dropped, so the value can go straight into
+ * an attribute and a bridge message. A block with several images names the
+ * first valid one; the Markdown and the stored block are never changed here.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the illustration id, or ''.
+ */
+function figureIdOf(block) {
+  if (blockTypeOf(block) !== 'figure') return ''
+  const text = textOf(/** @type {Record<string, unknown>} */ (block).text)
+  if (text === '') return ''
+  for (const match of text.matchAll(FIGURE_IMAGE)) {
+    const target = (match[1] ?? match[2] ?? '').trim()
+    if (!target.endsWith('.svg')) continue
+    const candidate = target.slice(0, -4)
+    if (FIGURE_IMAGE_ID.test(candidate)) return candidate
+  }
+  return ''
+}
+
+/**
  * The answer kind one rendered callout belongs to, or '' for every other callout.
  *
  * 2026-12-14: `walk` and `check` are the two answers a note page's buttons
@@ -1226,6 +1275,8 @@ function quizOf(block) {
  * is the same object shape (and the same key order) it has always been.
  * `quiz` follows it on a `check` callout whose block carries the reader's
  * answers (2026-12-14, 片 E); a descriptor without either keeps the old shape.
+ * `figure` follows on a `figure` callout whose text carries a valid illustration
+ * image reference (2026-12-15); every other descriptor keeps its old key list.
  * @param {CalloutDescriptor[]} callouts - the list to append to.
  * @param {{ address: string, anchorId: boolean, block: string, hidden: boolean, link: string }} descriptor - the base descriptor.
  * @param {unknown} block - the stored block the descriptor renders.
@@ -1234,8 +1285,10 @@ function quizOf(block) {
 function pushCallout(callouts, descriptor, block) {
   const answer = answerOf(block)
   const quiz = quizOf(block)
+  const figure = figureIdOf(block)
   const withAnswer = answer === '' ? descriptor : { ...descriptor, answer }
-  callouts.push(quiz === null ? withAnswer : { ...withAnswer, quiz })
+  const withQuiz = quiz === null ? withAnswer : { ...withAnswer, quiz }
+  callouts.push(figure === '' ? withQuiz : { ...withQuiz, figure })
 }
 
 /**

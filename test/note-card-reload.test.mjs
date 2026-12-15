@@ -255,6 +255,20 @@ try {
       prompt.includes('只输出一个 guide-card 块') && prompt.includes('只写这一张卡')
       && prompt.includes('不要输出 qa、figure、exercise、guide-gap、guide-derivation')
       && prompt.includes('\\int_c^{\\tilde{\\omega}}'), prompt)
+    ok('the prompt bans mid-sentence $$ and keeps the original a)/b) lines separate when rewriting',
+      prompt.includes('最小必要修改')
+      && prompt.includes('句内短式只用单个 $…$')
+      && prompt.includes('$$…$$ 前后必须是换行、独占一行，绝不能夹在句子中间')
+      && prompt.includes('不得输出裸 $ 或未配对的 $$')
+      && prompt.includes('原卡已有的 a)/b)/c)、(i)(ii)(iii)、1) 2) 3)、（a）（b）等并列条件/步骤必须保留原有分段')
+      && prompt.includes('重写时不要把并列条件压成一行或一句')
+      && prompt.includes('**如果**、**则** 等引导词也各自独立成行')
+      && prompt.includes('反例：`平移算子：$$T_{t_0}$$ 如果…`')
+      && prompt.includes('正例：句内写 `平移算子 $T_{t_0}$ 满足…`'),
+      prompt.slice(0, 800))
+    ok('the reload prompt no longer asks for plain Unicode or bans LaTeX',
+      !prompt.includes('纯 Unicode') && !prompt.includes('不要写 LaTeX')
+      && !prompt.includes('禁 LaTeX') && !prompt.includes('不用 LaTeX'), prompt.slice(0, 800))
   }
   {
     const examplePrompt = reloadCardPrompt({

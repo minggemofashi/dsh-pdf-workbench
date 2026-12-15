@@ -508,6 +508,10 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         // Companion actions stay optional: the registry only rendered this
         // button when a bundle registered it. Announce the press to the window
         // and let that bundle own its panel; an unloaded bundle leaves no listener.
+        // 2026-12-15: a figure card's press also names the illustration it opens
+        // (`figureId`). The Host bridge and `readActMessage` already validated the
+        // id; a press without one carries '' so every older bundle listener sees
+        // the same five fields it always did plus this one additive field.
         if (isBridgeExtensionAct(action)) {
           if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
             window.dispatchEvent(new CustomEvent(EXTENSION_ACTION_EVENT, {
@@ -517,6 +521,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
                 code,
                 address,
                 text: typeof payload.text === 'string' ? payload.text : '',
+                figureId: typeof payload.figure === 'string' ? payload.figure : '',
               },
             }))
           }

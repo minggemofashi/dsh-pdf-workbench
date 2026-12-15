@@ -13,6 +13,7 @@
  * @module dsh-pdf-workbench/test/address-bridge
  */
 import {
+  BRIDGE_ACT_TYPE,
   BRIDGE_ADDRESS_PATTERN,
   BRIDGE_FOCUS_TYPE,
   BRIDGE_FRAME_KINDS,
@@ -31,6 +32,7 @@ import {
   isBridgeAddress,
   isBridgeFrameKind,
   postFocus,
+  readActMessage,
   readOpenAddress,
   readScrollMessage,
   readSelectionMessage,
@@ -464,6 +466,55 @@ ok('the first html tab wins when the other pane holds two',
   JSON.stringify(counterpartHtmlTab(chapterOf([{ kind: 'notebook' }], [
     { kind: 'html', name: 'a.html' }, { kind: 'html', name: 'b.html' },
   ]), 0)) === JSON.stringify({ pane: 1, index: 0, name: 'a.html' }), true)
+
+/* --------------------------- the figure id an act may carry (2026-12-15) -- */
+// A companion illustration's figure card sends one act from the whole card or
+// its open button: `ext-math-figure-open` with the illustration id as `figure`.
+// The field is optional and validated by itself: a bad id is dropped and the act
+// is kept, and an act without one keeps exactly the key list it had.
+const figureFrame = fakeFrame()
+const offFigure = registerAddressFrame(figureFrame.win, { kind: 'note', bookId: 'book', code: 'c17' })
+const figureEvent = data => ({
+  source: figureFrame.win,
+  data: {
+    type: BRIDGE_ACT_TYPE,
+    action: 'ext-math-figure-open',
+    address: 'thm-thm-1',
+    text: '矩形上连续函数的含参积分连续性',
+    ...data,
+  },
+})
+const figureAct = readActMessage(figureEvent({ figure: 'fig-6f91ec74a5e346d9' }), figureFrame.win)
+ok('an extension act keeps the illustration id it carries',
+  figureAct !== null && figureAct.action === 'ext-math-figure-open'
+  && figureAct.address === 'thm-thm-1' && figureAct.figure === 'fig-6f91ec74a5e346d9', figureAct)
+ok('an act without a figure keeps exactly the old key list',
+  (() => {
+    const out = readActMessage(figureEvent({}), figureFrame.win)
+    return out !== null && out.figure === undefined && !('figure' in out)
+      && JSON.stringify(Object.keys(out)) === '["action","address","text","block","blocks","link","pages","answer"]'
+  })())
+ok('a malformed figure id is dropped, the act itself is kept',
+  ['bad id', '../evil', '1fig', '', 'fig-6f91ec74a5e346d9.svg', 'fig-6f91ec74a5e346d9"', 'a'.repeat(33), 7, null, {}, ['fig-a']]
+    .every(figure => {
+      const out = readActMessage(figureEvent({ figure }), figureFrame.win)
+      return out !== null && out.action === 'ext-math-figure-open' && out.address === 'thm-thm-1'
+        && out.figure === undefined && !('figure' in out)
+    }),
+  ['bad id', '../evil', '1fig', '', 'fig-6f91ec74a5e346d9.svg', 'fig-6f91ec74a5e346d9"', 'a'.repeat(33), 7, null, {}, ['fig-a']]
+    .map(figure => readActMessage(figureEvent({ figure }), figureFrame.win)))
+ok('a 32-character illustration id is accepted',
+  readActMessage(figureEvent({ figure: 'a'.repeat(32) }), figureFrame.win)?.figure === 'a'.repeat(32))
+ok('a figure act without an address is still an extension act, and keeps its figure',
+  (() => {
+    const out = readActMessage({
+      source: figureFrame.win,
+      data: { type: BRIDGE_ACT_TYPE, action: 'ext-math-figure-open', text: '图', figure: 'fig-lone' },
+    }, figureFrame.win)
+    return out !== null && out.address === '' && out.figure === 'fig-lone'
+  })())
+offFigure()
+resetAddressFrames()
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

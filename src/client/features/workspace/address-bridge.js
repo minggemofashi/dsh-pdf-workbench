@@ -32,6 +32,10 @@
  *     press rewrites; it is dropped when it names anything else, and an
  *     `answer-again` without one is still accepted (the pane warns, not this
  *     gate).
+ *   - 2026-12-15: an optional `figure` is the companion illustration a figure
+ *     card opens (`ext-math-figure-open`). It is read only when it has the
+ *     illustration id shape; a malformed value drops that field alone, never the
+ *     act, and every act without one keeps exactly the old key list.
  *   - The page also reports where the reader is: `{ type: 'pdfdesk:scroll',
  *     top }`. The position is remembered per page (see
  *     {@link scrollMemoryKey}) because the number lives only inside the
@@ -251,6 +255,16 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 
     /** The most block ids one group act may carry; mirrors the Host's ceiling. */
     const BRIDGE_ACT_BLOCKS_MAX = 50
+
+    /**
+     * The illustration id an act may name (2026-12-15): the same short id shape
+     * the math-figure schema, the Host renderer and its bridge accept. A figure
+     * card's whole surface and its open button carry it as `data-pdfdesk-figure`
+     * and the Host bridge forwards it as `figure`; anything outside this shape is
+     * dropped here so a stale or foreign message cannot name a file the
+     * illustration workbench would refuse.
+     */
+    const BRIDGE_ACT_FIGURE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 
     /** The most 题干 text one act may carry; a longer one is cut, never refused. */
     const BRIDGE_ACT_TEXT_MAX = 4000
@@ -484,6 +498,17 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * One act's illustration id, or '' when the field is absent or malformed
+     * (2026-12-15). Only the short schema shape travels; a figure card's
+     * `ext-math-figure-open` press names the illustration it opens with it.
+     * @param {*} value - the message's `figure`.
+     * @returns {string} the illustration id to carry, or ''.
+     */
+    function bridgeActFigure(value) {
+      return typeof value === 'string' && BRIDGE_ACT_FIGURE_PATTERN.test(value) ? value : ''
+    }
+
+    /**
      * Whether one action belongs to the pane rather than to the chat.
      * @param {*} action - the act's action.
      * @returns {boolean} true for the pane actions.
@@ -517,6 +542,10 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * `katex` (2026-12-15) is the optional report the note page collects from
      * the clicked card's `.katex-error` elements for a `reload-card` press; it
      * is present only when non-empty and cut to {@link BRIDGE_ACT_KATEX_MAX}.
+     * `figure` (2026-12-15) is the optional illustration id a figure card names
+     * on `ext-math-figure-open`; it is present only when it passes
+     * {@link BRIDGE_ACT_FIGURE_PATTERN}, so an invalid one is dropped without
+     * losing the act and every act without one keeps its old key list.
      *
      * The source is checked against `win` when the caller holds the frame. When
      * `win` is omitted the registered-frame registry answers instead, which is
@@ -524,7 +553,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, figure?: string } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -551,6 +580,9 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       const text = bridgeActText(data.text)
       if (text === '' && !paneAct) return null
       const exercises = bridgeActExercises(data.exercises)
+      // 2026-12-15: the illustration a figure card opens. The field is optional
+      // and validated by itself; a bad id never refuses the act.
+      const figure = bridgeActFigure(data.figure)
       // Only the 重载 action carries the card's KaTeX report; every other act
       // keeps exactly the key list it had.
       const katex = action === 'reload-card' ? bridgeActKatex(data.katex) : ''
@@ -568,6 +600,9 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
         // Only a 重载 press may carry the page's KaTeX report; every other act
         // keeps exactly its old key list.
         ...(katex === '' ? {} : { katex }),
+        // Only a press inside a figure card names an illustration; every other
+        // act keeps exactly the key list it had.
+        ...(figure === '' ? {} : { figure }),
       }
     }
 

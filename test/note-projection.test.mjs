@@ -2339,6 +2339,89 @@ same('a fully pruned polished notebook has no TOC',
       + '\n\n> [!检验] 正在生成…\n> 正在生成…'))
 }
 
+/* ------------------------- the figure callout's illustration id (2026-12-15) -- */
+{
+  // A companion illustration is a note-level insert whose whole body is one
+  // Markdown image. The descriptor names its id only for a `figure` block whose
+  // image target is exactly `<id>.svg`; other callouts, other targets and
+  // malformed ids keep the old descriptor shape and the Markdown is untouched.
+  const FIGURE_ID = 'fig-6f91ec74a5e346d9'
+  const c17Figure = block('figure', {
+    title: '矩形上连续函数的含参积分连续性',
+    text: `![图](${FIGURE_ID}.svg)`,
+  })
+  const c17Document = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-2.1', 'theorem', [
+      block('guide-card', { fields: { condition: '条件一' } }),
+      c17Figure,
+    ])],
+  }, SOURCE, 'full')
+  same('a figure callout whose image is one illustration names the figure id on its descriptor',
+    c17Document.callouts.find(item => item.block === c17Figure.id),
+    { address: 'thm-thm-2.1', anchorId: false, block: c17Figure.id, hidden: false, link: '', figure: FIGURE_ID })
+  ok('the projection keeps the figure image Markdown byte-identical',
+    c17Document.markdown.includes(`> [!图] 矩形上连续函数的含参积分连续性\n> ![图](${FIGURE_ID}.svg)`),
+    c17Document.markdown)
+  same('only the figure callout of the document gains the figure field',
+    c17Document.callouts.filter(item => 'figure' in item).length, 1)
+
+  const projectFigure = text => {
+    const figure = block('figure', { title: '图', text })
+    const doc = projectNoteDocument({ format: 1, cards: [card('thm-thm-2.1', 'theorem', [figure])] }, SOURCE, 'full')
+    const descriptor = doc.callouts.find(item => item.block === figure.id)
+    return { doc, descriptor: descriptor ?? null }
+  }
+
+  // The first valid Markdown image reference wins; a non-image mention of the
+  // same file name, or an image target that is not a bare `<id>.svg`, is not a
+  // figure reference. An id must be the illustration schema's short shape.
+  const firstValid = projectFigure('说明 ![图](../fig-bad.svg) ![图](fig-first.svg) ![图](fig-second.svg)')
+  same('the first valid figure image reference names the id, later images are ignored',
+    firstValid.descriptor.figure, 'fig-first')
+  const badTargets = [
+    '![图](../fig-parent.svg)',
+    '![图](sub/fig-dir.svg)',
+    '![图](https://example.com/fig-url.svg)',
+    '![图](fig-query.svg?x=1)',
+    '![图](fig-frag.svg#a)',
+    '![图](fig-not-svg.png)',
+    '![图](图.svg)',
+    '![图](1fig-digit.svg)',
+    '![图](fig-bad id.svg)',
+    '![图](<fig-bad id.svg>)',
+    `![图](${'a'.repeat(33)}.svg)`,
+    '图见 fig-plain.svg',
+    '![图](fig-no-close.svg',
+    '![图]()',
+    '![图](fig-svg.svg", "x)',
+  ]
+  ok('a figure image target outside the bare `<id>.svg` shape adds no figure field',
+    badTargets.every(text => {
+      const { descriptor } = projectFigure(text)
+      return descriptor !== null && descriptor.address === 'thm-thm-2.1' && !('figure' in descriptor)
+    }),
+    badTargets.map(text => [text, projectFigure(text).descriptor])
+  )
+  same('a 32-character illustration id is the longest accepted id',
+    projectFigure(`![图](${'a'.repeat(32)}.svg)`).descriptor.figure, 'a'.repeat(32))
+  const noFigure = projectFigure('图 没有图片引用').descriptor
+  same('a figure block whose text has no usable image keeps the old five-field descriptor',
+    noFigure,
+    { address: 'thm-thm-2.1', anchorId: false, block: noFigure.block, hidden: false, link: '' })
+
+  const sameTextOtherType = block('guide-card', { text: `![图](${FIGURE_ID}.svg)` })
+  const otherTypeDoc = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-2.1', 'theorem', [sameTextOtherType])],
+  }, SOURCE, 'full')
+  same('the same image reference on a non-figure callout adds no figure field',
+    otherTypeDoc.callouts.find(item => item.block === sameTextOtherType.id),
+    { address: 'thm-thm-2.1', anchorId: true, block: sameTextOtherType.id, hidden: false, link: '' })
+  ok('a non-figure callout carrying the image text still renders it',
+    otherTypeDoc.markdown.includes(`![图](${FIGURE_ID}.svg)`), otherTypeDoc.markdown)
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {
   console.log(`NOTE-PROJECTION FAILED (${failures})`)

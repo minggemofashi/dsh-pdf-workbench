@@ -854,6 +854,325 @@ try {
     article(exerciseTocHtml).includes('data-pdfdesk-action="open-exercise"')
     && article(exerciseTocHtml).includes('href="#"'))
 
+  // ---- in-sentence $$…$$ display math (2026-12-15, R3) ---------------------
+  // A display pair in the middle of a sentence used to fall through to the
+  // single-`$` rule: the opening/closing dollars stayed literal and the content
+  // went to KaTeX in inline mode, where `\tag` errors (real c17 定理 4).
+  const inlineDisplaySource = [
+    '设 $A$ 是线性算子：$$(T_{t_0} f)(t) := f(t - t_0).$$ 如果等式 $$A(T_{t_0} f) = T_{t_0}(Af)$$ 对于定义域中的每个 $f$ 都成立，则称 $A$ 是平移不变算子。',
+    '',
+    '并且 $$D^k(u * v) = u * (D^k v). \\tag{5}$$ 成立。',
+    '',
+    '跨行的一句 $$a +',
+    'b = c$$ 后面还有文字。',
+    '',
+    '归一化：行内 \\[x^2\\] 结束。',
+    '',
+    '旧行为：单行 $x^2$ 与 $$y^2$$ 都还在。',
+    '',
+    '$$',
+    'z = 1',
+    '$$',
+  ].join('\n')
+  const inlineDisplayHtml = await renderMarkdownHtml(inlineDisplaySource, { title: '行内显示公式' })
+  const inlineDisplayBody = article(inlineDisplayHtml)
+  const inlineDisplayPlain = inlineDisplayBody.replace(/<(pre|code)\b[^>]*>[\s\S]*?<\/\1>/gu, '')
+  ok('an in-sentence $$…$$ becomes display math in a block span',
+    (inlineDisplayBody.match(/<span class="pdfdesk-math-inline-display"><span class="katex-display">/gu) ?? []).length === 6,
+    inlineDisplayBody.slice(0, 800))
+  ok('the in-sentence display wrapper stays inside its paragraph',
+    /<p>设 <span class="katex">[\s\S]*?<span class="pdfdesk-math-inline-display"><span class="katex-display">[\s\S]*?<\/span><\/span> 如果等式 <span class="pdfdesk-math-inline-display"><span class="katex-display">/u.test(inlineDisplayBody)
+    && inlineDisplayBody.includes('后面还有文字') && inlineDisplayBody.includes('都还在'),
+    inlineDisplayBody.slice(0, 900))
+  ok('a mid-sentence \\tag is display math with a tag and no KaTeX error',
+    inlineDisplayBody.includes('katex-tag') && !inlineDisplayBody.includes('katex-error')
+    && inlineDisplayBody.replace(/<[^>]+>/gu, '').includes('(5)')
+    && !inlineDisplayBody.includes('\\tag'),
+    inlineDisplayBody.slice(inlineDisplayBody.indexOf('katex-tag') - 120, inlineDisplayBody.indexOf('katex-tag') + 160))
+  ok('normalizing \\[…\\] in a sentence still reaches the display rule',
+    inlineDisplayBody.includes('归一化：行内 <span class="pdfdesk-math-inline-display">'))
+  ok('single $…$ keeps its inline rule; whole-line $$ remains a block',
+    inlineDisplayBody.includes('<p>旧行为：单行 <span class="katex">')
+    && (inlineDisplayBody.match(/pdfdesk-math-block/gu) ?? []).length === 1,
+    inlineDisplayBody.slice(-700))
+  ok('the in-sentence fix leaves no literal dollars outside code',
+    (inlineDisplayPlain.match(/\$/gu) ?? []).length === 0, inlineDisplayPlain.match(/\$.{0,16}/gu))
+  const unclosedDisplay = article(await renderMarkdownHtml('前文 $$a + b 未闭合，后面 $x^2$ 仍是行内。', { title: '未闭合' }))
+  ok('an unclosed $$ never throws, stays literal and leaves the next $…$ to the inline rule',
+    unclosedDisplay.includes('$$a + b 未闭合') && unclosedDisplay.includes('<span class="katex">')
+    && !unclosedDisplay.includes('pdfdesk-math-inline-display') && !unclosedDisplay.includes('katex-error'),
+    unclosedDisplay)
+  const displayEdges = article(await renderMarkdownHtml([
+    '$$u^2$$ 开头的一句话。',
+    '',
+    '**前文 $$x^2$$ 后文**',
+  ].join('\n'), { title: '行内显示公式的边界' }))
+  ok('a line opening with $$ plus text, and $$ inside <strong>, both use the inline display span',
+    (displayEdges.match(/<span class="pdfdesk-math-inline-display"><span class="katex-display">/gu) ?? []).length === 2
+    && /<p><span class="pdfdesk-math-inline-display">[\s\S]*?<\/span> 开头的一句话。<\/p>/u.test(displayEdges)
+    && /<p><strong>前文 <span class="pdfdesk-math-inline-display">[\s\S]*?<\/span> 后文<\/strong><\/p>/u.test(displayEdges)
+    && !displayEdges.includes('katex-error'),
+    displayEdges.slice(0, 500))
+  const escapedClose = article(await renderMarkdownHtml('转义：$$a + \\$\\$ + b$$ 结束。', { title: '转义定界符' }))
+  ok('an escaped \\$\\$ inside $$…$$ does not close the pair',
+    (escapedClose.match(/pdfdesk-math-inline-display/gu) ?? []).length === 1
+    && !escapedClose.includes('katex-error') && escapedClose.includes('结束。')
+    && escapedClose.replace(/<[^>]+>/gu, '').includes('a+$$+b'),
+    escapedClose.replace(/<[^>]+>/gu, '').slice(0, 200))
+  ok('the inline display span is a centred scrollable block; katex-display keeps margin 0',
+    /\.pdfdesk-doc \.pdfdesk-math-inline-display \{ display: block; margin: \.75em 0; text-align: center;\s*overflow-x: auto; overflow-y: hidden; \}/u.test(inlineDisplayHtml)
+    && inlineDisplayHtml.includes('.pdfdesk-doc .katex-display { margin: 0; }'))
+
+  // Real c17 excerpts (卓里奇数分二 §4, 2026-12-15), shrunk to the cards the
+  // user reported: `定义 1 平移不变算子` (thm-def-1) has two mid-sentence
+  // `$$…$$` pairs, and `定理 4 卷积的可微性` (thm-thm-4-s4) has the `\tag{5}` one.
+  const c17Def1 = [
+    '> [!定义] 定义 1 平移不变算子 · 第 33 页',
+    '> 设 $A$ 是作用在定义于 $\\mathbb{R}$ 的实值或复值函数的线性空间上的线性算子。用 $T_{t_0}$ 表示按照以下方式作用在同一个空间上的平移算子：$$(T_{t_0} f)(t) := f(t - t_0).$$ 如果等式 $$A(T_{t_0} f) = T_{t_0}(Af)$$ 对于算子 $A$ 的定义域中的任何一个函数 $f$ 都成立，我们就说，算子 $A$ 是**平移不变算子**（或**保位移算子**）。',
+  ].join('\n')
+  const c17Def1Body = article(await renderMarkdownHtml(c17Def1, { title: 'c17 thm-def-1' }))
+  ok('real c17 thm-def-1: both mid-sentence $$…$$ render as display math, no dollars or errors',
+    (c17Def1Body.match(/<span class="pdfdesk-math-inline-display"><span class="katex-display">/gu) ?? []).length === 2
+    && c17Def1Body.includes('<strong>平移不变算子</strong>')
+    && !c17Def1Body.includes('katex-error')
+    && (c17Def1Body.replace(/<(pre|code)\b[^>]*>[\s\S]*?<\/\1>/gu, '').match(/\$/gu) ?? []).length === 0,
+    c17Def1Body.slice(0, 700))
+  const c17Tag5 = [
+    '> [!定理] 定理 4 卷积的可微性 · 第 37 页',
+    '> 如果 $u$ 是**局部可积函数**，$v$ 是具有紧支撑集函数类 $C_0^{(m)}$（$0 \\leqslant m \\leqslant +\\infty$）中的函数，则 $(u * v) \\in C^{(m)}$，并且 $$D^k(u * v) = u * (D^k v). \\tag{5}$$',
+  ].join('\n')
+  const c17Tag5Body = article(await renderMarkdownHtml(c17Tag5, { title: 'c17 定理 4 卷积的可微性' }))
+  ok('real c17 定理 4（卷积的可微性）: the mid-sentence $$…\\tag{5}$$ is display math, no KaTeX error',
+    c17Tag5Body.includes('<span class="pdfdesk-math-inline-display"><span class="katex-display">')
+    && c17Tag5Body.includes('katex-tag') && !c17Tag5Body.includes('katex-error')
+    && c17Tag5Body.replace(/<[^>]+>/gu, '').includes('(5)')
+    && !c17Tag5Body.includes('\\tag')
+    && (c17Tag5Body.replace(/<(pre|code)\b[^>]*>[\s\S]*?<\/\1>/gu, '').match(/\$/gu) ?? []).length === 0,
+    c17Tag5Body.slice(-700))
+
+  // ---- enumerated lines keep their line breaks (2026-12-15, R3) ------------
+  // Real c17 定理 4 积分与极限可交换 (thm-thm-4): `**如果**` / `a)` / `b)` /
+  // `**则**` are lines of one paragraph. Markdown folds its soft breaks into
+  // spaces, so the items ran together; they stay one paragraph with <br> at
+  // the line boundaries and no list is created.
+  const c17Theorem4 = [
+    '> [!定理] 定理 4 积分与极限可交换 · 第 13 页',
+    '> 设 $f(x, y)$ 是由依赖于参变量 $y \\in Y$ 并且至少在反常积分的意义下在区间 $a \\leqslant x < \\omega$ 上可积的函数构成的函数族，$B_Y$ 是 $Y$ 中的基。**如果**',
+    '> a) 对于任何 $b \\in [a, \\omega[$，在 $[a, b]$ 和基 $B_Y$ 上 $f(x, y) \\rightrightarrows \\varphi(x)$，',
+    '> b) 积分 $\\int_a^\\omega f(x, y)\\,dx$ 在 $Y$ 上一致收敛，',
+    '> **则**极限函数 $\\varphi$ 在反常积分的意义下在 $[a, \\omega[$ 上可积，并且成立等式',
+    '> $$\\lim_{B_Y}\\int_a^\\omega f(x, y)\\,dx=\\int_a^\\omega \\varphi(x)\\,dx.$$',
+  ].join('\n')
+  const c17Theorem4Body = article(await renderMarkdownHtml(c17Theorem4, { title: 'c17 定理 4' }))
+  ok('real c17 定理 4: 如果 / a) / b) / 则 keep their lines with three <br>, no list',
+    (c17Theorem4Body.match(/<br>/gu) ?? []).length === 3
+    && /<strong>如果<\/strong><br>\s*a\) 对于任何/u.test(c17Theorem4Body)
+    && /一致收敛，<br>\s*<strong>则<\/strong>极限函数/u.test(c17Theorem4Body)
+    && !c17Theorem4Body.includes('<ol>') && !c17Theorem4Body.includes('<ul>') && !c17Theorem4Body.includes('<li>')
+    && c17Theorem4Body.includes('b) 积分')
+    && (c17Theorem4Body.match(/pdfdesk-math-block/gu) ?? []).length === 1,
+    c17Theorem4Body.slice(0, 1000))
+  const c17DigitRun = [
+    '> [!定理] 定理 1 卷积存在充分条件 · 第 35 页',
+    '> 在下面列举的三个条件中，每一个条件都是局部可积函数 $u: \\mathbb{R} \\to \\mathbb{C}$ 与 $v: \\mathbb{R} \\to \\mathbb{C}$ 的卷积 $u \\cdot v$ 存在的**充分条件**：',
+    '> 1) 函数 $|u|^{2}$ 和 $|v|^{2}$ 在 $\\mathbb{R}$ 上可积；',
+    '> 2) 函数 $|u|$，$|v|$ 之一在 $\\mathbb{R}$ 上可积，另一个在 $\\mathbb{R}$ 上有界；',
+    '> 3) 函数 u, v 之一具有紧支撑集。',
+  ].join('\n')
+  const c17DigitList = article(await renderMarkdownHtml(c17DigitRun, { title: 'c17 1) 2) 3)' }))
+  // `1)` at the start of a list context is a CommonMark ordered-list marker:
+  // markdown-it already makes this a real <ol> (before and after the fix), so
+  // those three lines never reach the paragraph rule and must stay untouched.
+  ok('real c17 1) 2) 3) is already a Markdown ordered list and stays one (no <br> added)',
+    (c17DigitList.match(/<ol>/gu) ?? []).length === 1
+    && (c17DigitList.match(/<li>/gu) ?? []).length === 3
+    && !c17DigitList.includes('<br>') && c17DigitList.includes('函数 u, v 之一具有紧支撑集。'),
+    c17DigitList.slice(-800))
+  // A digit run that is genuinely a paragraph (the list may only interrupt on
+  // `1)`, so `2)` after a text line stays inline) is what the rule breaks.
+  const digitContinuation = article(await renderMarkdownHtml([
+    '条件：',
+    '2) 甲成立；',
+    '3) 乙成立；',
+    '4) 丙成立。',
+  ].join('\n'), { title: '2) 3) 4)' }))
+  ok('2) 3) 4) paragraph lines (not a list) break before and between items',
+    (digitContinuation.match(/<br>/gu) ?? []).length === 3
+    && /条件：<br>\s*2\) 甲成立；<br>\s*3\) 乙成立；<br>\s*4\) 丙成立。/u.test(digitContinuation)
+    && !digitContinuation.includes('<ol>') && !digitContinuation.includes('<li>'),
+    digitContinuation)
+
+  const parenRun = article(await renderMarkdownHtml([
+    '以下三条等价：',
+    '(a) 甲成立，',
+    '(b) 乙成立，',
+    '(c) 丙成立。',
+  ].join('\n'), { title: '(a)(b)' }))
+  ok('(a) (b) (c): one paragraph, <br> before and between items, no list',
+    (parenRun.match(/<br>/gu) ?? []).length === 3
+    && /以下三条等价：<br>\s*\(a\) 甲成立，<br>\s*\(b\) 乙成立，<br>\s*\(c\) 丙成立。/u.test(parenRun)
+    && !parenRun.includes('<ol>') && !parenRun.includes('<li>'),
+    parenRun)
+  const romanRun = article(await renderMarkdownHtml([
+    '**如果**',
+    '(i) 条件一，',
+    '(ii) 条件二，',
+    '(iii) 条件三，',
+    '**则**结论成立。',
+  ].join('\n'), { title: '(i)(ii)(iii)' }))
+  ok('(i) (ii) (iii) is read as one roman run, not alpha i + junk',
+    (romanRun.match(/<br>/gu) ?? []).length === 4
+    && /<strong>如果<\/strong><br>\s*\(i\) 条件一，<br>\s*\(ii\) 条件二，<br>\s*\(iii\) 条件三，<br>\s*<strong>则<\/strong>/u.test(romanRun)
+    && !romanRun.includes('<ol>'),
+    romanRun)
+  const fullwidthRun = article(await renderMarkdownHtml([
+    '（a）甲；',
+    '（b）乙。',
+    '',
+    '（1）一；',
+    '（2）二。',
+    '',
+    'a）甲；',
+    'b）乙。',
+  ].join('\n'), { title: '全角' }))
+  ok('fullwidth （a）/（1）/ a） runs all break at their lines',
+    (fullwidthRun.match(/<br>/gu) ?? []).length === 3
+    && /（a）甲；<br>\s*（b）乙。/u.test(fullwidthRun)
+    && /（1）一；<br>\s*（2）二。/u.test(fullwidthRun)
+    && /a）甲；<br>\s*b）乙。/u.test(fullwidthRun)
+    && !fullwidthRun.includes('<ol>') && !fullwidthRun.includes('<ul>'),
+    fullwidthRun)
+  const upperAndCircled = article(await renderMarkdownHtml([
+    '条件：',
+    'A) 甲；',
+    'B) 乙；',
+    'C) 丙。',
+    '',
+    '① 圈一；',
+    '② 圈二；',
+    '③ 圈三。',
+  ].join('\n'), { title: '大写与圈号' }))
+  ok('uppercase A) B) C) and circled ① ② ③ runs break too',
+    (upperAndCircled.match(/<br>/gu) ?? []).length === 5
+    && /条件：<br>\s*A\) 甲；<br>\s*B\) 乙；<br>\s*C\) 丙。/u.test(upperAndCircled)
+    && /① 圈一；<br>\s*② 圈二；<br>\s*③ 圈三。/u.test(upperAndCircled),
+    upperAndCircled)
+  const roundDigitRun = article(await renderMarkdownHtml([
+    '以下两条：',
+    '(1) 第一条；',
+    '(2) 第二条。',
+  ].join('\n'), { title: '(1)(2)' }))
+  ok('(1) (2) is digit enumeration too (real c05 shape), not a reference',
+    (roundDigitRun.match(/<br>/gu) ?? []).length === 2
+    && /以下两条：<br>\s*\(1\) 第一条；<br>\s*\(2\) 第二条。/u.test(roundDigitRun)
+    && !roundDigitRun.includes('<ol>'),
+    roundDigitRun)
+
+  const nonRunBody = article(await renderMarkdownHtml([
+    'a) 单独一条不换行。',
+    '',
+    '由条件 a) 可知',
+    '再由条件 b) 可知。',
+    '',
+    'a. 不是枚举标记',
+    'b. 也不是',
+    '',
+    '1. 有序一',
+    '2. 有序二',
+  ].join('\n'), { title: '不触发' }))
+  ok('a lone marker, inline a) references and a. / ordered lists never get <br>',
+    !nonRunBody.includes('<br>') && nonRunBody.includes('<ol>')
+    && nonRunBody.includes('<li>有序一</li>') && nonRunBody.includes('a) 单独一条不换行。')
+    && nonRunBody.includes('由条件 a) 可知\n再由条件 b) 可知。'),
+    nonRunBody)
+  const untouchedBlocks = article(await renderMarkdownHtml([
+    '## a) 标题不换行',
+    '',
+    '| 列 |',
+    '| --- |',
+    '| a) 单元格一 |',
+    '| b) 单元格二 |',
+    '',
+    '```text',
+    'a) 代码一',
+    'b) 代码二',
+    '```',
+    '',
+    '$$',
+    'a) 数学行一',
+    'b) 数学行二',
+    '$$',
+  ].join('\n'), { title: '不触发块' }))
+  ok('headings, table cells, fenced code and display math never trigger enum breaks',
+    !untouchedBlocks.includes('<br>')
+    && untouchedBlocks.includes('a) 标题不换行</h2>')
+    && untouchedBlocks.includes('<td>a) 单元格一</td>') && untouchedBlocks.includes('<td>b) 单元格二</td>')
+    && untouchedBlocks.includes('a) 代码一\nb) 代码二')
+    && (untouchedBlocks.match(/pdfdesk-math-block/gu) ?? []).length === 1
+    && untouchedBlocks.includes('katex-display'),
+    untouchedBlocks.slice(0, 1200))
+  const existingHardbreak = article(await renderMarkdownHtml([
+    '前文',
+    'a) 第一行\\',
+    'b) 第二行',
+    'c) 第三行',
+    '后文',
+  ].join('\n'), { title: '已有硬换行' }))
+  ok('an existing hard break inside a run is kept once, never doubled',
+    (existingHardbreak.match(/<br>/gu) ?? []).length === 4
+    && !existingHardbreak.includes('<br>\n<br>')
+    && /前文<br>\s*a\) 第一行<br>\s*b\) 第二行<br>\s*c\) 第三行<br>\s*后文/u.test(existingHardbreak),
+    existingHardbreak)
+  const mathNewlineBody = article(await renderMarkdownHtml([
+    'a) 第一行 $$x +',
+    'b) y$$ 尾巴',
+    'c) 第二行',
+  ].join('\n'), { title: '行内显示公式里的换行' }))
+  ok('a line beginning with b) inside inline $$…$$ is not counted as an enum line',
+    (mathNewlineBody.match(/<br>/gu) ?? []).length === 1
+    && mathNewlineBody.indexOf('<br>') > mathNewlineBody.indexOf('尾巴')
+    && mathNewlineBody.includes('a) 第一行') && mathNewlineBody.includes('c) 第二行')
+    && !/<br>\s*b\)/u.test(mathNewlineBody) && !mathNewlineBody.includes('<ol>')
+    && mathNewlineBody.includes('katex-display'),
+    mathNewlineBody)
+
+  // ---- explicit TOC labels render math safely (2026-12-15, R3) -------------
+  // The real c17 TOC row for `定义 7` links a label with two `$…$` pairs; the
+  // label was escaped as plain text, so the TOC showed raw dollars. Only math
+  // is rendered: every other character stays escaped text, with no link/image/
+  // Markdown capability added.
+  const tocMathEntries = [{
+    level: 2,
+    label: "定义 7 空间 $\\mathcal{D}$ 和 $\\mathcal{D}'$ 检验函数空间",
+    anchor: '1-集合',
+  }]
+  const tocMathFragment = await renderMarkdownFragment(noteSource, { callouts: noteCallouts, tocEntries: tocMathEntries })
+  const tocMath = tocMathFragment.body.slice(0, tocMathFragment.body.indexOf('</details>'))
+  ok('an explicit TOC label renders its $…$ math and leaves no bare dollars',
+    (tocMath.match(/class="katex"/gu) ?? []).length === 2 && !tocMath.includes('$')
+    && tocMath.includes('定义 7 空间') && tocMath.includes('检验函数空间')
+    && !tocMath.includes('katex-error'),
+    tocMath)
+  const tocSafeFragment = await renderMarkdownFragment(noteSource, {
+    callouts: noteCallouts,
+    tocEntries: [
+      { level: 2, label: '公式 $$x^2$$ 与 <img src=x onerror=alert(1)> 和 \\(z\\)', anchor: '1-集合' },
+      { level: 2, label: '**粗体** [链接](https://example.com/x) ![图](tiny.png) $y$', anchor: '1-集合' },
+    ],
+  })
+  const tocSafe = tocSafeFragment.body.slice(0, tocSafeFragment.body.indexOf('</details>'))
+  ok('a TOC label renders $$…$$ and \\(…\\) math and still escapes raw HTML',
+    tocSafe.includes('pdfdesk-math-inline-display') && tocSafe.includes('katex-display')
+    && tocSafe.includes('&lt;img src=x onerror=alert(1)&gt;') && !tocSafe.includes('<img ')
+    && !tocSafe.includes('$') && !tocSafe.includes('katex-error'),
+    tocSafe)
+  ok('a TOC label never gains Markdown link/image/emphasis capabilities',
+    !tocSafe.includes('<strong>') && !tocSafe.includes('href="https://')
+    && !tocSafe.includes('<img') && tocSafe.includes('**粗体**')
+    && tocSafe.includes('[链接](https://example.com/x)') && tocSafe.includes('![图](tiny.png)')
+    && tocSafe.includes('class="katex"'),
+    tocSafe)
+
   const linkSource = [
     '# 内链',
     '',
@@ -3670,6 +3989,213 @@ try {
     }
   } else {
     console.log('INFO  exercise sample: not available on this machine')
+  }
+
+  // ---- figure cards open the illustration workbench (2026-12-15) -------------
+  // A companion illustration's figure card is one whole-card control: the callout
+  // carries `data-pdfdesk-figure` and `data-pdfdesk-action="ext-math-figure-open"`,
+  // and its title row carries a native open button with the same attributes. Its
+  // 隐藏/恢复 eye joins the same `.pdfdesk-act-group`, so the existing group CSS
+  // (22px circles, 4px gap, 60px title reserve) lays the row out. Print and
+  // no-bridge pages keep the old markup byte-for-byte.
+  {
+    const FIGURE_ID = 'fig-6f91ec74a5e346d9'
+    const figureSource = [
+      '# 笔记',
+      '',
+      '> [!图] 矩形上连续函数的含参积分连续性',
+      '> ![图](fig-6f91ec74a5e346d9.svg)',
+    ].join('\n')
+    const figureDescriptor = {
+      address: 'thm-thm-1', anchorId: true, block: 'blk-98', hidden: false, link: '', figure: FIGURE_ID,
+    }
+    const OPEN_TITLE = '在插图面板中打开'
+    const FIGURE_ICON = actIcon('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>'
+      + '<path d="M21 15l-5-5L5 21"/>')
+    const figureOpenMarkup = '<button type="button" class="pdfdesk-act pdfdesk-act-figure"'
+      + ` data-pdfdesk-action="ext-math-figure-open" data-pdfdesk-address="thm-thm-1" data-pdfdesk-figure="${FIGURE_ID}"`
+      + ` title="${OPEN_TITLE}" aria-label="${OPEN_TITLE}">${FIGURE_ICON}</button>`
+    const figureHideMarkup = '<button type="button" class="pdfdesk-act pdfdesk-act-block"'
+      + ' data-pdfdesk-action="hide-block" data-pdfdesk-address="thm-thm-1" data-pdfdesk-block="blk-98"'
+      + ' title="隐藏这一块" aria-label="隐藏这一块">' + HIDE_ICON + '</button>'
+    const figureHtml = await renderMarkdownHtml(figureSource, {
+      title: '图卡', callouts: [figureDescriptor], bridge: true,
+    })
+    const figureBody = article(figureHtml)
+    ok('a note page bridge ships the figure id rule',
+      bridgeScript.includes('var FIGURE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;')
+      && bridgeScript.includes("getAttribute('data-pdfdesk-figure')")
+      && bridgeScript.includes('message.figure = figure'), bridgeScript.slice(0, 500))
+    ok('a figure callout is a whole-card open action naming the illustration id',
+      figureBody.includes('<div class="pdfdesk-co pdfdesk-co--figure" id="addr-thm-thm-1" data-pdfdesk-address="thm-thm-1"'
+        + ' data-pdfdesk-action="ext-math-figure-open" data-pdfdesk-figure="fig-6f91ec74a5e346d9">'),
+      figureBody.slice(0, 500))
+    ok('the figure title row carries a keyboard-operable open button after the title',
+      figureBody.includes('<p class="pdfdesk-co-title">矩形上连续函数的含参积分连续性</p>\n'
+        + `<span class="pdfdesk-act-group">${figureOpenMarkup}`), figureBody.slice(0, 1400))
+    ok('the open button is a native button with the whole action in title and aria-label',
+      figureOpenMarkup.includes('type="button"') && figureOpenMarkup.includes(`title="${OPEN_TITLE}"`)
+      && figureOpenMarkup.includes(`aria-label="${OPEN_TITLE}"`) && !figureOpenMarkup.includes('tabindex="-1"'),
+      figureOpenMarkup)
+    ok('the open and 隐藏 buttons share ONE action group, the eye keeping the right-most seat',
+      figureBody.includes(`<span class="pdfdesk-act-group">${figureOpenMarkup}${figureHideMarkup}</span>`)
+      && (figureBody.match(/class="pdfdesk-act-group"/gu) ?? []).length === 1
+      && !figureBody.includes('</p>\n<button type="button" class="pdfdesk-act pdfdesk-act-block"'),
+      figureBody.slice(0, 1600))
+    ok('every action of the figure card is inside the group and the block eye still names its block',
+      (figureBody.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 1
+      && (figureBody.match(/class="pdfdesk-act pdfdesk-act-figure"/gu) ?? []).length === 1
+      && (figureBody.match(/data-pdfdesk-block="blk-98"/gu) ?? []).length === 1, figureBody.slice(0, 1600))
+    ok('the existing group CSS already sizes the figure row and reserves its 60px',
+      /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group,\n\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{\n  top: calc\(var\(--co-pad-y\) \+ 1px\); right: calc\(var\(--co-pad-x\) \+ 4px\); \}/u.test(styleText)
+      && /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: 22px; height: 22px; padding: 0;[^}]*border-radius: 50%; \}/u.test(styleText)
+      && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{ padding-right: 60px; \}/u.test(styleText),
+      styleText.split('\n').filter(line => line.includes('pdfdesk-co:has(> .pdfdesk-act-group)')).join('\n'))
+    ok('a figure card reads as clickable wherever the pointer rests',
+      /\.pdfdesk-doc \.pdfdesk-co\[data-pdfdesk-figure\] \{ cursor: pointer; \}/u.test(styleText))
+
+    const figureRestoreMarkup = '<button type="button" class="pdfdesk-act pdfdesk-act-block"'
+      + ' data-pdfdesk-action="restore-block" data-pdfdesk-address="thm-thm-1" data-pdfdesk-block="blk-98"'
+      + ' title="恢复这一块" aria-label="恢复这一块">' + SHOW_ICON + '</button>'
+    const figureHidden = await renderMarkdownFragment(figureSource, {
+      actions: true, callouts: [{ ...figureDescriptor, hidden: true }],
+    })
+    ok('a hidden figure block keeps its open control and swaps the eye for 恢复 in the same group',
+      /class="pdfdesk-co pdfdesk-co--figure pdfdesk-hidden"/u.test(figureHidden.body)
+      && figureHidden.body.includes(`<span class="pdfdesk-act-group">${figureOpenMarkup}${figureRestoreMarkup}</span>`),
+      figureHidden.body.slice(0, 1400))
+    const figureNoBlock = await renderMarkdownFragment(figureSource, {
+      actions: true, callouts: [{ ...figureDescriptor, block: '' }],
+    })
+    ok('a figure callout with no block id still opens the workbench from its one-button group',
+      figureNoBlock.body.includes(`<span class="pdfdesk-act-group">${figureOpenMarkup}</span>`)
+      && !figureNoBlock.body.includes('pdfdesk-act-block'), figureNoBlock.body.slice(0, 900))
+
+    const figureNoActions = await renderMarkdownFragment(figureSource, { callouts: [figureDescriptor] })
+    const withoutFigure = await renderMarkdownFragment(figureSource, {
+      callouts: [{ address: 'thm-thm-1', anchorId: true, block: 'blk-98', hidden: false, link: '' }],
+    })
+    ok('a page without the bridge keeps the old figure markup byte-for-byte',
+      figureNoActions.body === withoutFigure.body && !figureNoActions.body.includes('data-pdfdesk-figure')
+      && !figureNoActions.body.includes('ext-math-figure-open') && !figureNoActions.body.includes('pdfdesk-act'),
+      figureNoActions.body.slice(0, 700))
+    const printedFigure = await printPageHtml('图卡打印', figureSource, {})
+    ok('the print page knows nothing of the figure action',
+      !article(printedFigure).includes('data-pdfdesk-figure') && !article(printedFigure).includes('ext-math-figure-open')
+      && !article(printedFigure).includes('pdfdesk-act'))
+    const badFigureIds = ['../evil', 'fig-a.svg', 'bad id', '1fig', 'a'.repeat(33), 'a/b', 'fig" onmouseover="x']
+    const badFigureBodies = await Promise.all(badFigureIds.map(async figure => {
+      const out = await renderMarkdownFragment(figureSource, {
+        actions: true, callouts: [{ ...figureDescriptor, figure }],
+      })
+      return out.body
+    }))
+    const actionsWithoutFigure = await renderMarkdownFragment(figureSource, {
+      actions: true, callouts: [{ address: 'thm-thm-1', anchorId: true, block: 'blk-98', hidden: false, link: '' }],
+    })
+    ok('an invalid figure id is dropped: markup equals the old no-figure card, with no injection',
+      badFigureBodies.every(body => body === actionsWithoutFigure.body)
+      && !badFigureBodies.some(body => body.includes('onmouseover')),
+      badFigureIds.map((id, index) => [id, badFigureBodies[index] === actionsWithoutFigure.body]))
+    const shortFigure = await renderMarkdownFragment(figureSource, {
+      actions: true, callouts: [{ ...figureDescriptor, figure: 'a' }],
+    })
+    ok('a one-letter illustration id in the schema shape is accepted',
+      shortFigure.body.includes('data-pdfdesk-figure="a"') && shortFigure.body.includes('pdfdesk-act-figure'),
+      shortFigure.body.slice(0, 500))
+    const theoremSource = '> [!定理] 定理 1.1\n> 正文'
+    const theoremWithFigure = await renderMarkdownFragment(theoremSource, {
+      actions: true,
+      callouts: [{ address: 'thm-thm-1', anchorId: true, block: 'blk-1', hidden: false, link: '', figure: FIGURE_ID }],
+    })
+    const theoremWithout = await renderMarkdownFragment(theoremSource, {
+      actions: true,
+      callouts: [{ address: 'thm-thm-1', anchorId: true, block: 'blk-1', hidden: false, link: '' }],
+    })
+    ok('a figure field on a non-figure callout is ignored: the old card bytes stay',
+      theoremWithFigure.body === theoremWithout.body
+      && !theoremWithFigure.body.includes('data-pdfdesk-figure')
+      && !theoremWithFigure.body.includes('ext-math-figure-open'),
+      theoremWithFigure.body.slice(0, 700))
+
+    // Run the shipped bridge against the attributes the page actually rendered:
+    // the whole card and the open button post one figure-open act, a title click
+    // no longer posts open-address, and the hide control is untouched.
+    const figureCard = fakeElement({
+      tag: 'div',
+      attrs: {
+        class: 'pdfdesk-co pdfdesk-co--figure',
+        id: 'addr-thm-thm-1',
+        'data-pdfdesk-address': 'thm-thm-1',
+        'data-pdfdesk-action': 'ext-math-figure-open',
+        'data-pdfdesk-figure': FIGURE_ID,
+      },
+      text: '矩形上连续函数的含参积分连续性',
+    })
+    const figureTitle = fakeElement({ tag: 'p', attrs: { class: 'pdfdesk-co-title' }, parent: figureCard })
+    const figureImage = fakeElement({ tag: 'img', attrs: { class: 'pdfdesk-image' }, parent: figureCard })
+    const figureOpenButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act pdfdesk-act-figure',
+        'data-pdfdesk-action': 'ext-math-figure-open',
+        'data-pdfdesk-address': 'thm-thm-1',
+        'data-pdfdesk-figure': FIGURE_ID,
+      },
+      parent: figureCard,
+    })
+    const figureHideButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act pdfdesk-act-block',
+        'data-pdfdesk-action': 'hide-block',
+        'data-pdfdesk-address': 'thm-thm-1',
+        'data-pdfdesk-block': 'blk-98',
+      },
+      parent: figureCard,
+    })
+    const figureBridge = bridgeHarness(bridgeScript)
+    const figureCardEvent = figureBridge.click(figureTitle)
+    const cardOpen = figureBridge.posted[0] ?? null
+    ok('a figure card title click posts ONE figure-open act with address, figure and card text',
+      figureBridge.posted.length === 1 && cardOpen !== null
+      && cardOpen.type === 'pdfdesk:act' && cardOpen.action === 'ext-math-figure-open'
+      && cardOpen.address === 'thm-thm-1' && cardOpen.figure === FIGURE_ID
+      && cardOpen.text === '矩形上连续函数的含参积分连续性'
+      && figureCardEvent.prevented === 1 && figureCardEvent.stopped === 1,
+      figureBridge.posted)
+    ok('a figure card title click no longer posts an open-address jump',
+      figureBridge.posted.every(message => message.type !== 'pdfdesk:open-address'))
+    figureBridge.click(figureImage)
+    ok('a click on the figure image opens the same illustration',
+      figureBridge.posted.length === 2 && JSON.stringify(figureBridge.posted[1]) === JSON.stringify(cardOpen),
+      figureBridge.posted[1])
+    figureBridge.click(figureOpenButton)
+    ok('the keyboard open button posts the very same act as the card',
+      figureBridge.posted.length === 3 && JSON.stringify(figureBridge.posted[2]) === JSON.stringify(cardOpen),
+      figureBridge.posted[2])
+    figureBridge.click(figureHideButton)
+    ok('the hide control keeps reporting hide-block with its block and no figure field',
+      figureBridge.posted.length === 4
+      && figureBridge.posted[3].action === 'hide-block' && figureBridge.posted[3].block === 'blk-98'
+      && figureBridge.posted[3].address === 'thm-thm-1' && !('figure' in figureBridge.posted[3])
+      && !('link' in figureBridge.posted[3]), figureBridge.posted[3])
+    const badFigureCard = fakeElement({
+      tag: 'div',
+      attrs: {
+        class: 'pdfdesk-co pdfdesk-co--figure',
+        'data-pdfdesk-address': 'thm-thm-1',
+        'data-pdfdesk-action': 'ext-math-figure-open',
+        'data-pdfdesk-figure': '../evil" onmouseover="x',
+      },
+      text: '图卡',
+    })
+    const badFigureBridge = bridgeHarness(bridgeScript)
+    badFigureBridge.click(badFigureCard)
+    ok('the bridge refuses an invalid figure id: the act is still sent, the field is not',
+      badFigureBridge.posted.length === 1 && badFigureBridge.posted[0].action === 'ext-math-figure-open'
+      && badFigureBridge.posted[0].address === 'thm-thm-1'
+      && !('figure' in badFigureBridge.posted[0]), badFigureBridge.posted)
   }
 } finally {
   await rm(work, { recursive: true, force: true })

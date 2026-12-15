@@ -45,8 +45,19 @@ const HTML_META_FORMAT = 1
  * from the 习题 group its own stem names (the group's count must equal the
  * page's `##` count); a c17-style page rendered by 14 carries no 拆解 buttons
  * and is rendered once more on next open.
+ * 16 (2026-12-15, T-20261215-14) wraps a bare standalone TeX line as display
+ * math; a page rendered by 15 would still show that line as raw TeX.
+ * 17 (2026-12-15) renders an in-sentence `$$…$$` as display math, breaks
+ * enumerated paragraph lines (`a)`, `(i)`, `（1）`) with `<br>`, and renders
+ * the math in an explicit note TOC's labels; a page rendered by 16 keeps the
+ * literal dollars and the collapsed enumerations.
+ * 18 (2026-12-15) makes a note's figure card open the illustration workbench at
+ * its figure: the callout carries `data-pdfdesk-figure` /
+ * `data-pdfdesk-action="ext-math-figure-open"` and a title-row open button, and
+ * the bridge forwards `figure`; a page rendered by 17 keeps a card that only
+ * reports its address.
  */
-const HTML_RENDERER_VERSION = 16
+const HTML_RENDERER_VERSION = 18
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

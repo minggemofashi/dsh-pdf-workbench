@@ -448,7 +448,7 @@
     .loading-elapsed { margin: 0; color: var(--text-sub); font-size: 14px; line-height: 1.6; font-variant-numeric: tabular-nums; }
     .loading-note { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
     .preview-wrap { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
-    .preview-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+    .preview-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
     .zoom-btn {
       min-height: 28px;
       padding: 3px 10px;
@@ -465,6 +465,7 @@
     .zoom-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .zoom-btn.zoom-step { width: 30px; padding: 0; font-size: 16px; }
     .zoom-percent { min-width: 44px; text-align: center; color: var(--text-sub); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+    .zoom-hint { margin-left: 4px; color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
     .preview {
       flex: 1 1 auto;
       display: flex;
@@ -616,6 +617,7 @@
       .panel-head { padding: 16px 12px 12px; }
       .editor-form { padding: 12px; }
       .preview { padding: 12px; }
+      .zoom-hint { display: none; }
       .modal { padding: 16px; }
       .modal-actions { flex-wrap: wrap; }
     }
@@ -704,11 +706,12 @@
             <button type="button" class="btn btn-primary" id="btnRetryJob">重试</button>
           </div>
           <div class="preview-wrap" id="previewWrap" hidden>
-            <div class="preview-tools" id="zoomTools" role="group" aria-label="预览缩放">
-              <button type="button" class="zoom-btn zoom-step" id="btnZoomOut" aria-label="缩小预览" title="缩小预览">−</button>
-              <button type="button" class="zoom-btn" id="btnZoomFit" aria-label="适应宽度" title="适应宽度（100%）">适应</button>
-              <button type="button" class="zoom-btn zoom-step" id="btnZoomIn" aria-label="放大预览" title="放大预览">+</button>
+            <div class="preview-tools" id="zoomTools" role="group" aria-label="预览缩放与平移">
+              <button type="button" class="zoom-btn zoom-step" id="btnZoomOut" aria-label="缩小预览（− / Ctrl+-）" title="缩小预览（− 或 Ctrl+-）" aria-keyshortcuts="Control+- Meta+- -">−</button>
+              <button type="button" class="zoom-btn" id="btnZoomFit" aria-label="适应宽度（0 / F）" title="适应宽度（100%，0 / F）" aria-keyshortcuts="0 F">适应</button>
+              <button type="button" class="zoom-btn zoom-step" id="btnZoomIn" aria-label="放大预览（+ / Ctrl+=）" title="放大预览（+ 或 Ctrl+=）" aria-keyshortcuts="Control+= Meta+= =">+</button>
               <span class="zoom-percent" id="zoomPercent" aria-live="polite" title="相对适应宽度的缩放比例">100%</span>
+              <span class="zoom-hint" id="zoomHint" title="放大后方向键平移；Home 回到左上">+ / − 缩放 · 0 适应 · 方向键平移 · Home 回左上</span>
             </div>
             <div class="preview" id="preview" aria-label="插图预览"></div>
           </div>
@@ -818,11 +821,14 @@
       var NO_CONTEXT_TEXT = '请从笔记页的按钮打开';
       var MINDMAP_INSERT_NOTE = '章导图保存在本章图库，从笔记页顶部按钮打开';
       var GALLERY_ACTION = 'ext-math-figure-gallery';
+      var OPEN_ACTION = 'ext-math-figure-open';
+      var OPEN_FIGURE_MISSING_TEXT = '找不到这张图，可能已删除或不在本章图库。';
       var AI_FIGURE_CHOICE_KEY = 'pdfdesk:ai:figure';
       var TRASH_TTL_FALLBACK_MS = 300000;
       var ZOOM_MIN = 100;
       var ZOOM_MAX = 400;
       var ZOOM_STEPS = [100, 125, 150, 175, 200, 250, 300, 400];
+      var PREVIEW_PAN_STEP = 72;
 
       /** Resolve one element once; the markup above is part of this same file. */
       function byId(id) { return document.getElementById(id); }
@@ -950,10 +956,12 @@
         pollTimer: null,
         pollInFlight: false,
         resumeChecked: false,
+        // A figure-card deep link waiting for the gallery / current busy op.
+        pendingFigureId: '',
       };
 
       function emptyContext() {
-        return { bookId: '', code: '', address: '', cardText: '', action: '' };
+        return { bookId: '', code: '', address: '', cardText: '', action: '', figureId: '' };
       }
 
       /** Convert an untrusted postMessage payload into plain, trimmed context. */
@@ -965,6 +973,7 @@
           address: typeof p.address === 'string' ? p.address.trim() : '',
           cardText: typeof p.text === 'string' ? p.text : '',
           action: typeof p.action === 'string' ? p.action.trim() : '',
+          figureId: typeof p.figureId === 'string' ? p.figureId.trim() : '',
         };
       }
 
@@ -987,7 +996,11 @@
         return 'pill';
       }
 
-      /** Same chapter + card is the same workbench context; a different action alone is a replay. */
+      /**
+       * Same chapter + card is the same workbench context; a different action
+       * alone is a replay. figureId is a deep-link target, not context identity,
+       * so a card click into an already-open workbench keeps its running job.
+       */
       function sameContext(left, right) {
         return !!(left && right && left.bookId && right.bookId
           && left.bookId === right.bookId && left.code === right.code
@@ -1341,6 +1354,9 @@
         stopLoadingTimer();
         state.busy = null;
         state.loading = null;
+        // A queued figure-card deep link waits for the current operation's
+        // result to be painted, then takes the preview.
+        schedulePendingFigureOpen();
       }
 
       function setBanner(text) {
@@ -1446,6 +1462,14 @@
         }
         if (previous !== '' && state.targetNotice !== '') state.targetNotice = '';
         if (!state.targetTouched) state.targetAddress = defaultTargetAddress(state.context, state.targets);
+      }
+
+      /** A figure-card deep link lands with the card's address as the default target. */
+      function applyOpenTarget(context) {
+        state.targetAddress = defaultTargetAddress(context, state.targets);
+        state.targetTouched = false;
+        state.targetNotice = '';
+        renderTargetPicker();
       }
 
       function syncSelectedUsedIn() {
@@ -1818,6 +1842,99 @@
         try { els.preview.scrollTop = 0; els.preview.scrollLeft = 0; } catch (_) { /* not scrollable */ }
       }
 
+      /* ---- Preview keyboard shortcuts: reader-style zoom and pan ---- */
+
+      /** True when the keydown came from a field where typing must never be hijacked. */
+      function isEditableTarget(target) {
+        var node = target;
+        for (var depth = 0; node && typeof node === 'object' && depth < 12; depth += 1) {
+          var tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+          if (node.isContentEditable === true) return true;
+          if (typeof node.getAttribute === 'function') {
+            var editable = node.getAttribute('contenteditable');
+            if (editable !== null && editable !== 'false') return true;
+          }
+          node = node.parentNode;
+        }
+        return false;
+      }
+
+      /** Pan the zoomed preview; scrollBy when the platform has it, offsets otherwise. */
+      function scrollPreviewBy(dx, dy) {
+        var preview = els.preview;
+        if (!preview) return;
+        if (typeof preview.scrollBy === 'function') {
+          try {
+            preview.scrollBy({ left: dx, top: dy, behavior: 'auto' });
+            return;
+          } catch (_) { /* fall back to direct offsets */ }
+        }
+        var left = (typeof preview.scrollLeft === 'number' && isFinite(preview.scrollLeft) ? preview.scrollLeft : 0) + dx;
+        var top = (typeof preview.scrollTop === 'number' && isFinite(preview.scrollTop) ? preview.scrollTop : 0) + dy;
+        try {
+          preview.scrollLeft = Math.max(0, left);
+          preview.scrollTop = Math.max(0, top);
+        } catch (_) { /* not scrollable */ }
+      }
+
+      function scrollPreviewHome() {
+        var preview = els.preview;
+        if (!preview) return;
+        try { preview.scrollTop = 0; preview.scrollLeft = 0; } catch (_) { /* not scrollable */ }
+      }
+
+      /**
+       * Zoom/pan the preview from the keyboard. Fields, the confirm dialog, and
+       * a hidden or empty preview keep their normal keys; Escape stays with the
+       * dialog listener and Enter/Space/Tab are never handled here.
+       */
+      function onPreviewShortcut(event) {
+        if (!event || typeof event !== 'object') return;
+        var key = typeof event.key === 'string' ? event.key : '';
+        if (key === '' || event.isComposing === true || event.defaultPrevented === true) return;
+        if (state.confirm !== null) return;
+        if (!state.figure || !els.previewWrap || els.previewWrap.hidden !== false) return;
+        if (isEditableTarget(event.target)) return;
+        var ctrl = event.ctrlKey === true || event.metaKey === true;
+        var alt = event.altKey === true;
+
+        if (key === '+' || key === '=') {
+          if (alt) return;
+          event.preventDefault();
+          stepPreviewZoom(1);
+          return;
+        }
+        if (key === '-' || key === '_') {
+          if (alt) return;
+          event.preventDefault();
+          stepPreviewZoom(-1);
+          return;
+        }
+        if (key === '0' || key === 'f' || key === 'F') {
+          if (ctrl || alt) return;
+          event.preventDefault();
+          fitPreviewZoom();
+          return;
+        }
+        if (key === 'Home') {
+          if (ctrl || alt || state.zoom <= ZOOM_MIN) return;
+          event.preventDefault();
+          scrollPreviewHome();
+          return;
+        }
+        var dx = 0;
+        var dy = 0;
+        if (key === 'ArrowUp') dy = -PREVIEW_PAN_STEP;
+        else if (key === 'ArrowDown') dy = PREVIEW_PAN_STEP;
+        else if (key === 'ArrowLeft') dx = -PREVIEW_PAN_STEP;
+        else if (key === 'ArrowRight') dx = PREVIEW_PAN_STEP;
+        else return;
+        if (ctrl || alt || state.zoom <= ZOOM_MIN) return;
+        event.preventDefault();
+        scrollPreviewBy(dx, dy);
+      }
+
       /* ---- Custom confirm dialog ---- */
 
       function openConfirm(config) {
@@ -2121,6 +2238,7 @@
         state.pendingConfirm = null;
         state.lastSvg = null;
         state.resumeChecked = false;
+        state.pendingFigureId = '';
         els.preview.replaceChildren();
         els.titleInput.value = '';
         els.docInput.value = '';
@@ -2272,13 +2390,14 @@
       function resumeCandidate(items) {
         var context = state.context;
         if (!context || !Array.isArray(items)) return null;
-        var galleryMode = context.action === GALLERY_ACTION;
+        var galleryMode = context.action === GALLERY_ACTION || context.action === OPEN_ACTION;
         var wantedKind = ACTION_KINDS[context.action] || '';
         for (var index = 0; index < items.length; index += 1) {
           var row = items[index];
           if (!row || typeof row !== 'object') continue;
-          // The chapter gallery entry is a calm browsing mode: never auto-pick
-          // an old draft or failure, but still re-attach to a running job.
+          // The chapter gallery and figure-card entries are a calm browsing mode:
+          // never auto-pick an old draft or failure, but still re-attach to a
+          // running job.
           if (galleryMode) {
             if (activeJobFromRow(row)) return row;
             continue;
@@ -2320,10 +2439,75 @@
         void selectFigure(candidate.id);
       }
 
+      /** The gallery row for one id, if the current chapter still lists it. */
+      function pendingFigureRow(id) {
+        for (var index = 0; index < state.gallery.length; index += 1) {
+          var row = state.gallery[index];
+          if (row && typeof row === 'object' && row.id === id) return row;
+        }
+        return null;
+      }
+
+      /** A deep-linked figure vanished: drop the old preview, say so, never generate. */
+      function showOpenFigureMissing() {
+        state.pendingFigureId = '';
+        showFigure(null, { resetZoom: true });
+        els.preview.replaceChildren();
+        state.lastSvg = null;
+        state.banner = OPEN_FIGURE_MISSING_TEXT;
+        renderAll();
+      }
+
+      /**
+       * Resolve a figure-card deep link once its gallery is available and no
+       * short operation is in flight. A running job is never cancelled: a link
+       * to the job's own placeholder re-attaches, any other link waits for the
+       * job to settle (a vanished figure still reports itself without aborting).
+       */
+      function drainPendingFigureOpen() {
+        var id = state.pendingFigureId;
+        if (id === '' || !contextReady()) return;
+        if (state.activeJob && state.activeJob.id === id) {
+          state.pendingFigureId = '';
+          return;
+        }
+        if (!state.galleryLoaded || state.galleryLoading) return;
+        // Busy selecting/saving/inserting/deleting: queue until it settles.
+        if (state.busy && !state.activeJob) return;
+        var row = pendingFigureRow(id);
+        if (!row) {
+          showOpenFigureMissing();
+          return;
+        }
+        if (state.activeJob || state.busy) return;
+        state.pendingFigureId = '';
+        var running = activeJobFromRow(row);
+        if (running) { adoptJob(running); return; }
+        void selectFigure(id);
+      }
+
+      function requestFigureOpen(figureId) {
+        state.pendingFigureId = figureId;
+        drainPendingFigureOpen();
+      }
+
+      /** clearBusy runs before a finished operation paints its result; drain after it. */
+      function schedulePendingFigureOpen() {
+        if (state.pendingFigureId === '') return;
+        Promise.resolve().then(function () {
+          if (state.pendingFigureId !== '') drainPendingFigureOpen();
+        });
+      }
+
       function afterGalleryLoaded(epoch) {
         if (epoch !== state.epoch) return;
         var firstLook = !state.resumeChecked;
         state.resumeChecked = true;
+        if (state.pendingFigureId !== '') {
+          // A card deep link owns the paint: never fall back to another draft.
+          drainPendingFigureOpen();
+          return;
+        }
         if (firstLook) {
           resumeFromGallery(epoch);
           return;
@@ -2372,6 +2556,10 @@
           if (epoch === state.epoch && seq === state.gallerySeq) {
             state.galleryLoading = false;
             renderAll();
+            // afterGalleryLoaded runs while the loading flag is still set; now
+            // that the gallery is really settled, resolve a queued figure-card
+            // link. A failed refresh keeps it queued for the retry button.
+            if (state.pendingFigureId !== '' && state.galleryError === '') drainPendingFigureOpen();
           }
         }
       }
@@ -2449,6 +2637,8 @@
           });
           if (epoch !== state.epoch) return;
           var figure = expectFigure(data);
+          // This select satisfied (or definitively failed) a queued card deep link.
+          if (state.pendingFigureId === id) state.pendingFigureId = '';
           var running = activeJobFromRow(figure);
           clearBusy();
           if (running) {
@@ -2473,6 +2663,7 @@
         } catch (error) {
           if (epoch !== state.epoch || isAbortError(error)) return;
           clearBusy();
+          if (state.pendingFigureId === id) state.pendingFigureId = '';
           state.banner = sentence('图稿载入失败：' + error.message);
           renderAll();
         }
@@ -2992,25 +3183,40 @@
           resetForContext(context);
           return;
         }
+        // figureId is honoured only by the figure-card action; a missing or
+        // malformed id leaves every other action's behaviour unchanged.
+        var deepFigureId = context.action === OPEN_ACTION ? context.figureId : '';
         if (sameContext(state.context, context)) {
           // Replay/reopen: keep the frame's state, the poll timer and the
           // in-flight job. Query the same job again instead of starting (and
           // paying for) a new one. A different action alone is still a replay.
-          // The chapter gallery entry always lands on the gallery view.
-          if (context.action === GALLERY_ACTION && isTrashView()) setGalleryView('gallery');
+          // The chapter gallery and a figure-card link always land on the gallery view.
+          if ((context.action === GALLERY_ACTION || context.action === OPEN_ACTION) && isTrashView()) {
+            setGalleryView('gallery');
+          }
+          if (deepFigureId !== '') applyOpenTarget(context);
           if (state.activeJob) {
+            // Reattach to the same job; for another figure, refresh the gallery
+            // and resolve it once the job settles. The job is never aborted.
+            if (deepFigureId !== '' && deepFigureId !== state.activeJob.id) void loadGallery(state.epoch);
+            if (deepFigureId !== '') requestFigureOpen(deepFigureId);
             if (!state.pollInFlight) {
               stopJobPolling();
               void pollJob(state.epoch);
             }
           } else if (!state.busy) {
             void loadGallery(state.epoch);
+            if (deepFigureId !== '') requestFigureOpen(deepFigureId);
+          } else if (deepFigureId !== '') {
+            // Busy selecting/saving: queue until the current operation settles.
+            requestFigureOpen(deepFigureId);
           }
           return;
         }
         resetForContext(context);
         var epoch = state.epoch;
         void loadGallery(epoch);
+        if (deepFigureId !== '') requestFigureOpen(deepFigureId);
         // Opening only prepares the context and gallery. Generation is started
         // exclusively by the workbench's own toolbar buttons.
       }
@@ -3175,7 +3381,21 @@
         }
       });
       window.addEventListener('keydown', function (event) {
-        if (event && event.key === 'Escape' && state.confirm) closeConfirm();
+        if (event && event.key === 'Escape') {
+          if (state.confirm) {
+            closeConfirm();
+            return;
+          }
+          // The panel now owns the keyboard while open (the parent hands the
+          // frame focus), so Escape must still reach the same close path the
+          // parent's window listener used to provide. Typing fields keep their
+          // own Escape; a confirm above closes only itself.
+          if (!isEditableTarget(event.target) && window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'pdfdesk-ext:close' }, '*');
+            return;
+          }
+        }
+        onPreviewShortcut(event);
       });
 
       // Initial paint before any open message: a calm, content-only workbench.

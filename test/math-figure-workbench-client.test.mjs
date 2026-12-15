@@ -64,6 +64,8 @@ class FakeElement {
     this.title = ''
     this.open = false
     this.type = ''
+    this.scrollLeft = 0
+    this.scrollTop = 0
     this._innerHTML = ''
     this._svgNode = null
     const self = this
@@ -361,6 +363,22 @@ function bootWorkbench(router, options = {}) {
   const click = async id => { el(id).dispatch('click', {}); await settle() }
   const submit = async id => { el(id).dispatch('submit', {}); await settle() }
   const advance = async ms => { await clock.advance(ms); await settle() }
+  const keydown = async (key, options = {}) => {
+    const event = {
+      key,
+      target: options.target === undefined ? document.body : options.target,
+      ctrlKey: options.ctrlKey === true,
+      metaKey: options.metaKey === true,
+      altKey: options.altKey === true,
+      shiftKey: options.shiftKey === true,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true },
+      stopPropagation() {},
+    }
+    for (const fn of [...(windowListeners.get('keydown') || [])]) fn(event)
+    await settle()
+    return event
+  }
   const galleryRows = () => el('galleryList').children.filter(child => child.classList && child.classList.contains('gallery-row'))
   const galleryRowButton = row => (row ? row.children.find(child => child.classList.contains('gallery-item')) || null : null)
   const galleryDeleteButton = row => (row ? row.children.find(child => child.classList.contains('gallery-delete')) || null : null)
@@ -381,7 +399,7 @@ function bootWorkbench(router, options = {}) {
   })
   return {
     elements, el, window, clock, fetch, requests: fetch.requests, parentMessages, sendMessage,
-    open, parentClose, click, submit, advance, settle, galleryRows, galleryRowButton, galleryDeleteButton,
+    open, parentClose, click, submit, advance, keydown, settle, galleryRows, galleryRowButton, galleryDeleteButton,
     trashRows, trashRestoreButton, trashRemaining, clickEl, setTarget, rowText, signalsAborted, calls,
     storage,
   }
@@ -1830,9 +1848,13 @@ function acceptedJob(overrides = {}) {
     && svgNode().style.maxWidth === '100%'
     && wb.el('preview').classList.contains('is-zoomed') === false
     && wb.el('btnZoomOut').disabled === true && wb.el('btnZoomFit').disabled === true && wb.el('btnZoomIn').disabled === false
-    && wb.el('btnZoomIn').getAttribute('aria-label') === '放大预览' && wb.el('btnZoomIn').title === '放大预览'
-    && wb.el('btnZoomOut').getAttribute('aria-label') === '缩小预览' && wb.el('btnZoomOut').title === '缩小预览'
-    && wb.el('btnZoomFit').getAttribute('aria-label') === '适应宽度' && wb.el('btnZoomFit').title.includes('适应宽度')
+    && wb.el('btnZoomIn').getAttribute('aria-label').includes('放大预览') && wb.el('btnZoomIn').getAttribute('aria-label').includes('Ctrl+=')
+    && wb.el('btnZoomIn').title.includes('放大预览') && wb.el('btnZoomIn').title.includes('Ctrl+=')
+    && wb.el('btnZoomOut').getAttribute('aria-label').includes('缩小预览') && wb.el('btnZoomOut').getAttribute('aria-label').includes('Ctrl+-')
+    && wb.el('btnZoomOut').title.includes('缩小预览') && wb.el('btnZoomOut').title.includes('Ctrl+-')
+    && wb.el('btnZoomFit').getAttribute('aria-label').includes('适应宽度') && wb.el('btnZoomFit').getAttribute('aria-label').includes('F')
+    && wb.el('btnZoomFit').title.includes('适应宽度') && wb.el('btnZoomFit').title.includes('0')
+    && wb.el('btnZoomIn').getAttribute('aria-keyshortcuts').includes('Control+=')
     && wb.el('zoomPercent').getAttribute('aria-live') === 'polite',
     { percent: wb.el('zoomPercent').textContent, width: svgNode().style.width })
   ok('the preview SVG markup is the trusted renderer output, unchanged by the zoom controls',
@@ -1887,6 +1909,710 @@ function acceptedJob(overrides = {}) {
     /\.preview \{[^}]*overflow: auto;/u.test(uiHtml)
     && /\.preview\.is-zoomed \{/u.test(uiHtml)
     && /\.preview-tools \{/u.test(uiHtml))
+}
+
+/* ------------------------- preview keyboard shortcuts: zoom, fit, pan ---- */
+
+{
+  const first = draftFigure('fig-keys-1', '快捷键预览图')
+  const second = draftFigure('fig-keys-2', '第二张快捷键图')
+  let releaseSecond = null
+  const secondGate = new Promise(resolve => { releaseSecond = resolve })
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first), figureMeta(second)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      const id = url.searchParams.get('id')
+      if (id === second.id) return secondGate.then(() => ({ status: 200, body: { ok: true, figure: second } }))
+      return { status: 200, body: { ok: true, figure: first } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  const preview = wb.el('preview')
+  const svgNode = () => preview.querySelector('svg')
+  const percent = () => wb.el('zoomPercent').textContent
+
+  ok('the zoom toolbar names its shortcuts in titles/aria-label/aria-keyshortcuts and shows a short switching hint',
+    wb.el('btnZoomIn').title.includes('放大预览') && wb.el('btnZoomIn').title.includes('Ctrl+=')
+    && wb.el('btnZoomIn').getAttribute('aria-label').includes('放大预览')
+    && wb.el('btnZoomIn').getAttribute('aria-keyshortcuts').includes('Control+=')
+    && wb.el('btnZoomOut').title.includes('缩小预览') && wb.el('btnZoomOut').title.includes('Ctrl+-')
+    && wb.el('btnZoomOut').getAttribute('aria-keyshortcuts').includes('Control+-')
+    && wb.el('btnZoomFit').title.includes('适应宽度') && wb.el('btnZoomFit').title.includes('0')
+    && wb.el('btnZoomFit').getAttribute('aria-keyshortcuts').includes('F')
+    && wb.el('zoomHint').title.includes('方向键平移')
+    && /id="zoomHint"[^>]*>\+ \/ − 缩放 · 0 适应 · 方向键平移 · Home 回左上</u.test(uiHtml)
+    && /\.preview-tools \{[^}]*flex-wrap: wrap;/u.test(uiHtml)
+    && /\.zoom-hint \{[^}]*overflow-wrap: anywhere;/u.test(uiHtml)
+    && /\.zoom-hint \{ display: none; \}/u.test(uiHtml),
+    { hint: wb.el('zoomHint').title, title: wb.el('btnZoomIn').title })
+
+  const ctrlEquals = await wb.keydown('=', { ctrlKey: true })
+  ok('Ctrl+= zooms one step in (100% → 125%) and prevents the browser page zoom',
+    percent() === '125%' && svgNode().style.width === '125%'
+    && wb.el('preview').classList.contains('is-zoomed') === true
+    && ctrlEquals.defaultPrevented === true,
+    { percent: percent(), prevented: ctrlEquals.defaultPrevented })
+  const plainPlus = await wb.keydown('+')
+  ok('the plain + key takes another step (125% → 150%)',
+    percent() === '150%' && svgNode().style.width === '150%' && plainPlus.defaultPrevented === true,
+    percent())
+
+  preview.scrollLeft = 100
+  preview.scrollTop = 60
+  const right = await wb.keydown('ArrowRight')
+  const afterRight = [preview.scrollLeft, preview.scrollTop]
+  const down = await wb.keydown('ArrowDown')
+  const afterDown = [preview.scrollLeft, preview.scrollTop]
+  const left = await wb.keydown('ArrowLeft')
+  const afterLeft = [preview.scrollLeft, preview.scrollTop]
+  const up = await wb.keydown('ArrowUp')
+  ok('arrow keys pan a zoomed preview by 72px per press and prevent the page from scrolling',
+    right.defaultPrevented && down.defaultPrevented && left.defaultPrevented && up.defaultPrevented
+    && afterRight[0] === 172 && afterRight[1] === 60
+    && afterDown[0] === 172 && afterDown[1] === 132
+    && afterLeft[0] === 100 && afterLeft[1] === 132
+    && preview.scrollLeft === 100 && preview.scrollTop === 60,
+    { afterRight, afterDown, afterLeft, afterUp: [preview.scrollLeft, preview.scrollTop] })
+
+  const home = await wb.keydown('Home')
+  ok('Home returns the zoomed preview to its top-left corner',
+    home.defaultPrevented === true && preview.scrollLeft === 0 && preview.scrollTop === 0)
+
+  const scrollCalls = []
+  preview.scrollBy = options => {
+    scrollCalls.push(options)
+    preview.scrollLeft += options.left || 0
+    preview.scrollTop += options.top || 0
+  }
+  const downBy = await wb.keydown('ArrowDown')
+  ok('pan prefers scrollBy when the preview provides it, with the same 72px step',
+    downBy.defaultPrevented === true && scrollCalls.length === 1
+    && scrollCalls[0].left === 0 && scrollCalls[0].top === 72
+    && preview.scrollTop === 72,
+    scrollCalls)
+  delete preview.scrollBy
+
+  preview.scrollLeft = 40
+  preview.scrollTop = 30
+  const zero = await wb.keydown('0')
+  ok('0 fits back to 100%, restores max-width and clears both scroll offsets',
+    zero.defaultPrevented === true && percent() === '100%'
+    && svgNode().style.width === '100%' && svgNode().style.maxWidth === '100%'
+    && preview.scrollLeft === 0 && preview.scrollTop === 0
+    && wb.el('preview').classList.contains('is-zoomed') === false
+    && wb.el('btnZoomOut').disabled === true && wb.el('btnZoomFit').disabled === true,
+    { percent: percent(), left: preview.scrollLeft, top: preview.scrollTop })
+
+  const idleRight = await wb.keydown('ArrowRight')
+  const idleHome = await wb.keydown('Home')
+  ok('at 100% fit the arrow keys and Home are left alone and nothing scrolls',
+    idleRight.defaultPrevented === false && idleHome.defaultPrevented === false
+    && preview.scrollLeft === 0 && preview.scrollTop === 0)
+  const enter = await wb.keydown('Enter')
+  const space = await wb.keydown(' ')
+  const tab = await wb.keydown('Tab')
+  ok('Enter, Space and Tab are never intercepted by the preview shortcuts',
+    enter.defaultPrevented === false && space.defaultPrevented === false && tab.defaultPrevented === false
+    && percent() === '100%')
+
+  await wb.keydown('+')
+  await wb.keydown('+')
+  const ctrlZero = await wb.keydown('0', { ctrlKey: true })
+  const ctrlF = await wb.keydown('f', { ctrlKey: true })
+  const altF = await wb.keydown('f', { altKey: true })
+  ok('0 and F stay reserved for the browser when Ctrl/Meta/Alt is held (zoom stays at 150%)',
+    ctrlZero.defaultPrevented === false && ctrlF.defaultPrevented === false && altF.defaultPrevented === false
+    && percent() === '150%',
+    { percent: percent() })
+  preview.scrollLeft = 30
+  preview.scrollTop = 20
+  const bigF = await wb.keydown('F')
+  ok('F fits like 0 and resets the zoom/scroll state',
+    bigF.defaultPrevented === true && percent() === '100%'
+    && preview.scrollLeft === 0 && preview.scrollTop === 0
+    && wb.el('preview').classList.contains('is-zoomed') === false)
+
+  for (let i = 0; i < 10; i += 1) await wb.keydown('+')
+  ok('keyboard zoom-in stops at the 400% cap and the plus button disables',
+    percent() === '400%' && svgNode().style.width === '400%' && wb.el('btnZoomIn').disabled === true,
+    percent())
+  const atCap = await wb.keydown('+')
+  ok('one more + at the cap is a no-op', percent() === '400%' && atCap.defaultPrevented === true)
+  for (let i = 0; i < 12; i += 1) await wb.keydown('-')
+  ok('keyboard zoom-out stops at the 100% floor and the minus/fit buttons disable',
+    percent() === '100%' && wb.el('btnZoomOut').disabled === true && wb.el('btnZoomFit').disabled === true,
+    percent())
+  const atFloor = await wb.keydown('-')
+  ok('one more - at 100% is a no-op', percent() === '100%' && atFloor.defaultPrevented === true)
+
+  await wb.keydown('+')
+  await wb.keydown('+')
+  preview.scrollLeft = 100
+  preview.scrollTop = 80
+  const editableZoom = [
+    await wb.keydown('=', { ctrlKey: true, target: wb.el('titleInput') }),
+    await wb.keydown('-', { target: wb.el('docInput') }),
+    await wb.keydown('0', { target: wb.el('targetSelect') }),
+    await wb.keydown('F', { target: { tagName: 'DIV', isContentEditable: true } }),
+  ]
+  ok('typing in inputs, textareas, selects and contenteditable never triggers zoom shortcuts',
+    editableZoom.every(event => event.defaultPrevented === false)
+    && percent() === '150%' && wb.el('preview').classList.contains('is-zoomed') === true,
+    { percent: percent(), prevented: editableZoom.map(event => event.defaultPrevented) })
+  const editablePan = [
+    await wb.keydown('ArrowRight', { target: wb.el('titleInput') }),
+    await wb.keydown('ArrowDown', { target: wb.el('docInput') }),
+    await wb.keydown('Home', { target: wb.el('instructionInput') }),
+  ]
+  ok('form fields keep their arrow and Home keys while the preview is zoomed',
+    editablePan.every(event => event.defaultPrevented === false)
+    && preview.scrollLeft === 100 && preview.scrollTop === 80,
+    { left: preview.scrollLeft, top: preview.scrollTop })
+
+  await wb.click('btnInsert')
+  ok('the insert confirmation dialog opens while the preview is zoomed and scrolled',
+    wb.el('confirmBackdrop').hidden === false && percent() === '150%')
+  const confirmZoom = await wb.keydown('=', { target: wb.el('btnConfirmOk'), ctrlKey: true })
+  const confirmPan = await wb.keydown('ArrowRight')
+  const confirmFit = await wb.keydown('0')
+  ok('while a confirm dialog is open, zoom and pan shortcuts do nothing',
+    confirmZoom.defaultPrevented === false && confirmPan.defaultPrevented === false && confirmFit.defaultPrevented === false
+    && percent() === '150%' && preview.scrollLeft === 100 && preview.scrollTop === 80
+    && wb.el('confirmBackdrop').hidden === false,
+    { percent: percent(), left: preview.scrollLeft, top: preview.scrollTop })
+  await wb.keydown('Escape')
+  ok('Escape still only closes the confirm dialog and leaves the zoom untouched',
+    wb.el('confirmBackdrop').hidden === true && percent() === '150%')
+  const afterConfirm = await wb.keydown('0')
+  ok('preview shortcuts work again once the dialog is closed',
+    afterConfirm.defaultPrevented === true && percent() === '100%'
+    && preview.scrollLeft === 0 && preview.scrollTop === 0)
+
+  await wb.keydown('+')
+  await wb.clickEl(wb.galleryRowButton(wb.galleryRows()[1]))
+  ok('clicking another gallery row hides the preview while its figure is loading',
+    wb.el('previewWrap').hidden === true && wb.el('stageLoading').hidden === false
+    && wb.el('figureTitle').textContent === '正在载入图稿')
+  const whileHidden = await wb.keydown('+')
+  ok('shortcuts are ignored while the preview is hidden by a pending selection',
+    whileHidden.defaultPrevented === false && percent() === '125%',
+    { percent: percent(), prevented: whileHidden.defaultPrevented })
+  releaseSecond()
+  await wb.settle()
+  ok('the deferred selection ends on the second figure at 100% fit',
+    wb.el('figureTitle').textContent === '第二张快捷键图' && percent() === '100%'
+    && wb.el('previewWrap').hidden === false
+    && wb.el('preview').classList.contains('is-zoomed') === false)
+}
+
+{
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: 0 } }
+    }
+    return undefined
+  })
+  await wb.open(GALLERY_PAYLOAD)
+  const ignored = []
+  for (const key of ['=', '+', '-', '0', 'f', 'F', 'Home', 'ArrowRight', 'ArrowUp', ' ']) ignored.push(await wb.keydown(key))
+  ok('with no figure (empty preview) zoom and pan shortcuts do nothing and are not prevented',
+    wb.el('previewWrap').hidden === true && wb.el('stageEmpty').hidden === false
+    && ignored.every(event => event.defaultPrevented === false)
+    && wb.el('zoomPercent').textContent !== '125%',
+    ignored.map(event => event.defaultPrevented))
+}
+
+/* -------------- figure-card deep link: gallery load selects the figure ---- */
+
+{
+  const first = draftFigure('fig-open-1', '同地址的旧草稿')
+  const requested = { ...draftFigure('fig-open-2', '被点击的图卡'), address: 'thm-1.2' }
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first), figureMeta(requested)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      const id = url.searchParams.get('id')
+      return { status: 200, body: { ok: true, figure: id === requested.id ? requested : first } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 500, body: { ok: false, error: { message: 'opening must not generate' } } }
+    }
+    return undefined
+  })
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', text: '插图', figureId: `  ${requested.id}  ` })
+  const figureGets = wb.calls('GET', '/math-figure/figure')
+  ok('a figure-card open loads the gallery and selects exactly the requested figure (trimmed figureId)',
+    figureGets.length === 1
+    && new URL(figureGets[0].path, 'http://localhost').searchParams.get('id') === requested.id
+    && wb.el('figureTitle').textContent === '被点击的图卡'
+    && wb.el('previewWrap').hidden === false
+    && wb.galleryRowButton(wb.galleryRows()[1]).classList.contains('is-active') === true
+    && wb.galleryRowButton(wb.galleryRows()[0]).classList.contains('is-active') === false,
+    { ids: figureGets.map(request => request.path), title: wb.el('figureTitle').textContent })
+  ok('the figure-card open never generates and never auto-picks another draft at the same address',
+    wb.calls('POST', '/math-figure/generate').length === 0
+    && wb.calls('GET', '/math-figure/figure').length === 1
+    && wb.el('stageEmpty').hidden === true,
+    wb.requests.map(request => `${request.method} ${request.path}`))
+  ok('the figure-card open defaults the target entry to context.address (not the figure address) and keeps it usable',
+    wb.el('targetSelect').value === 'thm-1.1' && wb.el('btnArgument').disabled === false
+    && wb.el('targetHint').textContent.includes('写到这个条目'),
+    { target: wb.el('targetSelect').value, hint: wb.el('targetHint').textContent })
+  ok('the figure-card open lands on the gallery view',
+    wb.el('galleryList').hidden === false && wb.el('trashList').hidden === true
+    && wb.el('galleryTitle').textContent === '本章图库')
+
+  // figureId must not become part of the context identity: a later same-card
+  // gallery replay keeps the preview, reader zoom and chosen target.
+  await wb.keydown('+')
+  await wb.setTarget('thm-1.2')
+  await wb.open({ ...GALLERY_PAYLOAD, address: 'thm-1.1' })
+  ok('figureId stays a deep-link target, not context identity: a same-card gallery replay keeps preview, zoom and target',
+    wb.el('figureTitle').textContent === '被点击的图卡'
+    && wb.el('zoomPercent').textContent === '125%'
+    && wb.el('targetSelect').value === 'thm-1.2'
+    && wb.calls('GET', '/math-figure/figure').length === 1
+    && wb.signalsAborted() === 0,
+    {
+      title: wb.el('figureTitle').textContent,
+      zoom: wb.el('zoomPercent').textContent,
+      target: wb.el('targetSelect').value,
+    })
+}
+
+{
+  let jobPhase = 'generating'
+  const completed = draftFigure(JOB_ID, '生成中的图被点开')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      const items = jobPhase === 'generating' ? [placeholderMeta(JOB_ID)] : [figureMeta(completed)]
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      if (jobPhase === 'generating') return { status: 200, body: { ok: true, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+      return { status: 200, body: { ok: true, job: acceptedJob({ state: 'done' }), figure: figureMeta(completed) } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: completed } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 500, body: { ok: false, error: { message: 'reattach must not generate' } } }
+    }
+    return undefined
+  })
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: JOB_ID })
+  ok('a figure-card open pointing at a generating placeholder re-attaches to its job instead of calling /figure',
+    wb.el('stageLoading').hidden === false && wb.el('loadingLabel').textContent === '正在生成逻辑图'
+    && wb.el('previewWrap').hidden === true
+    && wb.calls('GET', '/math-figure/figure').length === 0
+    && wb.calls('POST', '/math-figure/generate').length === 0
+    && wb.calls('GET', '/math-figure/job').length === 0,
+    { requests: wb.requests.map(request => `${request.method} ${request.path}`) })
+  jobPhase = 'done'
+  await wb.advance(1200)
+  ok('the re-attached generating figure finishes into its preview without generating again',
+    wb.el('figureTitle').textContent === '生成中的图被点开'
+    && wb.el('previewWrap').hidden === false
+    && wb.calls('POST', '/math-figure/generate').length === 0
+    && wb.calls('GET', '/math-figure/job').length === 1,
+    { title: wb.el('figureTitle').textContent, jobs: wb.calls('GET', '/math-figure/job').length })
+}
+
+{
+  const first = draftFigure('fig-gone-1', '同地址的旧图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: first } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 500, body: { ok: false, error: { message: 'missing figure must not generate' } } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('the logic entry first shows the existing draft at the card address', wb.el('figureTitle').textContent === '同地址的旧图')
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: 'fig-does-not-exist' })
+  ok('a missing figure in the same context shows a clear banner, drops the old preview and never generates',
+    wb.el('banner').hidden === false
+    && wb.el('bannerText').textContent === '找不到这张图，可能已删除或不在本章图库。'
+    && wb.el('figureTitle').textContent === '还没有选中插图'
+    && wb.el('previewWrap').hidden === true && wb.el('stageEmpty').hidden === false
+    && wb.el('preview').children.length === 0
+    && wb.el('preview').innerHTML === ''
+    && wb.calls('GET', '/math-figure/figure').length === 1
+    && wb.calls('POST', '/math-figure/generate').length === 0
+    && wb.el('targetSelect').value === 'thm-1.1',
+    {
+      banner: wb.el('bannerText').textContent,
+      title: wb.el('figureTitle').textContent,
+      previewHidden: wb.el('previewWrap').hidden,
+      target: wb.el('targetSelect').value,
+    })
+  const ignored = await wb.keydown('+')
+  ok('after a missing figure no preview shortcuts are active',
+    ignored.defaultPrevented === false && wb.el('zoomPercent').textContent === '100%')
+
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', address: 'thm-1.2', figureId: 'fig-gone-fresh' })
+  ok('on a fresh context a missing figure also ends on an empty stage with the banner and no /figure or generate',
+    wb.el('banner').hidden === false
+    && wb.el('bannerText').textContent === '找不到这张图，可能已删除或不在本章图库。'
+    && wb.el('figureTitle').textContent === '还没有选中插图'
+    && wb.el('previewWrap').hidden === true && wb.el('stageEmpty').hidden === false
+    && wb.el('targetSelect').value === 'thm-1.2'
+    && wb.calls('GET', '/math-figure/figure').length === 1
+    && wb.calls('POST', '/math-figure/generate').length === 0,
+    { title: wb.el('figureTitle').textContent, target: wb.el('targetSelect').value })
+}
+
+{
+  const first = draftFigure('fig-fallback-1', '逻辑图入口旧草稿')
+  const other = { ...draftFigure('fig-fallback-2', '另一个地址的图'), address: 'thm-1.2' }
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first), figureMeta(other)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      const id = url.searchParams.get('id')
+      return { status: 200, body: { ok: true, figure: id === other.id ? other : first } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 500, body: { ok: false, error: { message: 'fallback must not generate' } } }
+    }
+    return undefined
+  })
+  await wb.open({ ...GALLERY_PAYLOAD, figureId: 42 })
+  ok('a gallery action with a malformed figureId keeps the calm gallery behaviour: no auto-select, no generate',
+    wb.el('stageEmpty').hidden === false && wb.el('figureTitle').textContent === '还没有选中插图'
+    && wb.galleryRows().length === 2
+    && wb.calls('GET', '/math-figure/figure').length === 0
+    && wb.calls('POST', '/math-figure/generate').length === 0)
+  await wb.open({ ...CARD_PAYLOAD, figureId: other.id })
+  ok('a logic action ignores a stray figureId and resumes by address/kind as before',
+    wb.el('figureTitle').textContent === '逻辑图入口旧草稿'
+    && wb.calls('GET', '/math-figure/figure').length === 1
+    && new URL(wb.calls('GET', '/math-figure/figure')[0].path, 'http://localhost').searchParams.get('id') === first.id
+    && wb.calls('POST', '/math-figure/generate').length === 0,
+    { title: wb.el('figureTitle').textContent })
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', address: 'thm-9.9', figureId: other.id })
+  ok('a figure-card open whose context address is not a target falls back to the existing empty-target rule and hint',
+    wb.el('figureTitle').textContent === '另一个地址的图'
+    && wb.el('targetSelect').value === ''
+    && wb.el('btnArgument').disabled === true && wb.el('btnCommutative').disabled === true
+    && wb.el('targetHint').textContent.includes('请选择目标条目'),
+    { title: wb.el('figureTitle').textContent, target: wb.el('targetSelect').value, hint: wb.el('targetHint').textContent })
+}
+
+{
+  const first = draftFigure('fig-noid-1', '图库里的旧草稿')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first)], targets: TARGETS, trashCount: 0 } }
+    }
+    return undefined
+  })
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: '   ' })
+  ok('an ext-math-figure-open without a usable figureId behaves like the gallery entry: browsing only',
+    wb.el('stageEmpty').hidden === false && wb.el('figureTitle').textContent === '还没有选中插图'
+    && wb.galleryRows().length === 1
+    && wb.el('targetSelect').value === 'thm-1.1'
+    && wb.calls('GET', '/math-figure/figure').length === 0
+    && wb.calls('POST', '/math-figure/generate').length === 0)
+}
+
+{
+  let jobPhase = 'generating'
+  let started = false
+  const completed = draftFigure(JOB_ID, '模型生成的图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      const items = !started ? [] : jobPhase === 'generating' ? [placeholderMeta(JOB_ID)] : [figureMeta(completed)]
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      started = true
+      return {
+        status: 202,
+        body: {
+          ok: true,
+          jobId: JOB_ID,
+          job: acceptedJob({ address: request.body.address }),
+          figure: placeholderMeta(JOB_ID, 'generating', { address: request.body.address }),
+        },
+      }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      if (jobPhase === 'generating') {
+        return { status: 200, body: { ok: true, job: acceptedJob({ address: 'thm-1.2' }), figure: placeholderMeta(JOB_ID, 'generating', { address: 'thm-1.2' }) } }
+      }
+      return { status: 200, body: { ok: true, job: acceptedJob({ address: 'thm-1.2', state: 'done' }), figure: figureMeta(completed) } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: completed } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  await wb.setTarget('thm-1.2')
+  await wb.click('btnArgument')
+  ok('the logic entry starts a background job at the chosen target',
+    wb.calls('POST', '/math-figure/generate').length === 1
+    && wb.el('stageLoading').hidden === false
+    && wb.el('loadingLabel').textContent === '正在生成逻辑图')
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: JOB_ID })
+  ok('linking the figure already being generated re-attaches to the same job without aborting or re-posting',
+    wb.calls('POST', '/math-figure/generate').length === 1
+    && wb.signalsAborted() === 0
+    && wb.calls('GET', '/math-figure/job').length === 1
+    && wb.el('stageLoading').hidden === false
+    && wb.el('loadingLabel').textContent === '正在生成逻辑图'
+    && wb.el('previewWrap').hidden === true,
+    { posts: wb.calls('POST', '/math-figure/generate').length, jobs: wb.calls('GET', '/math-figure/job').length, aborted: wb.signalsAborted() })
+  ok('the same-context figure link also updates the target entry back to the context address',
+    wb.el('targetSelect').value === 'thm-1.1',
+    { target: wb.el('targetSelect').value })
+  jobPhase = 'done'
+  await wb.advance(1200)
+  ok('the re-attached job finishes into the generated figure without another generate',
+    wb.el('figureTitle').textContent === '模型生成的图' && wb.el('previewWrap').hidden === false
+    && wb.calls('POST', '/math-figure/generate').length === 1
+    && wb.signalsAborted() === 0,
+    { title: wb.el('figureTitle').textContent })
+}
+
+{
+  let jobPhase = 'generating'
+  let started = false
+  const completed = draftFigure(JOB_ID, '生成完成后仍在的图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      const items = !started ? [] : jobPhase === 'generating' ? [placeholderMeta(JOB_ID)] : [figureMeta(completed)]
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      started = true
+      return { status: 202, body: { ok: true, jobId: JOB_ID, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      if (jobPhase === 'generating') return { status: 200, body: { ok: true, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+      return { status: 200, body: { ok: true, job: acceptedJob({ state: 'done' }), figure: figureMeta(completed) } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: completed } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  await wb.click('btnArgument')
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: 'fig-missing-while-job' })
+  ok('a missing figure clicked during an active job shows the banner while the job keeps running untouched',
+    wb.el('banner').hidden === false
+    && wb.el('bannerText').textContent === '找不到这张图，可能已删除或不在本章图库。'
+    && wb.el('stageLoading').hidden === false && wb.el('previewWrap').hidden === true
+    && wb.el('figureTitle').textContent === '正在生成逻辑图'
+    && wb.signalsAborted() === 0
+    && wb.calls('POST', '/math-figure/generate').length === 1
+    && wb.calls('GET', '/math-figure/figure').length === 0,
+    {
+      title: wb.el('figureTitle').textContent,
+      banner: wb.el('bannerText').textContent,
+      aborted: wb.signalsAborted(),
+    })
+  jobPhase = 'done'
+  await wb.advance(1200)
+  ok('the untouched job still finishes into its figure after the missing link (no extra generate)',
+    wb.el('figureTitle').textContent === '生成完成后仍在的图'
+    && wb.el('previewWrap').hidden === false
+    && wb.calls('POST', '/math-figure/generate').length === 1
+    && wb.signalsAborted() === 0,
+    { title: wb.el('figureTitle').textContent })
+}
+
+{
+  let jobPhase = 'generating'
+  const running = draftFigure(JOB_ID, '正在生成的图')
+  const other = draftFigure('fig-other-1', '另一张已保存的图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      const items = jobPhase === 'generating'
+        ? [placeholderMeta(JOB_ID), figureMeta(other)]
+        : [figureMeta(running), figureMeta(other)]
+      return { status: 200, body: { ok: true, items, targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/job') {
+      if (jobPhase === 'generating') return { status: 200, body: { ok: true, job: acceptedJob(), figure: placeholderMeta(JOB_ID) } }
+      return { status: 200, body: { ok: true, job: acceptedJob({ state: 'done' }), figure: figureMeta(running) } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      const id = url.searchParams.get('id')
+      return { status: 200, body: { ok: true, figure: id === other.id ? other : running } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/generate') {
+      return { status: 500, body: { ok: false, error: { message: 'must not generate' } } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('opening the card context attaches to the existing running job',
+    wb.el('stageLoading').hidden === false && wb.el('loadingLabel').textContent === '正在生成逻辑图')
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: other.id })
+  ok('a link to another figure during an active job neither aborts nor resets the job; the selection is queued',
+    wb.signalsAborted() === 0 && wb.calls('POST', '/math-figure/generate').length === 0
+    && wb.el('stageLoading').hidden === false
+    && wb.calls('GET', '/math-figure/figure').length === 0,
+    { aborted: wb.signalsAborted(), figureGets: wb.calls('GET', '/math-figure/figure').length })
+  jobPhase = 'done'
+  await wb.advance(1200)
+  const figureIds = wb.calls('GET', '/math-figure/figure')
+    .map(request => new URL(request.path, 'http://localhost').searchParams.get('id'))
+  ok('once the job settles the queued figure is selected from the gallery, with no extra generate',
+    wb.el('figureTitle').textContent === '另一张已保存的图'
+    && wb.el('previewWrap').hidden === false
+    && figureIds.includes(JOB_ID) && figureIds.includes(other.id)
+    && figureIds[figureIds.length - 1] === other.id
+    && wb.signalsAborted() === 0
+    && wb.calls('POST', '/math-figure/generate').length === 0,
+    { ids: figureIds, title: wb.el('figureTitle').textContent })
+}
+
+{
+  const first = draftFigure('fig-queue-1', '先点开的图')
+  const second = draftFigure('fig-queue-2', '排队等待的图')
+  let releaseFirst = null
+  const firstGate = new Promise(resolve => { releaseFirst = resolve })
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first), figureMeta(second)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      const id = url.searchParams.get('id')
+      if (id === first.id) return firstGate.then(() => ({ status: 200, body: { ok: true, figure: first } }))
+      return { status: 200, body: { ok: true, figure: second } }
+    }
+    return undefined
+  })
+  await wb.open(GALLERY_PAYLOAD)
+  await wb.clickEl(wb.galleryRowButton(wb.galleryRows()[0]))
+  ok('the first gallery click starts a selection that is still pending',
+    wb.el('stageLoading').hidden === false && wb.el('previewWrap').hidden === true
+    && wb.calls('GET', '/math-figure/figure').length === 1)
+  await wb.open({ ...GALLERY_PAYLOAD, action: 'ext-math-figure-open', figureId: second.id })
+  ok('a figure-card link arriving during a pending selection is queued, not dropped or reset',
+    wb.el('stageLoading').hidden === false && wb.signalsAborted() === 0
+    && wb.calls('GET', '/math-figure/figure').length === 1
+    && new URL(wb.calls('GET', '/math-figure/figure')[0].path, 'http://localhost').searchParams.get('id') === first.id,
+    { figureGets: wb.calls('GET', '/math-figure/figure').map(request => request.path), aborted: wb.signalsAborted() })
+  releaseFirst()
+  await wb.settle()
+  const ids = wb.calls('GET', '/math-figure/figure')
+    .map(request => new URL(request.path, 'http://localhost').searchParams.get('id'))
+  ok('after the busy selection settles the queued deep link takes the preview',
+    wb.el('figureTitle').textContent === '排队等待的图'
+    && wb.el('previewWrap').hidden === false
+    && ids.length === 2 && ids[0] === first.id && ids[1] === second.id
+    && wb.signalsAborted() === 0
+    && wb.calls('POST', '/math-figure/generate').length === 0,
+    { ids, title: wb.el('figureTitle').textContent })
+}
+
+{
+  const first = draftFigure('fig-save-1', '先打开的图')
+  const second = draftFigure('fig-save-2', '保存结束后要选的图')
+  const saved = { ...first, title: '保存后的标题' }
+  let releaseSave = null
+  const saveGate = new Promise(resolve => { releaseSave = resolve })
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first), figureMeta(second)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/save') {
+      return saveGate.then(() => ({ status: 200, body: { ok: true, figure: saved } }))
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: url.searchParams.get('id') === second.id ? second : first } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  wb.el('titleInput').value = '保存后的标题'
+  wb.el('docInput').value = JSON.stringify(argumentDoc({ id: first.id, title: '保存后的标题' }))
+  await wb.click('btnApply')
+  ok('clicking 应用并重绘 starts a save that blocks the editor',
+    wb.el('btnApply').disabled === true && wb.el('figureTitle').textContent === '先打开的图'
+    && wb.calls('POST', '/math-figure/save').length === 1)
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: second.id })
+  ok('a figure-card link arriving during a pending save is queued after the save and does not abort it',
+    wb.el('btnApply').disabled === true && wb.el('figureTitle').textContent === '先打开的图'
+    && wb.signalsAborted() === 0 && wb.calls('POST', '/math-figure/save').length === 1
+    && wb.calls('GET', '/math-figure/figure').length === 1,
+    { title: wb.el('figureTitle').textContent, aborted: wb.signalsAborted() })
+  releaseSave()
+  await wb.settle()
+  const ids = wb.calls('GET', '/math-figure/figure')
+    .map(request => new URL(request.path, 'http://localhost').searchParams.get('id'))
+  ok('after the save settles the queued figure is selected and the saved draft was painted first',
+    wb.el('figureTitle').textContent === '保存结束后要选的图'
+    && wb.el('previewWrap').hidden === false
+    && ids.length === 2 && ids[0] === first.id && ids[1] === second.id
+    && wb.signalsAborted() === 0
+    && wb.calls('POST', '/math-figure/generate').length === 0,
+    { ids, title: wb.el('figureTitle').textContent })
+}
+
+{
+  const first = draftFigure('fig-trash-1', '图库第一张')
+  const second = draftFigure('fig-trash-2', '回收站后要选的图')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(first), figureMeta(second)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure: url.searchParams.get('id') === second.id ? second : first } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/trash') {
+      return { status: 200, body: { ok: true, items: [], ttlMs: 300000 } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  ok('the card entry starts with the first figure selected', wb.el('figureTitle').textContent === '图库第一张')
+  await wb.click('btnTrashToggle')
+  ok('the trash view is active before the figure card is clicked',
+    wb.el('trashList').hidden === false && wb.el('galleryList').hidden === true
+    && wb.el('galleryTitle').textContent === '回收站')
+  await wb.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: second.id })
+  ok('a figure-card link from the trash view switches back to the gallery and selects the requested figure',
+    wb.el('galleryList').hidden === false && wb.el('trashList').hidden === true
+    && wb.el('galleryTitle').textContent === '本章图库'
+    && wb.el('figureTitle').textContent === '回收站后要选的图'
+    && wb.el('previewWrap').hidden === false
+    && wb.calls('GET', '/math-figure/figure').length === 2
+    && wb.calls('POST', '/math-figure/generate').length === 0,
+    {
+      title: wb.el('figureTitle').textContent,
+      galleryHidden: wb.el('galleryList').hidden,
+      trashHidden: wb.el('trashList').hidden,
+      galleryTitle: wb.el('galleryTitle').textContent,
+    })
 }
 
 /* ---------------------------------------- overlay bridge: hide, never reset -- */
@@ -2012,6 +2738,20 @@ function acceptedJob(overrides = {}) {
   ok('a different action while open forwards its payload to the same frame (the page handles replay/reset)',
     frame.contentWindow.messages.length === 2
     && frame.contentWindow.messages[1].data.payload.action === 'ext-math-figure-mindmap')
+  fireAction({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: 'fig-bridge-1' })
+  ok('a figure-card open forwards detail.figureId into the workbench postMessage payload',
+    frame.contentWindow.messages.length === 3
+    && frame.contentWindow.messages[2].data.type === 'pdfdesk-ext:open'
+    && frame.contentWindow.messages[2].data.payload.action === 'ext-math-figure-open'
+    && frame.contentWindow.messages[2].data.payload.figureId === 'fig-bridge-1'
+    && frame.contentWindow.messages[2].data.payload.address === 'thm-1.1',
+    frame.contentWindow.messages[2] && frame.contentWindow.messages[2].data.payload)
+  fireAction({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: 42 })
+  ok('a missing or non-string figureId is forwarded as an empty string, keeping the payload shape stable',
+    frame.contentWindow.messages.length === 4
+    && frame.contentWindow.messages[3].data.payload.action === 'ext-math-figure-open'
+    && frame.contentWindow.messages[3].data.payload.figureId === '',
+    frame.contentWindow.messages[3] && frame.contentWindow.messages[3].data.payload)
 
   // A companion that removed note blocks (deleting an inserted figure) announces
   // `changed`; it refreshes the open note just like the original `inserted` notice.

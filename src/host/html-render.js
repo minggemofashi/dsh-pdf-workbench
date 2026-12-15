@@ -15,6 +15,8 @@
  *   - Math: vendored KaTeX 0.19.1, rendered in the Host to static HTML. The
  *     KaTeX script is never shipped, only the CSS and the woff2 files used.
  *     `\(…\)` / `\[…\]` are normalised to `$…$` / `$$…$$` before parsing.
+ *     `$$…$$` in the middle of a sentence is display math: it renders as a
+ *     block span inside the paragraph instead of leaving literal dollars.
  *   - Notes callouts: `> [!类型] 标题`, the types in `tools/规范/04_习题PDF格式.md`
  *     §10; `> [!答案]-` / `> [!提示]-` become `<details>` (collapsed with `-`),
  *     and the handout aliases `stmt/prf/note/aside` reuse the same cards.
@@ -217,6 +219,15 @@ const BRIDGE_ACTION_SOLVE_EXERCISE = 'exercise-solve'
 const BRIDGE_ACTION_OPEN_NOTE = 'open-note'
 
 /**
+ * The page action a companion illustration's figure callout offers (2026-12-15):
+ * open the optional illustration workbench at this figure. The action sits on
+ * the whole card and on the open button in its title row; the `ext-` prefix
+ * routes the press to the bundle, which owns the panel. The figure id travels
+ * beside it in `data-pdfdesk-figure` and, after validation, in `message.figure`.
+ */
+const BRIDGE_ACTION_OPEN_FIGURE = 'ext-math-figure-open'
+
+/**
  * The address prefix of an exercise section: `thm-exr-3`, `thm-exr-1.1`. It is
  * the only address family that means "this is a problem to solve", so the
  * button's action is read off it rather than off the card kind or the document.
@@ -244,6 +255,16 @@ const BRIDGE_BLOCK_PATTERN = '^blk-[A-Za-z0-9-]{1,40}$'
  * would reject.
  */
 const BRIDGE_BLOCKS_PATTERN = '^blk-[A-Za-z0-9-]{1,40}(,blk-[A-Za-z0-9-]{1,40}){0,49}$'
+
+/**
+ * The only illustration ids a page may carry (2026-12-15): the same short id
+ * shape the math-figure schema and store accept — one letter, then up to 31
+ * letters, digits, `_` or `-` (the `fig-…` convention is the usual value).
+ * A figure callout whose id fails this shape draws no open control and the
+ * bridge sends no `figure` field, so the value can never smuggle path
+ * punctuation or markup into a message.
+ */
+const BRIDGE_FIGURE_PATTERN = '^[A-Za-z][A-Za-z0-9_-]{0,31}$'
 
 /**
  * The only product stems a page may carry: one bare file name, no path
@@ -278,6 +299,7 @@ const BRIDGE_RUN_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
 
 /** The compiled rules the renderer itself validates a descriptor's `block`/`link` with. */
 const BLOCK_ID = new RegExp(BRIDGE_BLOCK_PATTERN, 'u')
+const FIGURE_ID = new RegExp(BRIDGE_FIGURE_PATTERN, 'u')
 const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
 const PAGE_LIST = new RegExp(BRIDGE_PAGES_PATTERN, 'u')
 const EXERCISE_LIST = new RegExp(BRIDGE_EXERCISES_PATTERN, 'u')
@@ -318,9 +340,23 @@ const EXAMPLE_GROUP_POSITIONS = new Set(['first', 'mid', 'last', 'only'])
  *     `link` (`data-pdfdesk-link`, the exercise product a card opens). A third,
  *     `blocks` (`data-pdfdesk-blocks`, the comma-separated list an example run's
  *     全部隐藏 / 全部恢复 acts on), is forwarded as one field, so the pane can prune
- *     the whole run in one notebook request. A pressed button's default action
- *     and further bubbling are cancelled here, so a button that sits in a
- *     clickable card never reaches the `#addr-…` jump.
+ *     the whole run in one notebook request. An optional `figure`
+ *     (`data-pdfdesk-figure`, the illustration a figure card opens) is read from
+ *     the clicked control or its nearest `[data-pdfdesk-figure]` ancestor and
+ *     forwarded only on a companion (`ext-`) action and when it passes the
+ *     illustration id shape, so a figure card's 隐藏/恢复 press keeps exactly the
+ *     message it had. A pressed
+ *     button's default action and further bubbling are cancelled here, so a
+ *     button that sits in a clickable card never reaches the `#addr-…` jump.
+ *   - A companion illustration's figure card (2026-12-15) is a whole-card action:
+ *     the callout itself carries `data-pdfdesk-action="ext-math-figure-open"` and
+ *     `data-pdfdesk-figure="<id>"`, and the open button in its title row repeats
+ *     both. A click anywhere on the card — its title and its image included — or
+ *     on that button reports `{ type: 'pdfdesk:act', action: 'ext-math-figure-open',
+ *     address, text, figure }`, never also `pdfdesk:open-address`. The card's own
+ *     隐藏/恢复 button is the nearest `[data-pdfdesk-action]` element, so it still
+ *     reports `hide-block` / `restore-block` with its `block` instead. The
+ *     `ext-` action is accepted without an address, like every companion action.
  *   - A `reload-card` press (2026-12-15) additionally carries `katex`: the
  *     clicked card's own `.katex-error` titles and sources, up to eight of
  *     them, whitespace-collapsed and cut to 2000 characters, present only when
@@ -379,6 +415,7 @@ const BRIDGE_SCRIPT = `(function () {
   var PAGES = /${BRIDGE_PAGES_PATTERN}/;
   var EXERCISES = /${BRIDGE_EXERCISES_PATTERN}/;
   var RUN = /${BRIDGE_RUN_PATTERN}/;
+  var FIGURE = /${BRIDGE_FIGURE_PATTERN}/;
   var TOGGLE_GROUP = '${BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP}';
   var ALLOW_OCR = 'allow-ocr';
   var RELOAD = 'reload-card';
@@ -444,6 +481,19 @@ const BRIDGE_SCRIPT = `(function () {
     text = text.replace(/\\s+/g, ' ').trim();
     text = Array.from(text).slice(0, TEXT_LIMIT).join('');
     var message = { type: ACT_TYPE, action: action, address: address, text: text };
+    // 2026-12-15: a figure card's whole surface (and its title-row 打开 button)
+    // names the illustration it opens. Read the id from the clicked control, or
+    // from the nearest [data-pdfdesk-figure] ancestor — which is the card itself
+    // when the click lands on the card. Only an ext- action carries the field,
+    // so the card's 隐藏/恢复 press keeps the message shape it always had; only
+    // the illustration id shape travels, so an invalid value is dropped and the
+    // act is still sent.
+    var figure = String(button.getAttribute('data-pdfdesk-figure') || '');
+    if (!FIGURE.test(figure)) {
+      var figureOwner = button.closest('[data-pdfdesk-figure]');
+      figure = figureOwner === null ? '' : String(figureOwner.getAttribute('data-pdfdesk-figure') || '');
+    }
+    if (extensionAction && FIGURE.test(figure)) message.figure = figure;
     var block = String(button.getAttribute('data-pdfdesk-block') || '');
     if (BLOCK.test(block)) message.block = block;
     // 2026-12-14 (片 I): an example run's group action names every block it acts
@@ -1033,6 +1083,9 @@ function installRules(md) {
   // After the callout/exercise passes: they may rewrite a paragraph's children,
   // and the rating has to be read from the run the paragraph really renders.
   md.core.ruler.push('pdfdesk_box_stars', boxStarsCoreRule)
+  // Last: the enumerated-line run is read from the children that will actually
+  // render, after callouts/exercises may have rewritten a paragraph.
+  md.core.ruler.push('pdfdesk_enum_breaks', enumBreaksCoreRule)
   md.renderer.rules.blockquote_open = renderBlockquoteOpen
   md.renderer.rules.blockquote_close = renderBlockquoteClose
   md.renderer.rules.heading_open = renderHeadingOpen
@@ -1065,15 +1118,20 @@ function renderMath(source, displayMode) {
 }
 
 /**
- * Inline `$…$` math. `$$…$$` is left to the block rule; a `$` inside code
- * spans is never seen here because markdown-it tokenises code first.
+ * Inline `$…$` math, and the `$$…$$` pair when it is not a line of its own.
+ *
+ * A line that starts with `$$` is consumed by {@link mathBlockRule} before
+ * inline parsing, so `mathInlineDisplayRule` only sees a display pair written
+ * in the middle of a sentence (`…于是 $$x^2$$ 成立`), which models do write
+ * and which the notes' `\[…\]` normalisation can produce too. A `$` inside
+ * code spans is never seen here because markdown-it tokenises code first.
  * @param {object} state - markdown-it inline state.
  * @param {boolean} silent - parse-only mode.
  * @returns {boolean} whether the rule consumed input.
  */
 function mathInlineRule(state, silent) {
   if (state.src.charCodeAt(state.pos) !== 0x24) return false
-  if (state.src.charCodeAt(state.pos + 1) === 0x24) return false
+  if (state.src.charCodeAt(state.pos + 1) === 0x24) return mathInlineDisplayRule(state, silent)
   const start = state.pos + 1
   let cursor = start
   while (cursor < state.posMax) {
@@ -1097,6 +1155,48 @@ function mathInlineRule(state, silent) {
     cursor += 1
   }
   return false
+}
+
+/**
+ * In-sentence `$$…$$` display math, possibly spanning lines.
+ *
+ * The first unescaped closing `$$` ends the pair; the content is trimmed and
+ * an empty pair is not math (it stays literal, as does an unclosed one, so
+ * malformed input never throws). The token renders as display-mode KaTeX in a
+ * block `<span>`: it is legal inside the paragraph and inside `<strong>`, and
+ * unlike the fallback path it never leaves the opener/closer dollars visible
+ * or feeds a `\tag` to KaTeX in inline mode (where it errors).
+ * @param {object} state - markdown-it inline state.
+ * @param {boolean} silent - parse-only mode.
+ * @returns {boolean} whether the rule consumed input.
+ */
+function mathInlineDisplayRule(state, silent) {
+  if (state.src.charCodeAt(state.pos) !== 0x24 || state.src.charCodeAt(state.pos + 1) !== 0x24) return false
+  const start = state.pos + 2
+  let cursor = start
+  let close = -1
+  while (cursor < state.posMax) {
+    const code = state.src.charCodeAt(cursor)
+    if (code === 0x5c) {
+      cursor += 2
+      continue
+    }
+    if (code === 0x24 && state.src.charCodeAt(cursor + 1) === 0x24) {
+      close = cursor
+      break
+    }
+    cursor += 1
+  }
+  if (close === -1) return false
+  const content = state.src.slice(start, close).trim()
+  if (content === '') return false
+  if (!silent) {
+    const token = state.push('math_inline_display', 'math', 0)
+    token.markup = '$$'
+    token.content = content
+  }
+  state.pos = close + 2
+  return true
 }
 
 /**
@@ -1163,7 +1263,201 @@ function installMath(md) {
     alt: ['paragraph', 'reference', 'blockquote', 'list'],
   })
   md.renderer.rules.math_inline = (tokens, index) => renderMath(tokens[index].content, false)
+  md.renderer.rules.math_inline_display = (tokens, index) =>
+    `<span class="pdfdesk-math-inline-display">${renderMath(tokens[index].content, true)}</span>`
   md.renderer.rules.math_block = (tokens, index) => `<div class="pdfdesk-math-block">${renderMath(tokens[index].content, true)}</div>\n`
+}
+
+/* ------------------------------------------------------------------------- *
+ * Enumerated lines inside one paragraph
+ * ------------------------------------------------------------------------- */
+
+/** Circled digits ①–⑳, the optional enumeration family. */
+const CIRCLED_DIGIT = /^[\u2460-\u2473]/u
+
+/**
+ * Decimal value of a canonical Roman numeral (1–399), or 0 when it is not one.
+ * `iiii`, `vv`, `ic` and ordinary words are rejected by the round trip.
+ * @param {string} word - candidate numeral, any case.
+ * @returns {number} value, or 0.
+ */
+function romanNumeralValue(word) {
+  const upper = word.toUpperCase()
+  if (!/^[IVXLCDM]{1,8}$/u.test(upper)) return 0
+  const digits = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 }
+  let total = 0
+  for (let index = 0; index < upper.length; index += 1) {
+    const value = digits[upper[index]]
+    const next = index + 1 < upper.length ? digits[upper[index + 1]] : 0
+    total += value < next ? -value : value
+  }
+  if (total <= 0 || total >= 400) return 0
+  const table = [[100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]
+  let rest = total
+  let canonical = ''
+  for (const [amount, symbol] of table) {
+    while (rest >= amount) {
+      canonical += symbol
+      rest -= amount
+    }
+  }
+  return canonical === upper ? total : 0
+}
+
+/**
+ * Candidate families of one marker token (`a`, `A`, `ii`, `IV`, `7`, …) in one
+ * bracket style. A single `i` / `v` / `x` is both a letter and a numeral, so
+ * it names both families: `i) j)` is then one alpha list and `i) ii)` one
+ * roman list, and a run settles on the family every member shares. A single
+ * other letter (`c)`, `d)`, `l)`) is only a letter — lists normally pass
+ * through those letters, so they must never be read as Roman numerals.
+ * @param {string} token - the marker text between the brackets.
+ * @param {string} style - bracket style, part of the family key.
+ * @returns {string[] | null} candidate family keys, or null when not a marker.
+ */
+function enumFamiliesOfToken(token, style) {
+  if (/^\d{1,3}$/u.test(token)) return [`digit-${style}`]
+  if (!/^[A-Za-z]{1,8}$/u.test(token)) return null
+  const lower = token === token.toLowerCase()
+  const side = lower ? 'lower' : 'upper'
+  const alpha = `alpha-${side}-${style}`
+  if (token.length === 1) {
+    return /^[ivx]$/iu.test(token) ? [alpha, `roman-${side}-${style}`] : [alpha]
+  }
+  return romanNumeralValue(token) > 0 ? [`roman-${side}-${style}`] : null
+}
+
+/**
+ * Enumeration families a logical line opens with, read from its first text.
+ *
+ * Only the start of the line counts, so an inline mention such as
+ * `条件 a) 成立` is never matched. The styles (ASCII or fullwidth brackets,
+ * `a)` / `(a)` / `a）` / `（a）`) are distinct families: a run has to look the
+ * same on every line. A `.` after the number is deliberately not a marker —
+ * that syntax belongs to Markdown's ordered lists. (`1)` at the start of a
+ * list context is an ordered list too, at block level, before this rule ever
+ * sees a paragraph; the `2)` / `（1）` / `(1)` forms that stay paragraph text
+ * are matched here.)
+ * @param {string} content - text of the line's first inline text token.
+ * @returns {string[] | null} candidate families, or null.
+ */
+function enumFamiliesOf(content) {
+  const line = content.replace(/^[ \t\u3000]+/u, '')
+  if (line === '') return null
+  if (CIRCLED_DIGIT.test(line)) return ['circled']
+  let match = /^\(([A-Za-z]{1,8}|\d{1,3})\)/u.exec(line)
+  if (match !== null) return enumFamiliesOfToken(match[1], 'round-ascii')
+  match = /^（([A-Za-z]{1,8}|\d{1,3})）/u.exec(line)
+  if (match !== null) return enumFamiliesOfToken(match[1], 'round-full')
+  match = /^([A-Za-z]{1,8}|\d{1,3})([)）])/u.exec(line)
+  if (match !== null) return enumFamiliesOfToken(match[1], match[2] === ')' ? 'right-ascii' : 'right-full')
+  return null
+}
+
+/**
+ * Split one paragraph's inline children into logical lines.
+ *
+ * A line ends at a `softbreak` / `hardbreak` child only. A token that itself
+ * spans lines — inline `$$…$$` display math, a code span — has no break child
+ * inside it, so its interior newlines stay inside one line and are never read
+ * as the start of an enumerated line.
+ * @param {object[]} children - inline children.
+ * @returns {Array<{ start: number, end: number, breakIndex: number }>} lines;
+ *   `end` is exclusive and `breakIndex` is the break child ending the line, or
+ *   -1 for the last line.
+ */
+function logicalLinesOf(children) {
+  const lines = []
+  let start = 0
+  for (let index = 0; index < children.length; index += 1) {
+    const type = children[index].type
+    if (type !== 'softbreak' && type !== 'hardbreak') continue
+    lines.push({ start, end: index, breakIndex: index })
+    start = index + 1
+  }
+  lines.push({ start, end: children.length, breakIndex: -1 })
+  return lines
+}
+
+/**
+ * Enumeration families a logical line starts with, or null.
+ * @param {object[]} children - inline children of the paragraph.
+ * @param {{ start: number, end: number }} line - logical line.
+ * @returns {string[] | null} candidate families.
+ */
+function enumFamiliesAtLineStart(children, line) {
+  for (let index = line.start; index < line.end; index += 1) {
+    const token = children[index]
+    if (token.type !== 'text' && token.type !== 'text_special') return null
+    if (token.content === '') continue
+    return enumFamiliesOf(token.content)
+  }
+  return null
+}
+
+/**
+ * Turn the soft breaks around a run of enumerated lines into hard breaks.
+ *
+ * Notes write parallel items as consecutive lines of one paragraph
+ * (`a) …\nb) …`, `(i) …\n(ii) …`, `（1）…\n（2）…`), optionally followed by a
+ * concluding `**则** …` line. Markdown collapses those soft breaks to spaces,
+ * so the items run together. A line starting `1)` is already a CommonMark
+ * ordered list at block level and never reaches this rule; the `2)` / `（1）` /
+ * `(1)` forms that stay paragraph text are handled here. This rule leaves the
+ * paragraph, its children and the source storage alone and only retypes break
+ * tokens: when at least two consecutive logical lines open with the same
+ * family of marker, every break inside the run and the breaks immediately
+ * before and after it become `hardbreak` (`<br>`). A lone marker line, an
+ * inline `a)` mention, a heading, a table cell, display math and code blocks
+ * never match; a break that is already a hard break is left as it is.
+ * @param {object} state - markdown-it core state.
+ * @returns {void}
+ */
+function enumBreaksCoreRule(state) {
+  const tokens = state.tokens
+  for (let index = 1; index + 1 < tokens.length; index += 1) {
+    const inline = tokens[index]
+    if (inline.type !== 'inline') continue
+    if (tokens[index - 1].type !== 'paragraph_open' || tokens[index + 1].type !== 'paragraph_close') continue
+    const children = inline.children
+    if (!Array.isArray(children)) continue
+    const lines = logicalLinesOf(children)
+    if (lines.length < 2) continue
+    const families = lines.map(line => enumFamiliesAtLineStart(children, line))
+    let cursor = 0
+    while (cursor < lines.length) {
+      const opening = families[cursor]
+      if (opening === null) {
+        cursor += 1
+        continue
+      }
+      // Extend while every member still shares at least one family reading
+      // (an ambiguous `i)` narrows to the family its neighbours agree on).
+      let shared = new Set(opening)
+      let end = cursor
+      while (end + 1 < lines.length) {
+        const next = families[end + 1]
+        if (next === null) break
+        const common = next.filter(family => shared.has(family))
+        if (common.length === 0) break
+        shared = new Set(common)
+        end += 1
+      }
+      if (end === cursor) {
+        cursor += 1
+        continue
+      }
+      const breaks = new Set()
+      if (cursor > 0) breaks.add(lines[cursor - 1].breakIndex)
+      for (let line = cursor; line < end; line += 1) breaks.add(lines[line].breakIndex)
+      if (end + 1 < lines.length) breaks.add(lines[end].breakIndex)
+      for (const breakIndex of breaks) {
+        const token = children[breakIndex]
+        if (token !== undefined && token.type === 'softbreak') token.type = 'hardbreak'
+      }
+      cursor = end + 1
+    }
+  }
 }
 
 /**
@@ -2016,14 +2310,19 @@ function anchorLabelOf(value) {
  * re-validated the same way: the card then carries the block id and the answers
  * as attributes, which is what lets the page show the quiz already answered.
  * Every other callout gets null, and therefore no quiz markup at all.
+ *
+ * `figure` (2026-12-15) is the companion illustration a `figure` callout opens:
+ * the projection reads it from the block's `![…](<id>.svg)` image, and this
+ * function re-validates it with the illustration id shape. Every other callout
+ * gets `''`, so a descriptor without the field produces exactly the old markup.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I), the 习题 circle's scope and its row label (2026-12-14).
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string, figure: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I), the 习题 circle's scope and its row label (2026-12-14), and the illustration id a figure callout opens (2026-12-15).
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string }} */
+  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string, figure: string }} */
   const none = {
     attributes: '',
     address: '',
@@ -2038,6 +2337,7 @@ function calloutAnchorAttributes(token, env) {
     exampleGroupPos: '',
     exercises: '',
     label: '',
+    figure: '',
   }
   // A callout spliced in from an exercise break-down is not part of the
   // projection's list: it must not consume the address of a later card.
@@ -2065,9 +2365,12 @@ function calloutAnchorAttributes(token, env) {
   const exampleGroupPos = exampleGroup === null ? '' : exampleGroupPosOf(entry.exampleGroupPos)
   const exercises = exercisesAttributeOf(entry.exercises)
   const label = anchorLabelOf(entry.label)
+  // Only the illustration id shape the math-figure schema accepts may reach the
+  // markup; a bad value is dropped here rather than escaped through.
+  const figure = typeof entry.figure === 'string' && FIGURE_ID.test(entry.figure) ? entry.figure : ''
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
   if (entry.anchorId !== true) {
-    return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton, exampleGroup, exampleGroupPos, exercises, label }
+    return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton, exampleGroup, exampleGroupPos, exercises, label, figure }
   }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
@@ -2085,6 +2388,7 @@ function calloutAnchorAttributes(token, env) {
     exampleGroupPos,
     exercises,
     label,
+    figure,
   }
 }
 
@@ -2150,7 +2454,18 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
     + groupClass
   const actions = env.pdfdesk.actions === true
   const button = actions ? noteActionButton(callout, anchor, env) : ''
-  const blockButton = actions ? noteBlockButton(anchor) : ''
+  const figureButton = actions ? figureOpenButton(callout, anchor) : ''
+  const blockControl = actions ? noteBlockButton(anchor) : ''
+  // 2026-12-15: a companion illustration's figure card puts its 打开 control and
+  // its block's 隐藏/恢复 eye in ONE `.pdfdesk-act-group` — open first, eye last,
+  // so the eye keeps the right-most seat it has on every other card. The existing
+  // group rules (22px circles, 4px gap, the 60px title reserve for the pair) then
+  // size the row with no new CSS, and the `.pdfdesk-act-block`-as-sibling rules
+  // (86px reserve, group shifted 30px left) do not match this card. A figure
+  // card without a block id still draws the same group with its one button; every
+  // other card keeps the separate `.pdfdesk-act-block` it has always had.
+  const blockButton = figureButton === '' ? blockControl : ''
+  const figureGroup = figureButton === '' ? '' : `<span class="pdfdesk-act-group">${figureButton}${blockControl}</span>`
   const againButton = actions ? answerAgainButton(anchor) : ''
   const solveButton = actions ? exerciseSolveButton(callout, anchor) : ''
   const solveGroup = solveButton === '' ? '' : `<span class="pdfdesk-act-group">${solveButton}</span>`
@@ -2174,17 +2489,17 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   // card's bottom-right, drawn by the close hook. The address travels on the
   // render env for exactly this open/close pair (callouts do not nest a 答疑).
   if (callout.kind === '答疑') env.pdfdesk.chatStack.push(anchor.address)
-  const attributes = `${anchor.attributes}${runAttribute}${actions ? linkCardAttributes(anchor) : ''}${quizBlockAttributes(anchor)}`
+  const attributes = `${anchor.attributes}${runAttribute}${actions ? linkCardAttributes(anchor) : ''}${actions ? figureCardAttributes(callout, anchor) : ''}${quizBlockAttributes(anchor)}`
   if (callout.details) {
     const headLine = runCaption === '' ? '' : `${runCaption}\n`
     const title = runToggle === '' ? header : `<span class="pdfdesk-co-title-text">${header}</span>${runToggle}`
     if (againButton !== '') {
       return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
-        + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${solveGroup}${button}`
+        + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${solveGroup}${button}${figureGroup}`
     }
-    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${title}</summary>\n${solveGroup}${button}${blockButton}`
+    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${title}</summary>\n${solveGroup}${button}${figureGroup}${blockButton}`
   }
-  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${solveGroup}${button}${blockButton}`
+  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${solveGroup}${button}${figureGroup}${blockButton}`
 }
 
 /**
@@ -2688,6 +3003,10 @@ const ACT_ICON_PATHS = Object.freeze({
     + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
   // 重新生成 / 重载: a ring arrow, the way back through the same action.
   again: '<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>',
+  // 在插图面板中打开 (2026-12-15): a framed picture, the way into the optional
+  // illustration workbench at the figure this card shows.
+  figure: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>'
+    + '<path d="M21 15l-5-5L5 21"/>',
   // 逻辑图: two premises feeding one conclusion.
   logic: '<rect x="3.2" y="4" width="5.2" height="3.4" rx="1"/><rect x="15.6" y="16.6" width="5.2" height="3.4" rx="1"/>'
     + '<rect x="3.2" y="16.6" width="5.2" height="3.4" rx="1"/><path d="M8.4 5.7h2.1c2.5 0 4.6 1 4.6 4.2v6.7"/>'
@@ -2942,6 +3261,35 @@ function noteBlockButton(anchor) {
 }
 
 /**
+ * The 在插图面板中打开 control of one figure callout (2026-12-15).
+ *
+ * A companion illustration's figure card is one whole-card control: the callout
+ * itself carries the action and the illustration id (see
+ * {@link figureCardAttributes}), and this button repeats both in the title row so
+ * the card can also be opened from the keyboard — it is a native `<button>`, so
+ * Tab reaches it and Enter/Space activates it. It is the same 22px circle as
+ * every other card action and wears the picture icon, with the whole sentence in
+ * title/aria-label. Its block's 隐藏/恢复 control shares the one action group
+ * (see {@link renderBlockquoteOpen}), so the existing
+ * `:has(> .pdfdesk-act-group)` title reserve (60px for two circles) applies.
+ *
+ * Only a callout of the `figure` style with a validated id gets the button: a
+ * `figure` field on any other callout is ignored, and a page without the bridge
+ * draws none.
+ * @param {{ style: { slug: string } }} callout - the callout meta.
+ * @param {{ address: string, figure: string }} anchor - the callout's validated facts.
+ * @returns {string} the button HTML, or '' for every other card.
+ */
+function figureOpenButton(callout, anchor) {
+  if (callout.style.slug !== 'figure' || anchor.figure === '') return ''
+  const title = '在插图面板中打开'
+  return `<button type="button" class="pdfdesk-act pdfdesk-act-figure"`
+    + ` data-pdfdesk-action="${BRIDGE_ACTION_OPEN_FIGURE}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` data-pdfdesk-figure="${escapeAttr(anchor.figure)}"`
+    + ` title="${title}" aria-label="${title}">${actIconHtml('figure')}</button>`
+}
+
+/**
  * The whole-run 隐藏/恢复 control of one example group's first card (2026-12-14, 片 I).
  *
  * Consecutive examples are drawn as one card, so the run has one control that
@@ -3064,6 +3412,25 @@ function answerAgainButton(anchor) {
 function linkCardAttributes(anchor) {
   if (anchor.skeleton === true || anchor.link === '') return ''
   return ` data-pdfdesk-action="${BRIDGE_ACTION_OPEN_EXERCISE}" data-pdfdesk-link="${escapeAttr(anchor.link)}"`
+}
+
+/**
+ * The whole-card open attributes of one figure callout (2026-12-15).
+ *
+ * A companion illustration's figure card is clickable anywhere: the callout
+ * element itself carries the extension action and the illustration id, which is
+ * the same contract the title-row open button repeats. The bridge reads the
+ * id from the clicked control or this ancestor, validates it again and posts
+ * `{ type: 'pdfdesk:act', action: 'ext-math-figure-open', address, text,
+ * figure }`. A non-figure callout — or a figure callout whose id the projection
+ * did not name — gets no attribute, so its markup stays exactly as it was.
+ * @param {{ style: { slug: string } }} callout - the callout meta.
+ * @param {{ figure: string }} anchor - the callout's validated facts.
+ * @returns {string} the attribute HTML, or '' for every other card.
+ */
+function figureCardAttributes(callout, anchor) {
+  if (callout.style.slug !== 'figure' || anchor.figure === '') return ''
+  return ` data-pdfdesk-action="${BRIDGE_ACTION_OPEN_FIGURE}" data-pdfdesk-figure="${escapeAttr(anchor.figure)}"`
 }
 
 /**
@@ -4144,6 +4511,100 @@ function buildToc(headings, md, env) {
 }
 
 /**
+ * Render one explicit TOC label as safe text with math.
+ *
+ * Explicit labels come from the note projection as plain text, not Markdown:
+ * no HTML, link, image or emphasis syntax is honoured. Only math is rendered,
+ * with the same rules as a body paragraph: `\(…\)` / `\[…\]` are normalised
+ * first, then `$…$` (one line, no edge whitespace) and `$$…$$` (may span lines,
+ * trimmed; rendered as display math) become KaTeX. Every other character is
+ * HTML-escaped, so `<img src=x onerror=…>` stays visible text, a bare `$` that
+ * does not open a valid pair stays literal, and no link/image can be injected.
+ * @param {string} label - the explicit TOC label, plain text.
+ * @returns {string} safe label HTML.
+ */
+function renderTocLabel(label) {
+  const text = normalizeMathDelimiters(String(label ?? ''))
+  let html = ''
+  let plain = ''
+  const flushPlain = () => {
+    if (plain === '') return
+    html += escapeHtml(plain)
+    plain = ''
+  }
+  let index = 0
+  while (index < text.length) {
+    const character = text[index]
+    if (character === '\\' && index + 1 < text.length) {
+      // Only `\\` and `\$` are escape pairs; any other backslash stays as
+      // written (this label is plain text, no other Markdown escape applies).
+      const next = text[index + 1]
+      plain += next === '\\' || next === '$' ? next : text.slice(index, index + 2)
+      index += 2
+      continue
+    }
+    if (character !== '$') {
+      plain += character
+      index += 1
+      continue
+    }
+    if (text[index + 1] === '$') {
+      let cursor = index + 2
+      let close = -1
+      while (cursor < text.length) {
+        if (text[cursor] === '\\') {
+          cursor += 2
+          continue
+        }
+        if (text[cursor] === '$' && text[cursor + 1] === '$') {
+          close = cursor
+          break
+        }
+        cursor += 1
+      }
+      const content = close === -1 ? '' : text.slice(index + 2, close).trim()
+      if (content !== '') {
+        flushPlain()
+        html += `<span class="pdfdesk-math-inline-display">${renderMath(content, true)}</span>`
+        index = close + 2
+        continue
+      }
+      // Unclosed or empty: the first dollar stays literal; the next iteration
+      // reads the second one (mirroring the body's `$$` fallback).
+      plain += '$'
+      index += 1
+      continue
+    }
+    let cursor = index + 1
+    let close = -1
+    while (cursor < text.length) {
+      const code = text[cursor]
+      if (code === '\\') {
+        cursor += 2
+        continue
+      }
+      if (code === '\n') break
+      if (code === '$') {
+        close = cursor
+        break
+      }
+      cursor += 1
+    }
+    const content = close === -1 ? '' : text.slice(index + 1, close)
+    if (content !== '' && !/^\s/u.test(content) && !/\s$/u.test(content)) {
+      flushPlain()
+      html += renderMath(content, false)
+      index = close + 1
+      continue
+    }
+    plain += '$'
+    index += 1
+  }
+  flushPlain()
+  return html
+}
+
+/**
  * Build the TOC from a caller's explicit entries instead of the headings.
  *
  * `note-projection.js` owns what a note's TOC should list (sections and
@@ -4157,7 +4618,8 @@ function buildToc(headings, md, env) {
  * entry names a produced exercise page (`link` + `address`, 2026-12-13) keeps
  * the other branch: it is a bridge control rather than a jump, and a bad stem
  * or address drops it instead of rendering a dead control. Labels are plain
- * text and are escaped, never rendered as Markdown/HTML. The list is capped at
+ * text: their math is rendered by {@link renderTocLabel} and every other
+ * character is escaped, never rendered as Markdown/HTML. The list is capped at
  * {@link TOC_LIMIT}; an empty result renders no TOC.
  * @param {unknown} entries - the caller's `{ level, label, anchor }` list, or
  *   `{ level, label, link, address }` for one produced exercise page.
@@ -4195,7 +4657,7 @@ function buildTocFromEntries(entries, headings, addressAnchors, options = {}) {
     if (anchor === '' || !anchors.has(anchor)) continue
     items.push({ level, anchor, label })
   }
-  return tocHtml(items, item => escapeHtml(item.label), { open: options.open === true })
+  return tocHtml(items, item => renderTocLabel(item.label), { open: options.open === true })
 }
 
 /**
@@ -4632,6 +5094,8 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-image-note { color: var(--note-caption); font-size: .9em; }
 .pdfdesk-doc .pdfdesk-mark { background: var(--note-highlight); color: inherit; padding: 0 .1em; border-radius: 2px; }
 .pdfdesk-doc .pdfdesk-math-block { margin: .9em 0; text-align: center; overflow-x: auto; overflow-y: hidden; }
+.pdfdesk-doc .pdfdesk-math-inline-display { display: block; margin: .75em 0; text-align: center;
+  overflow-x: auto; overflow-y: hidden; }
 .pdfdesk-doc .pdfdesk-math-source { color: var(--note-formula-source-text); background: var(--note-formula-source-bg); }
 /* Formula size is not set here on purpose: the KaTeX stylesheet is appended
    after this block and its scoped .katex selector has the same specificity, so
@@ -5092,6 +5556,10 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co.pdfdesk-hidden > :not(.pdfdesk-act):not(.pdfdesk-act-group) { opacity: .55; }
 /* A linked exercise card is one click through to that product. */
 .pdfdesk-doc .pdfdesk-co[data-pdfdesk-link] { cursor: pointer; }
+/* 2026-12-15: a companion illustration's figure card opens the illustration
+   workbench at its figure wherever the card is clicked (its image and title
+   included); the title-row open button is the keyboard way in. */
+.pdfdesk-doc .pdfdesk-co[data-pdfdesk-figure] { cursor: pointer; }
 /* 重新识别: the one page action of a page with no address space at all (the note
    page that explains why nothing can be generated yet). One text button on its
    own line, quiet until hovered; hidden when printing, like the section one. */
@@ -5639,8 +6107,9 @@ function prepareDocumentSource(markdown) {
  * is collapsed unless `tocOpen` says otherwise: a whole main line of links is a
  * lot of page, so it starts as the same one-line 「目录」 shell every other
  * document gets. Only entries whose anchor the render actually produced are
- * listed (a heading slug or a rendered `addr-…` card id), and labels are
- * escaped text. Without the option the TOC is built from the headings,
+ * listed (a heading slug or a rendered `addr-…` card id), and labels are plain
+ * text whose math is rendered (the rest escaped). Without the option the TOC
+ * is built from the headings,
  * collapsed, exactly as before.
  *
  * `tocOpen` shows that explicit list instead of collapsing it. It only reaches

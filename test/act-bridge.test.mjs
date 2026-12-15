@@ -33,6 +33,8 @@
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/act-bridge
  */
+import { readFileSync } from 'node:fs'
+
 import {
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_PANE_ACTIONS,
@@ -41,6 +43,7 @@ import {
   BRIDGE_QUIZ_TYPE,
   bridgeFrameOfSource,
   exerciseTabOf,
+  isBridgeExtensionAct,
   isBridgePaneAct,
   readActMessage,
   readQuizMessage,
@@ -428,6 +431,63 @@ ok('quiz-answer is a pane action, never a chat turn',
   && BRIDGE_ACT_ACTIONS.includes('quiz-answer') === false
   && isBridgePaneAct('quiz-answer') === true)
 resetAddressFrames()
+
+/* ------------------------- the figure card's open act (2026-12-15) -------- */
+// A companion illustration's figure card is the `ext-math-figure-open` action;
+// the message carries the illustration id as `figure`. The gate keeps a valid
+// id, drops an invalid one without losing the act, and the reader pane turns the
+// act's `figure` into the extension event's `figureId` for the overlay bundle.
+{
+  const figureFrame = fakeFrame()
+  const offFigure = registerAddressFrame(figureFrame, { kind: 'note', bookId: 'book', code: 'c17' })
+  const figureAct = readActMessage(actEvent(figureFrame, {
+    type: BRIDGE_ACT_TYPE,
+    action: 'ext-math-figure-open',
+    address: 'thm-thm-1',
+    text: '矩形上连续函数的含参积分连续性',
+    figure: 'fig-6f91ec74a5e346d9',
+  }), figureFrame)
+  ok('the figure-open extension action is accepted and keeps its figure id',
+    isBridgeExtensionAct('ext-math-figure-open') === true && figureAct !== null
+    && figureAct.action === 'ext-math-figure-open' && figureAct.address === 'thm-thm-1'
+    && figureAct.figure === 'fig-6f91ec74a5e346d9' && figureAct.text === '矩形上连续函数的含参积分连续性',
+    figureAct)
+  ok('an extension act without a figure gains no figure key',
+    (() => {
+      const out = readActMessage(actEvent(figureFrame, {
+        type: BRIDGE_ACT_TYPE, action: 'ext-math-figure-open', address: 'thm-thm-1', text: '图',
+      }), figureFrame)
+      return out !== null && out.figure === undefined && !('figure' in out)
+    })())
+  ok('a malformed figure is dropped and the figure-open act is still delivered',
+    ['../fig', 'fig-6f91ec74a5e346d9.svg', 'bad id', '', 7].every(figure => {
+      const out = readActMessage(actEvent(figureFrame, {
+        type: BRIDGE_ACT_TYPE, action: 'ext-math-figure-open', address: 'thm-thm-1', text: '图', figure,
+      }), figureFrame)
+      return out !== null && out.action === 'ext-math-figure-open' && !('figure' in out)
+    }))
+  offFigure()
+  resetAddressFrames()
+
+  // The pane's own mapping: the extension branch announces the same five fields
+  // plus `figureId`, read from the act's optional `figure`. Plain Node cannot run
+  // the React effect, so the branch is pinned at the source seam the other
+  // dispatch tests use.
+  const readerSource = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
+  const start = readerSource.indexOf('if (isBridgeExtensionAct(action)) {')
+  const end = start < 0 ? -1 : readerSource.indexOf('return true', start)
+  const branch = start < 0 || end < 0 ? '' : readerSource.slice(start, end)
+  ok('the reader extension branch turns the act figure into the event detail figureId',
+    branch.includes('new CustomEvent(EXTENSION_ACTION_EVENT') && branch.includes('detail: {')
+    && branch.includes("figureId: typeof payload.figure === 'string' ? payload.figure : ''")
+    && branch.includes('action,') && branch.includes('bookId,') && branch.includes('code,')
+    && branch.includes('address,') && branch.includes("text: typeof payload.text === 'string' ? payload.text : ''"),
+    branch)
+  ok('the extension detail still carries the five original fields',
+    JSON.stringify([...branch.matchAll(/^\s{16}(\w+)[,:]/gmu)].map(match => match[1])) ===
+      JSON.stringify(['action', 'bookId', 'code', 'address', 'text', 'figureId']),
+    branch)
+}
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

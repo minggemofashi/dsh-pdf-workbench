@@ -68,9 +68,21 @@ window.__ModuleLoader__.load({
         mounted.overlay.style.display = 'flex'
         pending = detail
         const frame = mounted.frame
+        // The workbench owns the keyboard while it is open: its preview
+        // shortcuts and inputs live in this frame, so an action pressed on a
+        // note card must hand focus to the panel instead of leaving it on the
+        // parent document (where the pane's own shortcuts would keep firing).
+        const focusFrame = () => {
+          try {
+            frame.focus({ preventScroll: true })
+          } catch {
+            try { frame.focus() } catch { /* Focus is a convenience, never the open path. */ }
+          }
+        }
         if (frame.dataset.loaded === 'true') {
           notifyFrame(pending)
           pending = null
+          focusFrame()
           return
         }
         if (frame.dataset.started !== 'true') {
@@ -82,8 +94,10 @@ window.__ModuleLoader__.load({
               notifyFrame(pending)
               pending = null
             }
+            focusFrame()
           }, { once: true })
         }
+        focusFrame()
       }
 
       const closeOverlay = () => {
@@ -103,6 +117,7 @@ window.__ModuleLoader__.load({
           code: typeof detail.code === 'string' ? detail.code : '',
           address: typeof detail.address === 'string' ? detail.address : '',
           text: typeof detail.text === 'string' ? detail.text : '',
+          figureId: typeof detail.figureId === 'string' ? detail.figureId : '',
         })
       }
 

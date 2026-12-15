@@ -16,6 +16,7 @@ import { request } from '../../shared/api.js'
 import { en, format, useT, zh } from '../../shared/locale.js'
 import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { documentLang } from '../../shared/text-lang.js'
+import { ocrStart, ocrStatus, waitOcrSettled } from '../ocr/client.js'
 import { setChapterPage } from './state.js'
 
     /** Successful source reads kept per browser session; failures are not cached. */
@@ -30,6 +31,38 @@ import { setChapterPage } from './state.js'
 
     /** `book|code` → source record. Never persisted: the Host owns the record. */
     const sourceCache = new Map()
+
+    /**
+     * Whether a chapter-source record was parsed from a text layer whose font
+     * mapping lost the labels. The Host already flags such sources; the chip
+     * must not print their garbled section/theorem titles as if they were prose.
+     * @param {object | null} source - a chapter-source record.
+     * @returns {boolean} true when the labels cannot be trusted.
+     */
+    function sourceLostLabels(source) {
+      if (source === null || source === undefined || typeof source !== 'object') return false
+      const quality = source.quality
+      if (quality === null || quality === undefined || typeof quality !== 'object') return false
+      if (quality.labelLoss === true) return true
+      return Array.isArray(quality.warnings) && quality.warnings.includes('label-loss')
+    }
+
+    /**
+     * A source safe to show while its labels are known to be unreadable: the
+     * section and theorem numbers still locate the page, but their garbled
+     * titles are dropped instead of reaching the menu. Once OCR supplies a
+     * fresh source (no label loss), the original titles return. A normal source
+     * is returned by identity, so every existing consumer sees the same record.
+     * @param {object | null} source - a chapter-source record.
+     * @returns {object | null} the same record, or a label-free copy.
+     */
+    function sanitizeLostLabels(source) {
+      if (!sourceLostLabels(source)) return source
+      const strip = list => (Array.isArray(list)
+        ? list.map(item => (item !== null && typeof item === 'object' ? { ...item, title: '' } : item))
+        : list)
+      return { ...source, sections: strip(source.sections), theorems: strip(source.theorems) }
+    }
 
     /** The locale key for each theorem-like kind. `习题` is a session preset too. */
     const KIND_LABEL_KEYS = {
@@ -133,15 +166,90 @@ import { setChapterPage } from './state.js'
             ? payload.source
             : null
           if (source === null) return null
+          const safe = sanitizeLostLabels(source)
           sourceCache.delete(key)
-          sourceCache.set(key, source)
+          sourceCache.set(key, safe)
           while (sourceCache.size > SOURCE_CACHE_LIMIT) {
             const oldest = sourceCache.keys().next().value
             sourceCache.delete(oldest)
           }
-          return source
+          return safe
         })
         .catch(() => null)
+    }
+
+    /**
+     * Drop one chapter's cached source without touching other chapters. Used
+     * after its lost-label repair settles, so the next read asks the Host again
+     * instead of serving the garbled record that triggered the repair.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {void}
+     */
+    function forgetChapterSource(bookId, code) {
+      sourceCache.delete(`${bookId}|${code}`)
+    }
+
+    /**
+     * Repair a chapter whose native text layer lost its labels by letting the
+     * Host's OCR flow recognise it once. A finished usable sidecar simply means
+     * the cached source predates it and should be re-read. An OCR job already
+     * running is joined, not started twice; an error/cancelled/idle job is
+     * started only when the Host says the text layer is genuinely low quality.
+     * Failures (no credential, no toolkit, a refused start) resolve false and
+     * leave the sanitized source in place — reading never becomes blocked.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ ocrStatus?: Function, ocrStart?: Function, waitOcrSettled?: Function }} [deps] - test seams for the OCR client.
+     * @returns {Promise<boolean>} true when an OCR source is now available to re-read.
+     */
+    async function runLabelRepair(bookId, code, deps) {
+      const readStatus = deps !== null && deps !== undefined && typeof deps.ocrStatus === 'function' ? deps.ocrStatus : ocrStatus
+      const start = deps !== null && deps !== undefined && typeof deps.ocrStart === 'function' ? deps.ocrStart : ocrStart
+      const wait = deps !== null && deps !== undefined && typeof deps.waitOcrSettled === 'function' ? deps.waitOcrSettled : waitOcrSettled
+      let status = null
+      try {
+        status = await readStatus(bookId, code)
+      } catch {
+        return false
+      }
+      if (status === null || typeof status !== 'object') return false
+      if (status.state === 'done') return true
+      if (status.state !== 'running' && status.native !== 'low') return false
+      try {
+        if (status.state !== 'running') await start(bookId, code)
+        const settled = await wait({ book: bookId, code })
+        return settled !== null && typeof settled === 'object' && settled.state === 'done'
+      } catch {
+        return false
+      }
+    }
+
+    /** One in-flight repair per chapter for this page (two chips may mount it). */
+    const labelRepairs = new Map()
+
+    /**
+     * Start or join this page's OCR repair for one chapter. The second chip (or
+     * a second mount of the same chapter in a split pane) shares the first
+     * promise instead of probing/starting a second paid request. Tests pass
+     * injected OCR functions as `deps` and bypass the shared map.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ ocrStatus?: Function, ocrStart?: Function, waitOcrSettled?: Function }} [deps] - test seams.
+     * @returns {Promise<boolean>} true when an OCR source is now available to re-read.
+     */
+    async function repairLostLabels(bookId, code, deps) {
+      if (deps !== null && deps !== undefined && typeof deps === 'object') {
+        return runLabelRepair(bookId, code, deps)
+      }
+      const key = `${bookId}\u0000${code}`
+      const running = labelRepairs.get(key)
+      if (running !== undefined) return running
+      const pending = runLabelRepair(bookId, code, deps).finally(() => {
+        labelRepairs.delete(key)
+      })
+      labelRepairs.set(key, pending)
+      return pending
     }
 
     /**
@@ -452,9 +560,21 @@ import { setChapterPage } from './state.js'
       useEffect(() => {
         if (key === '') return undefined
         let cancelled = false
-        void readChapterSource(bookId, code).then(source => {
-          if (!cancelled) setLoaded({ key, source })
-        })
+        const load = async () => {
+          const source = await readChapterSource(bookId, code)
+          if (cancelled) return
+          setLoaded({ key, source })
+          if (!sourceLostLabels(source)) return
+          // The label-loss record is already sanitized for display. In the
+          // background, let OCR supply a readable source and re-read it once
+          // the sidecar exists; a failure keeps the numbered, title-free menu.
+          const repaired = await repairLostLabels(bookId, code)
+          if (cancelled || !repaired) return
+          forgetChapterSource(bookId, code)
+          const fresh = await readChapterSource(bookId, code)
+          if (!cancelled && fresh !== null) setLoaded({ key, source: fresh })
+        }
+        void load().catch(() => {})
         return () => { cancelled = true }
       }, [key, bookId, code])
       return loaded.key === key && key !== '' ? loaded.source : null
@@ -625,6 +745,10 @@ export {
   readChapterSource,
   readCachedChapterSource,
   clearChapterSourceCache,
+  forgetChapterSource,
+  repairLostLabels,
+  sanitizeLostLabels,
+  sourceLostLabels,
   sourceMenuRows,
   addressIdOf,
   addressPageOf,
