@@ -78,7 +78,7 @@ const KINDS = new Set(['theorem', 'definition', 'example', 'exercise', 'qa', 'gu
  * them: the 导读 three (一句话 / 推导 / 卡点) first, then a Q&A exchange, then
  * an exercise result.
  */
-const BLOCK_TYPE_ORDER = ['guide-card', 'guide-derivation', 'walk', 'check', 'guide-gap', 'qa', 'exercise']
+const BLOCK_TYPE_ORDER = ['guide-card', 'guide-derivation', 'walk', 'check', 'guide-gap', 'qa', 'exercise', 'figure']
 
 /** Every block type a card may carry. */
 const BLOCK_TYPES = new Set(BLOCK_TYPE_ORDER)

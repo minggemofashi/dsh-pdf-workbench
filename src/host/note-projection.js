@@ -951,6 +951,7 @@ function calloutKindOf(type, cardKind, sourceKind) {
   // one 「跳到这条回答」 button on it without a marker in the text.
   if (type === 'qa') return '答疑'
   if (type === 'exercise') return '解'
+  if (type === 'figure') return '图'
   return '说明'
 }
 
@@ -1799,6 +1800,13 @@ function renderCallout(block, context) {
   // exercise card disappears from the page without touching the notebook.
   if (RETIRED_TYPES.has(textOf(block.type))) return ''
   const body = blockLines(block)
+  // A companion illustration is a note-level insert, not a book passage: it
+  // carries its own caption and no page mark. The body is the Markdown image
+  // the notebook route validated; the Host renderer inlines local images.
+  if (textOf(block.type) === 'figure') {
+    const caption = oneLine(isRecord(block) ? block.title : '') || '图'
+    return calloutMarkdown('figure', { ...context, label: caption, page: 0 }, body === null ? [] : body, '')
+  }
   const link = blockLinkOf(block)
   // A block whose whole content is the product it opens (the client's
   // 「加载习题」) still renders: the card itself is the control, so it needs no

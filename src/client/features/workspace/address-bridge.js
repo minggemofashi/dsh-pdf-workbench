@@ -464,6 +464,16 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * Whether one action belongs to an optional companion bundle rather than
+     * to the workbench itself. Companion ids use the reserved `ext-` prefix.
+     * @param {*} action - the act's action.
+     * @returns {boolean} true for a companion action.
+     */
+    function isBridgeExtensionAct(action) {
+      return typeof action === 'string' && /^ext-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(action) && action.length <= 64
+    }
+
+    /**
      * The act a `message` event from one bridge frame reports, or null.
      *
      * The gate is the same one {@link readOpenAddress} applies, plus the act's
@@ -498,13 +508,14 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       if (data.type !== BRIDGE_ACT_TYPE) return null
       const action = typeof data.action === 'string' ? data.action : ''
       const paneAct = isBridgePaneAct(action)
-      if (!BRIDGE_ACT_ACTION_SET.has(action) && !paneAct) return null
+      const extensionAct = isBridgeExtensionAct(action)
+      if (!BRIDGE_ACT_ACTION_SET.has(action) && !paneAct && !extensionAct) return null
       // A page action names pages instead of an address: the page it sits on
       // exists because the chapter has no address space yet (2026-12-13).
       const pages = bridgeActPages(data.pages)
       // `allow-ocr` is a chapter-level decision: the only pane action that
       // legitimately carries neither an address nor a page list.
-      if (!isBridgeAddress(data.address) && pages === '' && action !== 'allow-ocr') return null
+      if (!isBridgeAddress(data.address) && pages === '' && action !== 'allow-ocr' && !extensionAct) return null
       const text = bridgeActText(data.text)
       if (text === '' && !paneAct) return null
       const exercises = bridgeActExercises(data.exercises)
@@ -952,6 +963,7 @@ export {
   isBridgeAddress,
   isBridgeFrameKind,
   isBridgePaneAct,
+  isBridgeExtensionAct,
   bridgeFocusMessage,
   bridgeRestoreMessage,
   bridgeFrameKey,

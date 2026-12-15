@@ -13,9 +13,9 @@ import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
 import { ExercisePicker, pickerActBody, pickerSubmitBody } from '../../features/notes/exercise-picker.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
-import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
+import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
-import { HTML_ACTION_EVENT } from '../../shared/events.js'
+import { EXTENSION_ACTION_EVENT, HTML_ACTION_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 
@@ -478,7 +478,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       const dispatchPaneAct = useCallback(payload => {
         if (payload === null || typeof payload !== 'object') return false
         const action = payload.action
-        if (!BRIDGE_ACT_PANE_ACTIONS.includes(action)) return false
+        if (!BRIDGE_ACT_PANE_ACTIONS.includes(action) && !isBridgeExtensionAct(action)) return false
         const bookId = typeof payload.bookId === 'string' ? payload.bookId : ''
         const code = typeof payload.code === 'string' ? payload.code : ''
         const key = layoutKey(bookId, code)
@@ -494,6 +494,23 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           return true
         }
         const address = typeof payload.address === 'string' ? payload.address : ''
+        // Companion actions stay optional: the registry only rendered this
+        // button when a bundle registered it. Announce the press to the window
+        // and let that bundle own its panel; an unloaded bundle leaves no listener.
+        if (isBridgeExtensionAct(action)) {
+          if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent(EXTENSION_ACTION_EVENT, {
+              detail: {
+                action,
+                bookId,
+                code,
+                address,
+                text: typeof payload.text === 'string' ? payload.text : '',
+              },
+            }))
+          }
+          return true
+        }
         // 2026-12-14 (片 E): a quiz submission has its own message
         // (`pdfdesk:quiz`) and is written by `submitQuizAnswer` above; an act
         // that still names it has nothing to open here, so it stops instead of

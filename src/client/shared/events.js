@@ -95,6 +95,21 @@
      */
     const QUESTION_INJECT_EVENT = 'pdfdesk:question-inject'
 
+    /**
+     * A note page's companion-registered action was pressed. The workbench
+     * forwards the act with its chapter and card text; the optional companion
+     * owns everything that happens next.
+     * @type {string}
+     */
+    const EXTENSION_ACTION_EVENT = 'pdfdesk:extension-action'
+
+    /**
+     * A companion wrote a note block through the notebook route; an open note
+     * page for that chapter drops its cached HTML and reads it again.
+     * @type {string}
+     */
+    const NOTEBOOK_CHANGED_EVENT = 'pdfdesk:notebook-changed'
+
 /**
  * Every name this bundle and the pomodoro capsule exchange, in one list.
  *
@@ -118,6 +133,8 @@ export const CROSS_BUNDLE_EVENTS = Object.freeze([
   HTML_ACTION_EVENT,
   BLANKS_CHANGED_EVENT,
   QUESTION_INJECT_EVENT,
+  EXTENSION_ACTION_EVENT,
+  NOTEBOOK_CHANGED_EVENT,
 ])
 
 export {
@@ -134,4 +151,6 @@ export {
   BLANKS_CHANGED_EVENT,
   HTML_ACTION_EVENT,
   QUESTION_INJECT_EVENT,
+  EXTENSION_ACTION_EVENT,
+  NOTEBOOK_CHANGED_EVENT,
 }

@@ -427,6 +427,36 @@ export function createNoteRoutes(context) {
   const { config, options, catalog, chapterFromQuery, activeLibrary, mutationBody, chapterPdf, pending } = context
 
   /**
+   * Generic note-page actions registered by an optional companion bundle.
+   * Without one the lists are empty and the page renders exactly as before.
+   * @param {'noteActions' | 'pageActions'} key - registry accessor.
+   * @returns {object[]} the registered descriptors.
+   */
+  function extensionActions(key) {
+    const registry = options !== null && options !== undefined ? options.extensions : null
+    if (registry === null || registry === undefined || typeof registry[key] !== 'function') return []
+    try {
+      const list = registry[key]()
+      return Array.isArray(list) ? list : []
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * The workbench-owned folder where a companion's portable note images live.
+   * Note HTML already inlines local images; pointing assetDir here lets a
+   * relative `figure.svg` reference travel with the library backup.
+   * @param {object} library - active library.
+   * @param {string} book - canonical book id.
+   * @param {string} code - canonical chapter code.
+   * @returns {string} the absolute folder.
+   */
+  function noteAssetDir(library, book, code) {
+    return join(library.libraryDir, '.pdfdesk', 'illustrations', book, code)
+  }
+
+  /**
    * The session services the note task runs on. Read at call time: the Host
    * may still be settling its agent registry when the route is mounted.
    * @returns {object | null} `{ agents, query, workspace, presets, agentOptions }`, or null.
@@ -1249,6 +1279,7 @@ export function createNoteRoutes(context) {
             .join(' · ')
           const html = await renderMarkdownHtml(markdown, {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
+            assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
             callouts,
             tocEntries: toc,
             // 2026-12-13: no 「生成本节」 buttons on the live preview. This page
@@ -1264,6 +1295,8 @@ export function createNoteRoutes(context) {
             // TOC, so an exercise page (artifacts.js) keeps its own heading TOC.
             tocOpen: false,
             bridge: true,
+            entryActions: extensionActions('noteActions'),
+            extensionPageActions: extensionActions('pageActions'),
           })
           const bytes = Buffer.from(html, 'utf8')
           if (bytes.length > maxPreviewHtml) {
@@ -1386,6 +1419,7 @@ export function createNoteRoutes(context) {
             .join(' · ')
           const html = await renderMarkdownHtml(markdown, {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
+            assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
             callouts,
             tocEntries: toc,
             sectionActions: sections,
@@ -1395,6 +1429,8 @@ export function createNoteRoutes(context) {
             // collapsed one-liner by default (2026-12-13).
             tocOpen: false,
             bridge: true,
+            entryActions: extensionActions('noteActions'),
+            extensionPageActions: extensionActions('pageActions'),
           })
           const bytes = Buffer.from(html, 'utf8')
           if (bytes.length > maxNoteHtml) {

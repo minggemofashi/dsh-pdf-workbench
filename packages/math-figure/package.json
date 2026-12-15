@@ -13,6 +13,7 @@
   ],
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./docs/DETAIL.md": "./docs/DETAIL.md",
@@ -20,6 +21,8 @@
   },
   "files": [
     "index.js",
+    "client.js",
+    "ui.html",
     "src",
     "samples",
     "skills",
@@ -34,6 +37,10 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
     }
   },
   "license": "MIT"

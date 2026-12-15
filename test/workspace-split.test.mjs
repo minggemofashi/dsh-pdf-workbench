@@ -1017,7 +1017,7 @@ ok('a quiz write re-reads the note page, and a refusal is a line plus a log',
 ok('a quiz sheet with no card address is never written to a guessed card',
   quizBody.includes("warn('no address')") && quizBody.indexOf("warn('no address')") < quizBody.indexOf("'answer-quiz'"), quizBody.slice(0, 700))
 ok('the quiz gate and its message type come from the bridge module',
-  /import \{ BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, readQuizMessage, requestFrameFocus \} from '\.\.\/\.\.\/features\/workspace\/address-bridge\.js'/u.test(paneText), true)
+  /import \{ BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus \} from '\.\.\/\.\.\/features\/workspace\/address-bridge\.js'/u.test(paneText), true)
 ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
   /exerciseTabOf\(chatProducts\(entry\), payload\.link\)/u.test(paneActBody)
   && /const notesAt = paneHolding\('notebook'\)/u.test(paneActBody)
@@ -1038,7 +1038,7 @@ ok('an act from another chapter is logged and dropped',
   /current\.bookId !== bookId \|\| current\.code !== code/u.test(paneActBody)
   && /ignored, this column shows/u.test(paneActBody))
 ok('the split pane stops a pane act before the chat path',
-  /if \(isBridgePaneAct\(act\.action\)\) return/u.test(splitText)
+  /if \(isBridgePaneAct\(act\.action\) \|\| isBridgeExtensionAct\(act\.action\)\) return/u.test(splitText)
   && splitText.indexOf('isBridgePaneAct(act.action)') < splitText.indexOf('props.onHtmlAction({ ...act'),
   splitText.slice(splitText.indexOf('isBridgePaneAct'), splitText.indexOf('isBridgePaneAct') + 240))
 

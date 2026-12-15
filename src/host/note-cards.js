@@ -68,6 +68,10 @@ export const NOTE_BLOCK_TYPES = Object.freeze([
   // translation table.
   'walk',
   'check',
+  // An optional companion's portable illustration: `text` is the Markdown image
+  // reference and `title` its short caption. No model prompt writes this type;
+  // only the notebook route accepts it from the illustration panel.
+  'figure',
 ])
 
 /**
@@ -927,7 +931,7 @@ function readBlock(value, limits, options = {}) {
   // refuse the block as empty, so the link never reached the page
   // (2026-12-13). Only an exercise block can own them, and only a bare stem is
   // accepted; anything else is dropped like an unknown key, never an error.
-  if (type === 'exercise') {
+  if (type === 'exercise' || type === 'figure') {
     const title = trimOf(record.title)
     if (title !== '') block.title = title.slice(0, NOTE_TITLE_LIMIT)
     const link = trimOf(record.link)

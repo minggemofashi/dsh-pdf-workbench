@@ -41,7 +41,12 @@ import { purgeArchivedBlanks } from './src/host/purge.js'
 import { sessionUsageOf } from './src/host/session-usage.js'
 import { migrateTranslationCache } from './src/host/translation-cache.js'
 import { createAddonService } from './src/host/addons.js'
+import { createExtensionRegistry } from './src/host/extensions.js'
 import { createOcrService, ocrSliceArgs, OCR_API_URL } from './src/host/ocr.js'
+import { loadCatalog } from './src/host/index-source.js'
+import { resolveChapter } from './src/host/artifacts.js'
+import { readNotebook } from './src/host/stores/notebook.js'
+import { readSource } from './src/host/stores/source.js'
 
 /** Cordis plugin name. */
 export const name = 'pdfdesk'
@@ -88,6 +93,9 @@ export function apply(ctx, rawConfig) {
     indexPath: config.indexPath,
     name: basename(config.libraryDir),
   })
+  // Companion bundles register generic buttons for the note page through the
+  // pdfdesk service. The registry is shared with the route handler below.
+  const extensions = createExtensionRegistry()
 
   // Read-only view of where the user is reading, for companion plugins such as
   // dsh-study-clock. The browser is the authority: it already persists the
@@ -164,6 +172,43 @@ export function apply(ctx, rawConfig) {
       if (readingState.value === null) return null
       if (Date.now() - readingState.at > READING_TTL_MS) return null
       return readingState.value
+    },
+    /**
+     * Register buttons a companion owns on the workbench's note page. Returns
+     * the disposer so the companion's Cordis effect removes them on unload.
+     * @param {{ id: string, noteActions?: object[], pageActions?: object[] }} extension - button descriptors.
+     * @returns {() => void} the disposer.
+     */
+    registerNoteExtension(extension) {
+      return extensions.register(extension)
+    },
+    /**
+     * Resolve the active library and one chapter's durable notebooks for a
+     * companion. The returned objects are read-only snapshots; all writes stay
+     * on the workbench's validated routes or the companion's own store.
+     * @param {string} book - canonical book id.
+     * @param {string} code - canonical chapter code.
+     * @returns {Promise<object>} `{ ok, library, book, chapter, notebook, source }` or a refusal.
+     */
+    async chapterContext(book, code) {
+      const library = await libraries.active()
+      if (library === null) return { ok: false, code: 'no-library', message: '还没有书库，请先在书库页添加一个' }
+      const wanted = typeof book === 'string' ? book : ''
+      const wantedCode = typeof code === 'string' ? code.toLowerCase() : ''
+      const catalog = await loadCatalog({
+        fragmentDir: library.fragmentDir,
+        indexPath: library.indexPath,
+        libraryDir: library.libraryDir,
+        artifactDir: library.artifactDir,
+        coverDir: library.coverDir,
+      })
+      const match = resolveChapter(catalog, wanted, wantedCode)
+      if (match.ok !== true) return { ok: false, code: match.code, message: match.message }
+      const [notebook, source] = await Promise.all([
+        readNotebook(library, match.book.id, match.chapter.code),
+        readSource(library, match.book.id, match.chapter.code).catch(() => null),
+      ])
+      return { ok: true, library, book: match.book, chapter: match.chapter, notebook, source }
     },
   })
 
@@ -644,6 +689,7 @@ export function apply(ctx, rawConfig) {
     return null
   }
   const handler = createHandler(config, {
+    extensions,
     // Mirror every stored reading position for companion plugins; the callback
     // only updates an in-memory cache and can never fail the state write.
     onState: mirrorReading,

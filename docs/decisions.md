@@ -787,3 +787,17 @@ PoC 由 4 项调整为 5 项（新增"几何重建"与"TOC 章名"），工期�
 4. **没有 preset 注册表的组合保持旧行为**：SDK / headless 里 `ctx.get('agentPresets')` 为空，`chapterComposition()` 返回 null，不写 `meta.agentPreset`、不给 `setup`。
 
 **后果。** 新建的提取 / 答疑 / 习题 / 导读会话与普通网页会话同一套工具与 persona，并留在书库的工作区分组里；坏缓存自动重建。已知留白：「读完」判据仍是「有没有一条成功的 tool/result」（`base-session.js`），本轮没有收紧；已污染的旧会话不自动归档，由用户手动归档。
+
+## DEC-0026 · 数学插图的通用扩展口留在本体，绘图能力全在可选附属包（2026-12-15）
+
+**背景。** 笔记页的按钮与内容由 Host 投影成 sandbox iframe HTML；可选插件无法从外面往 iframe 里加按钮或独立写笔记。为了让 `dsh-math-figure` 提供手动逻辑图/交换图/章思维导图工作台，同时不把绘图逻辑绑进 PDF 阅读本体的更新，需要一组与绘图无关的最小扩展口。
+
+**决定。**
+
+1. **Host 通用扩展口**：`pdfdesk` 服务新增 `registerNoteExtension({id, noteActions, pageActions})` 与只读 `chapterContext(book, code)`。前者由本体在投影时渲染成 `data-pdfdesk-action="ext-…"` 的卡片动作/页首动作；后者给附属包读章节元数据、笔记本和来源记录的只读快照。附属性由 DSH bundle 是否启用决定；没有注册者时页面字节保持原样。
+2. **客户端转发**：`ext-…` 动作走现有 iframe bridge，不进入聊天队列。本体的单一 reader 监听把它变成 `pdfdesk:extension-action` 窗口事件，携带 `action/bookId/code/address/text`；附属客户端自己打开工作台。附属包写完笔记后发 `pdfdesk-ext:inserted`，其客户端转成 `pdfdesk:notebook-changed`，已打开的 `NoteViewStage` 只对匹配章节丢掉内存缓存并重读。
+3. **通用图块**：notebook 允许新的 `figure` 块类型（`title` + `text` 为 Markdown 图片）。投影把它当图注 callout，`note-html`/`note-preview` 的 `assetDir` 指到 `<书库>/.pdfdesk/illustrations/<书>/<章>/`，并允许本地 `.svg` 作为 `<img>` 的 data URL 内联。SVG 路径不经 HTML 注入；渲染内容来自由附属包校验过的语义 JSON 生成的静态图。
+4. **附属包所有权**：存储、SVG 布局/校验/生成提示、模型调用、工作台 UI、编辑与确认全部留在 `packages/math-figure/`。生成用当前 DSH 默认模型直接 `llm.stream`，只把推理档上限压到 `high`（模型声明才设）；不新建阅读会话、不写 guide/笔记任务注册表、不改全局模型选择。
+5. **首版明确不做**：几何/3D/动态作图板、KaTeX 标签、自动生图、跨书或全书知识图谱；章导图只从本章已有笔记卡片生成，留在图库，不写进卡片。
+
+**后果。** 附属包禁用时不出现按钮、路由和工作台；启用后可独立演进绘图实现。`figure` 块是向后兼容的加法类型，旧笔记不含该类型时投影不变。已知限制：标签只支持纯文本 + Unicode 数学符号；本地 SVG `<img>` 只做静态展示，不做脚本或交互。跨包事件名登记在 `src/client/shared/events.js`（`pdfdesk:extension-action`、`pdfdesk:notebook-changed`）。

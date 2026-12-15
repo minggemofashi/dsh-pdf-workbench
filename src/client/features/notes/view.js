@@ -17,6 +17,7 @@
  * @module dsh-pdf-workbench/client/features/notes/view
  */
 import { errorText, requestRaw } from '../../shared/api.js'
+import { NOTEBOOK_CHANGED_EVENT } from '../../shared/events.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
@@ -845,6 +846,23 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
       const generation = useRef(0)
       const dark = useThemeDark()
+
+      // A companion can write a block through the validated notebook route
+      // (for example an illustration inserted from its own panel). There is no
+      // workbench action to bump the page cache for it, so the companion
+      // announces the chapter and this open note page re-reads the projection.
+      useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const onChanged = event => {
+          const detail = event !== null && typeof event === 'object' ? event.detail : null
+          if (detail === null || typeof detail !== 'object') return
+          if (detail.bookId !== bookId || detail.code !== code) return
+          forgetNoteHtml(bookId, code)
+          setNotebookRevision(value => value + 1)
+        }
+        window.addEventListener(NOTEBOOK_CHANGED_EVENT, onChanged)
+        return () => window.removeEventListener(NOTEBOOK_CHANGED_EVENT, onChanged)
+      }, [bookId, code])
 
       /**
        * The frame's ref callback: a stable function, so React does not detach

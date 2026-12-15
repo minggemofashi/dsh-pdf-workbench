@@ -27,7 +27,7 @@ import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
 import { QuotePickButton } from '../chat/attachments.js'
 import { NoteViewStage, fetchNoteHtml } from '../notes/view.js'
-import { addQuoteToChat, counterpartHtmlTab, isBridgeAddress, isBridgePaneAct, readActMessage, readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, requestFrameFocus, restoreScrollPosition, scrollMemoryKey } from './address-bridge.js'
+import { addQuoteToChat, counterpartHtmlTab, isBridgeAddress, isBridgeExtensionAct, isBridgePaneAct, readActMessage, readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, requestFrameFocus, restoreScrollPosition, scrollMemoryKey } from './address-bridge.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
@@ -826,7 +826,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             // counterpart document are the page layer's own moves — it hears
             // every registered frame, this pane included. They are never a chat
             // turn, so they stop here instead of entering the queue.
-            if (isBridgePaneAct(act.action)) return
+            if (isBridgePaneAct(act.action) || isBridgeExtensionAct(act.action)) return
             if (typeof props.onHtmlAction === 'function') {
               props.onHtmlAction({ ...act, kind: 'html', bookId: props.bookId, code: props.code })
             }

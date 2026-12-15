@@ -1,0 +1,1602 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数学插图</title>
+  <style>
+    :root {
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --surface-subtle: #f8f9fa;
+      --surface-hover: #f1f3f5;
+      --surface-active: #eceef1;
+      --border: #e1e4e8;
+      --border-strong: #ccd2d9;
+      --text: #1f2328;
+      --text-sub: #525c68;
+      --text-muted: #68727e;
+      --text-faint: #87909a;
+      --accent: #24292f;
+      --accent-hover: #353d47;
+      --on-accent: #ffffff;
+      --focus: #1f2328;
+      --error-bg: #f4f4f5;
+      --error-border: #aeb5bd;
+      --shadow: 0 1px 2px rgba(17, 20, 24, 0.04), 0 8px 24px rgba(17, 20, 24, 0.045);
+      --font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body { height: 100%; margin: 0; }
+    body {
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    button, input, textarea { font: inherit; color: inherit; }
+    button { appearance: none; }
+    ::selection { background: #d9dde3; }
+
+    .workbench {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      height: 100%;
+      min-height: 0;
+      padding: 16px 20px 20px;
+    }
+
+    /* Top bar */
+    .topbar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-width: 0;
+      padding: 12px 16px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; flex: 1 1 240px; min-width: 0; }
+    .brand-mark {
+      flex: 0 0 auto;
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1;
+      user-select: none;
+    }
+    .brand-text { min-width: 0; }
+    .brand-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0.01em; }
+    .context {
+      margin: 2px 0 0;
+      overflow: hidden;
+      color: var(--text-sub);
+      font-size: 12px;
+      line-height: 1.5;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .toolbar { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+    .toolbar-label { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+    .icon-btn {
+      flex: 0 0 auto;
+      display: inline-grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--text-sub);
+      font-size: 24px;
+      line-height: 1;
+      cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
+
+    /* Buttons and form controls */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 8px 14px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.3;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-secondary { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
+    .btn-secondary:hover:not(:disabled) { background: var(--surface-hover); border-color: #b9c0c8; }
+    .btn:disabled { opacity: 0.52; cursor: not-allowed; }
+    .btn-block { width: 100%; }
+    .link-btn {
+      align-self: flex-start;
+      padding: 2px 0;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+    }
+    .link-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    input:focus-visible, textarea:focus-visible { outline-offset: 1px; }
+
+    input[type="text"], textarea {
+      display: block;
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    input[type="text"] { min-height: 38px; padding: 8px 10px; }
+    textarea {
+      min-height: 240px;
+      padding: 10px 12px;
+      overflow: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre;
+      resize: vertical;
+      tab-size: 2;
+    }
+    input[type="text"]::placeholder, textarea::placeholder { color: var(--text-faint); opacity: 1; }
+    input[type="text"]:disabled, textarea:disabled { background: #f4f5f7; color: var(--text-muted); cursor: not-allowed; }
+
+    /* Shared panels */
+    .workspace {
+      flex: 1 1 auto;
+      display: grid;
+      grid-template-columns: clamp(208px, 19vw, 244px) minmax(0, 1fr) clamp(296px, 28vw, 344px);
+      gap: 16px;
+      align-items: stretch;
+      min-height: 0;
+      min-width: 0;
+    }
+    .panel {
+      min-width: 0;
+      min-height: 0;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .panel-head {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 16px 16px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-head h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
+    .count, .state-label { flex: 0 0 auto; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+
+    .banner {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px 10px 14px;
+      border: 1px solid var(--error-border);
+      border-left-width: 4px;
+      border-radius: 8px;
+      background: var(--error-bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    .banner-text { min-width: 0; overflow-wrap: anywhere; }
+    .banner-close {
+      flex: 0 0 auto;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-sub);
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .banner-close:hover { background: #e8e9eb; }
+
+    /* Gallery */
+    .gallery { display: flex; flex-direction: column; overflow: hidden; }
+    .gallery-notice {
+      flex-direction: column;
+      gap: 8px;
+      margin: 12px 12px 0;
+      padding: 10px 12px;
+      border: 1px solid var(--error-border);
+      border-radius: 8px;
+      background: var(--error-bg);
+      color: var(--text-sub);
+      font-size: 12px;
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+    }
+    .gallery-list {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-height: 0;
+      padding: 8px;
+      overflow-y: auto;
+    }
+    .gallery-empty {
+      margin: 0;
+      padding: 16px 16px 8px;
+      color: var(--text-sub);
+      font-size: 12px;
+      line-height: 1.75;
+    }
+    .gallery-item {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    .gallery-item:hover:not(:disabled) { background: var(--surface-subtle); }
+    .gallery-item.is-active { background: var(--surface-active); border-color: var(--border-strong); }
+    .gallery-item:disabled { opacity: 0.62; cursor: default; }
+    .gallery-item-title {
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .gallery-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: #f0f2f4;
+      color: var(--text-sub);
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: nowrap;
+    }
+    .pill.is-confirmed { background: #e4e7ea; color: var(--text); font-weight: 600; }
+
+    /* Preview stage */
+    .stage { display: flex; flex-direction: column; overflow: hidden; }
+    .stage-head {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      min-width: 0;
+      padding: 16px 20px 12px;
+    }
+    .stage-heading { min-width: 0; }
+    .eyebrow { margin: 0 0 4px; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
+    .stage-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+    .badges { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+    .stage-body { flex: 1 1 auto; display: flex; min-height: 0; padding: 0 20px 20px; }
+    .empty-state {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 240px;
+      padding: 32px 24px;
+      border: 1px dashed var(--border-strong);
+      border-radius: 10px;
+      background: var(--surface-subtle);
+      text-align: center;
+    }
+    .empty-mark { margin-bottom: 4px; color: var(--text-faint); font-size: 28px; line-height: 1; user-select: none; }
+    .empty-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.45; }
+    .empty-text { max-width: 390px; margin: 0; color: var(--text-sub); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
+    .loading-state {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 240px;
+      padding: 32px 24px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-subtle);
+      text-align: center;
+    }
+    .spinner {
+      width: 36px;
+      height: 36px;
+      margin-bottom: 8px;
+      border: 3px solid #dfe3e8;
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 900ms linear infinite;
+    }
+    .loading-title { display: flex; align-items: baseline; justify-content: center; gap: 2px; margin: 0; font-size: 16px; font-weight: 600; line-height: 1.45; }
+    .loading-dots { display: inline-flex; gap: 1px; min-width: 18px; }
+    .loading-dots span { animation: dot-pulse 1.2s ease-in-out infinite; }
+    .loading-dots span:nth-child(2) { animation-delay: 150ms; }
+    .loading-dots span:nth-child(3) { animation-delay: 300ms; }
+    .loading-elapsed { margin: 0; color: var(--text-sub); font-size: 14px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+    .loading-note { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+    .preview-wrap { flex: 1 1 auto; display: flex; min-width: 0; min-height: 0; }
+    .preview {
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+      min-height: 0;
+      padding: 24px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #ffffff;
+      color: var(--text-muted);
+    }
+    .preview svg { display: block; flex: 0 0 auto; width: 100%; max-width: 100%; height: auto; margin: auto; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes dot-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+
+    /* Editor */
+    .editor { display: flex; flex-direction: column; overflow: hidden; }
+    .editor-empty { padding: 16px; }
+    .editor-form {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-height: 0;
+      padding: 16px;
+      overflow-y: auto;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .field label { color: var(--text-sub); font-size: 12px; font-weight: 600; line-height: 1.5; }
+    .field-hint { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+    .field-error {
+      margin: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--error-border);
+      border-radius: 8px;
+      background: var(--error-bg);
+      color: var(--text);
+      font-size: 12px;
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    .revise-block { display: flex; flex-direction: column; gap: 8px; }
+    .revise-block .field { margin-bottom: 0; }
+    .advanced { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
+    .advanced summary {
+      padding: 12px 14px;
+      border-radius: 10px;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.5;
+      cursor: pointer;
+      user-select: none;
+    }
+    .advanced-body { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+    .editor-feedback {
+      margin: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: #f1f3f5;
+      color: var(--text-sub);
+      font-size: 12px;
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    .insert-box { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+    .insert-box h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.45; }
+
+    @media (max-width: 860px) {
+      html, body { height: auto; min-height: 100%; }
+      body { overflow: auto; }
+      .workbench { height: auto; min-height: 100vh; padding: 12px; gap: 12px; }
+      .topbar { flex-wrap: wrap; gap: 12px; padding: 12px; }
+      .brand { flex: 1 1 100%; }
+      .toolbar { flex: 1 1 auto; justify-content: flex-start; }
+      .icon-btn { margin-left: auto; }
+      .workspace { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+      .gallery { overflow: visible; }
+      .gallery-list { flex: 0 1 auto; max-height: 224px; overflow-y: auto; }
+      .stage { min-height: 420px; }
+      .stage-body { min-height: 320px; }
+      .editor { overflow: visible; }
+      .editor-form { overflow: visible; }
+    }
+    @media (max-width: 520px) {
+      .workbench { padding: 8px; gap: 8px; }
+      .topbar { padding: 12px; }
+      .stage-head { flex-wrap: wrap; padding: 16px 12px 12px; }
+      .badges { justify-content: flex-start; }
+      .stage-body { padding: 0 12px 12px; }
+      .panel-head { padding: 16px 12px 12px; }
+      .editor-form { padding: 12px; }
+      .preview { padding: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .spinner, .loading-dots span { animation-duration: 1ms; animation-iteration-count: 1; }
+      .btn, .icon-btn, .gallery-item { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="workbench" id="workbench">
+    <header class="topbar" aria-label="数学插图工具栏">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">∑</div>
+        <div class="brand-text">
+          <h1 class="brand-title">数学插图</h1>
+          <p class="context" id="contextText" title="">请从笔记页的按钮打开</p>
+        </div>
+      </div>
+      <div class="toolbar" id="toolbar" role="group" aria-label="新画一张" hidden>
+        <span class="toolbar-label" id="toolbarLabel">新画一张</span>
+        <button type="button" class="btn btn-secondary" id="btnArgument" hidden>逻辑图</button>
+        <button type="button" class="btn btn-secondary" id="btnCommutative" hidden>交换图</button>
+        <button type="button" class="btn btn-secondary" id="btnMindmap" hidden>本章思维导图</button>
+      </div>
+      <button type="button" class="icon-btn" id="btnClose" aria-label="关闭" title="关闭">×</button>
+    </header>
+
+    <div class="banner" id="banner" role="alert" hidden>
+      <span class="banner-text" id="bannerText"></span>
+      <button type="button" class="banner-close" id="btnBannerDismiss" aria-label="关闭错误提示" title="关闭错误提示">×</button>
+    </div>
+
+    <main class="workspace" id="workspace">
+      <aside class="panel gallery" aria-labelledby="galleryTitle">
+        <div class="panel-head">
+          <h2 id="galleryTitle">本章图库</h2>
+          <span class="count" id="galleryCount"></span>
+        </div>
+        <div class="gallery-notice" id="galleryNotice" hidden>
+          <span id="galleryNoticeText"></span>
+          <button type="button" class="link-btn" id="btnGalleryRetry">重试</button>
+        </div>
+        <p class="gallery-empty" id="galleryEmpty">请从笔记页的按钮打开</p>
+        <div class="gallery-list" id="galleryList" aria-label="已保存的插图"></div>
+      </aside>
+
+      <section class="panel stage" id="stage" aria-labelledby="figureTitle">
+        <div class="stage-head">
+          <div class="stage-heading">
+            <p class="eyebrow" id="stageEyebrow">预览</p>
+            <h2 class="stage-title" id="figureTitle">还没有选中插图</h2>
+          </div>
+          <div class="badges" id="figureBadges" aria-label="图稿信息"></div>
+        </div>
+        <div class="stage-body" id="stageBody">
+          <div class="empty-state" id="stageEmpty">
+            <div class="empty-mark" aria-hidden="true">∑</div>
+            <p class="empty-title" id="stageEmptyTitle">请从笔记页的按钮打开</p>
+            <p class="empty-text" id="stageEmptyText">在笔记页的卡片或章节顶部点击插图按钮，就能在这里生成和编辑图稿。</p>
+          </div>
+          <div class="loading-state" id="stageLoading" hidden>
+            <div class="spinner" aria-hidden="true"></div>
+            <p class="loading-title" role="status" aria-live="polite">
+              <span id="loadingLabel">正在生成</span><span class="loading-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
+            </p>
+            <p class="loading-elapsed" id="elapsedRow">已等待 <span id="elapsedText">0 秒</span></p>
+            <p class="loading-note" id="loadingNote"></p>
+          </div>
+          <div class="preview-wrap" id="previewWrap" hidden>
+            <div class="preview" id="preview" aria-label="插图预览"></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel editor" aria-labelledby="editorTitle">
+        <div class="panel-head">
+          <h2 id="editorTitle">编辑图稿</h2>
+          <span class="state-label" id="editorState"></span>
+        </div>
+        <p class="field-hint editor-empty" id="editorEmpty">选中左侧图稿后，可在这里改标题、让 AI 修改，或直接编辑图的数据。</p>
+        <div class="editor-form" id="editorForm" hidden>
+          <div class="field">
+            <label for="titleInput">标题</label>
+            <input id="titleInput" type="text" maxlength="120" autocomplete="off" placeholder="给这张图起个标题">
+            <p class="field-error" id="titleError" role="alert" hidden></p>
+            <p class="field-hint">标题和 JSON 会一起保存：展开下方“高级”，点“应用并重绘”。</p>
+          </div>
+
+          <form class="revise-block" id="reviseForm" novalidate>
+            <div class="field">
+              <label for="instructionInput">修改要求</label>
+              <input id="instructionInput" type="text" autocomplete="off" placeholder="例如：把推导步骤写得更简洁">
+            </div>
+            <button type="submit" class="btn btn-secondary btn-block" id="btnRevise">让 AI 按这句话改</button>
+            <p class="field-error" id="reviseError" role="alert" hidden></p>
+          </form>
+
+          <details class="advanced" id="advancedPanel">
+            <summary>高级：直接编辑图的数据</summary>
+            <div class="advanced-body">
+              <div class="field">
+                <label for="docInput">图的数据（JSON）</label>
+                <textarea id="docInput" rows="14" spellcheck="false" wrap="off"></textarea>
+              </div>
+              <p class="field-error" id="editError" role="alert" hidden></p>
+              <button type="button" class="btn btn-secondary btn-block" id="btnApply">应用并重绘</button>
+              <p class="field-hint">保存前会把上面的标题写入 doc.title，并保存为草稿。</p>
+            </div>
+          </details>
+
+          <p class="editor-feedback" id="editorFeedback" role="status" aria-live="polite" hidden></p>
+
+          <section class="insert-box" id="insertBox" aria-labelledby="insertHeading">
+            <h3 id="insertHeading">插入笔记</h3>
+            <p class="field-hint" id="insertNote" aria-live="polite"></p>
+            <button type="button" class="btn btn-primary btn-block" id="btnInsert">确认插入笔记</button>
+          </section>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var ENDPOINTS = Object.freeze({
+        figures: '/math-figure/figures',
+        figure: '/math-figure/figure',
+        generate: '/math-figure/generate',
+        save: '/math-figure/save',
+        notebook: '/pdfdesk/notebook',
+      });
+      var KIND_LABELS = Object.freeze({
+        argument: '逻辑图',
+        commutative: '交换图',
+        mindmap: '思维导图',
+      });
+      var GENERATING_LABELS = Object.freeze({
+        argument: '正在生成逻辑图',
+        commutative: '正在生成交换图',
+        mindmap: '正在生成本章思维导图',
+      });
+      var STATUS_LABELS = Object.freeze({ draft: '草稿', confirmed: '已确认' });
+      var ACTION_KINDS = Object.freeze({
+        'ext-math-figure-logic': 'argument',
+        'ext-math-figure-commutative': 'commutative',
+        'ext-math-figure-mindmap': 'mindmap',
+      });
+      var NO_CONTEXT_TEXT = '请从笔记页的按钮打开';
+      var MINDMAP_INSERT_NOTE = '章导图保存在本章图库，从笔记页顶部按钮打开';
+      var INSERTED_TEXT = '已插入到笔记卡片下方';
+
+      /** Resolve one element once; the markup above is part of this same file. */
+      function byId(id) { return document.getElementById(id); }
+      var els = {
+        workbench: byId('workbench'),
+        contextText: byId('contextText'),
+        toolbar: byId('toolbar'),
+        toolbarLabel: byId('toolbarLabel'),
+        btnArgument: byId('btnArgument'),
+        btnCommutative: byId('btnCommutative'),
+        btnMindmap: byId('btnMindmap'),
+        btnClose: byId('btnClose'),
+        banner: byId('banner'),
+        bannerText: byId('bannerText'),
+        btnBannerDismiss: byId('btnBannerDismiss'),
+        galleryCount: byId('galleryCount'),
+        galleryNotice: byId('galleryNotice'),
+        galleryNoticeText: byId('galleryNoticeText'),
+        btnGalleryRetry: byId('btnGalleryRetry'),
+        galleryEmpty: byId('galleryEmpty'),
+        galleryList: byId('galleryList'),
+        stage: byId('stage'),
+        stageEyebrow: byId('stageEyebrow'),
+        figureTitle: byId('figureTitle'),
+        figureBadges: byId('figureBadges'),
+        stageEmpty: byId('stageEmpty'),
+        stageEmptyTitle: byId('stageEmptyTitle'),
+        stageEmptyText: byId('stageEmptyText'),
+        stageLoading: byId('stageLoading'),
+        loadingLabel: byId('loadingLabel'),
+        elapsedRow: byId('elapsedRow'),
+        elapsedText: byId('elapsedText'),
+        loadingNote: byId('loadingNote'),
+        previewWrap: byId('previewWrap'),
+        preview: byId('preview'),
+        editorState: byId('editorState'),
+        editorEmpty: byId('editorEmpty'),
+        editorForm: byId('editorForm'),
+        titleInput: byId('titleInput'),
+        titleError: byId('titleError'),
+        reviseForm: byId('reviseForm'),
+        instructionInput: byId('instructionInput'),
+        btnRevise: byId('btnRevise'),
+        reviseError: byId('reviseError'),
+        advancedPanel: byId('advancedPanel'),
+        docInput: byId('docInput'),
+        editError: byId('editError'),
+        btnApply: byId('btnApply'),
+        editorFeedback: byId('editorFeedback'),
+        insertBox: byId('insertBox'),
+        insertNote: byId('insertNote'),
+        btnInsert: byId('btnInsert'),
+      };
+
+      /*
+       * `epoch` changes whenever a new open event (or a parent close) arrives.
+       * Every async continuation checks it before touching state, so an older
+       * chapter's slow response can never repaint the newer workbench.
+       */
+      var state = {
+        epoch: 0,
+        controller: null,
+        context: null,
+        gallery: [],
+        galleryLoaded: false,
+        galleryLoading: false,
+        galleryError: '',
+        gallerySeq: 0,
+        figure: null,
+        selectedId: '',
+        busy: null, // null | 'generate' | 'revise' | 'select' | 'save' | 'insert'
+        loading: null, // { label, note, startedAt: number|null, timer: number|null }
+        banner: '',
+        fieldErrors: { title: '', edit: '', revise: '' },
+        editorFeedback: '',
+        // Set only when add-block succeeded but the follow-up confirmed save failed.
+        pendingConfirm: null, // { figureId, doc, address } | null
+        lastSvg: null,
+      };
+
+      function emptyContext() {
+        return { bookId: '', code: '', address: '', cardText: '', action: '' };
+      }
+
+      /** Convert an untrusted postMessage payload into plain, trimmed context. */
+      function normalizeOpenPayload(raw) {
+        var p = raw !== null && typeof raw === 'object' ? raw : {};
+        return {
+          bookId: typeof p.bookId === 'string' ? p.bookId.trim() : '',
+          code: typeof p.code === 'string' ? p.code.trim() : '',
+          address: typeof p.address === 'string' ? p.address.trim() : '',
+          cardText: typeof p.text === 'string' ? p.text : '',
+          action: typeof p.action === 'string' ? p.action.trim() : '',
+        };
+      }
+
+      function contextReady() {
+        return !!(state.context && state.context.bookId && state.context.code);
+      }
+
+      function kindLabel(kind) {
+        return KIND_LABELS[kind] || '插图';
+      }
+
+      function statusLabel(status) {
+        return status === 'confirmed' ? '已确认' : '草稿';
+      }
+
+      /** The address a card-scoped figure belongs to, with context as fallback. */
+      function figureAddress(figure) {
+        if (figure && typeof figure.address === 'string' && figure.address.trim() !== '') {
+          return figure.address.trim();
+        }
+        if (state.context && typeof state.context.address === 'string' && state.context.address !== '') {
+          return state.context.address;
+        }
+        return '';
+      }
+
+      function figureInputTitle(figure) {
+        if (!figure) return '';
+        if (typeof figure.title === 'string' && figure.title !== '') return figure.title;
+        if (figure.doc && typeof figure.doc === 'object' && typeof figure.doc.title === 'string') return figure.doc.title;
+        return '';
+      }
+
+      function figureDisplayTitle(figure) {
+        return figureInputTitle(figure) || '未命名插图';
+      }
+
+      function prettyDoc(doc) {
+        try {
+          var text = JSON.stringify(doc, null, 2);
+          return typeof text === 'string' ? text : '';
+        } catch (_) {
+          return '';
+        }
+      }
+
+      function sentence(text) {
+        var trimmed = String(text || '').trim();
+        if (trimmed === '') return '';
+        return /[。！？.!?]$/.test(trimmed) ? trimmed : trimmed + '。';
+      }
+
+      function isAbortError(error) {
+        return !!(error && (error.name === 'AbortError' || error.isAbort === true));
+      }
+
+      function abortReason() {
+        var error = new Error('请求已取消');
+        error.name = 'AbortError';
+        error.isAbort = true;
+        return error;
+      }
+
+      /**
+       * Fetch same-origin JSON with no cache. HTTP errors and `{ok:false}` take
+       * the server's `error.message` verbatim; transport failures get a short
+       * Chinese message. Aborts are marked so callers can stay silent.
+       */
+      async function requestJson(path, options) {
+        var opts = options || {};
+        var init = {
+          method: opts.method || 'GET',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          signal: opts.signal,
+        };
+        if (opts.body !== undefined) {
+          init.headers['Content-Type'] = 'application/json';
+          init.body = JSON.stringify(opts.body);
+        }
+        var response;
+        try {
+          response = await fetch(path, init);
+        } catch (error) {
+          if (isAbortError(error)) throw abortReason();
+          throw new Error('网络连接失败，请检查后重试。');
+        }
+        var data = null;
+        try {
+          data = await response.json();
+        } catch (error) {
+          if (isAbortError(error)) throw abortReason();
+          data = null;
+        }
+        if (!response.ok || data === null || data.ok !== true) {
+          var apiMessage = data && data.error && typeof data.error.message === 'string'
+            ? data.error.message.trim()
+            : '';
+          var requestError = new Error(apiMessage || ('请求失败（HTTP ' + response.status + '），请稍后重试。'));
+          requestError.status = response.status;
+          requestError.code = data && data.error ? data.error.code : undefined;
+          throw requestError;
+        }
+        return data;
+      }
+
+      function expectFigure(data) {
+        if (!data || typeof data !== 'object' || !data.figure || typeof data.figure !== 'object') {
+          throw new Error('服务返回的数据格式不完整，请稍后重试。');
+        }
+        return data.figure;
+      }
+
+      function stopLoadingTimer() {
+        if (state.loading && state.loading.timer !== null) {
+          window.clearInterval(state.loading.timer);
+          state.loading.timer = null;
+        }
+      }
+
+      function updateElapsedText() {
+        if (!state.loading || state.loading.startedAt === null) return;
+        var seconds = Math.max(0, Math.floor((Date.now() - state.loading.startedAt) / 1000));
+        els.elapsedText.textContent = String(seconds) + ' 秒';
+      }
+
+      /** Start the stage loader. Only generation-style waits display seconds. */
+      function startLoading(label, note, startedAt) {
+        stopLoadingTimer();
+        state.loading = {
+          label: label,
+          note: note || '',
+          startedAt: typeof startedAt === 'number' ? startedAt : null,
+          timer: null,
+        };
+        if (state.loading.startedAt !== null) {
+          updateElapsedText();
+          state.loading.timer = window.setInterval(updateElapsedText, 500);
+        }
+      }
+
+      function clearBusy() {
+        stopLoadingTimer();
+        state.busy = null;
+        state.loading = null;
+      }
+
+      function setBanner(text) {
+        state.banner = text || '';
+        els.banner.hidden = state.banner === '';
+        els.bannerText.textContent = state.banner;
+      }
+
+      function setFieldError(field, message) {
+        state.fieldErrors[field] = message || '';
+        renderFieldErrors();
+      }
+
+      function renderFieldErrors() {
+        els.titleError.hidden = state.fieldErrors.title === '';
+        els.titleError.textContent = state.fieldErrors.title;
+        els.editError.hidden = state.fieldErrors.edit === '';
+        els.editError.textContent = state.fieldErrors.edit;
+        els.reviseError.hidden = state.fieldErrors.revise === '';
+        els.reviseError.textContent = state.fieldErrors.revise;
+      }
+
+      function renderEditorFeedback() {
+        var show = state.editorFeedback !== '' && !!state.figure;
+        els.editorFeedback.hidden = !show;
+        els.editorFeedback.textContent = show ? state.editorFeedback : '';
+      }
+
+      function renderContextAndToolbar() {
+        var ready = contextReady();
+        var text = NO_CONTEXT_TEXT;
+        if (ready) {
+          text = state.context.bookId + ' · ' + state.context.code;
+          if (state.context.address) text += ' · ' + state.context.address;
+        }
+        els.contextText.textContent = text;
+        els.contextText.title = text;
+        els.toolbar.hidden = !ready;
+        els.btnArgument.hidden = !(ready && state.context.address);
+        els.btnCommutative.hidden = !(ready && state.context.address);
+        els.btnMindmap.hidden = !ready;
+        var disabled = !!state.busy || !ready;
+        els.btnArgument.disabled = disabled;
+        els.btnCommutative.disabled = disabled;
+        els.btnMindmap.disabled = disabled;
+      }
+
+      /** Rebuild the gallery in exactly the order the API returned. */
+      function renderGallery() {
+        var ready = contextReady();
+        if (!ready) {
+          els.galleryCount.textContent = '';
+        } else if (state.galleryLoading) {
+          els.galleryCount.textContent = state.galleryLoaded ? state.gallery.length + ' 张' : '载入中';
+        } else {
+          els.galleryCount.textContent = state.galleryLoaded ? state.gallery.length + ' 张' : '';
+        }
+
+        var showNotice = ready && state.galleryError !== '';
+        els.galleryNotice.hidden = !showNotice;
+        els.galleryNoticeText.textContent = showNotice ? sentence('图库载入失败：' + state.galleryError) : '';
+        els.btnGalleryRetry.disabled = state.galleryLoading;
+
+        var fragment = document.createDocumentFragment();
+        state.gallery.forEach(function (meta) {
+          if (!meta || typeof meta !== 'object') return;
+          var id = typeof meta.id === 'string' ? meta.id : '';
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'gallery-item';
+          button.setAttribute('data-id', id);
+          if (id !== '' && id === state.selectedId) {
+            button.classList.add('is-active');
+            button.setAttribute('aria-current', 'true');
+          }
+          button.disabled = !!state.busy || id === '';
+
+          var title = document.createElement('span');
+          title.className = 'gallery-item-title';
+          title.textContent = typeof meta.title === 'string' && meta.title !== '' ? meta.title : '未命名插图';
+
+          var metaLine = document.createElement('span');
+          metaLine.className = 'gallery-item-meta';
+          var kind = document.createElement('span');
+          kind.className = 'pill';
+          kind.textContent = kindLabel(meta.kind);
+          var status = document.createElement('span');
+          status.className = 'pill' + (meta.status === 'confirmed' ? ' is-confirmed' : '');
+          status.textContent = statusLabel(meta.status);
+          metaLine.appendChild(kind);
+          metaLine.appendChild(status);
+
+          button.appendChild(title);
+          button.appendChild(metaLine);
+          fragment.appendChild(button);
+        });
+        els.galleryList.replaceChildren(fragment);
+
+        var emptyText = '';
+        if (!ready) {
+          emptyText = NO_CONTEXT_TEXT;
+        } else if (state.gallery.length === 0 && state.galleryError === '') {
+          emptyText = state.galleryLoading
+            ? '正在载入图库…'
+            : '本章图库还是空的。用顶部按钮新画一张，图稿会自动保存在这里。';
+        }
+        els.galleryEmpty.hidden = emptyText === '';
+        els.galleryEmpty.textContent = emptyText;
+      }
+
+      /** Update the preview stage. The trusted renderer SVG is the only innerHTML. */
+      function renderStage() {
+        var loading = state.loading;
+        var figure = state.figure;
+        var ready = contextReady();
+        els.stage.setAttribute('aria-busy', loading ? 'true' : 'false');
+
+        if (loading) {
+          els.stageEmpty.hidden = true;
+          els.previewWrap.hidden = true;
+          els.stageLoading.hidden = false;
+          els.stageEyebrow.textContent = '请稍候';
+          els.figureTitle.textContent = loading.label;
+          els.figureBadges.replaceChildren();
+          els.loadingLabel.textContent = loading.label;
+          els.loadingNote.textContent = loading.note;
+          els.elapsedRow.hidden = loading.startedAt === null;
+          if (loading.startedAt !== null) updateElapsedText();
+          return;
+        }
+
+        els.stageLoading.hidden = true;
+        if (figure) {
+          els.stageEmpty.hidden = true;
+          els.previewWrap.hidden = false;
+          els.stageEyebrow.textContent = '插图预览';
+          els.figureTitle.textContent = figureDisplayTitle(figure);
+
+          var badges = document.createDocumentFragment();
+          var kindBadge = document.createElement('span');
+          kindBadge.className = 'pill';
+          kindBadge.textContent = kindLabel(figure.kind);
+          var statusBadge = document.createElement('span');
+          statusBadge.className = 'pill' + (figure.status === 'confirmed' ? ' is-confirmed' : '');
+          statusBadge.textContent = statusLabel(figure.status);
+          badges.appendChild(kindBadge);
+          badges.appendChild(statusBadge);
+          els.figureBadges.replaceChildren(badges);
+
+          var svg = typeof figure.svg === 'string' ? figure.svg : '';
+          if (state.lastSvg !== svg) {
+            if (svg !== '') {
+              els.preview.innerHTML = svg; // trusted SVG from our validator/renderer
+              state.lastSvg = svg;
+              var root = els.preview.querySelector('svg');
+              if (root) {
+                root.style.display = 'block';
+                root.style.width = '100%';
+                root.style.maxWidth = '100%';
+                root.style.height = 'auto';
+                if (!root.hasAttribute('preserveAspectRatio')) {
+                  root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+                }
+              }
+            } else {
+              els.preview.replaceChildren();
+              state.lastSvg = null;
+            }
+          }
+          return;
+        }
+
+        els.previewWrap.hidden = true;
+        els.stageEmpty.hidden = false;
+        els.stageEyebrow.textContent = '预览';
+        els.figureTitle.textContent = '还没有选中插图';
+        els.figureBadges.replaceChildren();
+        if (!ready) {
+          els.stageEmptyTitle.textContent = NO_CONTEXT_TEXT;
+          els.stageEmptyText.textContent = '在笔记页的卡片或章节顶部点击插图按钮，就能在这里生成和编辑图稿。';
+        } else {
+          els.stageEmptyTitle.textContent = '从一张数学插图开始';
+          els.stageEmptyText.textContent = '点击顶部“新画一张”里的按钮，或选择左侧已保存的图稿。';
+        }
+      }
+
+      /** Controls in the editor reflect the current figure, scope, status, and busy state. */
+      function renderEditorState() {
+        var figure = state.figure;
+        var ready = contextReady();
+        var busy = !!state.busy;
+        els.editorEmpty.hidden = !!figure;
+        els.editorForm.hidden = !figure;
+        if (!figure) {
+          els.editorState.textContent = '';
+          els.editorEmpty.textContent = ready
+            ? '选中左侧图稿后，可在这里改标题、让 AI 修改，或直接编辑图的数据。'
+            : NO_CONTEXT_TEXT;
+          return;
+        }
+
+        els.editorState.textContent = statusLabel(figure.status) + ' · ' + kindLabel(figure.kind);
+        els.titleInput.disabled = busy;
+        els.instructionInput.disabled = busy;
+        els.btnRevise.disabled = busy;
+        els.btnRevise.textContent = state.busy === 'revise' ? 'AI 正在修改…' : '让 AI 按这句话改';
+        els.docInput.disabled = busy;
+        els.btnApply.disabled = busy;
+        els.btnApply.textContent = state.busy === 'save' ? '正在应用…' : '应用并重绘';
+
+        var address = figureAddress(figure);
+        var isMindmap = figure.kind === 'mindmap';
+        var insertable = !isMindmap && address !== '';
+        els.insertBox.hidden = false;
+
+        if (isMindmap) {
+          els.btnInsert.hidden = true;
+          els.insertNote.textContent = MINDMAP_INSERT_NOTE;
+          return;
+        }
+        if (!insertable) {
+          els.btnInsert.hidden = true;
+          els.insertNote.textContent = '这张图没有关联笔记卡片，保存在本章图库中。';
+          return;
+        }
+
+        var pending = state.pendingConfirm && state.pendingConfirm.figureId === figure.id
+          && figure.status !== 'confirmed';
+        els.btnInsert.hidden = false;
+
+        if (figure.status === 'confirmed') {
+          els.insertNote.textContent = INSERTED_TEXT;
+          els.btnInsert.disabled = true;
+          els.btnInsert.textContent = '已插入笔记';
+          return;
+        }
+        if (pending) {
+          els.insertNote.textContent = '图已写入笔记，但确认状态尚未保存。重试只会补存状态，不会重复插入。';
+          els.btnInsert.disabled = busy;
+          els.btnInsert.textContent = state.busy === 'insert' ? '正在保存确认…' : '重试保存确认';
+          return;
+        }
+        els.insertNote.textContent = '插入前会自动保存当前图稿，可在笔记卡片下方查看。';
+        els.btnInsert.disabled = busy;
+        els.btnInsert.textContent = state.busy === 'insert' ? '正在插入…' : '确认插入笔记';
+      }
+
+      function renderAll() {
+        renderContextAndToolbar();
+        setBanner(state.banner);
+        renderGallery();
+        renderStage();
+        renderEditorState();
+        renderFieldErrors();
+        renderEditorFeedback();
+      }
+
+      /**
+       * Adopt a figure returned by an API call. Form fields are repopulated here
+       * and nowhere else, so idle re-renders never overwrite what is being typed.
+       */
+      function showFigure(figure, options) {
+        var opts = options || {};
+        state.figure = figure && typeof figure === 'object' ? figure : null;
+        state.selectedId = state.figure && typeof state.figure.id === 'string' ? state.figure.id : '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = typeof opts.feedback === 'string' ? opts.feedback : '';
+        els.titleInput.value = figureInputTitle(state.figure);
+        els.docInput.value = state.figure ? prettyDoc(state.figure.doc) : '';
+        els.instructionInput.value = '';
+
+        // Keep the one partial-insertion record in sync with this figure's latest doc.
+        if (state.pendingConfirm) {
+          if (state.figure && state.pendingConfirm.figureId === state.figure.id) {
+            if (state.figure.status === 'confirmed') {
+              state.pendingConfirm = null;
+            } else {
+              state.pendingConfirm = {
+                figureId: state.figure.id,
+                doc: state.figure.doc,
+                address: figureAddress(state.figure) || state.pendingConfirm.address,
+              };
+            }
+          }
+        }
+        renderAll();
+      }
+
+      function invalidateRequests() {
+        state.epoch += 1;
+        if (state.controller) {
+          try { state.controller.abort(); } catch (_) { /* already settled */ }
+        }
+        stopLoadingTimer();
+        state.controller = new AbortController();
+        state.gallerySeq += 1;
+        state.busy = null;
+        state.loading = null;
+      }
+
+      /** Reset every piece of per-open state, without touching anything outside this frame. */
+      function resetForContext(context) {
+        invalidateRequests();
+        state.context = context;
+        state.gallery = [];
+        state.galleryLoaded = false;
+        state.galleryLoading = false;
+        state.galleryError = '';
+        state.figure = null;
+        state.selectedId = '';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        state.pendingConfirm = null;
+        state.lastSvg = null;
+        els.preview.replaceChildren();
+        els.titleInput.value = '';
+        els.docInput.value = '';
+        els.instructionInput.value = '';
+        els.advancedPanel.open = false;
+        renderAll();
+      }
+
+      async function loadGallery(epoch) {
+        if (epoch !== state.epoch) return;
+        var context = state.context;
+        if (!contextReady()) { renderGallery(); return; }
+        var seq = ++state.gallerySeq;
+        var signal = state.controller.signal;
+        state.galleryLoading = true;
+        state.galleryError = '';
+        renderGallery();
+        try {
+          var query = new URLSearchParams({ book: context.bookId, code: context.code }).toString();
+          var data = await requestJson(ENDPOINTS.figures + '?' + query, { signal: signal });
+          if (epoch !== state.epoch || seq !== state.gallerySeq) return;
+          state.gallery = Array.isArray(data.items) ? data.items : [];
+          state.galleryLoaded = true;
+          state.galleryError = '';
+        } catch (error) {
+          if (epoch !== state.epoch || seq !== state.gallerySeq || isAbortError(error)) return;
+          state.galleryError = error.message || '请求失败，请稍后重试。';
+        } finally {
+          if (epoch === state.epoch && seq === state.gallerySeq) {
+            state.galleryLoading = false;
+            renderGallery();
+          }
+        }
+      }
+
+      /** Create a brand-new figure of one kind. A second click during a request is ignored. */
+      async function generateNew(kind) {
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!contextReady() || state.busy || !GENERATING_LABELS[kind]) return;
+        if (kind !== 'mindmap' && !context.address) return;
+
+        state.busy = 'generate';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        startLoading(GENERATING_LABELS[kind], 'AI 正在整理结构，通常需要几十秒。', Date.now());
+        renderAll();
+
+        var body = { book: context.bookId, code: context.code, kind: kind };
+        if (kind !== 'mindmap') body.address = context.address;
+        try {
+          var data = await requestJson(ENDPOINTS.generate, {
+            method: 'POST',
+            body: body,
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          var figure = expectFigure(data);
+          clearBusy();
+          state.banner = '';
+          showFigure(figure, { feedback: '' });
+          void loadGallery(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.banner = sentence('生成失败：' + error.message)
+            + (state.figure ? '原来的图稿仍保留，可以再点一次按钮重试。' : '可以再点一次按钮重试。');
+          renderAll();
+        }
+      }
+
+      /** Load one saved figure from the gallery; never starts generation. */
+      async function selectFigure(id) {
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!contextReady() || state.busy || typeof id !== 'string' || id === '') return;
+
+        state.busy = 'select';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        startLoading('正在载入图稿', '正在读取已保存的插图。', null);
+        renderAll();
+        try {
+          var query = new URLSearchParams({ book: context.bookId, code: context.code, id: id }).toString();
+          var data = await requestJson(ENDPOINTS.figure + '?' + query, {
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          var figure = expectFigure(data);
+          clearBusy();
+          showFigure(figure, { feedback: '' });
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.banner = sentence('图稿载入失败：' + error.message);
+          renderAll();
+        }
+      }
+
+      /** Send the current doc plus a natural-language change request to the AI endpoint. */
+      async function reviseFigure() {
+        var figure = state.figure;
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!figure || !contextReady() || state.busy) return;
+        var instruction = els.instructionInput.value.trim();
+        if (instruction === '') {
+          setFieldError('revise', '请先填写修改要求。');
+          els.instructionInput.focus();
+          return;
+        }
+
+        var address = figureAddress(figure);
+        var body = {
+          book: context.bookId,
+          code: context.code,
+          kind: figure.kind,
+          current: figure.doc,
+          instruction: instruction,
+        };
+        if (address !== '') body.address = address;
+
+        state.busy = 'revise';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        startLoading('正在按你的要求修改', 'AI 正在重画这张图，通常需要几十秒。', Date.now());
+        renderAll();
+        try {
+          var data = await requestJson(ENDPOINTS.generate, {
+            method: 'POST',
+            body: body,
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          var next = expectFigure(data);
+          clearBusy();
+          state.banner = '';
+          showFigure(next, { feedback: '已按修改要求生成新版本。' });
+          void loadGallery(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.banner = sentence('AI 修改失败：' + error.message)
+            + (state.figure ? '原来的图稿仍保留，可以稍后重试。' : '');
+          renderAll();
+        }
+      }
+
+      /** Parse the advanced JSON, put the title input into doc.title, then save as draft. */
+      async function applyJsonEdit() {
+        var figure = state.figure;
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!figure || !contextReady() || state.busy) return;
+
+        var doc;
+        try {
+          doc = JSON.parse(els.docInput.value);
+        } catch (error) {
+          setFieldError('edit', 'JSON 解析失败：' + (error && error.message ? error.message : '格式有误'));
+          els.docInput.focus();
+          return;
+        }
+        if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) {
+          setFieldError('edit', '图的数据必须是一个 JSON 对象（不能是数组或单个值）。');
+          els.docInput.focus();
+          return;
+        }
+        var title = els.titleInput.value.trim();
+        if (title === '') {
+          setFieldError('title', '请填写标题。');
+          els.titleInput.focus();
+          return;
+        }
+        if (title.length > 120) {
+          setFieldError('title', '标题最多 120 个字符。');
+          els.titleInput.focus();
+          return;
+        }
+        doc.title = title;
+
+        state.busy = 'save';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        renderAll();
+        try {
+          var data = await requestJson(ENDPOINTS.save, {
+            method: 'POST',
+            body: { book: context.bookId, code: context.code, doc: doc, status: 'draft' },
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          var next = expectFigure(data);
+          clearBusy();
+          state.banner = '';
+          showFigure(next, { feedback: '已应用修改，并保存为草稿。' });
+          void loadGallery(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.banner = sentence('保存失败：' + error.message) + '图的数据仍保留在编辑框里，修改后可再试。';
+          renderAll();
+        }
+      }
+
+      function notifyParentInserted(bookId, code, address) {
+        if (!window.parent || window.parent === window) return;
+        try {
+          window.parent.postMessage({
+            type: 'pdfdesk-ext:inserted',
+            payload: { bookId: bookId, code: code, address: address },
+          }, '*');
+        } catch (_) {
+          // A detached parent frame must not undo a note insertion that already succeeded.
+        }
+      }
+
+      /**
+       * Insert the selected card-scoped figure beneath its note card.
+       *   a. save draft; b. add a figure block through the notebook API;
+       *   c. save confirmed; then tell the parent to refresh the open note.
+       * If b succeeds and c fails, keep a pendingConfirm record so a retry only
+       * re-saves the confirmation and never inserts a duplicate block.
+       */
+      async function insertFigure() {
+        var context = state.context;
+        var epoch = state.epoch;
+        if (!contextReady() || state.busy) return;
+        var figure = state.figure;
+        if (!figure || figure.kind === 'mindmap' || figure.status === 'confirmed') return;
+        var address = figureAddress(figure);
+        if (address === '') return;
+
+        var pending = state.pendingConfirm && state.pendingConfirm.figureId === figure.id
+          ? state.pendingConfirm
+          : null;
+        var retryingConfirm = !!(pending && pending.doc);
+
+        state.busy = 'insert';
+        state.banner = '';
+        state.fieldErrors = { title: '', edit: '', revise: '' };
+        state.editorFeedback = '';
+        renderAll();
+
+        var draft = figure;
+        var doc = figure.doc;
+        var targetAddress = address;
+
+        if (!retryingConfirm) {
+          // a. Save draft first so the SVG / doc written to disk is current.
+          try {
+            var draftData = await requestJson(ENDPOINTS.save, {
+              method: 'POST',
+              body: { book: context.bookId, code: context.code, doc: figure.doc, status: 'draft' },
+              signal: state.controller.signal,
+            });
+            if (epoch !== state.epoch) return;
+            draft = expectFigure(draftData);
+            if (typeof draft.id !== 'string' || draft.id === '') {
+              throw new Error('保存结果缺少图稿 id，无法插入笔记。');
+            }
+            doc = draft.doc && typeof draft.doc === 'object' ? draft.doc : figure.doc;
+            targetAddress = figureAddress(draft) || address;
+            state.figure = draft;
+            state.selectedId = draft.id;
+          } catch (error) {
+            if (epoch !== state.epoch || isAbortError(error)) return;
+            clearBusy();
+            state.banner = sentence('插入前保存草稿失败：' + error.message) + '尚未插入笔记，图稿仍可继续编辑。';
+            renderAll();
+            return;
+          }
+
+          // b. Append the figure block below the card. The address is the figure's
+          // own card address (falling back to the open card context).
+          var markdown = '![图](' + draft.id + '.svg)';
+          try {
+            await requestJson(ENDPOINTS.notebook, {
+              method: 'POST',
+              body: {
+                action: 'add-block',
+                book: context.bookId,
+                code: context.code,
+                address: targetAddress,
+                block: { type: 'figure', title: draft.title || '图', text: markdown },
+              },
+              signal: state.controller.signal,
+            });
+            if (epoch !== state.epoch) return;
+          } catch (error) {
+            if (epoch !== state.epoch || isAbortError(error)) return;
+            clearBusy();
+            state.banner = sentence('插入笔记失败：' + error.message) + '图稿已保存为草稿，仍可继续编辑或重试。';
+            renderAll();
+            void loadGallery(epoch);
+            return;
+          }
+
+          // The note has changed from here on, even if the confirmation save fails.
+          state.pendingConfirm = { figureId: draft.id, doc: doc, address: targetAddress };
+          notifyParentInserted(context.bookId, context.code, targetAddress);
+        } else {
+          doc = pending.doc;
+          targetAddress = pending.address || address;
+        }
+
+        // c. Mark the stored figure as confirmed.
+        try {
+          var confirmedData = await requestJson(ENDPOINTS.save, {
+            method: 'POST',
+            body: { book: context.bookId, code: context.code, doc: doc, status: 'confirmed' },
+            signal: state.controller.signal,
+          });
+          if (epoch !== state.epoch) return;
+          var confirmed = expectFigure(confirmedData);
+          clearBusy();
+          state.banner = '';
+          showFigure(confirmed, { feedback: '' });
+          void loadGallery(epoch);
+        } catch (error) {
+          if (epoch !== state.epoch || isAbortError(error)) return;
+          clearBusy();
+          state.figure = draft;
+          state.selectedId = draft.id || state.selectedId;
+          state.banner = sentence('图已写入笔记，但保存“已确认”状态失败：' + error.message)
+            + '图稿仍可继续编辑，可点“重试保存确认”补存状态。';
+          renderAll();
+          void loadGallery(epoch);
+        }
+      }
+
+      function handleOpen(payload) {
+        var context = normalizeOpenPayload(payload);
+        resetForContext(context);
+        if (!contextReady()) return;
+
+        var epoch = state.epoch;
+        void loadGallery(epoch);
+
+        var autoKind = ACTION_KINDS[context.action] || null;
+        if (autoKind === 'mindmap' || (autoKind !== null && context.address !== '')) {
+          void generateNew(autoKind); // opening this action is the user's consent
+        }
+      }
+
+      function handleParentClose() {
+        resetForContext(emptyContext());
+      }
+
+      // ---- Event wiring -------------------------------------------------------
+
+      els.btnArgument.addEventListener('click', function () {
+        if (state.busy) return;
+        void generateNew('argument');
+      });
+      els.btnCommutative.addEventListener('click', function () {
+        if (state.busy) return;
+        void generateNew('commutative');
+      });
+      els.btnMindmap.addEventListener('click', function () {
+        if (state.busy) return;
+        void generateNew('mindmap');
+      });
+      els.btnClose.addEventListener('click', function () {
+        window.parent.postMessage({ type: 'pdfdesk-ext:close' }, '*');
+      });
+      els.btnBannerDismiss.addEventListener('click', function () {
+        setBanner('');
+      });
+      els.btnGalleryRetry.addEventListener('click', function () {
+        if (state.galleryLoading) return;
+        void loadGallery(state.epoch);
+      });
+      els.galleryList.addEventListener('click', function (event) {
+        var target = event.target && typeof event.target.closest === 'function'
+          ? event.target.closest('button.gallery-item')
+          : null;
+        if (!target || target.disabled || state.busy) return;
+        var id = target.getAttribute('data-id');
+        if (id) void selectFigure(id);
+      });
+      els.reviseForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (state.busy) return;
+        void reviseFigure();
+      });
+      els.btnApply.addEventListener('click', function () {
+        if (state.busy) return;
+        void applyJsonEdit();
+      });
+      els.btnInsert.addEventListener('click', function () {
+        if (state.busy) return;
+        void insertFigure();
+      });
+
+      els.titleInput.addEventListener('input', function () {
+        if (state.fieldErrors.title !== '') setFieldError('title', '');
+      });
+      els.docInput.addEventListener('input', function () {
+        if (state.fieldErrors.edit !== '') setFieldError('edit', '');
+      });
+      els.instructionInput.addEventListener('input', function () {
+        if (state.fieldErrors.revise !== '') setFieldError('revise', '');
+      });
+
+      window.addEventListener('message', function (event) {
+        if (event.source !== window.parent) return;
+        var data = event.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'pdfdesk-ext:open') {
+          handleOpen(data.payload);
+        } else if (data.type === 'pdfdesk-ext:close') {
+          handleParentClose();
+        }
+      });
+
+      // Initial paint before any open message: a calm, content-only workbench.
+      resetForContext(emptyContext());
+    })();
+  </script>
+</body>
+</html>

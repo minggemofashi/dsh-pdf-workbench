@@ -82,7 +82,8 @@ const IMAGE_TYPES = new Map([
   ['webp', 'image/webp'],
   ['gif', 'image/gif'],
   ['bmp', 'image/bmp'],
-  ['avif', 'image/avif'],
+ ['avif', 'image/avif'],
+ ['svg', 'image/svg+xml'],
 ])
 
 /** The print helper; fixed content, no network, no state that outlives a print. */
@@ -1611,6 +1612,9 @@ const CALLOUT_STYLES = new Map([
   ['题干', { slug: 'stmt', label: '题干', prefix: '', mode: 'title' }],
   ['缺口', { slug: 'gap', label: '缺口', prefix: '', mode: 'title' }],
   ['出处', { slug: 'source', label: '出处', prefix: '', mode: 'title' }],
+  // A companion illustration inserted below a note card: the caption is the
+  // block's own title and the body is its Markdown image.
+  ['图', { slug: 'figure', label: '', prefix: '', mode: 'title' }],
   // Not a printed card: `note-projection.js` writes `> [!锚]` for a source
   // address that has no note content, and the CSS below makes it invisible but
   // still a real element at its place in the document, so a deep link to it
@@ -2103,7 +2107,7 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
     + `${anchor.hidden ? ' pdfdesk-hidden' : ''}${anchor.skeleton ? ' pdfdesk-co--skeleton' : ''}`
     + groupClass
   const actions = env.pdfdesk.actions === true
-  const button = actions ? noteActionButton(callout, anchor) : ''
+  const button = actions ? noteActionButton(callout, anchor, env) : ''
   const blockButton = actions ? noteBlockButton(anchor) : ''
   const againButton = actions ? answerAgainButton(anchor) : ''
   const solveButton = actions ? exerciseSolveButton(callout, anchor) : ''
@@ -2642,6 +2646,10 @@ const ACT_ICON_PATHS = Object.freeze({
     + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
   // 重新生成: a ring arrow, the answer block's way back through the same action.
   again: '<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>',
+  // 逻辑图: two premises feeding one conclusion.
+  logic: '<rect x="3.2" y="4" width="5.2" height="3.4" rx="1"/><rect x="15.6" y="16.6" width="5.2" height="3.4" rx="1"/>'
+    + '<rect x="3.2" y="16.6" width="5.2" height="3.4" rx="1"/><path d="M8.4 5.7h2.1c2.5 0 4.6 1 4.6 4.2v6.7"/>'
+    + '<path d="M8.4 18.3h2.1c2.5 0 4.6-1 4.6-4.2v-1.3"/>',
   // 聊天: a chat bubble with the round's arrow — the shape the 习题 circle wore
   // while that round wrote the whole page. The circle itself is 生成解答 now and
   // wears the spark above; the bubble stays part of the icon vocabulary.
@@ -2826,11 +2834,15 @@ const ENTRY_ACTIONS = Object.freeze([
  * @param {{ address: string, anchorId: boolean, skeleton?: boolean }} anchor - the card's anchor attributes.
  * @returns {string} the button row HTML, or '' when the entry gets none.
  */
-function noteActionButton(callout, anchor) {
+function noteActionButton(callout, anchor, env) {
   // A 待写 skeleton row is not an entry yet: the two actions would start a round
   // about text nobody has written, so they stay off until the section is written.
   if (anchor.anchorId !== true || anchor.skeleton === true || !ACT_CALLOUT_SLUGS.has(callout.style.slug)) return ''
-  const buttons = ENTRY_ACTIONS.map(act => actButtonHtml(act, anchor.address, ''))
+  const extra = env !== null && env !== undefined && env.pdfdesk !== null && env.pdfdesk !== undefined
+    && Array.isArray(env.pdfdesk.entryActions)
+    ? env.pdfdesk.entryActions
+    : []
+  const buttons = [...ENTRY_ACTIONS, ...extra].map(act => actButtonHtml(act, anchor.address, ''))
   return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
@@ -3146,6 +3158,29 @@ function pageActionHtml(action) {
   }
   if (buttons.length === 0) return ''
   return `<div class="pdfdesk-page-act">${buttons.join('')}</div>`
+}
+
+/**
+ * Render chapter/page-level actions registered by an optional companion bundle.
+ *
+ * The buttons use the same `data-pdfdesk-action` bridge contract as the note's
+ * own actions; the companion owns what each `ext-` id means. Only the bridge's
+ * complete document may show them, never a print page or a bare fragment.
+ * @param {unknown} actions - registered `{ action, label, title? }` descriptors.
+ * @returns {string} the button bar, or '' when no complete descriptor exists.
+ */
+function extensionPageActionsHtml(actions) {
+  const buttons = []
+  for (const entry of Array.isArray(actions) ? actions : []) {
+    if (entry === null || typeof entry !== 'object') continue
+    const action = typeof entry.action === 'string' ? entry.action.trim() : ''
+    const label = typeof entry.label === 'string' ? entry.label.replace(/\s+/gu, ' ').trim().slice(0, 80) : ''
+    if (!/^ext-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(action) || label === '') continue
+    const title = typeof entry.title === 'string' && entry.title.trim() !== '' ? entry.title.trim().slice(0, 80) : label
+    buttons.push(`<button type="button" class="pdfdesk-ext-btn" data-pdfdesk-action="${escapeAttr(action)}"`
+      + ` data-pdfdesk-text="${escapeAttr(label)}" title="${escapeAttr(title)}">${escapeHtml(label)}</button>`)
+  }
+  return buttons.length === 0 ? '' : `<div class="pdfdesk-ext-bar">${buttons.join('')}</div>`
 }
 
 /**
@@ -4149,7 +4184,7 @@ async function loadImage(reference, assetDir) {
   const extension = extname(target).replace(/^\./u, '').toLowerCase()
   const mime = IMAGE_TYPES.get(extension)
   if (mime === undefined) {
-    return { ok: false, reason: extension === 'svg' ? '暂不内联 SVG' : '不支持的图片格式' }
+    return { ok: false, reason: '不支持的图片格式' }
   }
   const path = isAbsolute(target) ? target : resolve(assetDir === '' ? process.cwd() : assetDir, target)
   try {
@@ -4892,6 +4927,26 @@ body { color: var(--note-text);
   padding-right: 86px; }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block) > .pdfdesk-co-title {
   padding-right: 112px; }
+/* A companion may add a third (or fourth) entry action. Each extra 22px circle
+   and its 4px gap needs 26px more reserve on the title row; the original
+   two-button rules above stay untouched for every page without a companion. */
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
+  padding-right: 86px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
+  padding-right: 112px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
+  padding-right: 112px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group.pdfdesk-example-group-act):has(> .pdfdesk-act-block):has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act) > .pdfdesk-act:nth-child(3)) > .pdfdesk-co-title {
+  padding-right: 138px; }
+/* Companion-owned page actions are ordinary text buttons at the top of a note
+   page; they use the same bridge contract as every other in-page action. */
+.pdfdesk-doc .pdfdesk-ext-bar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.pdfdesk-doc .pdfdesk-ext-btn { display: inline-flex; align-items: center; min-height: 28px; padding: 4px 12px;
+  border: 1px solid var(--note-border, currentColor); border-radius: 7px; background: transparent;
+  color: var(--note-text); font: inherit; font-size: 13px; line-height: 1.4; cursor: pointer; }
+.pdfdesk-doc .pdfdesk-ext-btn:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); }
+.pdfdesk-doc .pdfdesk-ext-btn:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+.pdfdesk-doc .pdfdesk-co--figure > .pdfdesk-image { display: block; max-width: 100%; height: auto; margin: 4px auto 8px; }
 /* A hidden block stays in the full view — the reader hid it, not deleted it —
    so it keeps its content and only its type and body go quiet. The card has no
    frame to dim, so the title row's bar turns dashed; its control is left at
@@ -5039,6 +5094,7 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-act-group { display: none; }
   .pdfdesk-doc .pdfdesk-sec-act { display: none; }
   .pdfdesk-doc .pdfdesk-page-act { display: none; }
+  .pdfdesk-doc .pdfdesk-ext-bar { display: none; }
   /* A card's 「跳到这条回答」 is a screen affordance: paper drops its row. */
   .pdfdesk-doc .pdfdesk-co-chat-row { display: none; }
   /* The note page's cards keep their edge on paper but lose the screen wash;
@@ -5494,6 +5550,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       actions: options.actions === true,
       pageStem: typeof options.pageStem === 'string' && LINK_STEM.test(options.pageStem) ? options.pageStem : '',
       chatStack: [],
+      entryActions: Array.isArray(options.entryActions) ? options.entryActions : [],
     },
   }
   const prepared = prepareDocumentSource(markdown)
@@ -5576,8 +5633,10 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     tocOpen: options.tocOpen,
     actions: options.bridge === true,
     pageStem: options.pageStem,
+    entryActions: options.entryActions,
   })
-  const body = injectSectionActions(fragment.body, options.sectionActions)
+  const body = (options.bridge === true ? extensionPageActionsHtml(options.extensionPageActions) : '')
+    + injectSectionActions(fragment.body, options.sectionActions)
     + (options.bridge === true ? pageActionHtml(options.pageAction) : '')
   const hasMath = body.includes('class="katex')
   const mathCss = hasMath

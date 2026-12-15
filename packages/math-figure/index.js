@@ -35,6 +35,7 @@ import {
   FIGURE_TYPES,
   figureType,
 } from './src/types.js'
+import { ILLUSTRATION_EXTENSION, ILLUSTRATION_PREFIX, createIllustrationService } from './src/illustration-service.js'
 
 /** Plugin name shown by the loader. */
 export const name = 'math-figure'
@@ -258,8 +259,32 @@ function createVisibility(ctx) {
  */
 export function apply(ctx) {
   const tools = ctx.tools ?? ctx.get('tools')
-  if (tools === undefined || tools === null || typeof tools.register !== 'function') return
-  const tool = createFigureTool(ctx)
-  const visible = createVisibility(ctx)
-  ctx.effect(() => tools.register(tool, { when: async context => visible(context?.agent) }), 'math-figure: figure_render tool')
+  if (tools !== undefined && tools !== null && typeof tools.register === 'function') {
+    const tool = createFigureTool(ctx)
+    const visible = createVisibility(ctx)
+    ctx.effect(() => tools.register(tool, { when: async context => visible(context?.agent) }), 'math-figure: figure_render tool')
+  }
+
+  // The optional illustration workbench: note-page actions plus its own
+  // self-contained page and JSON routes. Both are optional capabilities on the
+  // host: an environment without the web carrier (tests, CLI-only installs)
+  // keeps the figure tool above without failing to load.
+  const desk = ctx.get('pdfdesk')
+  if (desk !== undefined && desk !== null && typeof desk.registerNoteExtension === 'function') {
+    ctx.effect(() => desk.registerNoteExtension(ILLUSTRATION_EXTENSION), 'math-figure: note actions')
+  }
+  let webServer
+  try {
+    webServer = ctx.get('webServer')
+  } catch {
+    webServer = undefined
+  }
+  if (webServer !== undefined && webServer !== null && typeof webServer.register === 'function') {
+    const illustrations = createIllustrationService(ctx)
+    ctx.effect(() => webServer.register({
+      kind: 'prefix',
+      path: ILLUSTRATION_PREFIX,
+      handler: illustrations.handle,
+    }), 'math-figure: illustration routes')
+  }
 }
