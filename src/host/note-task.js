@@ -1108,6 +1108,83 @@ export function parseLocateAnswer(output) {
 }
 
 /**
+ * The chat's protocol fences (`pdfdesk-card`, `pdfdesk-solutions`). They are
+ * transport for the bubble and its buttons, never note content: a locate task
+ * receives the whole assistant answer, so the Host has to take them out before
+ * the answer feeds a prompt or is written as `qa.fields.answer` (2026-12-15).
+ */
+const NOTE_PROTOCOL_FENCE_TAGS = Object.freeze(['pdfdesk-card', 'pdfdesk-solutions'])
+
+/** The opening line of a protocol fence: ```tag / ~~~tag, ≤3 leading spaces. */
+const NOTE_FENCE_OPEN = /^\s{0,3}(\x60{3,}|~{3,})\s*([A-Za-z][A-Za-z0-9-]*)\s*$/iu
+
+/**
+ * Whether one line closes a fence opened with `marker` (same rule as the chat's
+ * `scanFences` in `src/client/features/chat/card.js`).
+ * @param {string} line - one source line.
+ * @param {string} marker - the opening run (``` or ~~~).
+ * @returns {boolean} true for a closing fence.
+ */
+function isNoteClosingFence(line, marker) {
+  const text = String(line ?? '').trim()
+  if (text === '') return false
+  const char = marker[0]
+  let run = 0
+  while (run < text.length && text[run] === char) run += 1
+  return run >= marker.length && text.slice(run).trim() === ''
+}
+
+/**
+ * Remove the chat protocol fences from one locate answer, using the same line
+ * rules as the chat bubble's `scanFences`: both ``` / ~~~ markers, ≤3 leading
+ * spaces on the opener, either tag case, and an unclosed protocol fence removes
+ * everything to the end. Ordinary code fences and their bodies stay untouched.
+ * A text without a protocol fence is returned exactly as it came in (no trim,
+ * no line-ending or blank-line rewriting).
+ * @param {unknown} source - the assistant answer as the chat sent it.
+ * @returns {string} the answer without protocol fence blocks.
+ */
+function stripNoteProtocolFences(source) {
+  const original = typeof source === 'string' ? source : ''
+  if (original === '') return original
+  const lines = original.replace(/\r\n?/gu, '\n').split('\n')
+  const kept = []
+  let blocks = 0
+  let index = 0
+  while (index < lines.length) {
+    const open = NOTE_FENCE_OPEN.exec(lines[index])
+    if (open === null) {
+      kept.push(lines[index])
+      index += 1
+      continue
+    }
+    if (!NOTE_PROTOCOL_FENCE_TAGS.includes(String(open[2]).toLowerCase())) {
+      // Another language's fence (` ```js `): code, not a protocol block.
+      kept.push(lines[index])
+      index += 1
+      continue
+    }
+    const marker = open[1]
+    let cursor = index + 1
+    let closed = false
+    while (cursor < lines.length) {
+      if (isNoteClosingFence(lines[cursor], marker)) {
+        closed = true
+        break
+      }
+      cursor += 1
+    }
+    blocks += 1
+    index = closed ? cursor + 1 : cursor
+    // The fence leaves one blank line where it stood, so the words before and
+    // after it stay separate paragraphs instead of merging.
+    kept.push('')
+  }
+  if (blocks === 0) return original
+  return kept.join('\n').replace(/\n{3,}/gu, '\n\n').trim()
+}
+
+/**
  * The user turn that asks where one answer belongs (2026-12-14).
  *
  * 「收入笔记」 used to derive the address from the answer's own words
@@ -1129,7 +1206,7 @@ export function parseLocateAnswer(output) {
 export function locateTaskPrompt(input) {
   const value = isRecord(input) ? input : {}
   const index = buildNoteIndex(value.source)
-  const text = typeof value.text === 'string' ? value.text.trim() : ''
+  const text = stripNoteProtocolFences(typeof value.text === 'string' ? value.text : '').trim()
   const hint = typeof value.hint === 'string' ? value.hint.trim() : ''
   const title = [value.bookTitle, value.chapterTitle]
     .filter(part => typeof part === 'string' && part !== '')
@@ -3195,7 +3272,7 @@ async function runLocateTask(task) {
         type: 'qa',
         fields: {
           question: task.hint,
-          answer: String(task.text).slice(0, NOTE_FIELD_LIMIT),
+          answer: stripNoteProtocolFences(String(task.text)).slice(0, NOTE_FIELD_LIMIT),
         },
       }],
     }, task.source, { knownAddresses })
@@ -3652,6 +3729,13 @@ export async function startNoteTask(input) {
   const kind = input.kind === 'absorb'
     ? 'absorb'
     : input.kind === 'answer' ? 'answer' : input.kind === 'locate' ? 'locate' : 'generate'
+  // A locate request carries the chat answer exactly as the bubble received it,
+  // protocol fences included. Strip them before everything else reads the text
+  // (single-flight match, preflight size check, prompt and stored answer), so
+  // one task and its retry see the same clean answer (2026-12-15).
+  if (kind === 'locate' && typeof input.text === 'string') {
+    input = { ...input, text: stripNoteProtocolFences(input.text) }
+  }
   // `scope` is additive: absent means the whole chapter, exactly as before. An
   // explicit unknown value is refused instead of silently starting a (much more
   // expensive) whole-chapter run.

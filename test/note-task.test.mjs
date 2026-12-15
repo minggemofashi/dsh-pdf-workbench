@@ -2785,6 +2785,177 @@ ok('a rerun fills missing classes without duplicating the first block',
     listed.address === 'thm-thm-1.1' && listed.label === '', listed)
 }
 
+/* ------- locate answers that still carry the chat's protocol fences (2026-12-15) -- */
+{
+  // The chat sends the assistant message verbatim, so a locate answer ends in
+  // the same `pdfdesk-card` fence the bubble hides. It is transport, not note
+  // content: neither the locate prompt nor the stored qa.answer may carry it.
+  const body = '这一章的框架从静电力出发，再用电场强度、高斯定理、环路定理和电势逐步搭起来。'
+  const cardJson = '{"address":"s-p1-1","blocks":[{"type":"qa","fields":{"question":"协议问题","answer":"协议答案"}}]}'
+  const cardFenced = [body, '', '```pdfdesk-card', cardJson, '```'].join('\n')
+  const cardHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const cardStart = await startLocate(cardHarness, 'c19', { text: cardFenced, hint: '例 1 那里' })
+  ok('a locate request with a pdfdesk-card fence is accepted',
+    cardStart.ok === true && typeof cardStart.taskId === 'string', cardStart)
+  const cardTask = await waitTask(cardHarness, cardStart.taskId, 'done')
+  const cardNotebook = await readChapterNotebook(null, 'c19')
+  const cardBlock = cardOf(cardNotebook, 'thm-ex-1').blocks.find(block => block.type === 'qa'
+    && block.fields.answer === body)
+  ok('the located qa answer drops the pdfdesk-card fence and keeps the complete body',
+    cardTask.address === 'thm-ex-1' && cardBlock !== undefined
+    && cardBlock.fields.answer === body
+    && !cardBlock.fields.answer.includes('```') && !cardBlock.fields.answer.includes('pdfdesk-card')
+    && !cardBlock.fields.answer.includes('协议问题') && !cardBlock.fields.answer.includes('"blocks"'),
+    cardBlock === undefined ? cardNotebook : cardBlock.fields)
+  ok('the cleaned qa card still uses the reader hint as its question',
+    cardBlock !== undefined && cardBlock.fields.question === '例 1 那里', cardBlock)
+  const cardPrompt = cardHarness.state.messages[0].content[0].text
+  ok('the locate prompt carries the answer body but not the pdfdesk-card protocol JSON',
+    cardPrompt.includes(body) && !cardPrompt.includes('pdfdesk-card')
+    && !cardPrompt.includes('协议问题') && !cardPrompt.includes(cardJson), cardPrompt.slice(-700))
+  const c19source = await readSource(library, 'book1', 'c19')
+  const directPrompt = locateTaskPrompt({ source: c19source, text: cardFenced, hint: '例 1 那里' }).prompt
+  ok('locateTaskPrompt itself drops the protocol fence from the answer it prints',
+    directPrompt.includes(body) && !directPrompt.includes('pdfdesk-card')
+    && !directPrompt.includes('协议问题') && !directPrompt.includes(cardJson), directPrompt.slice(-700))
+
+  // The solutions fence is a protocol block too (one scanner, both tags).
+  const solutionsBody = '解答围栏前的正文同样完整保留。'
+  const solutionsJson = '{"address":"thm-ex-1","segments":[{"address":"thm-exr-1.2","body":"解答正文"}]}'
+  const solutionsFenced = [solutionsBody, '', '```pdfdesk-solutions', solutionsJson, '```'].join('\n')
+  const solutionsHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const solutionsStart = await startLocate(solutionsHarness, 'c19', { text: solutionsFenced, hint: '例 1 那里' })
+  const solutionsTask = await waitTask(solutionsHarness, solutionsStart.taskId, 'done')
+  const solutionsNotebook = await readChapterNotebook(null, 'c19')
+  const solutionsBlocks = cardOf(solutionsNotebook, 'thm-ex-1').blocks
+    .filter(block => block.type === 'qa' && block.fields.answer === solutionsBody)
+  ok('a pdfdesk-solutions fence is stripped too and the answer body is kept',
+    solutionsTask.address === 'thm-ex-1' && solutionsBlocks.length === 1
+    && !solutionsBlocks[0].fields.answer.includes('pdfdesk-solutions')
+    && !solutionsBlocks[0].fields.answer.includes('解答正文')
+    && !solutionsHarness.state.messages[0].content[0].text.includes('pdfdesk-solutions'), solutionsBlocks.length)
+
+  // Ordinary code fences are content, not protocol: both ``` and ~~~ blocks
+  // stay verbatim (their language info never matches either protocol tag).
+  const codeAnswer = [
+    '先看这段条件分支的写法：',
+    '',
+    '```js',
+    'const pair = (x) => x * 2',
+    'console.log(pair(21))',
+    '```',
+    '',
+    '再看一个普通的波浪线代码块：',
+    '',
+    '~~~python',
+    'value = 42',
+    'print(value)',
+    '~~~',
+    '',
+    '正文结尾。',
+  ].join('\n')
+  const codeHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const codeStart = await startLocate(codeHarness, 'c19', { text: codeAnswer, hint: '例 1 那里' })
+  const codeTask = await waitTask(codeHarness, codeStart.taskId, 'done')
+  const codeNotebook = await readChapterNotebook(null, 'c19')
+  const codeBlock = cardOf(codeNotebook, 'thm-ex-1').blocks.find(block => block.type === 'qa'
+    && block.fields.answer.includes('const pair'))
+  ok('ordinary ```js and ~~~ code blocks are preserved verbatim in the stored answer',
+    codeTask.address === 'thm-ex-1' && codeBlock !== undefined && codeBlock.fields.answer === codeAnswer
+    && codeBlock.fields.answer.includes('```js') && codeBlock.fields.answer.includes('~~~python'), codeBlock)
+  ok('an answer carrying only ordinary code fences reaches the prompt unchanged',
+    codeHarness.state.messages[0].content[0].text.includes(codeAnswer), codeHarness.state.messages[0].content[0].text.slice(-700))
+
+  // No protocol fence at all: the answer is returned exactly as it came in
+  // (interior blank lines are not collapsed and nothing is trimmed beyond the
+  // request's own trim).
+  const plainAnswer = '第一段保留。\n\n\n第二段保留。'
+  const plainHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const plainStart = await startLocate(plainHarness, 'c19', { text: plainAnswer, hint: '例 1 那里' })
+  await waitTask(plainHarness, plainStart.taskId, 'done')
+  const plainNotebook = await readChapterNotebook(null, 'c19')
+  const plainBlock = cardOf(plainNotebook, 'thm-ex-1').blocks.find(block => block.type === 'qa'
+    && block.fields.answer.includes('第一段保留'))
+  ok('an answer without a protocol fence is stored byte-for-byte unchanged',
+    plainBlock !== undefined && plainBlock.fields.answer === plainAnswer
+    && plainHarness.state.messages[0].content[0].text.includes(plainAnswer), plainBlock)
+
+  // A half-written (unclosed) protocol fence removes everything from its opener
+  // to the end, just like the live-streaming chat scanner.
+  const unclosedFenced = [body, '', '```pdfdesk-card', '{"address":"thm-ex-1","blocks":[{"type":"qa",'].join('\n')
+  const unclosedHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const unclosedStart = await startLocate(unclosedHarness, 'c19', { text: unclosedFenced, hint: '例 1 那里' })
+  await waitTask(unclosedHarness, unclosedStart.taskId, 'done')
+  const unclosedNotebook = await readChapterNotebook(null, 'c19')
+  const unclosedBlock = cardOf(unclosedNotebook, 'thm-ex-1').blocks.find(block => block.type === 'qa'
+    && block.fields.answer === body)
+  ok('an unclosed protocol fence is stripped with its partial JSON and the body is kept',
+    unclosedBlock !== undefined
+    && !unclosedHarness.state.messages[0].content[0].text.includes('pdfdesk-card')
+    && !unclosedHarness.state.messages[0].content[0].text.includes('{"address":"thm-ex-1","blocks"'),
+    unclosedBlock)
+
+  // An opener indented by up to three spaces still opens a protocol fence.
+  const indentedBody = '缩进围栏前的正文保留。'
+  const indentedFenced = [indentedBody, '', '  ```pdfdesk-card', cardJson, '  ```'].join('\n')
+  const indentedHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const indentedStart = await startLocate(indentedHarness, 'c19', { text: indentedFenced, hint: '例 1 那里' })
+  await waitTask(indentedHarness, indentedStart.taskId, 'done')
+  const indentedNotebook = await readChapterNotebook(null, 'c19')
+  const indentedBlock = cardOf(indentedNotebook, 'thm-ex-1').blocks.find(block => block.type === 'qa'
+    && block.fields.answer === indentedBody)
+  ok('a protocol fence with a line-leading indent (≤3 spaces) is stripped',
+    indentedBlock !== undefined
+    && !indentedHarness.state.messages[0].content[0].text.includes('pdfdesk-card'), indentedBlock)
+
+  // Strip first, then cap at the block field limit: a 9000-character body is
+  // stored as its first 8000 characters, never as fence JSON.
+  const longBody = '长'.repeat(9000)
+  const longFenced = [longBody, '', '```pdfdesk-card', cardJson, '```'].join('\n')
+  const longHarness = makeHarness({ output: '地址：thm-ex-1\n条目：例 1' })
+  const longStart = await startLocate(longHarness, 'c19', { text: longFenced, hint: '例 1 那里' })
+  const longTask = await waitTask(longHarness, longStart.taskId, 'done')
+  const longNotebook = await readChapterNotebook(null, 'c19')
+  const longBlock = cardOf(longNotebook, 'thm-ex-1').blocks.find(block => block.type === 'qa'
+    && block.fields.answer.length === 8000)
+  ok('the stripped answer is then capped at NOTE_FIELD_LIMIT (8000 chars)',
+    longTask.address === 'thm-ex-1' && longBlock !== undefined
+    && longBlock.fields.answer === longBody.slice(0, 8000)
+    && !longBlock.fields.answer.includes('pdfdesk-card'), longBlock === undefined ? longNotebook : longBlock.fields.answer.length)
+
+  // One flight per clean answer: a retry carrying the raw fenced answer joins
+  // the live task started from the already-clean body (and vice versa), and
+  // firing the same raw answer again after done is skipped, not duplicated.
+  const dedupeBody = '同一条带围栏的回答在排队和重试时只应有一个任务、一份笔记。'
+  const dedupeFenced = [dedupeBody, '', '```pdfdesk-card', cardJson, '```'].join('\n')
+  await seedAnswerNotebook()
+  let releaseDedupe = null
+  const dedupeGate = new Promise(resolve => { releaseDedupe = resolve })
+  const dedupeLive = makeHarness({ output: '地址：thm-ex-1' })
+  dedupeLive.state.whenIdle = () => dedupeGate
+  const dedupeFirst = await startLocate(dedupeLive, 'c19', { text: dedupeFenced, hint: '例 1 那里' })
+  await waitForTask(dedupeLive, dedupeFirst.taskId, item => item.state === 'running')
+  const dedupeJoined = await startLocate(dedupeLive, 'c19', { text: dedupeBody, hint: '例 1 那里' })
+  ok('the raw fenced answer and its clean body join the same live locate task',
+    dedupeJoined.ok === true && dedupeJoined.taskId === dedupeFirst.taskId
+    && dedupeLive.state.created.length === 1 && dedupeLive.state.messages.length === 1,
+    { dedupeJoined, first: dedupeFirst, created: dedupeLive.state.created.length })
+  releaseDedupe()
+  await waitTask(dedupeLive, dedupeFirst.taskId, 'done')
+  const dedupeAgain = await startLocate(dedupeLive, 'c19', { text: dedupeFenced, hint: '例 1 那里' })
+  const dedupeAgainTask = await waitTask(dedupeLive, dedupeAgain.taskId, 'done')
+  const dedupeLog = await waitTaskLog(dedupeLive, dedupeAgain.taskId)
+  const dedupeNotebook = await readChapterNotebook(null, 'c19')
+  const dedupeBlocks = cardOf(dedupeNotebook, 'thm-ex-1').blocks
+    .filter(block => block.type === 'qa' && block.fields.answer === dedupeBody)
+  ok('repeating the raw fenced answer after done is skipped and leaves one clean qa block',
+    dedupeAgainTask.address === 'thm-ex-1' && dedupeLog.skipped === true
+    && dedupeBlocks.length === 1 && dedupeLive.state.created.length === 2,
+    { blocks: dedupeBlocks.length, skipped: dedupeLog.skipped, created: dedupeLive.state.created.length })
+  ok('the deduped task prompt never carries the protocol JSON',
+    dedupeLive.state.messages.every(message => !message.content[0].text.includes('pdfdesk-card')), dedupeLive.state.messages.length)
+}
+
 /* ------------------- 片 G: coverage + only (只补缺的地址) -- */
 {
   // 24 addresses in the section's window: the section card, 15 定理 and 8 习题.
