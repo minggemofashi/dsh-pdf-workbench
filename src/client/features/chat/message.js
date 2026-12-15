@@ -12,7 +12,9 @@
  *     the maths when the caller passes the loaded instance, the source text
  *     stays otherwise);
  *   - `http(s)` links only — a `javascript:`/`data:` URL and a local path are
- *     never turned into a link;
+ *     never turned into a link; the one extra scheme is `pdfdesk-page:<n>`,
+ *     the exam-review long form's link to a PDF page of this chapter, which
+ *     becomes a button that calls `onOpenPage(n)` (never an href);
  *   - one WeChat-style file card for a produced PDF of this chapter. The
  *     reference is resolved against the chapter's product list, and only the
  *     resolved product name is ever passed to the caller, never a path from
@@ -38,6 +40,22 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
     const CHAT_LINK = /^\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)$/u
 
     const CHAT_IMAGE = /^!\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)$/u
+
+    /** The internal page-link scheme: `pdfdesk-page:37` (no URL, no host part). */
+    const CHAT_PAGE_LINK = /^pdfdesk-page:([1-9][0-9]{0,5})$/u
+
+    /**
+     * The PDF page one `pdfdesk-page:` link names, or 0 when it names none.
+     *
+     * Only a bare decimal page number is accepted: no path, query, fragment or
+     * other host. The caller never turns this into an href; it is a button.
+     * @param {unknown} href - the Markdown link destination.
+     * @returns {number} the page (1..999999), or 0.
+     */
+    function chatPageLinkPage(href) {
+      const match = CHAT_PAGE_LINK.exec(typeof href === 'string' ? href.trim() : '')
+      return match === null ? 0 : Number(match[1])
+    }
 
     /** The canonical line `article_pdf` asks the model to paste. */
     const CHAT_FILE_LINE = /^文件\s*[：:]\s*\[([^\]]*)\]\(\s*(?:<([^>]*)>|([^)]*))\s*\)\s*$/u
@@ -303,7 +321,10 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
             continue
           }
           const href = link[2].trim()
-          if (/^https?:\/\/[^\s]+$/iu.test(href)) {
+          const page = chatPageLinkPage(href)
+          if (page > 0) {
+            parts.push({ type: 'page-link', label: link[1], page, href })
+          } else if (/^https?:\/\/[^\s]+$/iu.test(href)) {
             parts.push({ type: 'link', label: link[1], href })
           } else {
             // A local path or an unsupported scheme (`javascript:`, `data:`,
@@ -338,7 +359,7 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
      * `CHAT_INLINE_MAX_DEPTH` the run is emitted verbatim, so a pathological
      * source can never nest without end.
      * @param {unknown} text - one line or cell.
-     * @param {{ katex?: object | null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string }} options - the loaded KaTeX and this chapter's products.
+     * @param {{ katex?: object | null, products?: Array<{ name: string }>, onOpenFile?: Function, onOpenPage?: Function, openLabel?: string }} options - the loaded KaTeX, this chapter's products and the page-jump callback.
      * @param {string} keyPrefix - React key prefix for this run.
      * @param {number} [depth] - emphasis nesting level; `0` (default) at the call site.
      * @returns {Array<any>} nodes.
@@ -372,6 +393,29 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
             target: '_blank',
             rel: 'noopener noreferrer',
             style: { color: 'var(--pdf-accent)', textDecoration: 'underline' },
+          }, part.label)
+        }
+        if (part.type === 'page-link') {
+          // An internal page jump, not a URL: a button keeps the address bar
+          // clean and never lets the model invent href schemes.
+          return h('button', {
+            key,
+            type: 'button',
+            className: 'md-chat-page-link',
+            'data-chat-page': String(part.page),
+            style: {
+              display: 'inline',
+              padding: 0,
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--pdf-accent)',
+              textDecoration: 'underline',
+              font: 'inherit',
+              cursor: 'pointer',
+            },
+            onClick: () => {
+              if (typeof options.onOpenPage === 'function') options.onOpenPage(part.page)
+            },
           }, part.label)
         }
         return part.text
@@ -503,7 +547,7 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
      * One message as React nodes: block-level markdown, inline markdown,
      * formulas and the produced-file card.
      * @param {unknown} text - the message text.
-     * @param {{ katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string }} [options] - the loaded KaTeX, this chapter's products and the open verb.
+     * @param {{ katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, onOpenPage?: Function, openLabel?: string }} [options] - the loaded KaTeX, this chapter's products, the open verb and the page jump.
      * @returns {Array<any>} nodes, one per block.
      */
     function chatMessageNodes(text, options) {
@@ -520,4 +564,5 @@ export {
   chatInlineParts,
   chatMessageBlocks,
   chatMessageNodes,
+  chatPageLinkPage,
 }

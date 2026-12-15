@@ -655,7 +655,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
-     *   bookChapters?: Array<object>, onOpenAddress?: Function, onHtmlAction?: Function,
+     *   bookChapters?: Array<object>, onOpenAddress?: Function, onOpenPage?: Function, onHtmlAction?: Function,
      *   pageJump?: { index: number, page: number, nonce: number, tabId: string } | null,
      *   onPageJumpConsumed?: Function,
      *   noteRevision?: number, onNoteWritten?: Function,
@@ -977,6 +977,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // pane's index as the sender.
                   paneIndex: props.index,
                   onOpenAddress: props.onOpenAddress,
+                  // A 长文 page link jumps the other pane's PDF; the workspace's
+                  // own page-jump path owns the move.
+                  onOpenPage: (page, pageBookId, pageCode, pageTitle) => {
+                    if (typeof props.onOpenPage === 'function') props.onOpenPage(props.index, page, pageBookId, pageCode, pageTitle)
+                  },
                 })
                 // S2b: a produced HTML is the screen product. The Host serves
                 // the finished, self-contained page, so the pane embeds it in an
@@ -1099,7 +1104,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
-     *   bookChapters?: Array<object>, onNotice?: Function, onHtmlAction?: Function,
+     *   bookChapters?: Array<object>, onNotice?: Function, onOpenPage?: Function, onHtmlAction?: Function,
      *   noteRevision?: number, onNoteWritten?: Function,
      *   artifactRevision?: number, onArtifactWritten?: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
@@ -1301,6 +1306,47 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         jumpPane(targetPane, tab, wanted)
         return true
       }, [key, props.bookId, props.code, jumpPane])
+
+      /**
+       * A page link in this pane's chat (the 长文·细节 exam-review answer).
+       *
+       * The click targets the OTHER pane: the chat stays on screen and the
+       * chapter PDF shows beside it through the existing `openPdfAt` →
+       * `jumpPane` path (the viewer's own `goPage`). The page belongs to the
+       * chapter the conversation is on, which W3 lets differ from the
+       * workspace chapter; another chapter of the same book opens as a foreign
+       * reader tab exactly like an address jump. No new page state.
+       * @param {number} pane - the pane whose chat sent the click.
+       * @param {number} page - the PDF page (1-based).
+       * @param {string} bookId - the conversation's book.
+       * @param {string} code - the conversation's chapter.
+       * @param {string} title - the conversation's chapter title.
+       * @returns {void}
+       */
+      const openChatPage = useCallback((pane, page, bookId, code, title) => {
+        const wanted = Math.round(Number(page))
+        if (!Number.isFinite(wanted) || wanted < 1) return
+        const targetBook = typeof bookId === 'string' && bookId !== '' ? bookId : props.bookId
+        const targetCode = typeof code === 'string' && code !== '' ? code : props.code
+        if (targetBook !== props.bookId) return
+        if (targetCode !== props.code) {
+          const rows = Array.isArray(props.chapters) ? props.chapters : []
+          const row = rows.find(item => item !== null && typeof item === 'object' && String(item.code) === String(targetCode))
+          if (row === undefined) return
+          const hasFile = (typeof row.file === 'string' && row.file !== '')
+            || (typeof row.pdfPath === 'string' && row.pdfPath !== '')
+          if (!hasFile) return
+        }
+        addressRequest.current += 1
+        openPdfAt(
+          targetBook,
+          targetCode,
+          typeof title === 'string' && title !== '' ? title : targetCode,
+          wanted,
+          pane === 1 ? 0 : 1,
+          addressRequest.current,
+        )
+      }, [props.bookId, props.code, props.chapters, openPdfAt])
 
       const focus = useCallback(index => {
         dispatchWorkspace({ type: 'focusPane', chapter: key, pane: index })
@@ -1739,6 +1785,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
             onOpenAddress: openAddress,
+            onOpenPage: openChatPage,
             onHtmlAction: props.onHtmlAction,
             onOpenNotebook: openNotebook,
             onStartChat: startChat,
@@ -1801,6 +1848,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
             onOpenAddress: openAddress,
+            onOpenPage: openChatPage,
             onHtmlAction: props.onHtmlAction,
             onOpenNotebook: openNotebook,
             onStartChat: startChat,

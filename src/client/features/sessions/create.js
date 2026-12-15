@@ -529,6 +529,21 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
               }
             }
           }
+          // A scan prefix now makes its chapter map from usable OCR text when
+          // the Host finds it, so the recognition has to settle before the
+          // shared prefix is built (both the branch path and 新建前缀与 OCR).
+          // A failed or timed-out OCR still continues: the Host then finds no
+          // usable sidecar and falls back to the page-image path unchanged. The
+          // wait modal below stays up through both jobs; its OCR line shows the
+          // recognition progress.
+          let ocrResult = null
+          const waitForOcr = async () => {
+            if (ocrTarget === null) return null
+            const settled = await waitOcrSettled(ocrTarget)
+            ocrResult = settled
+            if (settled.state === 'timeout') showNotice(format('ocrGateTimeout'))
+            return settled
+          }
           // P3-2f (boss 2026-12-10 17:2x): 新建前缀与 OCR only builds the
           // chapter's shared base; each slot forks its own branch later from
           // the ready prefix. Returning here skips the brief, the title rename,
@@ -536,6 +551,7 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
           // modal, the notice and the jump — the `finally` below still clears
           // the creating flags, and a failure reaches the chat as 重试.
           if (prefixOnly) {
+            await waitForOcr()
             const shared = await ensureSharedPrefix(book.id, chapter.code)
             return shared.id
           }
@@ -616,6 +632,7 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
           let branchInfo = null
           let prefixConfirmed = true
           try {
+            await waitForOcr()
             branchInfo = await ensureSharedBranch(book.id, chapter.code, mode, brief, continuation >= 2)
             sessionId = branchInfo.id
           } catch (error) {
@@ -670,18 +687,17 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
                 cached: branchInfo === null || branchInfo.baseCreated !== true,
                 usage: branchInfo !== null && branchInfo.baseCreated === true ? branchInfo.usage ?? null : null,
                 ocr: ocrTarget,
-                awaitingOcr: gateOnOcr,
+                awaitingOcr: gateOnOcr && ocrResult === null,
                 onConfirm: () => {
                   setPrefixWait(null)
                   resolve(true)
                 },
               })
-              if (gateOnOcr && ocrTarget !== null) {
-                void waitOcrSettled(ocrTarget).then(result => {
+              if (gateOnOcr && ocrTarget !== null && ocrResult === null) {
+                void waitForOcr().then(result => {
                   setPrefixWait(previous => previous === null
                     ? null
                     : { ...previous, awaitingOcr: false, ocrResult: result })
-                  if (result.state === 'timeout') showNotice(format('ocrGateTimeout'))
                 })
               }
             })

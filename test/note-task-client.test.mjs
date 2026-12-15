@@ -242,6 +242,7 @@ ok('the start body carries the chapter and kind', JSON.stringify(startOk.calls[0
   book: 'book 1',
   code: 'c/01',
   replace: true,
+  choice: { mode: 'follow' },
 }))
 ok('every start asks the Host to replace the old guide blocks', startOk.calls[0].body.replace === true)
 
@@ -259,6 +260,7 @@ ok('a section start carries scope:section and the trimmed section',
     book: 'book-s1',
     code: 'c-s1',
     replace: true,
+    choice: { mode: 'follow' },
     scope: 'section',
     section: 's-4.1',
   }), sectionOk.calls[0].body)
@@ -270,6 +272,7 @@ ok('a blank section posts no scope and no section, exactly the whole-chapter bod
     book: 'book-s2',
     code: 'c-s2',
     replace: true,
+    choice: { mode: 'follow' },
   })
   && blankSection.calls[0].body.scope === undefined
   && blankSection.calls[0].body.section === undefined, blankSection.calls[0].body)
@@ -290,12 +293,14 @@ ok('a whole-chapter body is exactly kind/book/code/replace, byte for byte',
     book: 'book-s5',
     code: 'c-s5',
     replace: true,
+    choice: { mode: 'follow' },
   })
   && JSON.stringify(wholeOnly.calls[0].body) === JSON.stringify({
     kind: 'generate',
     book: 'book-s7',
     code: 'c-s7',
     replace: true,
+    choice: { mode: 'follow' },
   }), [wholeBody.calls[0].body, wholeOnly.calls[0].body])
 // 片 G: 「补齐缺的」 posts the same generate body plus the addresses it may
 // write. The list is trimmed and de-duplicated; an absent, empty or non-array
@@ -308,6 +313,7 @@ ok('only is trimmed and de-duplicated onto the generate body',
     book: 'book-o1',
     code: 'c-o1',
     replace: true,
+    choice: { mode: 'follow' },
     only: ['a', 'b'],
   }), onlyBody.calls[0].body)
 const emptyOnlyBody = recorder(() => response(202, { ok: true, taskId: 'task-empty-only' }))
@@ -318,6 +324,7 @@ ok('an empty only adds no key, exactly the old whole-chapter body',
     book: 'book-o2',
     code: 'c-o2',
     replace: true,
+    choice: { mode: 'follow' },
   }), emptyOnlyBody.calls[0].body)
 const nonListOnly = recorder(() => response(202, { ok: true, taskId: 'task-non-list' }))
 await startNoteTask('book-o3', 'c-o3', { request: nonListOnly.request, only: 'a' })
@@ -327,6 +334,7 @@ ok('a non-array only adds no key either',
     book: 'book-o3',
     code: 'c-o3',
     replace: true,
+    choice: { mode: 'follow' },
   }), nonListOnly.calls[0].body)
 const onlySectionBody = recorder(() => response(202, { ok: true, taskId: 'task-only-section' }))
 await startNoteTask('book-o4', 'c-o4', { request: onlySectionBody.request, section: ' s-2.1 ', only: ['a'] })
@@ -963,6 +971,7 @@ ok('补齐缺的 re-runs the same section with exactly the missing addresses',
     book: 'book-cov',
     code: 'c-cov',
     replace: true,
+    choice: { mode: 'follow' },
     scope: 'section',
     section: 's-4.1',
     only: ['thm-cor-1', 'thm-cor-2', 'def-x', 'lem-y'],

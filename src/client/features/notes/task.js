@@ -18,6 +18,7 @@
  * @module dsh-pdf-workbench/client/features/notes/task
  */
 import { readChapterPrefix } from '../chat/prefix.js'
+import { readAiChoice } from '../settings/prefs.js'
 import { requestRaw } from '../../shared/api.js'
 import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 
@@ -290,8 +291,13 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
           // filling the missing ones. A first generation has no notebook to
           // replace, so the flag is inert there; an older Host ignores it.
           .then(() => {
-            /** @type {{ kind: string, book: string, code: string, replace: boolean, scope?: string, section?: string, only?: string[] }} */
-            const body = { kind: 'generate', book, code: chapter, replace: true }
+            // The answer's model choice travels with the start the same way the
+            // chat's prefix request sends it: a pinned 阅读器会话 model must also
+            // drive this silent note job instead of always following the global
+            // default (2026-12-15). `follow` is a valid choice; the Host ignores
+            // an absent one from an older client.
+            /** @type {{ kind: string, book: string, code: string, replace: boolean, choice?: object, scope?: string, section?: string, only?: string[] }} */
+            const body = { kind: 'generate', book, code: chapter, replace: true, choice: readAiChoice('session') }
             if (section !== '') {
               body.scope = 'section'
               body.section = section

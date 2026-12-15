@@ -1008,7 +1008,8 @@ ok('the rich renderer receives the stripped text',
 ok('the streaming renderer shows the stripped text', /return h\('div', \{ style: \{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' \} \}, visible\)/u.test(paneText))
 ok('the KaTeX probe ignores the card fence', /stripCardFence\(message\.text\)\.includes\('\$'\)/u.test(paneText))
 ok('the answer list parses every settled answer card once',
-  /const answerCards = useMemo\(\(\) => \{[\s\S]{0,700}extractCard\(message\.text\)/u.test(paneText))
+  /function chatAnswerCards\(messages\) \{[\s\S]{0,700}extractCard\(message\.text\)/u.test(paneText)
+  && /const answerCards = useMemo\(\(\) => chatAnswerCards\(view\.messages\), \[view\.messages\]\)/u.test(paneText))
 ok('the income row is mounted under the assistant bubble',
   /h\(ChatBubble,[\s\S]{0,1800}card === null \|\| notebook === null[\s\S]{0,120}h\(ChatIncome,/u.test(paneText))
 ok('the row receives the chapter, the card and the notebook',

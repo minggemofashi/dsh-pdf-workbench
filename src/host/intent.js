@@ -1,9 +1,11 @@
 /**
  * `/pdfdesk/intent`: one very short judgement — is the user asking for a
- * specific exercise to be solved?
+ * specific exercise to be solved, or for a whole-chapter exam-review long
+ * form?
  *
- * A 答疑 message can ask what a concept means or ask for one exercise to be
- * solved, and the chat flow differs. The client asks this endpoint once before
+ * A 答疑 message can ask what a concept means, ask for one exercise to be
+ * solved, or ask for a whole-chapter review long form, and the chat flow
+ * differs. The client asks this endpoint once before
  * sending, so the Host must be cheap, fast and side-effect free: one model turn
  * with no history, no preset, no tools and no writes — never a local keyword
  * table, because “这题怎么做” and “这个定理怎么用” share almost every word.
@@ -64,7 +66,7 @@ function refusal(status, code, message) {
 /**
  * The one-turn prompt that asks for the classification.
  *
- * It carries the sentence and the exact two allowed answers, nothing else; the
+ * It carries the sentence and the exact allowed answers, nothing else; the
  * endpoint exists to be short. The answer is a single JSON object so a chatty
  * reply still has one parseable object in it.
  * @param {string} text - the already-trimmed sentence.
@@ -73,10 +75,11 @@ function refusal(status, code, message) {
 export function intentPrompt(text) {
   const sentence = typeof text === 'string' ? text : ''
   return [
-    '判断下面这句话是不是在要求解答具体的习题/题目（不是问概念、定义、定理，也不是让解释内容）。',
-    '只输出一行 JSON，不要解释、不要代码块、不要多余文字：',
-    '要求解题 → {"kind":"exercise"}',
+    '判断下面这句话属于哪一类，只输出一行 JSON，不要解释、不要代码块、不要多余文字：',
+    '要求解答具体的习题/题目 → {"kind":"exercise"}',
+    '要求整章或整节的系统复习、备考串讲、讲成长文（如“准备考试，帮我复习整章”“系统讲一遍”“讲详细点”）→ {"kind":"longform"}',
     '其它 → {"kind":"other"}',
+    '只问一个点的“复习一下这个定理”、长文之后的简短追问，都属于 other。',
     '',
     `句子：${sentence}`,
   ].join('\n')
@@ -119,11 +122,11 @@ function closingBrace(text, start) {
  * The kind one model reply claims, or `'other'` when it does not.
  *
  * Fail-open on purpose: a fenced reply, a chatty one, broken JSON, a missing
- * `kind` or a third value all read as `'other'` — the concept flow is the safe
- * default, and the client treats an unclassified message as `other` anyway.
+ * `kind` or an unknown value all read as `'other'` — the concept flow is the
+ * safe default, and the client treats an unclassified message as `other` anyway.
  * This function never throws and never returns a third value.
  * @param {unknown} reply - the model's answer.
- * @returns {'exercise' | 'other'} the kind.
+ * @returns {'exercise' | 'longform' | 'other'} the kind.
  */
 export function parseIntentReply(reply) {
   try {
@@ -136,7 +139,8 @@ export function parseIntentReply(reply) {
     const end = closingBrace(text, start)
     if (end < 0) return 'other'
     const value = JSON.parse(text.slice(start, end + 1))
-    return isRecord(value) && value.kind === 'exercise' ? 'exercise' : 'other'
+    if (!isRecord(value)) return 'other'
+    return value.kind === 'exercise' || value.kind === 'longform' ? value.kind : 'other'
   } catch {
     return 'other'
   }
@@ -281,11 +285,12 @@ async function disposeHandle(handle) {
 }
 
 /**
- * Classify one 答疑 message: is it a request to solve an exercise?
+ * Classify one 答疑 message: exercise, long form, or neither.
  *
  * The model call is the same preset-free, history-free, archived-and-disposed
  * turn `generateAnswerCard` runs, with a 20 s deadline and no card contract:
- * the reply only has to contain `{"kind":"exercise"}` or `{"kind":"other"}`.
+ * the reply only has to contain `{"kind":"exercise"}`, `{"kind":"longform"}`
+ * or `{"kind":"other"}`.
  *
  * Refusals carry the endpoint's contract codes: `400 bad-request` (empty),
  * `413 too-long` (over 4 KB), `503 no-service` (no session services or no model
@@ -294,7 +299,7 @@ async function disposeHandle(handle) {
  * with the repository's `{ ok: false, error: { code, message } }` envelope.
  * @param {unknown} text - the message body's `text` field.
  * @param {{ services?: unknown, cwd?: string, timeoutMs?: number }} [options] - the session services, working directory and deadline.
- * @returns {Promise<{ ok: true, kind: 'exercise' | 'other' } | { ok: false, status: number, code: string, message: string }>} the kind or the refusal.
+ * @returns {Promise<{ ok: true, kind: 'exercise' | 'longform' | 'other' } | { ok: false, status: number, code: string, message: string }>} the kind or the refusal.
  */
 export async function classifyIntent(text, options = {}) {
   const sentence = typeof text === 'string' ? text.trim() : ''

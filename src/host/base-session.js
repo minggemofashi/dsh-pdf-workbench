@@ -229,6 +229,32 @@ export function baseScanPrompt(input) {
 }
 
 /**
+ * Upper bound on the OCR Markdown embedded in one scan-map prompt. A chapter
+ * whose OCR is longer keeps the page-image path instead of being truncated:
+ * a clipped OCR would produce a chapter map with silently missing sections.
+ */
+export const SCAN_OCR_TEXT_LIMIT = 120000
+
+/**
+ * The prompt for a scanned chapter whose usable OCR text already exists.
+ *
+ * The OCR Markdown rides in the single user message (the base session makes one
+ * text-only call, no tools), so the map costs about one ordinary completion
+ * instead of a page-image sweep. The output contract is the same as
+ * {@link baseScanPrompt}: a ≤800-character map, one line per section, marked
+ * 「未核实」 where the OCR did not show it. Only the derived data is read — this
+ * never touches the notes' own OCR gate or starts a new recognition.
+ * @param {{ ocrText?: string, bookTitle?: string, chapterTitle?: string }} input - the OCR Markdown and chapter names.
+ * @returns {string} the prompt.
+ */
+export function baseScanOcrPrompt(input) {
+  const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
+  const what = title === '' ? '这一章' : `《${title}》`
+  const text = typeof input.ocrText === 'string' ? input.ocrText.trim() : ''
+  return `以下是${what}的 OCR 文本（Host 已从本章的识别缓存读出，按页给出；OCR 可能有个别识别错误）。前缀任务只是**把这一章过一遍**：明白这一章大概讲什么、每一节在哪些页、关键定义/定理编号在哪；不要逐页精读，不要抄公式，不要写讲解。\n请只依据下面给出的 OCR 文本，不要再调用任何工具，也不要重新读取章节文件或查看页面图像。\n读完立刻把**章节地图**作为最后一条回复直接输出（Markdown，**≤800 字**；每节一行：节号/标题 → 页码范围 + 关键概念/定理编号；不要写总览/长表；没看到的标「未核实」）。不要写文件，不要回复 READY，不要回答问题，不要输出摘要；只输出章节地图。\n\n${text}`
+}
+
+/**
  * The preset this plugin declares in its own `cordis.patch.yml`. Chapter
  * conversations mount it when the deployment registered it; a deployment that
  * refused the row (missing packages, older DSH) keeps the default preset.
@@ -330,18 +356,25 @@ export function sumSessionUsage(events) {
  *   archive?: (id: string) => Promise<void>, bookTitle?: string, chapterTitle?: string,
  *   agentOptions: { provider: string, model: string },
  *   scan?: boolean, pdfPath?: string, pageCount?: number,
+ *   ocrText?: string,
  *   pending?: { put: Function, remove: Function },
  *   atSeqOf: (boundary: object) => number,
  * }} options - the services, the chapter identity and the model the base runs on.
  *   `scan` reads the PDF pages through `pdf_page` instead of the extracted text;
  *   it writes a temporary pending record so that tool is visible to the hidden
  *   base session.
+ *   `ocrText` (with `scan`) is a usable OCR Markdown within the size limit: the
+ *   map is then generated from that text in one tool-free call, and the
+ *   page-image prompt / pending binding stay the fallback when it is absent or
+ *   too long.
  *   Rejects with `no-model` when no selection is given and with `base-failed` /
  *   `no-boundary` when the read turn did not complete, so a broken base is never recorded.
  * @returns {Promise<{ manifest: object, created: boolean, sessionId: string, mapText?: string, usage?: object | null }>} the map, the base id, a scan's quick-browse map, and the base turn's token usage.
  */
 export async function ensureBaseSession(options) {
   const { agents, libraryDir, book, code, pdf } = options
+  const ocrText = options.scan === true && typeof options.ocrText === 'string' ? options.ocrText.trim() : ''
+  const useOcrMap = ocrText !== '' && ocrText.length <= SCAN_OCR_TEXT_LIMIT
   const existing = await readChapterSessions(libraryDir, book, code)
   // A scan base is only reusable when it was created by this quick-browse
   // path; an older full-read base has no map and must be rebuilt once.
@@ -370,7 +403,7 @@ export async function ensureBaseSession(options) {
       await composition.setup(agentCtx)
       // The base has exactly one job; without this it wanders into the
       // workspace instructions and the plugin source (T-20261206-36).
-      restrictBaseTools(agentCtx, options.scan === true ? ['pdf_page'] : ['read'])
+      restrictBaseTools(agentCtx, options.scan === true ? (useOcrMap ? [] : ['pdf_page']) : ['read'])
     }
   const id = options.newId()
   const handle = await agents.create({
@@ -399,19 +432,25 @@ export async function ensureBaseSession(options) {
     }
   }
   const prompt = options.scan === true
-    ? baseScanPrompt({
-      pdfPath: options.pdfPath,
-      bookTitle: options.bookTitle,
-      chapterTitle: options.chapterTitle,
-      pageCount: options.pageCount,
-    })
+    ? useOcrMap
+      ? baseScanOcrPrompt({
+        ocrText,
+        bookTitle: options.bookTitle,
+        chapterTitle: options.chapterTitle,
+      })
+      : baseScanPrompt({
+        pdfPath: options.pdfPath,
+        bookTitle: options.bookTitle,
+        chapterTitle: options.chapterTitle,
+        pageCount: options.pageCount,
+      })
     : baseReadPrompt({ textPath: options.textPath ?? chapterTextPath(libraryDir, book, code), bookTitle: options.bookTitle, chapterTitle: options.chapterTitle })
   // `pdf_page` only exists for sessions that resolve to a chapter. A hidden base
   // session has no title yet, so a temporary pending record binds it to this
   // chapter for the turn; it is removed before the base is archived.
   let boundPending = false
   const pending = options.pending
-  if (options.scan === true && pending !== undefined && typeof pending.put === 'function') {
+  if (options.scan === true && !useOcrMap && pending !== undefined && typeof pending.put === 'function') {
     await pending.put(id, {
       title: `[${book} ${code}] 通读`,
       bookId: book,
@@ -457,7 +496,9 @@ export async function ensureBaseSession(options) {
         // chapter: the branch would fork a READY-only prefix with no text.
         const opened = events.some(event => event.type === 'tool/result'
           && (event.data === null || event.data === undefined || event.data.error === undefined))
-        if (failure === '' && !opened) failure = '基础会话没有读取章节文件'
+        // The OCR path is one tool-free text call: its equivalent of "opened"
+        // is the non-empty final assistant map checked below, not a tool result.
+        if (failure === '' && !useOcrMap && !opened) failure = '基础会话没有读取章节文件'
         if (options.scan === true && failure === '') {
           // The scan base's only deliverable is the last non-empty assistant
           // text: the quick-browse map. A READY-only answer is a failure.
@@ -486,6 +527,10 @@ export async function ensureBaseSession(options) {
       // Keep the boundary value; the branch step will reject an open turn.
     }
   }
+  // The OCR path's whole deliverable is the final assistant map: a turn that
+  // completed without producing non-empty text is not a usable prefix, even
+  // when the log reader could not surface a turn/end to trigger the check above.
+  if (useOcrMap && failure === '' && mapText.trim() === '') failure = '基础会话没有写出章节地图'
   if (failure !== '') {
     if (archive !== null) await archive(id)
     await dispose()

@@ -144,7 +144,7 @@ ok('the resolved record carries the Host task id', liveId === 'task-live' && set
 ok('the store starts through the existing adapter',
   startTransport.calls.length === 1 && startTransport.calls[0].method === 'POST'
   && startTransport.calls[0].path === 'note-task'
-  && JSON.stringify(startTransport.calls[0].body) === JSON.stringify({ kind: 'generate', book: 'book 1', code: 'c/01', replace: true }),
+  && JSON.stringify(startTransport.calls[0].body) === JSON.stringify({ kind: 'generate', book: 'book 1', code: 'c/01', replace: true, choice: { mode: 'follow' } }),
   startTransport.calls)
 ok('the record keeps when the generation started', settled.startedAt > 0, settled.startedAt)
 ok('listeners saw the settled id',

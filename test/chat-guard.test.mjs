@@ -21,9 +21,12 @@
  */
 import {
   INTENT_TIMEOUT_MS,
+  LONGFORM_INTENT,
+  chatLongformCue,
   classifyChatIntent,
   intentBody,
   isExerciseIntent,
+  isLongformIntent,
 } from '../src/client/features/chat/intent.js'
 import {
   chatAutoSessionWanted,
@@ -54,6 +57,10 @@ ok('only the exact exercise verdict is an exercise',
   isExerciseIntent('exercise') === true
   && isExerciseIntent('other') === false
   && isExerciseIntent('EXERCISE') === false && isExerciseIntent(undefined) === false)
+ok('only the exact longform verdict is a long form',
+  isLongformIntent('longform') === true && isLongformIntent(LONGFORM_INTENT) === true
+  && isLongformIntent('exercise') === false && isLongformIntent('Longform') === false
+  && isLongformIntent(undefined) === false)
 ok('the body trims the sentence and reads a non-string as empty',
   intentBody('  1.1 节第 3 题  ').text === '1.1 节第 3 题'
   && intentBody(undefined).text === '' && intentBody(42).text === '')
@@ -102,6 +109,44 @@ function transport(payload, options = {}) {
   ok('a refused envelope is `other`', await classifyChatIntent('这题怎么做', { request: refused.send }) === 'other')
   const garbage = transport('not-an-object')
   ok('a non-object payload is `other`', await classifyChatIntent('这题怎么做', { request: garbage.send }) === 'other')
+}
+{
+  const verdicts = transport({ ok: true, kind: 'longform' })
+  ok('a longform reply is `longform`',
+    await classifyChatIntent('把这章系统讲一遍', { request: verdicts.send }) === 'longform')
+  const precedence = transport({ ok: true, kind: 'exercise' })
+  ok('an exercise verdict wins over a longform cue',
+    await classifyChatIntent('准备考试，帮我做这一章的习题', { request: precedence.send }) === 'exercise')
+  for (const sentence of [
+    '我在准备考试，帮我复习一下',
+    '备考用，把这章梳理一下',
+    '帮我复习整章',
+    '梳理一下整章',
+    '把这一章系统讲一遍',
+    '把这一节写成一篇复习长文',
+    '讲详细点',
+  ]) {
+    ok(`the explicit cue is recognised: ${sentence}`, chatLongformCue(sentence) === true, sentence)
+  }
+  for (const sentence of [
+    '复习一下这个定理',
+    '这个定理为什么成立？',
+    '什么是子集？',
+    '这一节定义 3.1 的条件是什么',
+    '',
+  ]) {
+    ok(`a single-point question is not a long-form cue: ${sentence}`, chatLongformCue(sentence) === false, sentence)
+  }
+  const other = transport({ ok: true, kind: 'other' })
+  ok('the local cue still asks when the model says other',
+    await classifyChatIntent('我在准备考试，帮我把这章复习一下', { request: other.send }) === 'longform')
+  const offline = transport(null, { throws: true })
+  ok('the local cue still asks when the classifier is offline',
+    await classifyChatIntent('我要一篇整章复习长文', { request: offline.send }) === 'longform')
+  ok('an ordinary question stays other when the classifier is offline',
+    await classifyChatIntent('什么是子集？', { request: offline.send }) === 'other')
+  ok('an ordinary short follow-up after a long form stays other',
+    await classifyChatIntent('为什么？', { request: other.send }) === 'other')
 }
 {
   const idle = transport({ ok: true, kind: 'exercise' })

@@ -12,7 +12,7 @@ import { appendFile, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { chapterArtifactDir, readArtifactText, resolveChapter } from '../artifacts.js'
-import { boundarySeq, ensureBaseSession, ensureBranchSession, exerciseAddressIndex } from '../base-session.js'
+import { boundarySeq, ensureBaseSession, ensureBranchSession, exerciseAddressIndex, SCAN_OCR_TEXT_LIMIT } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
 import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
 import { buildSourceRecord, PARSER_VERSION } from '../chapter-source.js'
@@ -99,6 +99,35 @@ async function existingChapterSource(libraryDir, book, code) {
     return { provider: 'text', path: textPath, info: textInfo }
   }
   return null
+}
+
+/**
+ * The OCR Markdown a scanned chapter's prefix may build its chapter map from,
+ * or '' when the page-image path must be kept.
+ *
+ * `loadOcr` is given the current PDF identity, so a stale sidecar (the chapter
+ * was re-imported or re-split) is ignored. The gate is the note page's gate
+ * (`ocrQualityUsable`: text === 'ocr', coverage ≥ 0.8, no page to review), plus
+ * the reader's explicit 「仍然用当前 OCR 生成笔记」 allowance (`ocr-allow.json`,
+ * matched to the sidecar's PDF by `ocrAllowFor`). The text must be non-empty and
+ * within {@link SCAN_OCR_TEXT_LIMIT}: a longer OCR is never truncated into a
+ * half map, it simply keeps the page-image path.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ size: number, mtimeMs: number }} pdf - the current PDF identity.
+ * @returns {Promise<string>} the usable OCR Markdown, or ''.
+ */
+async function scanOcrText(libraryDir, book, code, pdf) {
+  const ocr = await loadOcr(libraryDir, book, code, pdf)
+  if (ocr === null) return ''
+  const markdown = typeof ocr.markdown === 'string' ? ocr.markdown.trim() : ''
+  if (markdown === '' || markdown.length > SCAN_OCR_TEXT_LIMIT) return ''
+  const sidecar = ocr.sidecar
+  const quality = sidecar !== null && typeof sidecar === 'object' ? sidecar.quality : null
+  if (ocrQualityUsable(quality)) return markdown
+  const allow = await readOcrAllow(libraryDir, book, code)
+  return allow !== null && ocrAllowFor(allow, sidecar) ? markdown : ''
 }
 
 /**
@@ -421,6 +450,7 @@ export function createChapterRoutes(context) {
             return
           }
           const info = await stat(source)
+          const pdfIdentity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
           // The PDF exists now. Start the in-memory flag before the slow
           // extraction: a client that clicks 新建前缀与 OCR and leaves at once
           // must read "building" from GET chapter-prefix for the whole build,
@@ -434,7 +464,7 @@ export function createChapterRoutes(context) {
             libraryDir: library.libraryDir,
             book,
             code,
-            pdf: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+            pdf: pdfIdentity,
             run: (script, args) => toolOutput(script, args),
             // A scan has no reliable text layer; keep the page count and let the
             // base session read the pages with `pdf_page` instead of refusing.
@@ -448,6 +478,11 @@ export function createChapterRoutes(context) {
             fail(response, 503, 'pending-unavailable', '扫描件前缀需要会话意图服务')
             return
           }
+          // A scan whose OCR is usable makes its chapter map from that text in
+          // one tool-free call (2026-12-15). No usable OCR (absent, stale, below
+          // the quality gate without an allowance, or over the size limit)
+          // keeps the existing page-image path unchanged.
+          const ocrText = scan ? await scanOcrText(library.libraryDir, book, code, pdfIdentity) : ''
           let chapterText = !scan && section && typeof text.path === 'string' && text.path !== ''
             ? await readFile(text.path, 'utf8')
             : ''
@@ -479,9 +514,10 @@ export function createChapterRoutes(context) {
             // A scan base runs in the plugin data dir: the library root has an
             // AGENTS.md that used to pull it into book_intake/源码调查 (3m45s).
             cwd: scan ? config.dataDir : library.libraryDir,
-            pdf: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+            pdf: pdfIdentity,
             textPath: text.path,
             scan,
+            ocrText,
             pdfPath: source,
             pageCount: text.pageCount,
             pending,

@@ -67,6 +67,14 @@ import { ChatSessionPanel } from './session-panel.js'
 import { ChatStatusBar, chatStatusData } from './status-bar.js'
 import { chatMessageNodes } from './message.js'
 import {
+  isLongformDetailRequest,
+  longformConfirmSend,
+  longformDetailPrompt,
+  longformFollowupDecision,
+  longformOutlinePrompt,
+  stripLongformOutline,
+} from './longform.js'
+import {
   absorbErrorText,
   absorbTaskState,
   addNotebookBlock,
@@ -272,6 +280,11 @@ import {
       const live = new Map()
       const settled = new Set()
       const seen = new Set()
+      // The hidden 「长文·细节」 follow-up is a normal user-role message whose
+      // text starts with an invisible marker. It never becomes a bubble; the
+      // assistant rows of that same hidden turn are tagged so the pane can
+      // suppress the card / 收入笔记 rows even if the model wrote a fence.
+      let longformDetail = false
 
       /** Remember one durable event exactly once (seq may repeat across a re-render). */
       const markSeen = event => {
@@ -302,10 +315,17 @@ import {
         // for the expandable quote line. A row that is nothing but context is
         // not a chat line at all.
         const raw = messageTextOf(event)
+        if (type === 'user/message' && isLongformDetailRequest(raw)) {
+          longformDetail = true
+          return
+        }
         // The format reminder rides the same prompt for the same reason as the
         // attachment block: the model needs it, the reader must never see it.
-        const text = type === 'user/message' ? stripFenceReminder(stripAttachmentContext(raw)) : raw
+        const text = type === 'user/message'
+          ? stripLongformOutline(stripFenceReminder(stripAttachmentContext(raw)))
+          : raw
         if (text === '') return
+        if (type === 'user/message') longformDetail = false
         const role = type === 'user/message' ? 'user' : 'assistant'
         const seq = typeof event.seq === 'number' || typeof event.seq === 'string' ? event.seq : messages.length
         messages.push({
@@ -314,6 +334,7 @@ import {
           text,
           streaming: false,
           attachments: role === 'user' ? parseAttachmentContext(raw) : [],
+          ...(role === 'assistant' && longformDetail ? { longformDetail: true } : {}),
         })
       }
 
@@ -839,6 +860,28 @@ import {
       }
       if (index < 0) return visible
       return { ...visible, messages: painted.filter((message, at) => at !== index) }
+    }
+
+    /**
+     * The parsed `pdfdesk-card` of every settled assistant answer, by message key.
+     *
+     * The 长文·细节 answer is deliberately never a card source: the pane skips
+     * it here, so a fence the model wrote by mistake can neither light the
+     * 「生成卡片」 row nor the 「收入笔记」 row (both read this map). The 脉络
+     * answer before it keeps its ordinary qa card.
+     * @param {unknown} messages - one reduced chat view's messages.
+     * @returns {Map<string, object>} message key → parsed card.
+     */
+    function chatAnswerCards(messages) {
+      const found = new Map()
+      for (const message of Array.isArray(messages) ? messages : []) {
+        if (message === null || typeof message !== 'object') continue
+        if (message.role !== 'assistant' || message.streaming === true) continue
+        if (message.longformDetail === true) continue
+        const parsed = extractCard(message.text)
+        if (parsed !== null && parsed.card !== null) found.set(String(message.key), parsed.card)
+      }
+      return found
     }
 
     /**
@@ -1859,7 +1902,7 @@ import {
      * N3: the `pdfdesk-card` fence is a protocol block, never visible content.
      * Both paths render the stripped text, and a live row's unclosed fence is
      * cut at its opener, so a half-written JSON never paints.
-     * @param {{ text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string }} props - one message's body.
+     * @param {{ text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, onOpenPage?: Function, openLabel?: string }} props - one message's body.
      * @returns {import('react').ReactElement} the body.
      */
     function ChatMessageBody(props) {
@@ -1871,9 +1914,10 @@ import {
           katex: props.katex,
           products: props.products,
           onOpenFile: props.onOpenFile,
+          onOpenPage: props.onOpenPage,
           openLabel: props.openLabel,
         })
-        : []), [rich, visible, props.katex, props.products, props.onOpenFile, props.openLabel])
+        : []), [rich, visible, props.katex, props.products, props.onOpenFile, props.onOpenPage, props.openLabel])
       if (!rich) {
         return h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, visible)
       }
@@ -1895,7 +1939,7 @@ import {
      * row), so the stopwatch survives the first chunk. `children` is only for
      * the fixed prefix placeholder, which needs the custom bubble body plus the
      * OCR progress line.
-     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, attachments?: Array<object>, onOpenAttachment?: Function, userAvatarUrl?: string, onUserAvatarError?: (url: string) => void, children?: any }} props - the row; `userAvatarUrl` is the account picture the user marker shows.
+     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, onOpenPage?: Function, openLabel?: string, attachments?: Array<object>, onOpenAttachment?: Function, userAvatarUrl?: string, onUserAvatarError?: (url: string) => void, children?: any }} props - the row; `onOpenPage` jumps the chapter reader to a PDF page and `userAvatarUrl` is the account picture the user marker shows.
      * @returns {import('react').ReactElement} the row.
      */
     function ChatBubble(props) {
@@ -1925,6 +1969,7 @@ import {
             katex: props.katex,
             products: props.products,
             onOpenFile: props.onOpenFile,
+            onOpenPage: props.onOpenPage,
             openLabel: props.openLabel,
           })
           : props.children,
@@ -2802,7 +2847,7 @@ import {
      * session and the per-chapter slot memories never leak into the next
      * workspace chapter. Switching the conversation's chapter inside one body
      * (P3 W3) keeps each chapter's own memory.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, onNoteWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, onNoteWritten?: Function, paneIndex?: number, onOpenAddress?: Function, onOpenPage?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -2821,7 +2866,7 @@ import {
      * artifacts and the three slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, onNoteWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter and the workspace's chapter surfaces; `paneIndex`/`onOpenAddress` are the workspace's one address jump, which a quote row uses to go back to the passage it names.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, onNoteWritten?: Function, paneIndex?: number, onOpenAddress?: Function, onOpenPage?: Function }} props - the chapter and the workspace's chapter surfaces; `paneIndex`/`onOpenAddress` are the workspace's one address jump, which a quote row uses to go back to the passage it names.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -2879,6 +2924,16 @@ import {
           dispatchWorkspace(action)
         }
       }, [chatChapter.bookId, chatChapter.code])
+      // A 长文·细节 answer links a worked example to its PDF page. The page
+      // belongs to the conversation's chapter (which can differ from the
+      // workspace chapter after W3's switcher); the workspace's reader owns the
+      // jump — this pane never keeps a page state of its own.
+      const openChatPage = useCallback(page => {
+        const wanted = Math.round(Number(page))
+        if (!Number.isFinite(wanted) || wanted < 1) return
+        if (typeof props.onOpenPage !== 'function') return
+        props.onOpenPage(wanted, chatChapter.bookId, chatChapter.code, chatChapter.title)
+      }, [props.onOpenPage, chatChapter.bookId, chatChapter.code, chatChapter.title])
       const sessions = useMemo(
         () => chapterSessionOptions(records, chatChapter.bookId, chatChapter.code),
         [records, chatChapter.bookId, chatChapter.code],
@@ -2999,6 +3054,9 @@ import {
       // local UI only (no history event, no notebook, no storage) and either of
       // its buttons sends that text anyway, from 答疑 or from 习题.
       const [guardText, setGuardText] = useState('')
+      // Which question the guard bubble asks: `exercise` keeps the original
+      // 解题 confirmation; `longform` asks 「确认要我讲一大堆吗？」 with 是 / 否.
+      const [guardKind, setGuardKind] = useState('')
       // Bumped when the 习题 preset is refused, so the bubble unmounts without
       // touching the conversation (the refusal itself lives in a ref).
       const [presetRevision, setPresetRevision] = useState(0)
@@ -3082,6 +3140,16 @@ import {
       // session }`), so the next settled answer of that conversation is read for
       // the fence exactly once.
       const pendingSolutions = useRef(null)
+      // The one-shot 长文 follow-up: `{ chatKey, slot, session, baselineKey,
+      // baselineCount, phase, accepted }`. Armed just before a confirmed
+      // outline send; after that answer settles the effect below sends ONE
+      // hidden detail prompt and moves the phase to `done`. A manual send, a
+      // stop, a failed turn, a session/slot/chapter switch or an unmount drops
+      // it, so a stale flow can never fire later or twice.
+      const longformFlow = useRef(null)
+      // The revision only wakes the follow-up effect after the send was
+      // accepted or its state changed; the flow itself lives in the ref.
+      const [longformRevision, setLongformRevision] = useState(0)
       // The answers that still owe a solutions fence, by message key →
       // `{ address, bookId, code }`. State, not a ref: the row's button has to
       // paint when the turn settles.
@@ -3781,6 +3849,7 @@ import {
       // into another chapter.
       useEffect(() => {
         setGuardText('')
+        setGuardKind('')
       }, [chatKey, activeSlot])
       useEffect(() => {
         pendingSendRef.current = null
@@ -4024,6 +4093,7 @@ import {
           : chatSlotOf(typeof opts.slot === 'string' && opts.slot !== '' ? opts.slot : 'exercise')
         if (opts.guard === true) {
           setGuardText('')
+          setGuardKind('')
           pendingSendRef.current = { key: chatKey, slot: exerciseSlot, text }
           writeDraft(exerciseSlot, text)
         } else {
@@ -4394,7 +4464,7 @@ import {
        * messages instead, so a Q&A conversation is not turned into a solver.
        * `bypass` (the guard's own 是的 button, the 习题 preset) skips the call,
        * and a classifier failure is `other`, so the send goes on.
-       * @param {{ text?: string, bypass?: boolean }} [options] - the confirmed text and whether the gate already asked.
+       * @param {{ text?: string, bypass?: boolean, longform?: 'outline', internal?: boolean }} [options] - the confirmed text, whether the gate already asked, the 长文·脉络 turn, and a hidden system follow-up (raw prompt, no draft/target/fence reminder).
        * @returns {Promise<boolean | undefined>} `true` when the turn was handed to the
        *   session; every other exit is falsy (the controlled 拆解/检验 entry reads it).
        */
@@ -4403,10 +4473,15 @@ import {
         // old send button must never bypass the placeholder.
         if (prefixLocked) return
         const opts = options !== null && typeof options === 'object' ? options : {}
+        const internal = opts.internal === true
         const session = faceRef.current
         const text = (typeof opts.text === 'string' ? opts.text : (draftValues[activeSlot] ?? '')).trim()
         if (text === '' || sendingRef.current === true) return
         if (session === null || session === undefined || typeof session.prompt !== 'function') return
+        // Any new reader send ends a pending 长文 follow-up: the next answer
+        // after it is not the outline answer the flow was waiting for. The
+        // hidden detail follow-up itself is `internal` and keeps the flow.
+        if (!internal) longformFlow.current = null
         // The chips are visible only in the composer. Their addresses ride
         // ahead of the prompt; `chatMessages` strips the block from the user
         // row and keeps the parsed list for its quote line, so the bubble body
@@ -4414,16 +4489,24 @@ import {
         const attached = attachments
         // The qa slot also re-states the card fence: an old conversation's
         // frozen system prompt predates it (see FENCE_REMINDER above).
-        const promptText = promptWithFenceReminder(
+        const ordinaryPrompt = promptWithFenceReminder(
           promptWithAttachments(chatPromptText(text, target), attached),
           activeSlot,
         )
+        // The confirmed 长文·脉络 turn: ordinary qa style + fence, with one
+        // per-turn hint only (never in the frozen seed), so the next sends
+        // return to the ordinary answer without any session state. The raw
+        // hidden follow-up (`internal`) is sent as written: no fence reminder,
+        // no target line and no attachments.
+        const promptText = internal
+          ? text
+          : (opts.longform === 'outline' ? longformOutlinePrompt(ordinaryPrompt) : ordinaryPrompt)
         if (promptText === '') return
         // The latch is taken before the await: a second Enter must neither
         // classify twice nor slip a second prompt past the guard. The composer
         // shows its 发送中… state while the classification is in flight, and
         // only a confirmed continuation reaches the send below.
-        if (chatGuardNeeded({ slot: activeSlot, text, bypass: opts.bypass })) {
+        if (!internal && chatGuardNeeded({ slot: activeSlot, text, bypass: opts.bypass })) {
           sendingRef.current = true
           setSending(true)
           setSendError('')
@@ -4431,8 +4514,9 @@ import {
           try {
             const kind = await classifyChatIntent(text)
             if (!mounted.current) return
-            if (kind === 'exercise') {
+            if (kind === 'exercise' || kind === 'longform') {
               setGuardText(text)
+              setGuardKind(kind)
               return
             }
           } finally {
@@ -4458,7 +4542,25 @@ import {
         // starts the streaming row's clock, which outlives the first chunk.
         const writingStarted = Date.now()
         pendingBaseRef.current = chatPendingBaseline(view)
+        const pendingBase = pendingBaseRef.current
         pendingKeyRef.current = `${writeKey}|${writeSlot}|${effectiveId}`
+        // Arm the one-shot follow-up for a confirmed 长文 outline turn. It is
+        // accepted only when `session.prompt` agrees (below); until then the
+        // settle effect ignores it. A follow-up is only ever sent in the exact
+        // conversation that armed it, in the qa slot.
+        let flowStarted = null
+        if (!internal && opts.longform === 'outline' && writeSlot === chatSlotOf('qa') && effectiveId !== '') {
+          flowStarted = {
+            chatKey: writeKey,
+            slot: writeSlot,
+            session: effectiveId,
+            baselineKey: pendingBase.key,
+            baselineCount: pendingBase.count,
+            phase: 'outline',
+            accepted: false,
+          }
+          longformFlow.current = flowStarted
+        }
         // The start also lives at module level: a tab switch unmounts this body,
         // and the next mount adopts this very instant for the streaming row.
         chatTurnStarts.set(pendingKeyRef.current, writingStarted)
@@ -4472,8 +4574,14 @@ import {
           if (!mounted.current) return
           if (result === null || result === undefined || result.ok !== true) {
             clearPending()
+            if (flowStarted !== null && longformFlow.current === flowStarted) longformFlow.current = null
+            if (internal && longformFlow.current !== null) longformFlow.current = null
             setSendError(errorTextOf(result === null || result === undefined ? 'no prompt result' : result.error))
             return
+          }
+          if (flowStarted !== null && longformFlow.current === flowStarted) {
+            flowStarted.accepted = true
+            setLongformRevision(value => value + 1)
           }
           // No optimistic row: the accepted `user/message` arrives through the
           // event source, so the list cannot show the same text twice. Only the
@@ -4494,6 +4602,8 @@ import {
           return true
         } catch (reason) {
           clearPending()
+          if (flowStarted !== null && longformFlow.current === flowStarted) longformFlow.current = null
+          if (internal && longformFlow.current !== null) longformFlow.current = null
           if (mounted.current) setSendError(errorTextOf(reason))
         } finally {
           sendingRef.current = false
@@ -4515,6 +4625,46 @@ import {
         pendingSendRef.current = null
         void sendDraft({ bypass: true, text: pending.text })
       }, [chatKey, activeSlot, effectiveId, face, sending])
+
+      // 长文·细节 automatic follow-up: one hidden instruction after the
+      // confirmed 脉络 answer has settled. The flow was armed by the accepted
+      // outline send; it is one-shot (phase moves `outline` → `sending` →
+      // `done` or is dropped) and only fires for the exact conversation, slot,
+      // chapter and idle state it was armed in. A manual send, a stop, a
+      // failed turn or a switch clears it (see `sendDraft`, `stopRun` and the
+      // session/slot effect). The follow-up is raw (`internal`), so it carries
+      // neither the qa fence reminder nor the reader's attachments/target.
+      useEffect(() => {
+        const flow = longformFlow.current
+        if (flow === null || face === null || face === undefined) return
+        const matches = flow.chatKey === chatKey && flow.slot === activeSlot && flow.session === effectiveId
+        const failed = typeof face.lastAgentError === 'string' && face.lastAgentError !== ''
+        const decision = longformFollowupDecision(flow, {
+          matches,
+          busy: sendingRef.current === true || sending === true,
+          running,
+          sending,
+          prefixLocked,
+          failed,
+          view,
+        })
+        if (decision.flow !== flow) longformFlow.current = decision.flow
+        if (decision.send !== true) return
+        const sendingFlow = decision.flow
+        void sendDraft({ bypass: true, internal: true, text: longformDetailPrompt() }).then(ok => {
+          if (longformFlow.current !== sendingFlow) return
+          longformFlow.current = ok === true ? { ...sendingFlow, phase: 'done' } : null
+        })
+      }, [longformRevision, chatKey, activeSlot, effectiveId, face, running, sending, view, prefixLocked])
+
+      // A flow belongs to one conversation: switching chapter, slot or
+      // session retires it instead of letting it fire into a different one.
+      useEffect(() => {
+        const flow = longformFlow.current
+        if (flow !== null && (flow.chatKey !== chatKey || flow.slot !== activeSlot || flow.session !== effectiveId)) {
+          longformFlow.current = null
+        }
+      }, [chatKey, activeSlot, effectiveId])
 
       // N6b-3 follow-up: the queued 拆解 request fires here, once the act's own
       // slot owns a retained conversation and the prefix gate is open. The
@@ -4561,6 +4711,9 @@ import {
       const stopRun = async () => {
         const session = faceRef.current
         if (session === null || session === undefined || typeof session.cancel !== 'function') return
+        // A stopped 脉络 answer must not be followed by the automatic detail
+        // turn: the reader interrupted this flow.
+        longformFlow.current = null
         setSendError('')
         clearPending()
         try {
@@ -4770,25 +4923,52 @@ import {
       // messages. 是的 re-sends the same text without asking again; 切到习题会话
       // moves it into the exercise slot (see `moveGuardToExercise`). Local UI
       // only: no history event, no storage, no notebook write.
+      const guardLongform = guardKind === 'longform'
       const guardMessage = chatGuardVisible({ slot: activeSlot, text: guardText })
-        ? h('li', { 'data-guard': 'true', 'data-role': 'assistant' },
+        ? h('li', { 'data-guard': 'true', 'data-guard-kind': guardLongform ? 'longform' : 'exercise', 'data-role': 'assistant' },
           h(ChatBubble, { role: 'assistant', mode: activeSlot },
-            h('span', null, format('chatGuardAsk')),
-            h('div', { style: INCOME_ACTIONS_STYLE },
-              h('button', {
-                type: 'button',
-                className: 'md-btn md-btn-small md-btn-primary',
-                onClick: () => {
-                  const text = guardText
-                  setGuardText('')
-                  void sendDraft({ bypass: true, text })
-                },
-              }, format('chatGuardConfirm')),
-              h('button', {
-                type: 'button',
-                className: 'md-btn md-btn-small md-btn-ghost',
-                onClick: moveGuardToExercise,
-              }, format('chatGuardSwitch')))))
+            h('span', null, guardLongform ? format('chatLongformAsk') : format('chatGuardAsk')),
+            guardLongform
+              // 是 sends the same words with the one-turn 长文·脉络 hint; 否
+              // still sends them, as an ordinary qa short answer. Both bypass
+              // the gate because the reader has just answered it.
+              ? h('div', { style: INCOME_ACTIONS_STYLE },
+                h('button', {
+                  type: 'button',
+                  className: 'md-btn md-btn-small md-btn-primary',
+                  onClick: () => {
+                    const text = guardText
+                    setGuardText('')
+                    setGuardKind('')
+                    void sendDraft(longformConfirmSend('yes', text))
+                  },
+                }, format('chatLongformYes')),
+                h('button', {
+                  type: 'button',
+                  className: 'md-btn md-btn-small md-btn-ghost',
+                  onClick: () => {
+                    const text = guardText
+                    setGuardText('')
+                    setGuardKind('')
+                    void sendDraft(longformConfirmSend('no', text))
+                  },
+                }, format('chatLongformNo')))
+              : h('div', { style: INCOME_ACTIONS_STYLE },
+                h('button', {
+                  type: 'button',
+                  className: 'md-btn md-btn-small md-btn-primary',
+                  onClick: () => {
+                    const text = guardText
+                    setGuardText('')
+                    setGuardKind('')
+                    void sendDraft({ bypass: true, text })
+                  },
+                }, format('chatGuardConfirm')),
+                h('button', {
+                  type: 'button',
+                  className: 'md-btn md-btn-small md-btn-ghost',
+                  onClick: moveGuardToExercise,
+                }, format('chatGuardSwitch')))))
         : null
 
       // boss 2026-12-12 22:1x: one 习题 preset for a chapter this mount has not
@@ -4843,16 +5023,7 @@ import {
 
       // N3: the parsed card of every settled assistant answer, by message key.
       // Memoised so typing a draft does not re-parse every answer's fence.
-      const answerCards = useMemo(() => {
-        const found = new Map()
-        for (const message of view.messages) {
-          if (message === null || typeof message !== 'object') continue
-          if (message.role !== 'assistant' || message.streaming === true) continue
-          const parsed = extractCard(message.text)
-          if (parsed !== null && parsed.card !== null) found.set(String(message.key), parsed.card)
-        }
-        return found
-      }, [view.messages])
+      const answerCards = useMemo(() => chatAnswerCards(view.messages), [view.messages])
 
       /**
        * The 「收入习题页」 press (2026-12-14, T-111).
@@ -5073,6 +5244,7 @@ import {
                 katex,
                 products,
                 onOpenFile: openChatProduct,
+                onOpenPage: openChatPage,
                 openLabel: format('artifactOpen'),
                 attachments: message.attachments,
                 onOpenAttachment: openAttachment,
@@ -5397,6 +5569,7 @@ export {
   liveTextOf,
   emptyChatView,
   chatMessages,
+  chatAnswerCards,
   htmlActRequest,
   htmlActSlotOf,
   htmlActKindOf,
