@@ -189,7 +189,7 @@ ok('stamping keeps the Host lang attribute', /lang=&quot;zh&quot;/u.test(darkFra
 /* ----------------------------------------------------- 5. rendered entry -- */
 
 const buttonHtml = renderToStaticMarkup(createElement(NoteViewButton, { bookId: 'b', code: 'c' }))
-ok('the reader entry is the saved-notes copy', buttonHtml.includes('查看笔记'), buttonHtml)
+ok('the reader entry is the open-notes copy', buttonHtml.includes('打开笔记'), buttonHtml)
 ok('the entry is a collapsed dialog trigger',
   buttonHtml.includes('aria-haspopup="dialog"') && buttonHtml.includes('aria-expanded="false"'), buttonHtml)
 ok('the closed entry renders no panel', !buttonHtml.includes('md-note-view-panel'))
@@ -230,8 +230,8 @@ ok('the side notes row controls the view panel it owns',
   && sideRowView.includes('zone: true')
   && sideRowView.includes("open: activeNotesPanel === 'view'")
   && sideRowView.includes('onToggle: () => toggleNotesPanel(\'view\')')
-  && sideRowView.includes('review: false')
-  && sideRowView.includes('h(NotesReviewButton,'), sideRowView.slice(0, 300))
+  && !sideRowView.includes('h(NotesReviewButton,')
+  && !sideRowView.includes('h(NoteTaskButton,'), sideRowView.slice(0, 300))
 // B1 (2026-12-11): a split pane hands the row an `onOpen`, so the entry lights
 // the notebook tab there instead of opening the panel; the right column keeps
 // the panel because it has no tab strip to open.
@@ -254,7 +254,7 @@ const controlledClosed = renderToStaticMarkup(createElement(NoteViewButton, {
   bookId: 'b', code: 'c', open: false, onToggle: () => {},
 }))
 ok('a controlled view entry stays closed when told so',
-  !controlledClosed.includes('md-note-view-panel') && controlledClosed.includes('md-note-review-open'), controlledClosed.slice(0, 300))
+  !controlledClosed.includes('md-note-view-panel') && !controlledClosed.includes('md-note-review-open'), controlledClosed.slice(0, 300))
 
 // B1 (2026-12-11): the notebook is a tab in the 100% column and in a split
 // pane. With an `onOpen` the entry lights that tab and renders no panel; the
@@ -449,10 +449,10 @@ const notesBlockAt = subbarBlock.indexOf("'data-label': format('noteGroup')")
 const notesBlock = notesBlockAt < 0 ? '' : subbarBlock.slice(notesBlockAt, notesBlockAt + 1200)
 ok('the entries live in the tool row, not the top bar',
   !barBlock.includes('h(NoteViewButton') && !barBlock.includes('h(NoteTaskButton'))
-ok('the entries are one 笔记 block beside the 聊天 block',
-  notesBlock.includes('h(NoteTaskButton, {')
-  && notesBlock.indexOf('h(NoteTaskButton, {') < notesBlock.indexOf('h(NoteViewButton, {')
-  && notesBlock.indexOf('h(NoteViewButton, {') < notesBlock.indexOf('h(NotesReviewButton, {'), notesBlock.slice(0, 240))
+ok('the 笔记 block now only keeps the open-notes entry',
+  !notesBlock.includes('h(NoteTaskButton, {')
+  && !notesBlock.includes('h(NotesReviewButton, {')
+  && notesBlock.includes('h(NoteViewButton, {'), notesBlock.slice(0, 240))
 ok('the 笔记 block follows the 聊天 block in that row',
   subbarBlock.indexOf("'data-label': format('chatTabLabel')") >= 0
   && subbarBlock.indexOf("'data-label': format('chatTabLabel')") < subbarBlock.indexOf("'data-label': format('noteGroup')"))
@@ -505,7 +505,7 @@ ok('the view names are the agreed copy',
   && zh.noteViewHint.includes('全部 / 节选')
   && en.noteViewFull === 'All' && en.noteViewPolished === 'Excerpts'
   && en.noteViewHint.includes('all / excerpts')
-  && zh.noteView === '查看笔记' && zh.noteViewFailed.includes('{message}'))
+  && zh.noteView === '打开笔记' && zh.noteViewFailed.includes('{message}'))
 ok('the gallery entry stays out of the saved-notes switch while the add-on is unknown',
   !stageHtml.includes('本章图库') && !zonePanelHtml.includes('本章图库'),
   { stage: stageHtml.slice(0, 500), panel: zonePanelHtml.slice(0, 700) })

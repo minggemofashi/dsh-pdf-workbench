@@ -17,9 +17,7 @@ import { TRANSLATED_DOCUMENT, createAnnotationStore, sameMasks, useInkEditorStat
 import { translateEntry } from '../ink/translate.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
-import { NoteTaskButton } from '../notes/panel.js'
 import { NoteViewButton } from '../notes/view.js'
-import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
 import { addQuestionToChat } from '../questions/inject.js'
 import { AddressChip, addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
@@ -136,7 +134,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // 2026-12-14: the review panel the tool row's 笔记 block opens. The block
       // owns it, like the side toolbar's notes row owns its own, so the panel
       // anchors under that row instead of the whole reader.
-      const [notesReview, setNotesReview] = useState(false)
       const barRef = useRef(null)
       const subbarRef = useRef(null)
       // The workspace tab strip (1.2) sits between the bar and the tool row.
@@ -3506,13 +3503,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           // two lines, and the block joins the second one.
           chapterDocument && props.wholeBook !== true
             ? h('div', { className: 'md-reader-section', 'data-label': format('noteGroup') },
-              h(NoteTaskButton, {
-                key: chapterKey(reader.bookId, reader.code),
-                bookId: reader.bookId,
-                code: reader.code,
-                // B2: the job opens the notebook tab and runs there.
-                onOpen: props.onOpenNotebook,
-              }),
               h(NoteViewButton, {
                 key: `note-view|${chapterKey(reader.bookId, reader.code)}`,
                 bookId: reader.bookId,
@@ -3522,22 +3512,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 figureAddon: props.figureAddon === true,
                 // This block owns the review entry, so the view entry keeps none.
                 review: false,
-              }),
-              h(NotesReviewButton, {
-                key: `note-review|${chapterKey(reader.bookId, reader.code)}`,
-                bookId: reader.bookId,
-                code: reader.code,
-                open: notesReview,
-                onToggle: () => setNotesReview(value => !value),
-              }),
-              notesReview
-                ? h(NotesReviewPanel, {
-                  key: `note-review-panel|${chapterKey(reader.bookId, reader.code)}`,
-                  bookId: reader.bookId,
-                  code: reader.code,
-                  onClose: () => setNotesReview(false),
-                })
-                : null)
+              }))
             : null,
         ),
         // This line always carries the × (and often cancel / retry / export

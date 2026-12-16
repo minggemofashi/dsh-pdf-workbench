@@ -14,9 +14,6 @@ import { KitButton, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { ChapterBlanks } from '../blanks/blanks.js'
-import { NoteTaskButton } from '../notes/panel.js'
-import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
-import { NoteViewButton } from '../notes/view.js'
 
     /** Lines the preview renders before it says the view is cut. */
     const MAX_PREVIEW_LINES = 4000
@@ -572,7 +569,23 @@ import { NoteViewButton } from '../notes/view.js'
       // 解答. This only selects the quick-open rows; every file stays listed in
       // 过往产物 below, including old notes and old exercise PDFs.
       const exercises = products.filter(product => /习题|exercises?/iu.test(product.stem))
-      const [reviewOpen, setReviewOpen] = useState(false)
+      // 2026-12-16: the chapter page only offers the safe note entry: an empty
+      // notebook says 「生成笔记」 and opens the index skeleton without a model
+      // call; a notebook with cards says 「打开笔记」 and only opens it. The old
+      // NoteTaskButton auto-regenerated a written chapter on one press.
+      const [noteCards, setNoteCards] = useState(null)
+      useEffect(() => {
+        let alive = true
+        setNoteCards(null)
+        request('GET', `notebook?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}`).then(payload => {
+          if (!alive) return
+          const notebook = payload !== null && typeof payload === 'object' ? payload.notebook : null
+          setNoteCards(noteRowOf(notebook) !== null)
+        }).catch(() => {
+          if (alive) setNoteCards(false)
+        })
+        return () => { alive = false }
+      }, [bookId, code, phase])
       const openNotebook = () => {
         if (typeof props.onOpenNotebook === 'function') props.onOpenNotebook(chapter)
       }
@@ -602,33 +615,18 @@ import { NoteViewButton } from '../notes/view.js'
         h('div', { className: 'md-detail-line md-chapter-entry', 'data-chapter-entry': 'notes' },
           h('span', { className: 'md-detail-key' }, format('noteGroup')),
           h('span', { className: 'md-chapter-entry-actions' },
-            h(NoteTaskButton, { key: `note-task|${bookId}|${code}`, bookId, code, onOpen: openNotebook }),
-            h(NoteViewButton, {
-              key: `note-view|${bookId}|${code}`,
-              bookId,
-              code,
-              onOpen: openNotebook,
-              active: false,
-              review: false,
-            }),
-            h(NotesReviewButton, {
-              key: `note-review|${bookId}|${code}`,
-              bookId,
-              code,
-              open: reviewOpen,
-              onToggle: () => setReviewOpen(value => !value),
-            })
+            noteCards === null
+              ? null
+              : h(KitButton, {
+                key: `note-entry|${bookId}|${code}|${noteCards ? 'open' : 'create'}`,
+                type: 'button',
+                className: 'md-btn md-btn-small md-chapter-note-open',
+                title: format(noteCards ? 'noteViewHint' : 'noteGenerateHint'),
+                onClick: openNotebook,
+                'data-note-entry': noteCards ? 'open' : 'create',
+              }, format(noteCards ? 'noteView' : 'noteCreate'))
           )
         ),
-        reviewOpen
-          ? h(NotesReviewPanel, {
-            key: `note-review-panel|${bookId}|${code}`,
-            bookId,
-            code,
-            inline: true,
-            onClose: () => setReviewOpen(false),
-          })
-          : null,
         h('div', { className: 'md-detail-line md-chapter-entry', 'data-chapter-entry': 'exercises' },
           h('span', { className: 'md-detail-key' }, format('mode.exercise')),
           exerciseBody

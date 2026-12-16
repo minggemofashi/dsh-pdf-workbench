@@ -12,8 +12,6 @@ import { HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleCo
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
 import { translateEntry } from '../ink/translate.js'
-import { NoteTaskButton } from '../notes/panel.js'
-import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
 import { NoteViewButton } from '../notes/view.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
@@ -346,7 +344,6 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const [notesPanel, setNotesPanel] = useState({ owner: '', name: null })
       // The review entry re-probes its due count after a panel action; a bump
       // remounts it so the badge is not stale.
-      const [notesReviewRevision, setNotesReviewRevision] = useState(0)
       // Where the pressed box sits in the top row, measured on the press: the
       // popover opens under that box (boss 2026-12-11 08:2x), not as a strip
       // across the whole row. `rowWidth` keeps it inside a narrow split pane.
@@ -2615,19 +2612,6 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           // so the notes share the 标注 line instead of opening a block below.
           style: { display: 'contents' },
         },
-          h(NoteTaskButton, {
-            key: chapterKey(bookId, code),
-            bookId,
-            code,
-            zone: true,
-            // B2 (2026-12-11): a pane's entry opens the notebook tab and starts
-            // the job there; the right column (no tab strip) passes no opener
-            // and keeps the N2c panel and its controlled state.
-            onOpen: openNotebook,
-            open: activeNotesPanel === 'task',
-            onToggle: () => toggleNotesPanel('task'),
-            onClose: closeNotesPanel,
-          }),
           h(NoteViewButton, {
             key: `note-view|${chapterKey(bookId, code)}`,
             bookId,
@@ -2645,24 +2629,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             // drops the nested copy it keeps for the 100% reader bar.
             review: false,
             figureAddon: props.figureAddon === true,
-          }),
-          h(NotesReviewButton, {
-            key: `note-review|${chapterKey(bookId, code)}|${notesReviewRevision}`,
-            bookId,
-            code,
-            open: activeNotesPanel === 'review',
-            onToggle: () => toggleNotesPanel('review'),
-          }),
-          activeNotesPanel === 'review'
-            ? h(NotesReviewPanel, {
-              key: `review|${chapterKey(bookId, code)}`,
-              bookId,
-              code,
-              zone: true,
-              onClose: closeNotesPanel,
-              onChanged: () => setNotesReviewRevision(value => value + 1),
-            })
-            : null
+          })
         )
         : null
       const groupContent = {

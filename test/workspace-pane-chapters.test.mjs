@@ -221,8 +221,9 @@ ok('the other chapters reach the pane menu from the workspace',
   /chapters: otherChapters,/u.test(splitText) && /onOpenChapter: openChapter,/u.test(splitText)
   && (splitText.match(/onOpenChapter: openChapter,/gu) ?? []).length === 2,
   (splitText.match(/onOpenChapter: openChapter,/gu) ?? []).length)
-ok('the other-chapters list keeps only another chapter with a PDF',
-  /code === '' \|\| code === props\.code \|\| item\.whole === true/u.test(splitText)
+ok('the 本书 PDF list keeps every chapter with a PDF, including this one',
+  /code === '' \|\| item\.whole === true/u.test(splitText)
+  && !/code === '' \|\| code === props\.code \|\| item\.whole/u.test(splitText)
   && /if \(file === '' && pdfPath === ''\) continue/u.test(splitText)
   && /seen\.has\(code\)/u.test(splitText), true)
 ok('the other-chapters row falls back to the code',

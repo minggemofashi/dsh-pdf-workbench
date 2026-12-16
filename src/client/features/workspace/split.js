@@ -572,12 +572,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           type: 'button',
           className: 'md-view-row',
           role: 'menuitem',
-          onClick: () => props.onReader(),
-        }, format('workspacePaneAddReader')),
-        h('button', {
-          type: 'button',
-          className: 'md-view-row',
-          role: 'menuitem',
           title: format('blankNewHint'),
           onClick: () => props.onBlank(),
         }, format('blankNew')),
@@ -1263,9 +1257,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         : props.artifacts[`${props.bookId}|${props.code}`]
       const products = productFiles(artifactEntry)
       const chatProductList = chatProducts(artifactEntry)
-      // P3 W2: the book's other chapters, the ones the `＋` menu may open here.
-      // This chapter itself, the whole-book form and a chapter with no PDF are
-      // not another chapter to open.
+      // 2026-12-16: the `＋` menu's 「本书 PDF」 list is a chapter menu for the
+      // whole book: it includes this chapter and the book's other PDF chapters
+      // (the whole-book form and a chapter with no PDF stay out).
       const otherChapters = useMemo(() => {
         const source = Array.isArray(props.chapters) ? props.chapters : []
         const found = []
@@ -1273,7 +1267,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         for (const item of source) {
           if (item === null || typeof item !== 'object') continue
           const code = typeof item.code === 'string' ? item.code : ''
-          if (code === '' || code === props.code || item.whole === true) continue
+          if (code === '' || item.whole === true) continue
           const file = typeof item.file === 'string' ? item.file : ''
           const pdfPath = typeof item.pdfPath === 'string' ? item.pdfPath : ''
           if (file === '' && pdfPath === '') continue
@@ -1624,9 +1618,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (item === null || typeof item !== 'object') return
         const code = typeof item.code === 'string' ? item.code : ''
         if (code === '') return
+        // The current chapter's PDF is the workspace's own reader tab. Opening
+        // it through the other-chapter shape would create a second, owned
+        // `reader|book|code` tab beside `reader|`.
+        if (code === props.code) { openReader(index); return }
         const title = typeof item.title === 'string' && item.title !== '' ? item.title : code
         openInPane(index, { kind: 'reader', bookId: props.bookId, code, title })
-      }, [openInPane, props.bookId])
+      }, [openInPane, openReader, props.bookId, props.code])
       // Boss 2026-12-11 10:2x: the `＋` menu's chat row opens the chat in this
       // pane — the half whose menu was used — as a normal tab beside the PDF it
       // was started from; the other pane is left alone. The store's one-copy

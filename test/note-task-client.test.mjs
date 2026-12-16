@@ -798,15 +798,14 @@ const barStart = readerText.indexOf("className: 'md-reader-bar'")
 const subbarStart = readerText.indexOf("className: 'md-reader-subbar'")
 const barBlock = barStart < 0 || subbarStart < 0 ? '' : readerText.slice(barStart, subbarStart)
 const subbarBlock = subbarStart < 0 ? '' : readerText.slice(subbarStart)
-ok('the reader imports the notes entry', readerText.includes("from '../notes/panel.js'"))
-// 2026-12-14: the button moved from the top bar into the tool row's 笔记 block
-// (right after 聊天), so the assertions follow it there.
-ok('the button is inside the tool row, not the top bar',
+ok('the reader no longer imports the whole-chapter note generator', !readerText.includes("from '../notes/panel.js'"))
+ok('the tool row now only keeps the open-notes button',
   !barBlock.includes('h(NoteTaskButton')
-  && /'data-label': format\('noteGroup'\)[\s\S]{0,400}h\(NoteTaskButton,/u.test(subbarBlock))
-ok('only a chapter document gets the button', readerText.includes('chapterDocument && props.wholeBook !== true'))
-ok('the chapter key remounts the panel on chapter change',
-  subbarBlock.includes('key: chapterKey(reader.bookId, reader.code)'))
+  && !subbarBlock.includes('h(NoteTaskButton')
+  && /'data-label': format\('noteGroup'\)[\s\S]{0,400}h\(NoteViewButton,/u.test(subbarBlock))
+ok('only a chapter document gets the notes entry', readerText.includes('chapterDocument && props.wholeBook !== true'))
+ok('the chapter key remounts the open-notes button on chapter change',
+  subbarBlock.includes('note-view|${chapterKey(reader.bookId, reader.code)}'))
 
 ok('the task adapter knows the task route', taskText.includes("'note-task'"))
 ok('the task adapter knows the preview route', taskText.includes("'note-preview'"))
@@ -908,13 +907,13 @@ ok('the side notes entries close the marking row with the 笔记 label',
   && annotRowText.includes('notesRow,')
   && annotRowText.includes("style: { position: 'relative' }")
   && annotRowText.indexOf('notesRow,') > annotRowText.indexOf("format('readerSectionAnnot')"), notesRowText.slice(0, 300))
-ok('the notes group controls the task panel it owns',
-  notesRowText.includes('h(NoteTaskButton,')
+ok('the notes group now only controls the open-notes panel it owns',
+  !notesRowText.includes('h(NoteTaskButton,')
+  && !notesRowText.includes('h(NotesReviewButton,')
   && notesRowText.includes('zone: true')
-  && notesRowText.includes("open: activeNotesPanel === 'task'")
-  && notesRowText.includes("onToggle: () => toggleNotesPanel('task')")
-  && notesRowText.includes('h(NoteViewButton,')
-  && notesRowText.includes('h(NotesReviewButton,'), notesRowText.slice(0, 400))
+  && notesRowText.includes("open: activeNotesPanel === 'view'")
+  && notesRowText.includes("onToggle: () => toggleNotesPanel('view')")
+  && notesRowText.includes('h(NoteViewButton,'), notesRowText.slice(0, 400))
 ok('the notes group only shows on a chapter PDF',
   /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
   && /const notesRow = chapterDocument\s*\n\s*\? h\('div', \{/u.test(sideText), true)

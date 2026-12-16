@@ -1183,7 +1183,7 @@ ok('a refused ensure is a line plus a log, and the panel stays open',
 ok('the panel is rendered by the reader and closes through its own verb',
   /h\(ExercisePicker, \{[\s\S]{0,240}onClose: \(\) => setExercisePicker\(null\)/u.test(paneText)
   && /onSubmit: submitExercisePicker/u.test(paneText)
-  && /^\s+return h\('div', \{ className: 'md-reader-area', ref: areaRef \}, content, picker\)$/mu.test(paneText))
+  && /^\s+return h\('div', \{ className: 'md-reader-area', ref: areaRef \}, content, picker, scaffoldPanel\)$/mu.test(paneText))
 ok('the picker module is the notes feature\'s own, imported by the pane',
   /import \{ ExercisePicker, pickerActBody, pickerSubmitBody \} from '\.\.\/\.\.\/features\/notes\/exercise-picker\.js'/u.test(paneText))
 
@@ -1369,10 +1369,9 @@ if (renderToStaticMarkup !== null) {
     !menuHtml.includes('a 笔记') && !menuHtml.includes('b 笔记'), menuHtml)
   ok('a folded product group keeps its empty text out of the menu',
     !menuHtml.includes('workspacePaneNoProducts'), menuHtml)
-  // Boss 2026-12-10 19:0x: chapter PDF, blank, translation, chat, then the two
-  // folded groups. A translation that does not exist is not a grey row: it is
-  // no row at all.
-  const rowOrder = ['workspacePaneAddReader', 'blankNew', 'workspacePaneAddTranslated', 'chatStart',
+  // 2026-12-16: the current-chapter row folded into 「本书 PDF」. A translation
+  // that does not exist is not a grey row: it is no row at all.
+  const rowOrder = ['blankNew', 'workspacePaneAddTranslated', 'chatStart',
     'workspacePaneAddChapters', 'workspacePaneAddProducts'].map(key => menuHtml.indexOf(key))
   ok('the add menu lists its rows in the agreed order',
     rowOrder.every((index, at) => index >= 0 && (at === 0 || index > rowOrder[at - 1])), rowOrder)
@@ -1385,7 +1384,7 @@ if (renderToStaticMarkup !== null) {
     && !noTranslationHtml.includes('workspacePaneNoTranslation'), noTranslationHtml)
   const chatPaneHtml = renderToStaticMarkup(createElement(PaneAddMenu, { ...menuProps, chatActive: true }))
   ok('a pane already showing the chat drops the start-chat row',
-    !chatPaneHtml.includes('chatStart') && chatPaneHtml.includes('workspacePaneAddReader'), chatPaneHtml.slice(0, 400))
+    !chatPaneHtml.includes('chatStart') && chatPaneHtml.includes('workspacePaneAddChapters'), chatPaneHtml.slice(0, 400))
   ok('the foldable groups look like ordinary rows and carry a chevron',
     (menuHtml.match(/md-pane-menu-toggle/gu) ?? []).length === 2
     && (menuHtml.match(/md-pane-menu-caret/gu) ?? []).length === 2
@@ -1637,22 +1636,17 @@ ok('the notes entries ride the marking section, not a block below it', (() => {
     && sectionText.indexOf('notesRow,') > sectionText.lastIndexOf("toggleTool('")
     && (sectionText.match(/toggleTool\('/gu) ?? []).length === 6
 })(), annotRowText.slice(-400))
-ok('the notes group still owns its three entries, states and panel', (() => {
-  return notesRowText.includes('h(NoteTaskButton,')
-    && notesRowText.includes('h(NoteViewButton,')
-    && notesRowText.includes('h(NotesReviewButton,')
+ok('the notes group only keeps the safe open entry', (() => {
+  return notesRowText.includes('h(NoteViewButton,')
     && notesRowText.includes('review: false')
-    && notesRowText.includes('activeNotesPanel === \'task\'')
-    && notesRowText.includes('activeNotesPanel === \'view\'')
-    && notesRowText.includes('activeNotesPanel === \'review\'')
-    && notesRowText.includes('h(NotesReviewPanel,')
+    && !notesRowText.includes('h(NoteTaskButton,')
+    && !notesRowText.includes('h(NotesReviewButton,')
+    && !notesRowText.includes('h(NotesReviewPanel,')
+    && !notesRowText.includes('activeNotesPanel === \'task\'')
+    && !notesRowText.includes('activeNotesPanel === \'review\'')
 })(), notesRowText.slice(0, 300))
-// 2026-12-13: the split pane's 生成本章笔记 entry is the same reader-bar button,
-// so it is gated too — its first press on an unwritten chapter only lights the
-// notebook tab (the Host's skeleton), and the row itself owns no start path.
-ok('the split pane\'s generate entry is the gated reader-bar button', (() => {
-  return notesRowText.includes('h(NoteTaskButton,')
-    && notesRowText.includes('onOpen: openNotebook,')
+ok('the split pane has no whole-chapter note generation entry', (() => {
+  return !notesRowText.includes('h(NoteTaskButton,')
     && !/startNoteTaskFor|startNoteTask\(/u.test(notesRowText)
 })(), notesRowText.slice(0, 600))
 ok('the notes group only exists on a chapter document', (() => {

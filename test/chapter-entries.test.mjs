@@ -69,9 +69,11 @@ ok('the chapter page renders the three sections in order',
   && html.includes('data-chapter-entry="exercises"')
   && html.indexOf('data-chapter-entry="notes"') < html.indexOf('data-chapter-entry="exercises"')
   && html.indexOf('data-chapter-entry="exercises"') < html.indexOf('md-artifacts-title'), html.slice(0, 500))
-ok('the notes entry reuses the reader\'s generate / view / review buttons',
-  html.includes('md-note-task-open') && html.includes('md-note-view-open') && html.includes('md-note-review-open')
-  && html.includes('noteGroup') && html.includes('noteGenerate') && html.includes('noteView') && html.includes('noteReview'), html.slice(0, 700))
+ok('the chapter notes entry only offers safe create / open states',
+  !html.includes('md-note-task-open') && !html.includes('md-note-review-open')
+  && /noteCards === null[\s\S]{0,900}noteCards \? 'open' : 'create'[\s\S]{0,600}format\(noteCards \? 'noteView' : 'noteCreate'\)/u
+    .test(readFileSync(new URL('../src/client/features/artifacts/artifacts.js', import.meta.url), 'utf8'))
+  && html.includes('noteGroup'), html.slice(0, 700))
 ok('the exercise entry lists the existing exercise product as a quick open',
   html.includes('md-chapter-exercise-open') && html.includes('书 第一章 习题一 解答')
   && !html.includes('md-chapter-exercise-start'), html.slice(0, 700))

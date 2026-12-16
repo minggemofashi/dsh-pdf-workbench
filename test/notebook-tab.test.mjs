@@ -403,7 +403,7 @@ if (renderToStaticMarkup !== null) {
 
   const tabEntry = renderToStaticMarkup(createElement(NoteViewButton, { bookId: 'book', code: 'c04', onOpen: noop, review: false }))
   ok('the tab entry opens a tab instead of a panel',
-    !tabEntry.includes('md-note-view-panel') && tabEntry.includes('>查看笔记<'), tabEntry.slice(0, 400))
+    !tabEntry.includes('md-note-view-panel') && tabEntry.includes('>打开笔记<'), tabEntry.slice(0, 400))
   ok('the tab entry is a pressed state, not a dialog trigger',
     tabEntry.includes('aria-pressed="false"') && !tabEntry.includes('aria-haspopup'), tabEntry.slice(0, 400))
   const tabEntryLit = renderToStaticMarkup(createElement(NoteViewButton, { bookId: 'book', code: 'c04', onOpen: noop, review: false, active: true }))
@@ -429,10 +429,11 @@ ok('the reader pane keeps no second notes-open state: the lit tab is the only tr
   // opened — not a document or page truth. The refusal below still holds: no
   // boolean open flag is allowed.
   !/useState\((?:true|false)\b/u.test(paneText)
-  && (paneText.match(/useState\(/gu) ?? []).length === 3
+  && (paneText.match(/useState\(/gu) ?? []).length === 4
   && /const \[notePageRevision, setNotePageRevision\] = useState\(0\)/u.test(paneText)
   && /const \[artifactRevision, setArtifactRevision\] = useState\(0\)/u.test(paneText)
-  && /const \[exercisePicker, setExercisePicker\] = useState\(null\)/u.test(paneText),
+  && /const \[exercisePicker, setExercisePicker\] = useState\(null\)/u.test(paneText)
+  && /const \[scaffoldTask, setScaffoldTask\] = useState\(null\)/u.test(paneText),
   (paneText.match(/useState\([^)]*\)/gu) ?? []).slice(0, 4))
 ok('the 100% strip and reader bar still hand the notebook the other half',
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length === 2,

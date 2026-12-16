@@ -566,9 +566,11 @@ p.bank-qkicker { margin: 0 0 9px; color: var(--bk-muted); font: 600 10px/1.4 var
   .bank-reader { display: block; }
   .bank-toc {
     position: fixed; left: 0; top: 0; bottom: 0; width: min(82vw, 320px); height: auto;
-    transform: translateX(-104%); transition: transform .18s ease; box-shadow: 30px 0 70px -36px rgba(0, 0, 0, .6);
+    transform: translateX(-104%); transition: transform .18s ease;
   }
-  .bank-reader[data-toc-open="true"] .bank-toc { transform: translateX(0); }
+  /* A closed drawer must cast no shadow: translateX(-104%) left its 70px blur
+     bleeding into the narrow page's left edge (2026-12-16 light-mode report). */
+  .bank-reader[data-toc-open="true"] .bank-toc { transform: translateX(0); box-shadow: 30px 0 70px -36px rgba(0, 0, 0, .6); }
   .bank-reader[data-toc-open="true"] .bank-toc-scrim { display: block; }
   .bank-toc-close { display: inline-grid; place-items: center; }
   .bank-toc-toggle { display: inline-flex; align-items: center; }

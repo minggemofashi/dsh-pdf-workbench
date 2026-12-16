@@ -630,22 +630,24 @@ const readerBarText = readerBar < 0 || readerSubbar < 0 ? readerText : readerTex
 const readerButtonStart = readerBarText.indexOf('h(NoteTaskButton, {')
 const readerButtonText = readerButtonStart < 0 ? '' : readerBarText.slice(readerButtonStart, readerButtonStart + 500)
 ok('the top bar no longer mounts the entry', readerButtonText === '')
-ok('the tool row hands the entry the notebook tab opener',
-  /h\(NoteTaskButton, \{[\s\S]{0,300}?onOpen: props\.onOpenNotebook,/u.test(readerText),
+ok('the tool row only keeps the open-notes entry and hands it the notebook tab opener',
+  !readerText.includes('h(NoteTaskButton,')
+  && /h\(NoteViewButton, \{[\s\S]{0,300}?onOpen: props\.onOpenNotebook,/u.test(readerText),
   readerText.slice(readerText.indexOf("'data-label': format('noteGroup')"), readerText.indexOf("'data-label': format('noteGroup')") + 400))
 ok('the 100% bar still only shows the entry on a chapter PDF',
   readerText.includes('chapterDocument && props.wholeBook !== true'), true)
 
 const notesRowStart = sideText.indexOf('const notesRow = chapterDocument')
 const notesRowText = notesRowStart < 0 ? '' : sideText.slice(notesRowStart, sideText.indexOf('const groupContent = {', notesRowStart))
-ok('the side notes row hands the task entry the pane opener',
-  notesRowText.includes('h(NoteTaskButton,')
+ok('the side notes row only keeps the open entry and hands it the pane opener',
+  !notesRowText.includes('h(NoteTaskButton,')
+  && notesRowText.includes('h(NoteViewButton,')
   && notesRowText.includes('onOpen: openNotebook,')
   && sideText.includes("const openNotebook = typeof props.onOpenNotebook === 'function' ? props.onOpenNotebook : null"),
   notesRowText.slice(0, 500))
-ok('the side row keeps the right column on the old panel',
-  notesRowText.includes("open: activeNotesPanel === 'task'")
-  && notesRowText.includes("onToggle: () => toggleNotesPanel('task')"), notesRowText.slice(0, 600))
+ok('the side row keeps the right column on the notes panel',
+  notesRowText.includes("open: activeNotesPanel === 'view'")
+  && notesRowText.includes("onToggle: () => toggleNotesPanel('view')"), notesRowText.slice(0, 600))
 // Boss 2026-12-11 20:3x: the 100% reader bar and a split pane's notes row open
 // the notebook beside the document in the *other* half, while the pane's `＋`
 // menu keeps it in its own strip (the lead asked for only these two patterns

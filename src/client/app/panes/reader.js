@@ -10,6 +10,9 @@ import { ArtifactHtmlStage, SplitWorkspace, bilingualActions, chapterHasNotebook
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, tabDisplayOf, useChapterLayout } from '../../features/workspace/tabs.js'
 import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js'
+import { artifactScaffoldName } from '../../features/chat/card.js'
+import { htmlActKindOf, htmlActRequest } from '../../features/chat/pane.js'
+import { ScaffoldProcessDialog } from '../../features/exercise/scaffold-panel.js'
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
 import { ExercisePicker, pickerActBody, pickerSubmitBody } from '../../features/notes/exercise-picker.js'
@@ -435,6 +438,86 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         })
       }, [exercisePicker, loadArtifacts, showNotice])
 
+      // 2026-12-16: 同逻辑 / 按逻辑 / 自动 no longer queue a visible chat turn.
+      // They start a fresh hidden exercise session in the Host and paint its
+      // process in the dialog below; the visible conversation is never opened
+      // and receives no message. The page refreshes once the Host has written
+      // the scaffold sidecar.
+      const [scaffoldTask, setScaffoldTask] = useState(null)
+      const scaffoldDone = useRef('')
+      const startScaffoldTask = useCallback(payload => {
+        const address = typeof payload.address === 'string' ? payload.address : ''
+        const kind = htmlActKindOf(payload.action, address)
+        if (kind.kind !== 'scaffold') return false
+        const prompt = htmlActRequest(payload).replace(/^\u2063/u, '')
+        const name = artifactScaffoldName(payload.link)
+        if (name === '') {
+          if (typeof showNotice === 'function') showNotice('这份习题页没有可写入的文件名')
+          return true
+        }
+        setScaffoldTask({
+          taskId: '', state: 'starting', phase: 'prepare', thinking: '', reply: '', error: '',
+          mode: kind.mode || 'auto', address, name, feedbackState: 'idle', feedbackText: '',
+        })
+        void request('POST', 'exercise-scaffold-task', {
+          action: 'start', book: payload.bookId, code: payload.code, name, address,
+          mode: kind.mode || 'auto', prompt,
+        }, 60000).then(result => {
+          setScaffoldTask(previous => previous === null ? previous : { ...previous, taskId: result.taskId })
+        }).catch(reason => {
+          const text = errorText(reason)
+          if (typeof showNotice === 'function') showNotice(text)
+          setScaffoldTask(previous => previous === null ? previous : { ...previous, state: 'failed', error: text })
+        })
+        return true
+      }, [showNotice])
+      const sendScaffoldFeedback = useCallback(question => {
+        const taskId = scaffoldTask !== null ? scaffoldTask.taskId : ''
+        if (taskId === '') return Promise.resolve()
+        setScaffoldTask(previous => previous === null ? previous : {
+          ...previous, feedbackState: 'running', feedbackQuestion: question, feedbackThinking: '', feedbackText: '', feedbackError: '',
+        })
+        return request('POST', 'exercise-scaffold-task', { action: 'feedback', taskId, question }).catch(reason => {
+          const text = errorText(reason)
+          setScaffoldTask(previous => previous === null ? previous : { ...previous, feedbackState: 'error', feedbackError: text })
+        })
+      }, [scaffoldTask])
+      useEffect(() => {
+        const task = scaffoldTask
+        if (task === null || task.taskId === '') return undefined
+        const active = task.state === 'starting' || task.state === 'running' || task.feedbackState === 'running'
+        if (!active) return undefined
+        let alive = true
+        let timer = null
+        const tick = async () => {
+          try {
+            const next = await request('GET', `exercise-scaffold-task?taskId=${encodeURIComponent(task.taskId)}`)
+            if (!alive) return
+            if (next.state === 'done' && scaffoldDone.current !== task.taskId) {
+              scaffoldDone.current = task.taskId
+              markArtifactWritten()
+              if (typeof loadArtifacts === 'function') void loadArtifacts(bookId, code, true)
+            }
+            setScaffoldTask(previous => previous !== null && previous.taskId === task.taskId ? next : previous)
+            if (next.state === 'starting' || next.state === 'running' || next.feedbackState === 'running') {
+              timer = setTimeout(tick, 700)
+            }
+          } catch (reason) {
+            if (!alive) return
+            const text = errorText(reason)
+            setScaffoldTask(previous => previous === null || previous.taskId !== task.taskId ? previous
+              : previous.state === 'done'
+                ? { ...previous, feedbackState: 'error', feedbackError: text }
+                : { ...previous, state: 'failed', error: text })
+          }
+        }
+        timer = setTimeout(tick, 350)
+        return () => {
+          alive = false
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [scaffoldTask, bookId, code, markArtifactWritten, loadArtifacts])
+
       /**
        * Hand one page action to the app (N6b-3 follow-up, 给简单题).
        *
@@ -463,12 +546,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         if (payload.action === 'exercise-ask') {
           if (openExercisePicker(payload)) return
         }
+        if (startScaffoldTask(payload)) return
         queueChatAct(payload)
         if (typeof revealChatNow.current === 'function') revealChatNow.current()
         if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
         if (typeof CustomEvent !== 'function') return
         window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: payload }))
-      }, [openExercisePicker])
+      }, [openExercisePicker, startScaffoldTask])
 
       /**
        * The page actions the pane owns (N2b/N3, 2026-12-13): hide/restore one
@@ -1441,5 +1525,14 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           onSubmit: submitExercisePicker,
         })
 
-      return h('div', { className: 'md-reader-area', ref: areaRef }, content, picker)
+      const scaffoldPanel = scaffoldTask === null
+        ? null
+        : h(ScaffoldProcessDialog, {
+          key: `scaffold-process|${scaffoldTask.taskId || 'starting'}`,
+          task: scaffoldTask,
+          onClose: () => setScaffoldTask(null),
+          onFeedback: sendScaffoldFeedback,
+        })
+
+      return h('div', { className: 'md-reader-area', ref: areaRef }, content, picker, scaffoldPanel)
     }

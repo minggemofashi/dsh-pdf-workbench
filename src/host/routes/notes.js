@@ -14,6 +14,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolveNoteAddress } from '../answer-card.js'
+import { parseScaffold, scaffoldNameOf, SCAFFOLD_FORMAT, SCAFFOLD_MODES } from '../artifact-scaffold.js'
 import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { chapterArtifactDir, listArtifacts, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
@@ -33,6 +34,7 @@ import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, vali
 import { NOTE_RELOAD_BODY_MAX_BYTES, reloadNoteCard } from '../note-card-reload.js'
 import { cancelNoteTask, describeNoteCardErrors, NOTE_LOCATE_HINT_CHARS, NOTE_LOCATE_TEXT_CHARS, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, readNoteTaskForReview, startNoteTask } from '../note-task.js'
 import { NOTE_REVIEW_QUESTION_CHARS, reviewNoteTask } from '../note-review.js'
+import { createExerciseScaffoldService } from '../exercise-scaffold-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -661,7 +663,160 @@ export function createNoteRoutes(context) {
     return { ...merged, path }
   }
 
+  /**
+   * Write one silent scaffold result into the product's `scaffold.json`,
+   * using the same one-entry-per-(headingIndex, mode) rule as
+   * `/artifact-scaffold`. The product is named by the page that asked (`name`,
+   * a `.md` in this chapter); the address is mapped through the same group the
+   * exercise routes use.
+   * @param {{ book: string, code: string, name: string, address: string }} target - the clicked page.
+   * @param {{ mode: string, steps: Array<object> }} scaffold - the parsed card.
+   * @returns {Promise<void>} resolves after the sidecar is atomically written.
+   */
+  async function writeScaffoldTaskResult(target, scaffold) {
+    const resolved = await exerciseTargetOf({ book: target.book, code: target.code, address: target.address, section: '' })
+    if (resolved.ok !== true) throw new Error(resolved.message)
+    const library = resolved.library
+    const group = resolved.group
+    const dir = chapterArtifactDir(library, target.book, target.code)
+    const mdPath = join(dir, target.name)
+    const info = await stat(mdPath).catch(() => null)
+    if (info === null || !info.isFile()) throw new Error('这份习题页的 Markdown 已经不在了')
+    if (!/\.(?:md|markdown)$/iu.test(target.name) || target.name.includes('/') || target.name.includes('\\')) throw new Error('习题页名称不合法')
+    const headingIndex = group.addresses.indexOf(target.address)
+    if (headingIndex < 0) throw new Error('这个地址不在这份习题页的地址表里')
+    if (!SCAFFOLD_MODES.includes(scaffold.mode) || !Array.isArray(scaffold.steps)
+      || scaffold.steps.length === 0 || scaffold.steps.length > 6) throw new Error('拆解内容不合法')
+    const identity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+    const scaffoldPath = join(dir, scaffoldNameOf(target.name))
+    const existing = await readFile(scaffoldPath, 'utf8').catch(() => null)
+    const kept = typeof existing === 'string'
+      ? parseScaffold(existing, { book: target.book, code: target.code, source: identity })
+      : []
+    const items = kept.filter(entry => !(entry.headingIndex === headingIndex && entry.mode === scaffold.mode))
+    items.push({ headingIndex, mode: scaffold.mode, steps: scaffold.steps.map(step => ({
+      title: step.title,
+      statement: step.statement,
+      proof: step.proof,
+    })) })
+    items.sort((left, right) => left.headingIndex - right.headingIndex
+      || SCAFFOLD_MODES.indexOf(left.mode) - SCAFFOLD_MODES.indexOf(right.mode))
+    await writeTextAtomic(scaffoldPath, `${JSON.stringify({
+      format: SCAFFOLD_FORMAT,
+      book: target.book,
+      code: target.code,
+      source: identity,
+      items,
+    }, null, 2)}\n`)
+  }
+
+  /** @type {ReturnType<typeof createExerciseScaffoldService> | null} */
+  let exerciseScaffoldTasks = null
+  function scaffoldTasks() {
+    if (exerciseScaffoldTasks === null) {
+      exerciseScaffoldTasks = createExerciseScaffoldService({
+        sessionServices,
+        writeScaffold: writeScaffoldTaskResult,
+        dataDir: config.dataDir,
+        timeoutMs: Number(options?.exerciseScaffoldTimeoutMs) || 0,
+        feedbackTimeoutMs: Number(options?.exerciseScaffoldFeedbackTimeoutMs) || 0,
+      })
+    }
+    return exerciseScaffoldTasks
+  }
+
   return [
+      // 2026-12-16: 同逻辑 / 按逻辑 / 自动 are silent background exercise tasks.
+      // The page posts the exact prompt; a fresh hidden session runs it and the
+      // Host writes the scaffold sidecar, so no visible chat pane is opened and
+      // no message is injected into the conversation the reader was using.
+      {
+        path: `${PREFIX}/exercise-scaffold-task`,
+        async handler(request, response, url) {
+          if (request.method === 'GET') {
+            if (!allows(request, response, 'GET')) return
+            const state = scaffoldTasks().status(url.searchParams.get('taskId') ?? '')
+            if (state === null) {
+              fail(response, 404, 'unknown-task', '这个拆解任务已不在（可能重启过 DSH）')
+              return
+            }
+            sendJson(response, 200, state)
+            return
+          }
+          if (request.method !== 'POST') {
+            fail(response, 405, 'method-not-allowed', '这个接口只接受 GET 或 POST')
+            return
+          }
+          if (!isSameOrigin(request)) {
+            fail(response, 403, 'cross-origin', '拒绝跨站写入')
+            return
+          }
+          const body = await mutationBody(request, response, 64 * 1024)
+          if (body === undefined) return
+          const record = bodyRecord(body)
+          const action = String(record.action ?? 'start')
+          if (action === 'feedback') {
+            const result = await scaffoldTasks().feedback({
+              taskId: typeof record.taskId === 'string' ? record.taskId : '',
+              question: typeof record.question === 'string' ? record.question : '',
+            })
+            if (result.ok !== true) {
+              fail(response, result.error?.code === 'unknown-task' ? 404 : 400,
+                result.error?.code ?? 'bad-feedback', result.error?.message ?? '反馈发送失败')
+              return
+            }
+            sendJson(response, 200, result)
+            return
+          }
+          if (action !== 'start') {
+            fail(response, 400, 'bad-action', '这个接口接受 start 或 feedback')
+            return
+          }
+          const name = typeof record.name === 'string' ? record.name : ''
+          const mode = typeof record.mode === 'string' ? record.mode : ''
+          const prompt = typeof record.prompt === 'string' ? record.prompt : ''
+          if (!/\.(?:md|markdown)$/iu.test(name) || name.includes('/') || name.includes('\\')) {
+            fail(response, 400, 'bad-name', '习题页名称不合法')
+            return
+          }
+          if (!SCAFFOLD_MODES.includes(mode) || prompt.trim() === '' || prompt.length > 32000) {
+            fail(response, 400, 'bad-request', '拆解请求缺少模式或原文')
+            return
+          }
+          try {
+            const target = await exerciseTargetOf({
+              book: typeof record.book === 'string' ? record.book : '',
+              code: typeof record.code === 'string' ? record.code.toLowerCase() : '',
+              address: typeof record.address === 'string' ? record.address : '',
+              section: typeof record.section === 'string' ? record.section : '',
+            })
+            if (target.ok !== true) {
+              fail(response, target.status, target.code, target.message)
+              return
+            }
+            const dir = chapterArtifactDir(target.library, target.match.book.id, target.match.chapter.code)
+            const info = await stat(join(dir, name)).catch(() => null)
+            if (info === null || !info.isFile()) {
+              fail(response, 404, 'missing-page', '这份习题页的 Markdown 已经不在了')
+              return
+            }
+            const book = target.match.book.id
+            const code = target.match.chapter.code
+            const started = scaffoldTasks().start({
+              book,
+              code,
+              name,
+              address: String(record.address ?? ''),
+              mode,
+              prompt,
+              target: { book, code, name, address: typeof record.address === 'string' ? record.address : '' },
+            })
+            sendJson(response, 200, { ok: true, taskId: started.taskId })
+          } catch (error) {
+            fail(response, 500, 'scaffold-task-failed', String(error && error.message ? error.message : error))
+          }
+        },
+      },
       // N3: the chapter notebook the answer card is saved into. GET reads it
       // (missing file is an empty notebook, never a 404); POST only applies the
       // two client verbs — append a block to an existing card, or create/merge

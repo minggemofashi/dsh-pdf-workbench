@@ -26,7 +26,6 @@ import { readOpenAddress, readScrollMessage, readSelectionMessage, registerAddre
 import { QuotePickButton } from '../chat/attachments.js'
 import { NoteCoverageLine, NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteCoverageFill, noteTaskFailureText, noteUsageOf } from './panel.js'
 import { NoteProcessDialog } from './process.js'
-import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
   cancelNoteTask,
   forgetNoteTask,
@@ -1695,12 +1694,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const openTab = typeof props.onOpen === 'function' ? props.onOpen : null
       const onToggle = typeof props.onToggle === 'function' ? props.onToggle : null
       const controlled = onToggle !== null
-      const withReview = props.review !== false
       const [selfOpen, setSelfOpen] = useState(false)
-      const [selfReviewOpen, setSelfReviewOpen] = useState(false)
-      const [reviewRevision, setReviewRevision] = useState(0)
       const open = controlled ? props.open === true : selfOpen
-      const reviewOpen = controlled ? props.reviewOpen === true : selfReviewOpen
       const closeView = () => {
         if (!controlled) {
           setSelfOpen(false)
@@ -1722,16 +1717,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           onToggle()
           return
         }
-        setSelfReviewOpen(false)
         setSelfOpen(value => !value)
-      }
-      const toggleReview = () => {
-        if (controlled && typeof props.onToggleReview === 'function') {
-          props.onToggleReview()
-          return
-        }
-        setSelfOpen(false)
-        setSelfReviewOpen(value => !value)
       }
       return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
         h(KitButton, {
@@ -1744,15 +1730,6 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           'aria-pressed': openTab === null ? undefined : (props.active === true ? 'true' : 'false'),
           onClick: toggle,
         }, format('noteView')),
-        withReview
-          ? h(NotesReviewButton, {
-            key: `note-review|${bookId}|${code}|${reviewRevision}`,
-            bookId,
-            code,
-            open: reviewOpen,
-            onToggle: toggleReview,
-          })
-          : null,
         openTab === null && open
           ? h(NoteViewPanel, {
             key: `${bookId}|${code}`,
@@ -1761,16 +1738,6 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             zone: props.zone === true,
             figureAddon: props.figureAddon === true,
             onClose: closeView,
-          })
-          : null,
-        withReview && reviewOpen
-          ? h(NotesReviewPanel, {
-            key: `review|${bookId}|${code}`,
-            bookId,
-            code,
-            zone: props.zone === true,
-            onClose: () => setSelfReviewOpen(false),
-            onChanged: () => setReviewRevision(value => value + 1),
           })
           : null
       )

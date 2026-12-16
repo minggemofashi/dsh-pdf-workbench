@@ -314,23 +314,22 @@ ok('the entry does not reveal content before the answer is asked',
   !reviewText.includes('card.title') && reviewText.indexOf('revealed') < reviewText.indexOf('blockText(block)'))
 ok('the entry reads the due queue without a second store',
   !reviewCode.includes('localStorage') && !reviewCode.includes('sessionStorage'))
-ok('view.js imports the review entry and panel',
-  viewText.includes("from './review.js'") && viewText.includes('NotesReviewButton') && viewText.includes('NotesReviewPanel'))
-ok('view.js keeps one floating layer open at a time',
-  viewText.includes('setSelfReviewOpen(false)') && viewText.includes('setSelfOpen(false)'))
+ok('view.js no longer imports or renders the review entry/panel',
+  !viewText.includes("from './review.js'") && !viewText.includes('NotesReviewButton') && !viewText.includes('NotesReviewPanel'))
+ok('view.js keeps one floating notes layer open at a time',
+  !viewText.includes('setSelfReviewOpen') && viewText.includes('setSelfOpen(false)'))
 // Boss 2026-12-11 15:5x: the review entry moved out of the view entry in the
 // side toolbar and onto the notes row; the row owns the panel and its open
 // state, so only one notes panel can be up there.
 const sideText = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
 const notesRowStart = sideText.indexOf('const notesRow = chapterDocument')
 const notesRowText = notesRowStart < 0 ? '' : sideText.slice(notesRowStart, sideText.indexOf('const groupContent = {', notesRowStart))
-ok('the side notes row owns the review entry and its panel',
-  notesRowText.includes('h(NotesReviewButton,')
-  && notesRowText.includes("open: activeNotesPanel === 'review'")
-  && notesRowText.includes('onToggle: () => toggleNotesPanel(\'review\')')
-  && notesRowText.includes('h(NotesReviewPanel,')
-  && notesRowText.includes('zone: true')
-  && notesRowText.includes('onClose: closeNotesPanel'), notesRowText.slice(0, 400))
+ok('the side notes row no longer renders a review entry or panel',
+  !notesRowText.includes('h(NotesReviewButton,')
+  && !notesRowText.includes("activeNotesPanel === 'review'")
+  && !notesRowText.includes('onToggle: () => toggleNotesPanel(\'review\')')
+  && !notesRowText.includes('h(NotesReviewPanel,')
+  && notesRowText.includes('h(NoteViewButton,'), notesRowText.slice(0, 400))
 const entryOpenHtml = renderToStaticMarkup(createElement(NotesReviewButton, {
   bookId: 'b', code: 'c01', open: true, onToggle: () => {},
 }))
