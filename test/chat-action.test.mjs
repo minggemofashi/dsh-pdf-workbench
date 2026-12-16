@@ -446,8 +446,14 @@ ok('the settled turn posts the scaffold beside the notebook write',
   && paneText.indexOf('void postArtifactScaffold(scaffoldBody)')
     < paneText.indexOf('const writeBlock = cardWriteBlockOf(parsed === null ? null : parsed.card)'))
 ok('one turn posts at most once (the recorded act is consumed first)',
-  paneText.indexOf('autoCard.current = null')
+  paneText.indexOf('setAutoCard(null)')
   < paneText.indexOf('const scaffoldBody = scaffoldTurnOf('))
+ok('an answer-write target survives a ChatPane unmount and is adopted by the same session on remount',
+  /const pendingAnswerWrites = new Map\(\)/u.test(paneText)
+  && /const setAutoCard = next => \{/u.test(paneText)
+  && /session: effectiveId,/u.test(paneText)
+  && /const savedWrite = pendingAnswerWrites\.get\(effectiveId\)/u.test(paneText)
+  && /autoCard\.current = savedWrite === undefined \? null : savedWrite/u.test(paneText), true)
 ok('a failed scaffold write is logged and never shown in the chat',
   /warn\(`the scaffold write failed: \$\{errorTextOf\(reason\)\}`\)/u.test(paneText)
   && !/the scaffold write failed[\s\S]{0,200}setSendError/u.test(paneText))

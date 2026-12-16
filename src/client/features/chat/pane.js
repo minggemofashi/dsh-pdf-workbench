@@ -154,6 +154,15 @@ import {
     const longformFlows = new Map()
 
     /**
+     * sessionId → the one-shot write a controlled exercise answer still owes.
+     * Module-level like longformFlows: ChatPane is unmounted when its tab is
+     * not lit, and a component ref lost the target before the answer settled
+     * (2026-12-16 real session: four answers generated, no scaffold or solution
+     * sidecar written). A remount in the same session adopts the target.
+     */
+    const pendingAnswerWrites = new Map()
+
+    /**
      * Whether a message list is close enough to its end to follow new text.
      * @param {number} scrollHeight - the list's full content height.
      * @param {number} scrollTop - the list's scrolled offset.
@@ -3380,6 +3389,15 @@ import {
       // named and the assistant message it started from, so only that turn's
       // answer can feed the notebook.
       const autoCard = useRef(null)
+      /** Keep the pending write reachable after this tab unmounts. */
+      const setAutoCard = next => {
+        const previous = autoCard.current
+        if (previous !== null && (next === null || next.session !== previous.session)) {
+          if (pendingAnswerWrites.get(previous.session) === previous) pendingAnswerWrites.delete(previous.session)
+        }
+        autoCard.current = next
+        if (next !== null) pendingAnswerWrites.set(next.session, next)
+      }
       // 2026-12-14 (T-111): a 习题 solving turn whose answer carried no
       // `pdfdesk-solutions` fence. The row offers 「收入习题页」, and a press sends
       // one follow-up sentence in the same conversation; this ref is the one
@@ -3720,7 +3738,7 @@ import {
         if (message === undefined || message.role !== 'assistant') return
         // One turn owes one write: consume the target even when the answer has
         // no usable card, so a later unrelated answer cannot inherit it.
-        autoCard.current = null
+        setAutoCard(null)
         // 2026-12-14 (T-110): an exercise page is written by the model's
         // `article_pdf` call, not a `pdfdesk-card` fence, so the note page's
         // 习题 card never learned that its product appeared. The turn is over
@@ -3992,6 +4010,15 @@ import {
       if (longformFlow.current === null && effectiveId !== '') {
         const savedLongform = longformFlows.get(effectiveId)
         if (savedLongform !== undefined) longformFlow.current = savedLongform
+      }
+      // 2026-12-16: an exercise answer that settled while this pane was unmounted
+      // still owes its sidecar. The target lives at module level keyed by the
+      // session, so this mount sees it and the autoCard effect below writes it.
+      if (effectiveId !== '') {
+        const savedWrite = pendingAnswerWrites.get(effectiveId)
+        autoCard.current = savedWrite === undefined ? null : savedWrite
+      } else {
+        autoCard.current = null
       }
       const sessionRow = rows.find(row => row.id === effectiveId) ?? null
       const target = targets.find(item => chatTargetKey(item) === targetKey) ?? targets[0]
@@ -4993,7 +5020,7 @@ import {
         const hidden = { text: hiddenText, droppedKey: '', dropped: false }
         hiddenRequest.current = hidden
         const baselineKey = lastAnswerKey
-        autoCard.current = {
+        setAutoCard({
           address: pending.address,
           kind: pending.kind,
           link: pending.link,
@@ -5001,14 +5028,15 @@ import {
           bookId: chatChapter.bookId,
           code: chatChapter.code,
           baselineKey,
-        }
+          session: effectiveId,
+        })
         void sendDraft({ bypass: true, text: pending.text }).then(ok => {
           // B7: this turn's queued act is spent whichever way it settled.
           spendAct(pending.act)
           if (ok === true) return
           if (hiddenRequest.current === hidden) hiddenRequest.current = null
           if (autoCard.current !== null && autoCard.current.baselineKey === baselineKey
-            && autoCard.current.address === pending.address) autoCard.current = null
+            && autoCard.current.address === pending.address) setAutoCard(null)
         })
       }, [chatKey, activeSlot, effectiveId, face, sending, prefixLocked, target, lastAnswerKey, htmlActionRevision])
 

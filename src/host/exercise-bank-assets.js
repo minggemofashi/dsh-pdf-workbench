@@ -1298,8 +1298,12 @@ export const BANK_SCRIPT = String.raw`(function () {
       if (noteQ !== null) postAct('open-note', noteQ, noteQ.title || '');
       return;
     }
-    if (target.closest('[data-bank-print-all]') !== null) { printAll(); return; }
-    if (target.closest('[data-bank-print-current]') !== null) { printCurrent(); return; }
+    // The question articles also carry data-bank-print-current (true/false)
+    // for the print stylesheet, so this selector must name the button: a bare
+    // [data-bank-print-current] matched every click inside the stem and opened
+    // the print dialog (2026-12-16).
+    if (target.closest('button[data-bank-print-all]') !== null) { printAll(); return; }
+    if (target.closest('button[data-bank-print-current]') !== null) { printCurrent(); return; }
   });
 
   planetButtons.forEach(function (button) {

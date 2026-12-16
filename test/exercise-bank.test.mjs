@@ -175,6 +175,10 @@ ok('opening a missing scaffold tab only shows its quiet panel; a request waits f
   && /switchTab\(tab\)/u.test(chooseBody)
   && chooseBody.includes("if (tab === 'answer' || hasContent(question, tab))")
   && BANK_SCRIPT.includes("target.closest('[data-bank-request-scaffold]')"))
+ok('only the print buttons open the print dialog; the question article\'s print-state attribute is not a click target',
+  BANK_SCRIPT.includes("if (target.closest('button[data-bank-print-all]') !== null) { printAll(); return; }")
+  && BANK_SCRIPT.includes("if (target.closest('button[data-bank-print-current]') !== null) { printCurrent(); return; }")
+  && !/target\.closest\('\[data-bank-print-current\]'\)/u.test(BANK_SCRIPT))
 ok('the embedded payload carries the short title, stars, script summary, tags and act text',
   payload.questions[0].title === '环上的加法' && payload.questions[0].stars === '★★☆☆☆'
   && payload.questions[0].summary === ITEMS[0].summary && payload.questions[0].tags === '#基础  #证明'
