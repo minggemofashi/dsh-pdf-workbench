@@ -4,6 +4,14 @@
 >
 > 上一批记录：docs/changes/v2.0.1.md（2026-12-15）。
 
+> **交接摘要（2026-12-16，目标 v2.0.2；未发布，等用户手测）**
+>
+> - **状态**：自 v2.0.1 起的待发布批次全部在本文（T-20261215-14 … T-20261216-17）。`main` 只有本地提交：**未 push、未打 v2.0.2 tag、未发 Release / npm / 市场**；线上仍是 v2.0.1。按用户 2026-12-16 明确指令，`package.json` 与 `package-lock.json` 已从 2.0.1 升到 **2.0.2**，README 已加 v2.0.2 更新说明；**CHANGELOG 尚未写 v2.0.2**（按 `docs/ci.md` 由 CI 发布时补）。
+> - **待发布范围（按用户给的对外文案）**：把画逻辑图和思维导图的功能端上来了（官方数学插图插件 `dsh-math-figure`）；习题页星图/悬赏单/子页与写回、标题与主栏 HTML 做了优化；笔记与聊天的页面优化留到明天（不在本批已实现承诺内）。本批实际还含：笔记生成过程窗口/单卡重载/无编号定义、OCR 乱码修复、答疑与设置清理、DSH 0.3.0-rc.3 适配复核。逐条看 T 记录与 `docs/features.md`。
+> - **用户手测后再交 CI**：用户原话“我再手测一下 bug 再考虑让 CI 更新”。CI 启动前必须记录用户“手测通过”的原话；未通过就退回，不发布。优先手测：① 重启后 DSH 0.3.0-rc.3 上插件是否正常加载；② 点题干不再弹打印、只有打印按钮会打印；③ 点同逻辑/按逻辑/自动先开确认空面板、点面板按钮才请求；④ 生成解答/拆解后切走聊天再回来能补写，c18 习题二第 1 题已补写可见；⑤ 主栏 HTML 默认收顶栏与标签条右端展开/收起；⑥ 焦点页标题、跨章白纸、聊天跟随章节；⑦ 安装官方 `dsh-math-figure` 后逻辑图/思维导图工作台可用；旧版客户端读取新数据的兼容见各条风险。
+> - **CI 接手步骤（尚未执行）**：① 读 `git diff v2.0.1..HEAD` 与本文 T-14..T-17，核对与记录一致；② 按 AGENTS §4 复跑全量测试和校验；③ 将本文整份归档为 `docs/changes/v2.0.2.md`，新建空的 `next.md`（自 v2.0.2 起）；④ 在 `CHANGELOG.md` 顶部补 `## v2.0.2`（README 已有用户给定的短文案；完整版从本批每条“用户可见（CHANGELOG 草稿）”整理）；⑤ 打 `v2.0.2`、跑 `build-dist.ps1`、push main/tag、GitHub Release、npm、市场条目，按 `docs/ci.md` 全流程；⑥ 不重改用户已定的 2.0.2 版本号。
+> - **最近验证（2026-12-16，DSH 0.3.0-rc.3）**：`node test/*.test.mjs` → **177/177 文件通过，exit 0**；版本 bump / README 后的最终校验结果见文末 T-20261216-17。**注意**：本批很多 UI 只有源码/夹具测试，很多 T 记录都写了“未真机手测”；CI 不得把那些写成已验收。
+
 ## T-20261215-14 · 习题页没包定界符的独立公式行自动按行间公式渲染
 
 - 入口：HTML 文档/片段渲染（`src/host/html-render.js` 的 `wrapBareMathLines`、`prepareDocumentSource`）；缓存重渲染版本（`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION`）；习题生成提示词（`src/client/shared/locale.js` 的 `exerciseContract`）。
@@ -422,3 +430,12 @@
 - 验证：更新后重跑全仓 `node test/*.test.mjs` → **177/177 文件通过，exit 0**（HEAD 仍为 `f5809ef`，工作区在本文档条目之前无代码改动）。不改 `engines.dsh`、`package.json`、`client.js`、路由、locale、storage。
 - 风险 / 未覆盖：① 只做了版本/官方 guide/源码表层核对 + 全量 Node 测试 + 只读 UI 存在性确认，没有在更新后的 DSH 里逐页点开 PDF、聊天、题库实测（用户正在使用窗口，未做前台点击）；若插件 UI 有 rc.3 特有回归，需要用户实点后报症状。② DSH 的 CUA 现在默认开启，用户界面右上出现「自动电脑操作」；这是 rc.3 官方行为，不是本插件引入，官方 guide 给了 `ui-cua.enabled:false` 的关闭方法，本轮未改用户设置。③ `engines.dsh` 未写 rc.3 的显式下界，按标准 semver（不含预发布）会判不满足，但 DSH 实际采用预发布包含的匹配、当前 `active`；未来若换 DSH 版本需以真实加载状态复核。④ `host-test.mjs` 旧记录的仓库外 EPERM 未在本次复核重跑。
 - 用户可见（CHANGELOG 草稿）：已核对 DSH 0.3.0-rc.3 的官方升级指南与更新说明；这次更新改的是自动电脑操作与内置聊天预设，PDF 阅读插件不需要迁移，启动后插件仍在并能正常加载。
+
+## T-20261216-17 · 交接与 v2.0.2 版本口径：README 补 v2.0.2 文案，package / lock 同步；等用户手测后再交 CI
+
+- 入口：`package.json` 的 `version` 1→2.0.2（其余 exports / engines / dsh 不动）；`package-lock.json` 的根 `version` 与 `packages[""].version` 同步 2.0.2；`README.md` 的「最近三个版本」新增 `### v2.0.2 · 2026-12-16 · 把逻辑图和思维导图端上来了`（用户原话：“把画逻辑图和思维导图的功能端上来了（需要下载官方插件），习题的页面进行了一定优化，明天端上来笔记和聊天的页面优化”），并把「可选外接」补上官方数学插图插件的下载提示、移出 v1.8.0 旧段（仍在 CHANGELOG）；`docs/copy/readme-rules.md` 的最近三版示例更新为 2.0.2 / 2.0.1 / 2.0.0；`安装与分发.md` 的固定 npm 示例仍是 `@2.0.1`（CRLF 文件，本轮未改，CI 发布时应同步 `@2.0.2`）；`docs/changes/next.md` 顶部加入「交接摘要（2026-12-16，目标 v2.0.2；未发布，等用户手测）」。
+- 原因：用户 2026-12-16 指示“写好交接，版本好更新为2.0.2版本，readme补充…，我再手测一下bug再考虑让CI更新”。因此**只写交接与版本口径，不发布**：不 push、不打 tag、不碰 GitHub / npm / 市场，不写 CHANGELOG v2.0.2（按 docs/ci.md 留给 CI 在发布时补）。交接摘要写明范围、用户手测重点、CI 接手步骤、已知风险与 177/177 的最近验证。
+- 契约：只改 package 的 `version` 字段和文档/README；不改 `exports` / `engines` / `dsh` / 路由 / locale / storage；`client.js` 与 `vendor/` 无改动（文档/元数据变更，无需重建客户端）。npm 2.0.2 尚未存在；`安装与分发.md` 的固定 npm 示例仍是 `@2.0.1`，本轮未改，CI 发布时需同步为 `@2.0.2`（README 用不锁版本的命令，不受影响）。
+- 验证：`node test/*.test.mjs` → **177/177 文件通过，exit 0**（版本 bump + README/交接文档后）；`node scripts/arch-snapshot.mjs` → `snapshot ok (routes=127 ... zh=1532 en=1532 endpoints=107)` exit 0；`node scripts/check-routes.mjs` → 0；`node test/client-build.test.mjs` → 16 项 ok；`node -e` 核对 `package.json` / `package-lock.json` 根与 `packages[""]` 均为 2.0.2；`git diff --check` → 0。
+- 风险 / 未覆盖：① **未发布**，当前 npm / GitHub 最新仍是 v2.0.1，不能把 README 的 v2.0.2 文案当成已上线；CI 发布前以用户手测通过为前提。② v2.0.2 的完整 CHANGELOG 还没写，CI 需从 `next.md`（T-20261215-14 起约三十余个提交的记录，尤其 v2.0.2 对外文案只点到了逻辑图/思维导图与习题优化）整理；不要只复制 README 的一句。③ 本批不少功能只有 Node 单测/假 DOM/无头夹具，T 记录里的“未真机手测”要在发布记录原样保留，不能算已验收。④ v2.0.2 没有代码改动（HEAD 的代码仍是 f5809ef 的已修状态），无需重启或重建。
+- 用户可见（CHANGELOG 草稿）：v2.0.2 更新说明见 README 最近版本（用户指定短文案）；完整 CHANGELOG 由 CI 补。
