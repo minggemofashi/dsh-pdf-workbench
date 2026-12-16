@@ -743,12 +743,34 @@ function readProduct(dir, stem) {
     '由结合律，$2+2=4$。',
     '```',
   ].join('\n')
-  const solved = await postPage(harness, { action: 'solutions', book: 'book1', code: 'c01', address: 'thm-exr-1', text: answer })
+  const solved = await postPage(harness, {
+    action: 'solutions', book: 'book1', code: 'c01', address: 'thm-exr-1', text: answer,
+    catalog: [
+      { address: 'thm-exr-1', shortTitle: '环上的加法', stars: 4, tags: ['环', '证明'], summary: '模型越权写的摘要' },
+      { address: 'thm-exr-2', shortTitle: '结合律的用法', stars: 2, tags: ['结合律'] },
+      { address: 'thm-exr-1-s2.2', shortTitle: '别组的题', stars: 5, tags: ['越界'] },
+    ],
+  })
   ok('solutions answers how many answers it wrote',
     solved.statusCode === 200 && solved.json?.written === 2, solved.json)
   ok('solutions rewrites the page with both answers in their 证明 boxes',
     (solved.json?.problems ?? []).every(problem => problem.hasSolution === true)
     && (await readProduct(c01Dir, STEM_A)).includes('::: prf\n由环的定义，$1+1=2$。\n:::'), solved.json)
+  const catalogAfterSolve = JSON.parse(await readFile(join(c01Dir, `${STEM_A}.catalog.json`), 'utf8'))
+  ok('the solutions write merges the structured bank catalog: known addresses only, in group order',
+    catalogAfterSolve.format === 1 && catalogAfterSolve.book === 'book1' && catalogAfterSolve.code === 'c01'
+    && catalogAfterSolve.items.map(item => item.address).join(',') === 'thm-exr-1,thm-exr-2'
+    && catalogAfterSolve.items.map(item => item.shortTitle).join(',') === '环上的加法,结合律的用法'
+    && catalogAfterSolve.items[0].stars === 4 && catalogAfterSolve.items[1].tags.join(',') === '结合律',
+    catalogAfterSolve)
+  ok('the model sentence is ignored and the script summary/template is persisted',
+    catalogAfterSolve.items[0].summary !== '模型越权写的摘要'
+    && catalogAfterSolve.items[0].summaryTemplate >= 1 && catalogAfterSolve.items[0].summaryTemplate <= 20
+    && catalogAfterSolve.items[0].summary.length > 0
+    && !catalogAfterSolve.items.some(item => item.address === 'thm-exr-1-s2.2'))
+  ok('the catalog records a stable galaxy seed and the current question count',
+    typeof catalogAfterSolve.galaxy.seed === 'string' && catalogAfterSolve.galaxy.seed.length >= 8
+    && catalogAfterSolve.galaxy.layoutCount === 2, catalogAfterSolve.galaxy)
   const solvedMarkdown = await readProduct(c01Dir, STEM_A)
   ok('the page keeps every statement and drops the placeholders',
     solvedMarkdown.includes('::: stmt\n证明 $1+1=2$。\n:::')
@@ -758,6 +780,10 @@ function readProduct(dir, stem) {
   const solvedHtml = await readFile(join(c01Dir, `${STEM_A}.html`), 'utf8').catch(() => '')
   ok('solutions re-renders the screen page with the answers',
     solvedHtml.includes('由环的定义') && !solvedHtml.includes('解答待生成'), solvedHtml.slice(0, 200))
+  ok('the materialised exercise page is the bank shell with both questions marked solved',
+    solvedHtml.includes('data-bank-root') && solvedHtml.includes('环上的加法')
+    && (solvedHtml.match(/data-solved="true"/gu) ?? []).length >= 2
+    && solvedHtml.includes('"pageStem":"一本书 第五章 习题一 解答"'), solvedHtml.slice(0, 220))
   const solutionsLater = JSON.parse(await readFile(join(c01Dir, `${STEM_A}.solutions.json`), 'utf8'))
   same('the answer sidecar holds both bodies',
     solutionsLater.items.map(item => [item.address, item.body]),
@@ -787,12 +813,15 @@ function readProduct(dir, stem) {
 
   // The page the reader sees must survive an ensure that follows a solutions
   // call: ensure only fills what is missing, it never replaces an answer.
+  const catalogBeforeEnsure = await readFile(join(c01Dir, `${STEM_A}.catalog.json`), 'utf8')
   const ensureAfter = await postPage(harness, { action: 'ensure', book: 'book1', code: 'c01', address: 'thm-exr-1' })
   ok('ensure after solutions keeps every answer',
     ensureAfter.statusCode === 200 && (await readProduct(c01Dir, STEM_A)) === solvedMarkdown, {
       status: ensureAfter.statusCode,
       after: await readProduct(c01Dir, STEM_A),
     })
+  ok('a later ensure leaves the fixed bank metadata untouched',
+    (await readFile(join(c01Dir, `${STEM_A}.catalog.json`), 'utf8')) === catalogBeforeEnsure)
 
   // ---- a second model turn replaces only what it answers ------------------
   const secondTurn = [
@@ -801,13 +830,23 @@ function readProduct(dir, stem) {
     '第二题换一个说法：$2+2=1+1+1+1=4$。',
     '```',
   ].join('\n')
-  const revised = await postPage(harness, { action: 'solutions', book: 'book1', code: 'c01', address: 'thm-exr-1', text: secondTurn })
+  const revised = await postPage(harness, {
+    action: 'solutions', book: 'book1', code: 'c01', address: 'thm-exr-1', text: secondTurn,
+    catalog: [
+      { address: 'thm-exr-1', shortTitle: '企图覆盖的标题', stars: 1, tags: ['覆盖'] },
+      { address: 'thm-exr-2', shortTitle: '也想起覆盖', stars: 5, tags: ['覆盖'] },
+    ],
+  })
   const revisedMarkdown = await readProduct(c01Dir, STEM_A)
   ok('a later turn replaces its own answer and keeps the other one',
     revised.statusCode === 200 && revised.json?.written === 1
     && revisedMarkdown.includes('由环的定义，$1+1=2$。')
     && revisedMarkdown.includes('$2+2=1+1+1+1=4$。')
     && !revisedMarkdown.includes('由结合律，$2+2=4$。'), revisedMarkdown)
+  const catalogAfterRetry = JSON.parse(await readFile(join(c01Dir, `${STEM_A}.catalog.json`), 'utf8'))
+  ok('a later answer cannot overwrite a fixed title, stars, tags, summary or template',
+    JSON.stringify(catalogAfterRetry) === JSON.stringify(catalogAfterSolve),
+    { before: catalogAfterSolve, after: catalogAfterRetry })
 
   const noFence = await postPage(harness, { action: 'solutions', book: 'book1', code: 'c01', address: 'thm-exr-1', text: '我写了，但没给围栏。' })
   ok('an answer without the fence is a 422 no-solutions',

@@ -118,7 +118,10 @@ async function copyArtifactSources(library, root, id) {
         // 拆解 sidecar（S4）：丢了只是习题页没有子题，产物仍是我们的；同样随
         // md/pdf 一起搬走，不让恢复出来的书库少一层内容。
         const scaffoldSidecar = name.endsWith('.scaffold.json')
-        if (!documentSource && !documentMeta && !addressSidecar && !scaffoldSidecar) continue
+        // 题库 catalog（2026-12-16）：题目元数据与固定星图种子。丢了会退回
+        // “信息待生成”，但重新生成也会得到另一片星图，所以必须随产物搬运。
+        const catalogSidecar = name.endsWith('.catalog.json')
+        if (!documentSource && !documentMeta && !addressSidecar && !scaffoldSidecar && !catalogSidecar) continue
         const file = join(chapterDir, entry.name)
         // Follow a linked file; a link to a folder is not a note.
         const fileInfo = await stat(file).catch(() => null)

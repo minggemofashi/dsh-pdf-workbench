@@ -44,7 +44,7 @@ import { createPortal } from 'react-dom'
 import { dropChatAct, peekChatAct, peekChatFocus, takeChatAct, takeChatFocus } from './act-queue.js'
 import { chatContextQuery, useChatContext } from './context.js'
 import { isEmptyDrafts, attachmentDraftKey, readDrafts, writeDrafts } from './draft-store.js'
-import { extractSolutionsFence } from './solutions.js'
+import { extractExerciseMetaFence, extractSolutionsFence } from './solutions.js'
 import {
   addAttachment,
   attachmentKey,
@@ -500,6 +500,8 @@ import {
       + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题。'
       + '子题标题只写原题编号与这道小题目名：页面会把标题和题干原样显示，所以不要写「对应原题第几步」这类步骤标注。'
       + '不要在聊天里写子题、题干或证明；完整内容只写进末尾 pdfdesk-card 围栏的 scaffold 字段（围栏内只有一行 JSON）。'
+      + 'scaffold.mode 必须照本次实际用的拆法写：同逻辑写 "same"，按逻辑写 "steps"；'
+      + '若本次是「自动」，先选定一种再写实际选中的 "same" 或 "steps"，永远不要写 "auto"。'
       + '围栏里的 scaffold 字段必须是 Markdown：'
       + 'scaffold.steps 的 title / statement / proof 里，公式只能用 $…$（行内）或独占一行的 $$…$$，'
       + '不要用 ∑、∫、≤、≃、ₙ、ⁿ 这类 Unicode 裸数学或上下标，也不要写没包在 $…$ 里的 LaTeX 命令；'
@@ -634,13 +636,29 @@ import {
      * first line's text, built from the same group/number line the request
      * opens with.
      * @param {string} done - the declared first line (`习题一的 1、3 题已做完：`).
+     * @param {string[]} [addresses] - the whole group's addresses; when present
+     *   the answer also returns one structured metadata fence for every one of
+     *   them, not only the solved subset (2026-12-16). Old queued acts without
+     *   a group fall back to the solved subset.
      * @returns {string} the requirement paragraph.
      */
-    function exerciseSolveRequirement(done) {
+    function exerciseSolveRequirement(done, addresses) {
+      const metaAddresses = Array.isArray(addresses)
+        ? addresses.filter(address => typeof address === 'string' && isBridgeAddress(address))
+        : []
+      const metaLine = metaAddresses.length === 0
+        ? ''
+        : '解答围栏之后再放一个独立的 ```pdfdesk-exercise-meta 围栏（也不会显示在对话里）：里面只写一行 JSON 数组，'
+          + '为下面这组每一道题生成习题题库星图要用的固定信息——不管这一题这次做没做。'
+          + '数组项只能是 {"address":"thm-exr-…","shortTitle":"短标题","stars":3,"tags":["题型","方法"]}；'
+          + 'shortTitle 用不超过 20 个汉字、stars 是 1–5 的整数（1 易、5 难）、tags 是 1–3 个题型标签（每个不超过 12 字）。'
+          + '不要写摘要字段，摘要由页面脚本生成；不要漏题或编造列表外的地址。'
+          + `这次要覆盖整组的全部地址：${metaAddresses.join('、')}。\n`
       return '要求：只解上面这些题，其它题不要动。对话里只写短答：'
         + `第一行先写「${done}」；下面每题单独一段、只写一句话，只概括这一题在问什么（不写结论，不写答案要点）；不要写 ## 标题、推导或完整解答。`
         + '完整解答只放在最后一段 ```pdfdesk-solutions 围栏里（围栏不会显示在对话里）：'
         + '围栏里每题只放该题解答的 Markdown 本体，不要 ## 标题、不要 ::: prf、不要题面；每题前只写 <!-- 地址：<地址> --> 一行。'
+        + metaLine
     }
 
     /** The visible bubble a 「收入习题页」 press sends when the fence was missing. */
@@ -739,6 +757,8 @@ import {
       if (act.kind === 'exercise-solution') {
         const label = typeof detail.text === 'string' ? detail.text.replace(/\s+/gu, ' ').trim() : ''
         const scope = exerciseScopeOf(detail.exercises)
+        const group = exerciseScopeOf(detail.group)
+        const catalogScope = group.length > 0 ? group : scope
         // A cached page from before the picker carries no scope; the request
         // still names the pressed group and its address, so it never becomes a
         // dead press, but it quotes no list it was not given.
@@ -752,7 +772,7 @@ import {
         // rather than inventing a filename.
         const stem = typeof detail.link === 'string' ? detail.link.replace(/\s+/gu, ' ').trim() : ''
         const productLine = stem === '' ? '' : `\n最后一行（围栏之后）原样写：文件：[${stem}.html](<${stem}.html>)`
-        return `${HTML_ACT_MARK}${askLine}\n地址：${listed}\n${exerciseSolveRequirement(done)}${productLine}`
+        return `${HTML_ACT_MARK}${askLine}\n地址：${listed}\n${exerciseSolveRequirement(done, catalogScope)}${productLine}`
       }
       if (act.kind === 'exercise-product') {
         const label = typeof detail.text === 'string' ? detail.text.replace(/\s+/gu, ' ').trim() : ''
@@ -941,14 +961,28 @@ import {
      * file shows this exercise.
      * @param {{ kind?: unknown, bookId?: unknown, code?: unknown, address?: unknown, link?: unknown } | null} target - the turn's recorded act.
      * @param {unknown} card - the parsed `pdfdesk-card` envelope.
+     * @param {unknown} [visibleText] - the answer without its fences; used only
+     *   to read which real mode an auto response chose when the model still
+     *   prints mode "auto" instead of its chosen same/steps.
      * @returns {{ book: string, code: string, name: string, address: string, mode: string, steps: Array<{ title: string, statement: string, proof: string }> } | null} the request body, or null.
      */
-    function scaffoldTurnOf(target, card) {
+    function scaffoldTurnOf(target, card, visibleText) {
       if (target === null || target === undefined || typeof target !== 'object') return null
       const record = /** @type {{ kind?: unknown, bookId?: unknown, code?: unknown, address?: unknown, link?: unknown }} */ (target)
       if (record.kind !== 'scaffold') return null
       const scaffold = scaffoldOf(card)
       if (scaffold === null) return null
+      let mode = scaffold.mode
+      // 2026-12-16: auto is only a generation entry, never a third stored
+      // analysis. The prompt asks the model to write same/steps itself; this
+      // fallback reads its declared choice from the two-line visible reply
+      // when an older habit still prints mode "auto". Without a declared
+      // choice nothing is written, so a third mode cannot return.
+      if (mode === 'auto') {
+        const declared = /拆法\s*[:：]\s*自动\s*[（(]\s*本次用\s*(同逻辑|按逻辑)\s*[）)]/u.exec(String(visibleText ?? ''))
+        mode = declared === null ? '' : (declared[1] === '同逻辑' ? 'same' : 'steps')
+      }
+      if (mode !== 'same' && mode !== 'steps') return null
       const name = artifactScaffoldName(record.link)
       const address = addressIdOf(record.address)
       if (name === '' || address === '') return null
@@ -957,7 +991,7 @@ import {
         code: record.code,
         name,
         address,
-        mode: scaffold.mode,
+        mode,
         steps: stepsOf(scaffold),
       })
     }
@@ -3532,15 +3566,20 @@ import {
       // card shows the written page without a manual reload. A failure is one
       // log, never a chat error line — the model already answered, and the row
       // keeps its button so the press can be repeated.
-      const writeSolutions = useCallback((target, body) => {
+      const writeSolutions = useCallback((target, body, catalog) => {
         if (target === null || typeof target !== 'object' || typeof body !== 'string' || body === '') return
-        void request('POST', 'exercise-page', {
+        const payload = {
           action: 'solutions',
           book: target.bookId,
           code: target.code,
           address: target.address,
           text: body,
-        }, 60000).then(() => {
+        }
+        // 2026-12-16: the optional structured metadata fence rides along with
+        // the same write. Older answers without it keep the exact old body and
+        // the page shows honest pending placeholders.
+        if (Array.isArray(catalog) && catalog.length > 0) payload.catalog = catalog
+        void request('POST', 'exercise-page', payload, 60000).then(() => {
           if (!mounted.current) return
           // Only a write to the chapter these panes show can be on screen.
           if (target.bookId !== props.bookId || target.code !== props.code) return
@@ -3643,7 +3682,7 @@ import {
         if (target.kind === 'exercise-solution') {
           const body = extractSolutionsFence(message.text)
           if (body !== null) {
-            writeSolutions(target, body)
+            writeSolutions(target, body, extractExerciseMetaFence(message.text))
             return
           }
           setSolutionsMiss(previous => {
@@ -3689,7 +3728,7 @@ import {
         // look, never a bubble in the chat. The target is consumed above, so
         // one turn posts once, and a re-拆解 of the same exercise overwrites the
         // Host's entry by address.
-        const scaffoldBody = scaffoldTurnOf(target, parsed === null ? null : parsed.card)
+        const scaffoldBody = scaffoldTurnOf(target, parsed === null ? null : parsed.card, parsed === null ? '' : parsed.textWithoutFence)
         if (scaffoldBody !== null) {
           // T-120: the step fields go through Markdown + KaTeX on the page, so
           // they must carry LaTeX with `$…$` / `$$…$$` — a Unicode `∑` or a
@@ -3921,7 +3960,7 @@ import {
         pendingSolutions.current = null
         const body = extractSolutionsFence(message.text)
         if (body !== null) {
-          writeSolutions(retry, body)
+          writeSolutions(retry, body, extractExerciseMetaFence(message.text))
           return
         }
         // Still no fence: keep the row's button on this answer too, so a second

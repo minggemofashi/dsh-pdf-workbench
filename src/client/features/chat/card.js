@@ -49,6 +49,14 @@ import { noteTaskNextDelay } from '../notes/task.js'
     const SOLUTIONS_FENCE_TAG = 'pdfdesk-solutions'
 
     /**
+     * Structured exercise-bank metadata (2026-12-16). It rides in the same
+     * solving answer as the solutions fence, but is one JSON array for the
+     * whole group so the Host can build the star map for every question, not
+     * only the picked ones. It is a protocol block too and is never painted.
+     */
+    const EXERCISE_META_FENCE_TAG = 'pdfdesk-exercise-meta'
+
+    /**
      * The opening line of any protocol fence: ```tag / ~~~tag.
      * `\x60` is the backtick; spelling it out keeps the character out of the
      * source, where the repo's naive comment/string scanner would read it as an
@@ -61,7 +69,7 @@ import { noteTaskNextDelay } from '../notes/task.js'
      * exercise solutions. `scanFences` takes the subset one caller wants, so
      * the card parser keeps ignoring a solutions fence and vice versa.
      */
-    const PROTOCOL_FENCE_TAGS = Object.freeze([CARD_FENCE_TAG, SOLUTIONS_FENCE_TAG])
+    const PROTOCOL_FENCE_TAGS = Object.freeze([CARD_FENCE_TAG, SOLUTIONS_FENCE_TAG, EXERCISE_META_FENCE_TAG])
 
     /** The button phases; `hidden` is the no-notes/no-card state, not a phase. */
     const INCOME_PHASES = Object.freeze(['idle', 'asking', 'working', 'done', 'error'])
@@ -1528,5 +1536,6 @@ export {
   // reader lives in `solutions.js` and scans through this one helper.
   PROTOCOL_FENCE_TAGS,
   SOLUTIONS_FENCE_TAG,
+  EXERCISE_META_FENCE_TAG,
   scanFences,
 }

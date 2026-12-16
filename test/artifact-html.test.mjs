@@ -158,7 +158,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-    firstMeta.format === 1 && firstMeta.renderer === 18 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 19 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -262,7 +262,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-    upgradedMeta.renderer === 18 && upgradedMeta.generatedAt > 1,
+    upgradedMeta.renderer === 19 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
@@ -350,26 +350,28 @@ try {
   await writeExerciseSidecar()
   const anchoredExercise = await renderExerciseDocument()
   const anchoredExerciseText = anchoredExercise.body.toString('utf8')
-  ok('a ## exercise section gets an address anchor before its heading',
+  ok('a ## exercise section becomes a bank question with its legacy address anchor',
     anchoredExercise.status === 200
-    && /<a id="addr-thm-exr-1"><\/a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">/u.test(anchoredExerciseText)
-    && /<a id="addr-thm-exr-2"><\/a>\n<h2 id="2-第二题" data-pdfdesk-address="thm-exr-2">/u.test(anchoredExerciseText),
+    && /<article class="bank-question" id="addr-thm-exr-1" data-pdfdesk-address="thm-exr-1"/u.test(anchoredExerciseText)
+    && /<article class="bank-question" id="addr-thm-exr-2" data-pdfdesk-address="thm-exr-2"/u.test(anchoredExerciseText),
     { status: anchoredExercise.status })
-  ok('the exercise heading keeps its original slug id next to the address',
-    anchoredExerciseText.includes('<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'))
-  // An exercise page keeps the heading-built TOC it always had — and it keeps
-  // starting collapsed: the 2026-12-13 「索引太占地方」 口径 only touches a note
-  // page's explicit main-line list (`tocEntries` + `tocOpen`), never this one.
-  ok('an artifact page still builds its heading TOC, collapsed',
-    anchoredExerciseText.includes('<details class="pdfdesk-toc">')
-    && !anchoredExerciseText.includes('<details class="pdfdesk-toc" open>')
-    && anchoredExerciseText.includes('href="#1-第一题"')
-    && anchoredExerciseText.includes('href="#2-第二题"')
-    && !anchoredExerciseText.includes('href="#addr-thm-exr-1"'),
+  ok('the old #addr fragment is routed to the bank question instead of a hidden anchor',
+    anchoredExerciseText.includes("location.hash.indexOf('#addr-') === 0")
+    && anchoredExerciseText.includes("window.location.hash.slice(6)")
+    && anchoredExerciseText.includes('function focusAddress(address)'))
+  // Exercise products now use the bank's question index; ordinary long-form
+  // artifacts keep the old streaming heading TOC (covered by the note tests).
+  ok('an exercise artifact uses the bank shell: star-map home plus a persistent question index',
+    anchoredExerciseText.includes('data-bank-root')
+    && anchoredExerciseText.includes('data-view="home"')
+    && anchoredExerciseText.includes('class="bank-toc"')
+    && anchoredExerciseText.includes('class="bank-toc-list"')
+    && anchoredExerciseText.includes('data-bank-jump="0"')
+    && anchoredExerciseText.includes('data-bank-jump="1"'),
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-    anchoredExerciseMeta.renderer === 18)
+    anchoredExerciseMeta.renderer === 19 && anchoredExerciseMeta.catalog !== null)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)
@@ -405,13 +407,12 @@ try {
   }, null, 2)}\n`, 'utf8')
   const boxDocument = await requestHtml({ name: '题节.md' })
   const boxDocumentText = boxDocument.body.toString('utf8')
-  const boxButtons = [...boxDocumentText.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>/gu)]
-    .map(match => match[1])
-  ok('every action button of an artifact page carries the product stem',
-    boxDocument.status === 200 && boxButtons.length === 4
-    && boxButtons.every(attrs => attrs.includes('data-pdfdesk-link="题节"'))
-    && boxButtons.every(attrs => attrs.includes('data-pdfdesk-address="thm-exr-1"')),
-    { status: boxDocument.status, buttons: boxButtons })
+  ok('the bank page embeds its product stem for every act it posts',
+    boxDocument.status === 200
+    && boxDocumentText.includes('"pageStem":"题节"')
+    && boxDocumentText.includes("link: String(data.pageStem || '')")
+    && /<article class="bank-question" id="addr-thm-exr-1" data-pdfdesk-address="thm-exr-1"/u.test(boxDocumentText),
+    { status: boxDocument.status })
   ok('a product page with no addressed box draws no button, so no stem rides either',
     ![...first.body.toString('utf8').matchAll(/<button[^>]*data-pdfdesk-action/gu)].length)
 
@@ -461,8 +462,8 @@ try {
   const partialText = partialExercise.body.toString('utf8')
   ok('bad sidecar entries are dropped one by one, not the whole map',
     partialExercise.status === 200
-    && /<a id="addr-thm-exr-1"><\/a>\n<h2 id="1-第一题"/u.test(partialText)
-    && /<a id="addr-thm-exr-2"><\/a>\n<h2 id="2-第二题"/u.test(partialText)
+    && partialText.includes('id="addr-thm-exr-1" data-pdfdesk-address="thm-exr-1"')
+    && partialText.includes('id="addr-thm-exr-2" data-pdfdesk-address="thm-exr-2"')
     && !partialText.includes('addr-thm-exr-9') && !partialText.includes('addr-bad'),
     { status: partialExercise.status })
 
@@ -534,9 +535,14 @@ try {
     await writeFile(join(dir, name), lines.join('\n'), 'utf8')
   }
 
-  /** The addresses the page put on its `##` headings, in document order. */
+  /** The addresses the bank put on its question articles, in document order. */
   function headingAddresses(text) {
-    return [...text.matchAll(/<h2 [^>]*data-pdfdesk-address="([^"]+)"/gu)].map(match => match[1])
+    return [...text.matchAll(/<article class="bank-question" id="addr-[^"]+" data-pdfdesk-address="([^"]+)"/gu)].map(match => match[1])
+  }
+  /** The embedded bank payload (questions + galaxy pages). */
+  function bankDataOf(text) {
+    const match = /<script type="application\/json" id="bank-data">([\s\S]*?)<\/script>/u.exec(text)
+    return match === null ? null : JSON.parse(match[1])
   }
 
   await writeChapterSource('c01', 3)
@@ -547,12 +553,14 @@ try {
     fallbackDocument.status === 200
     && headingAddresses(fallbackText).join(',') === 'thm-exr-1,thm-exr-2,thm-exr-3',
     { status: fallbackDocument.status, addresses: headingAddresses(fallbackText) })
-  ok('the fallback draws the three 拆解 buttons on every addressed exercise box',
+  ok('the fallback gives every addressed question its 解答 / 同逻辑 / 按逻辑 / 自动 tabs',
     fallbackDocument.status === 200
-    && (fallbackText.match(/data-pdfdesk-action="scaffold-same"/gu) ?? []).length === 3
-    && (fallbackText.match(/data-pdfdesk-action="scaffold-steps"/gu) ?? []).length === 3
-    && (fallbackText.match(/data-pdfdesk-action="scaffold-auto"/gu) ?? []).length === 3
-    && fallbackText.includes('data-pdfdesk-link="无侧车"'),
+    && (fallbackText.match(/data-bank-tab="same"/gu) ?? []).length === 3
+    && (fallbackText.match(/data-bank-tab="steps"/gu) ?? []).length === 3
+    && (fallbackText.match(/data-bank-tab="auto"/gu) ?? []).length === 3
+    && fallbackText.includes('"pageStem":"无侧车"')
+    && bankDataOf(fallbackText)?.questions.map(question => question.title).join(',')
+      === '1. 第 1 节,2. 第 2 节,3. 第 3 节',
     { status: fallbackDocument.status })
 
   // A count mismatch is not a pairing: the page groups its sections differently
@@ -605,7 +613,9 @@ try {
     && headingAddresses(sidecarText).join(',') === 'thm-exr-3,thm-exr-2,thm-exr-1',
     { status: sidecarFirst.status, addresses: headingAddresses(sidecarText) })
   ok('the fallback never runs while a sidecar names this Markdown',
-    sidecarText.includes('data-pdfdesk-action="scaffold-same"'))
+    sidecarText.includes('data-bank-root')
+    && headingAddresses(sidecarText).join(',') === 'thm-exr-3,thm-exr-2,thm-exr-1'
+    && sidecarText.indexOf('id="addr-thm-exr-3"') < sidecarText.indexOf('id="addr-thm-exr-2"'))
   const sidecarSecond = await reRender()
   ok('a sidecar product renders the same bytes twice, exactly as before 片 F',
     sidecarSecond.status === 200 && sidecarSecond.body.equals(sidecarFirst.body))
@@ -652,11 +662,11 @@ try {
     labelledDocument.status === 200
     && headingAddresses(labelledText).join(',') === 'thm-exr-1,thm-exr-2,thm-exr-3,thm-exr-4,thm-exr-5',
     { status: labelledDocument.status, addresses: headingAddresses(labelledText) })
-  ok('that page draws the three 拆解 mode buttons on every stated problem',
-    (labelledText.match(/data-pdfdesk-action="scaffold-same"/gu) ?? []).length === 5
-    && (labelledText.match(/data-pdfdesk-action="scaffold-steps"/gu) ?? []).length === 5
-    && (labelledText.match(/data-pdfdesk-action="scaffold-auto"/gu) ?? []).length === 5
-    && labelledText.includes('data-pdfdesk-link="习题一 解答"'),
+  ok('that page draws the three 拆解 mode tabs on every stated problem',
+    (labelledText.match(/data-bank-tab="same"/gu) ?? []).length === 5
+    && (labelledText.match(/data-bank-tab="steps"/gu) ?? []).length === 5
+    && (labelledText.match(/data-bank-tab="auto"/gu) ?? []).length === 5
+    && labelledText.includes('"pageStem":"习题一 解答"'),
     headingAddresses(labelledText))
   await writeExerciseProduct(c02Dir, '习题二 解答.md', 1)
   const secondGroupDocument = await requestHtml({ book: '书', code: 'c02', name: '习题二 解答.md' })
@@ -682,7 +692,8 @@ try {
   const withScaffold = await requestHtml({ book: '书', code: 'c02', name: '习题一 解答.md' })
   ok('the stored break-down renders on the sidecar-less page',
     withScaffold.status === 200
-    && withScaffold.body.toString('utf8').includes('<summary>拆法：按逻辑 · 1 步</summary>')
+    && withScaffold.body.toString('utf8').includes('data-bank-panel="steps"')
+    && withScaffold.body.toString('utf8').includes('data-bank-existing="true"')
     && withScaffold.body.toString('utf8').includes('5.1 先算辅助题'))
 
   /* -------------------------------------------- 拆解 sub-problems (S4) ----- */
@@ -750,24 +761,21 @@ try {
   const mounted = await requestHtml({ name: mountName })
   const mountedText = mounted.body.toString('utf8')
   const mountMeta = JSON.parse(await readFile(join(chapterDir, '挂载.html.meta.json'), 'utf8'))
-  ok('the document renders the stored break-down under its section',
-    mounted.status === 200 && mountedText.includes('class="pdfdesk-scaffold"')
-    && mountedText.includes('<summary>拆法：同逻辑 · 2 步</summary>')
+  ok('the document renders the stored break-down in its own 同逻辑 panel',
+    mounted.status === 200 && mountedText.includes('data-bank-panel="same"')
+    && mountedText.includes('data-bank-existing="true"')
     && mountedText.includes('3.1.1 先证更弱的命题')
     && mountedText.includes('弱命题的证明。'), { status: mounted.status })
-  const regionStart = mountedText.indexOf('<div class="pdfdesk-scaffold">')
-  const regionEnd = mountedText.indexOf('<h2 id="3-2', regionStart)
-  const regionText = regionStart < 0 || regionEnd < 0 ? '' : mountedText.slice(regionStart, regionEnd)
-  ok('the break-down sits after the section proof and before the next section',
-    mountedText.indexOf('由正规方程得。') < mountedText.indexOf('class="pdfdesk-scaffold"')
-    && mountedText.indexOf('class="pdfdesk-scaffold"') < mountedText.indexOf('<h2 id="3-2'))
-  ok('the three buttons stay outside the summary and carry the address and the product stem',
-    (regionText.match(/<button type="button" class="pdfdesk-act" data-pdfdesk-action="scaffold-(?:same|steps|auto)"/gu) ?? []).length === 3
-    && regionText.includes('data-pdfdesk-link="挂载"')
-    && regionText.indexOf('</details>') < regionText.indexOf('pdfdesk-act-group"')
-    && !regionText.includes('</summary><span'))
-  ok('a break-down button names the section statement as its act text',
-    regionText.includes('data-pdfdesk-text="求 $x$ 使 $\\|Ax-b\\|$ 最小。"'))
+  ok('the break-down panel sits after the question answer and before the next question',
+    mountedText.indexOf('由正规方程得。') < mountedText.indexOf('3.1.1 先证更弱的命题')
+    && mountedText.indexOf('3.1.1 先证更弱的命题') < mountedText.indexOf('id="addr-thm-exr-3.2"'))
+  ok('stored break-down marks its 同逻辑 tab present and keeps the product stem in the bank payload',
+    mountedText.includes('data-bank-tab="same" data-bank-present="true"')
+    && mountedText.includes('"pageStem":"挂载"')
+    && mountedText.includes("postAct('scaffold-' + tab, question, question.actText || question.title || '')"))
+  ok('a break-down request carries the section statement as its act text',
+    bankDataOf(mountedText)?.questions.find(question => question.address === 'thm-exr-3.1')?.actText
+      === '求 $x$ 使 $\\|Ax-b\\|$ 最小。')
   ok('the document sidecar records the break-down identity',
     mountMeta.scaffold !== null
     && mountMeta.scaffold.size === (await stat(scaffoldPath)).size
@@ -791,15 +799,15 @@ try {
   const remounted = await requestHtml({ name: mountName })
   const remountedText = remounted.body.toString('utf8')
   ok('only the break-down changing is enough to re-render the cached document',
-    remounted.status === 200 && remountedText.includes('<summary>拆法：同逻辑 · 2 步</summary>')
-    && remountedText.includes('<summary>拆法：按逻辑 · 1 步</summary>')
-    && remountedText.includes('先证更弱的命题') && remountedText.includes('3.1.1 换按逻辑拆')
-    && (remountedText.match(/<div class="pdfdesk-scaffold">/gu) ?? []).length === 2,
+    remounted.status === 200 && remountedText.includes('先证更弱的命题')
+    && remountedText.includes('3.1.1 换按逻辑拆')
+    && (remountedText.match(/data-bank-panel="(?:same|steps|auto)"[^>]*data-bank-existing="true"/gu) ?? []).length === 2
+    && (remountedText.match(/data-bank-sig="[0-9a-f]{8}"/gu) ?? []).length === 2,
     { status: remounted.status })
-  ok('two break-down cards of one section sit together before the next section',
-    remountedText.indexOf('<summary>拆法：同逻辑 · 2 步</summary>')
-      < remountedText.indexOf('<summary>拆法：按逻辑 · 1 步</summary>')
-    && remountedText.indexOf('<summary>拆法：按逻辑 · 1 步</summary>') < remountedText.indexOf('<h2 id="3-2'))
+  ok('both break-down pages of one section sit together before the next question',
+    remountedText.indexOf('3.1.1 先证更弱的命题')
+      < remountedText.indexOf('3.1.1 换按逻辑拆')
+    && remountedText.indexOf('3.1.1 换按逻辑拆') < remountedText.indexOf('id="addr-thm-exr-3.2"'))
 
   // Re-拆解 the same mode: only that mode's card is replaced; 同逻辑 keeps its words.
   await delay(15)
@@ -838,11 +846,12 @@ try {
   const doubled = await requestHtml({ name: mountName })
   const doubledText = doubled.body.toString('utf8')
   ok('each section renders its own break-down, with both modes of the first section',
-    (doubledText.match(/<div class="pdfdesk-scaffold">/gu) ?? []).length === 3
-    && doubledText.includes('拆法：同逻辑 · 2 步') && doubledText.includes('拆法：按逻辑 · 1 步')
-    && doubledText.includes('拆法：自动 · 1 步')
-    && doubledText.indexOf('拆法：按逻辑 · 1 步') < doubledText.indexOf('<h2 id="3-2')
-    && doubledText.indexOf('<h2 id="3-2') < doubledText.indexOf('拆法：自动 · 1 步'),
+    (doubledText.match(/data-bank-panel="(?:same|steps|auto)"[^>]*data-bank-existing="true"/gu) ?? []).length === 3
+    && doubledText.includes('3.1.1 先证更弱的命题') && doubledText.includes('3.1.1 按逻辑第二版')
+    && doubledText.includes('3.2.1 投影到列空间')
+    && doubledText.includes('data-bank-tab="auto" data-bank-present="true"')
+    && doubledText.indexOf('3.1.1 按逻辑第二版') < doubledText.indexOf('id="addr-thm-exr-3.2"')
+    && doubledText.indexOf('id="addr-thm-exr-3.2"') < doubledText.indexOf('3.2.1 投影到列空间'),
     { status: doubled.status })
 
   await rm(scaffoldPath, { force: true })
@@ -850,7 +859,7 @@ try {
   const cleared = await requestHtml({ name: mountName })
   const clearedMeta = JSON.parse(await readFile(join(chapterDir, '挂载.html.meta.json'), 'utf8'))
   ok('deleting the sidecar drops the region on the next request',
-    cleared.status === 200 && !cleared.body.toString('utf8').includes('pdfdesk-scaffold'))
+    cleared.status === 200 && !/data-bank-sig="[0-9a-f]{8}"/u.test(cleared.body.toString('utf8')))
   ok('a missing sidecar is recorded as null', clearedMeta.scaffold === null, clearedMeta.scaffold)
 
   const badName = await requestScaffold({
@@ -1002,6 +1011,7 @@ try {
   await writeFile(join(backupChapterDir, '文档.html.meta.json'), '{"format":1}\n')
   await writeFile(join(backupChapterDir, '文档.addresses.json'), '{"format":1}\n')
   await writeFile(join(backupChapterDir, '文档.scaffold.json'), '{"format":1}\n')
+  await writeFile(join(backupChapterDir, '文档.catalog.json'), '{"format":1}\n')
   await writeFile(join(backupChapterDir, '图.png'), 'png')
   await writeFile(join(backupChapterDir, '源.tex'), 'tex')
   const staging = join(work, '备份')
@@ -1016,9 +1026,10 @@ try {
     existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.html')))
   ok('backup carries the .html.meta.json sidecar',
     existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.html.meta.json')))
-  ok('backup carries the exercise address and break-down sidecars',
+  ok('backup carries the exercise address, break-down and bank-catalog sidecars',
     existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.addresses.json'))
-    && existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.scaffold.json')))
+    && existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.scaffold.json'))
+    && existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.catalog.json')))
   ok('backup still skips images and TeX',
     !existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '图.png'))
     && !existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '源.tex')))

@@ -6055,7 +6055,7 @@ const STARS_CSS = `/* Difficulty stars: the ★/☆ run that opens a ::: stmt bo
  * @param {string} title - document title.
  * @param {string} body - rendered body HTML (TOC included).
  * @param {string} mathCss - scoped KaTeX CSS, or '' when the page has no math.
- * @param {{ bridge?: boolean, scaffolds?: boolean, stars?: boolean, note?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; `stars: true` adds the difficulty-badge stylesheet; `note: true` marks the article as a note page, which is what the framed-card rules of `DOCUMENT_CSS` are scoped to; every other caller (notably the print page) keeps the single print script and the old stylesheet.
+ * @param {{ bridge?: boolean, scaffolds?: boolean, stars?: boolean, note?: boolean, extraCss?: string, extraScript?: string, articleClass?: string, articleAttributes?: string, bodyClass?: string }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; `stars: true` adds the difficulty-badge stylesheet; `note: true` marks the article as a note page, which is what the framed-card rules of `DOCUMENT_CSS` are scoped to; `extraCss`/`extraScript`/`articleClass`/`articleAttributes`/`bodyClass` let the exercise-bank document add its own fixed assets without changing any other page; every other caller (notably the print page) keeps the single print script and the old stylesheet.
  * @returns {string} a complete HTML document.
  */
 function documentHtml(title, body, mathCss, options = {}) {
@@ -6064,15 +6064,28 @@ function documentHtml(title, body, mathCss, options = {}) {
   // and break-down stylesheets follow: a page without a quiz keeps the exact
   // script list — and therefore the bytes — it had.
   const quizScript = body.includes('class="pdfdesk-quiz"') ? `<script>\n${QUIZ_SCRIPT}</script>\n` : ''
+  const extraScript = typeof options.extraScript === 'string' && options.extraScript !== ''
+    ? `<script>\n${options.extraScript}\n</script>\n`
+    : ''
   const scripts = `<script>\n${PRINT_SCRIPT}</script>\n${quizScript}`
     + (options.bridge === true ? `<script>\n${BRIDGE_SCRIPT}</script>\n` : '')
+    + extraScript
   // The extras join into one line so a page without any keeps the exact bytes
   // it had: `DOCUMENT_CSS` + one newline + `''` + one newline.
   const extraCss = [
     options.scaffolds === true ? SCAFFOLD_CSS : '',
     options.stars === true ? STARS_CSS : '',
     mathCss,
+    typeof options.extraCss === 'string' ? options.extraCss : '',
   ].filter(part => part !== '').join('\n')
+  const articleClass = `pdfdesk-doc${options.note === true ? ' pdfdesk-note' : ''}`
+    + (typeof options.articleClass === 'string' && options.articleClass !== '' ? ` ${options.articleClass}` : '')
+  const bodyTag = typeof options.bodyClass === 'string' && options.bodyClass !== ''
+    ? `<body class="${escapeAttr(options.bodyClass)}">`
+    : '<body>'
+  const articleAttributes = typeof options.articleAttributes === 'string' && options.articleAttributes !== ''
+    ? ` ${options.articleAttributes}`
+    : ''
   return `<!doctype html>
 <html lang="zh">
 <head>
@@ -6085,8 +6098,8 @@ ${DOCUMENT_CSS}
 ${extraCss}
 </style>
 </head>
-<body>
-<article class="pdfdesk-doc${options.note === true ? ' pdfdesk-note' : ''}">
+${bodyTag}
+<article class="${articleClass}"${articleAttributes}>
 ${body}
 </article>
 ${scripts}</body>
@@ -6351,4 +6364,15 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     // that draws one, so a rating-free product keeps its old bytes.
     stars: body.includes('class="pdfdesk-stars"'),
   })
+}
+
+// Fixed helpers reused by the exercise-bank document (exercise-bank.js). They
+// are internal to the Host renderer; exporting them here does not change any
+// document output or route.
+export {
+  BRIDGE_SCRIPT,
+  documentHtml,
+  escapeAttr,
+  escapeHtml,
+  katexStylesheet,
 }

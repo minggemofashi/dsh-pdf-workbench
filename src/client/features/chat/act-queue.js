@@ -88,7 +88,7 @@
      * @returns {string} the signature.
      */
     function chatActSignature(act) {
-      return `${textOf(act.action)}\n${textOf(act.address)}\n${textOf(act.text)}\n${textOf(act.link)}\n${textOf(act.exercises)}`
+      return `${textOf(act.action)}\n${textOf(act.address)}\n${textOf(act.text)}\n${textOf(act.link)}\n${textOf(act.exercises)}\n${textOf(act.group)}`
     }
 
     /**
@@ -128,6 +128,10 @@
         // (comma-separated P4 addresses, the bridge's own shape). The request
         // quotes exactly this list; an act without one keeps the old shape.
         exercises: typeof payload.exercises === 'string' ? payload.exercises : '',
+        // 2026-12-16: the whole group's addresses, so the solving prompt can
+        // ask for metadata for every question while still answering only the
+        // picked subset. Optional and additive; older acts read '' here.
+        group: typeof payload.group === 'string' ? payload.group : '',
         bookId,
         code,
       }

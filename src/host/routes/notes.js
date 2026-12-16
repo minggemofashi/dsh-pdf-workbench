@@ -18,6 +18,7 @@ import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { chapterArtifactDir, listArtifacts, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
+import { catalogNameOf, mergeCatalog, readCatalog } from '../exercise-catalog.js'
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseHeadingCount, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, inferredExerciseAnchors, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
@@ -572,10 +573,11 @@ export function createNoteRoutes(context) {
    * through the very same renderer `/artifact-html` uses, and records the same
    * document sidecar, so the file exists from the first moment.
    *
-   * A page already newer than its Markdown is left alone: only a rewrite of the
-   * source (a new answer) makes the rendered document stale. A render failure is
-   * not a write failure — the lazy route still has its own chance — so it is
-   * only logged and reported as `html: false`.
+   * A render failure is not a write failure — the lazy route still has its own
+   * chance — so it is only logged and reported as `html: false`. 2026-12-16:
+   * always go through the one renderer here. The cached HTML can now go stale
+   * from catalog metadata alone (new title/stars or a changed ring count), so
+   * comparing only `mtime(html) >= mtime(md)` would leave the old page behind.
    * @param {{ dir: string, stem: string, library: object, match: object }} input - where and which product.
    * @returns {Promise<boolean>} true when `<stem>.html` and its sidecar are current.
    */
@@ -588,7 +590,6 @@ export function createNoteRoutes(context) {
       stat(metaPath).catch(() => null),
       stat(mdPath).catch(() => null),
     ])
-    if (htmlInfo !== null && metaInfo !== null && mdInfo !== null && htmlInfo.mtimeMs >= mdInfo.mtimeMs) return true
     try {
       const rendered = await renderArtifactHtml(
         input.library,
@@ -598,7 +599,7 @@ export function createNoteRoutes(context) {
       )
       if (rendered.ok !== true) return false
       await writeTextAtomic(htmlPath, rendered.html)
-      await writeTextAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold))
+      await writeTextAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold, rendered.catalog))
       return true
     } catch (error) {
       if (typeof console !== 'undefined' && typeof console.warn === 'function') {
@@ -639,6 +640,25 @@ export function createNoteRoutes(context) {
     })
     await writeTextAtomic(join(input.dir, addressesNameOf(mdName)), `${JSON.stringify(addresses, null, 2)}\n`)
     return materializeExerciseHtml({ dir: input.dir, stem: input.stem, library: input.library, match: input.match })
+  }
+
+  /**
+   * Ensure the additive catalog exists with a stable galaxy seed and current
+   * layout count. A later merge fills only missing metadata fields; nothing
+   * already fixed is overwritten (2026-12-16).
+   * @param {{ dir: string, mdName: string, book: string, code: string, addresses: string[], catalog: object | null, fresh?: unknown }} input - where and what to merge.
+   * @returns {Promise<{ catalog: object, path: string, changed: boolean }>} the merged catalog and whether its file changed.
+   */
+  async function syncExerciseCatalog(input) {
+    const path = join(input.dir, catalogNameOf(input.mdName))
+    const merged = mergeCatalog(input.catalog, Array.isArray(input.fresh) ? input.fresh : [], {
+      book: input.book,
+      code: input.code,
+      knownAddresses: input.addresses,
+      count: input.addresses.length,
+    })
+    if (merged.changed) await writeTextAtomic(path, `${JSON.stringify(merged.catalog, null, 2)}\n`)
+    return { ...merged, path }
   }
 
   return [
@@ -1822,8 +1842,10 @@ export function createNoteRoutes(context) {
           const mdName = `${stem}.md`
           const mdPath = join(dir, mdName)
           const solutionsPath = join(dir, solutionsNameOf(mdName))
+          const catalogPath = join(dir, catalogNameOf(mdName))
           await mkdir(dir, { recursive: true })
           const stored = await readSolutions(solutionsPath, expected)
+          const storedCatalog = await readCatalog(catalogPath, { book, code })
           // Answers an older page already holds are adopted before anything is
           // re-projected, so a first pass over a product written the old way
           // (by `article_pdf`) keeps its proofs. With every problem already
@@ -1847,6 +1869,13 @@ export function createNoteRoutes(context) {
               fail(response, 422, 'no-solutions', '回答里没有这一组习题的 pdfdesk-solutions 围栏或地址标记')
               return
             }
+            // 2026-12-16: the structured bank metadata rides in the same
+            // answer. Known-group entries only; each field is filled once and
+            // never overwritten, and the mystery sentence is built by script.
+            await syncExerciseCatalog({
+              dir, mdName, book, code, addresses: target.group.addresses,
+              catalog: storedCatalog, fresh: record.catalog,
+            })
             items = mergeExerciseSolutions(items, [], scoped, now)
             await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
             await writeExercisePage({ dir, book, code, stem, group: target.group, items, library: target.library, match: target.match })
@@ -1861,6 +1890,10 @@ export function createNoteRoutes(context) {
           }
 
           if (action === 'rebuild') {
+            await syncExerciseCatalog({
+              dir, mdName, book, code, addresses: target.group.addresses,
+              catalog: storedCatalog,
+            })
             await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
             await writeExercisePage({ dir, book, code, stem, group: target.group, items, library: target.library, match: target.match })
             sendJson(response, 200, {
@@ -1913,6 +1946,12 @@ export function createNoteRoutes(context) {
             // first ensure is what lets every later read answer `hasSolution`.
             await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
           }
+          // Every ensured/existing group gets a catalog with a stable seed and
+          // the current ring count, even when this pass only repaired sidecars.
+          await syncExerciseCatalog({
+            dir, mdName, book, code, addresses: target.group.addresses,
+            catalog: storedCatalog,
+          })
           // The screen page lands with the page itself, so a reader (or a
           // backup) finds `<stem>.html` the moment the group is ensured.
           await materializeExerciseHtml({ dir, stem, library: target.library, match: target.match })

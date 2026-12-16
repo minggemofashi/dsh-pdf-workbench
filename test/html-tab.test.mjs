@@ -247,10 +247,11 @@ ok('the html branch sits after the chat branch and before the PDF viewer',
   [blankBranch, chatBranch, htmlBranch, sideView])
 ok('the split imports the URL helper', splitText.includes("import { artifactHtmlUrl } from '../../shared/api.js'"), true)
 ok('the iframe src is built from the pane chapter and the tab name',
-  splitText.includes('src: artifactHtmlUrl(props.bookId, props.code, tab.name)'), true)
+  splitText.includes("src: artifactHtmlUrl(props.bookId, props.code, tab.name, themeDark ? 'dark' : 'light')")
+  && splitText.includes('const themeDark = useThemeDark()'), true)
 ok('the iframe is script-only sandboxed', splitText.includes("sandbox: 'allow-scripts allow-modals'"), true)
 ok('the iframe fills the pane with inline style', splitText.includes("width: '100%'")
-  && splitText.includes("height: '100%'") && splitText.includes("background: '#fff'")
+  && splitText.includes("height: '100%'") && splitText.includes("background: 'var(--dsw-alias-bg-base)'")
   && splitText.includes("border: '0'"), true)
 ok('the iframe titles itself with the file name', splitText.includes('title: tab.name'), true)
 ok('only the active tab is drawn (closing or switching unmounts the frame)',
@@ -333,7 +334,7 @@ if (renderToStaticMarkup !== null) {
   const htmlName = '4.1 笔记.html'
   const activeHtml = renderToStaticMarkup(createElement(SplitPane, paneProps([{ kind: 'reader' }, { kind: 'html', name: htmlName }], 1)))
   ok('an active html tab renders an iframe', activeHtml.includes('<iframe'), activeHtml.slice(0, 300))
-  const expectedSrc = artifactHtmlUrl('b 1', 'c04', htmlName).replaceAll('&', '&amp;')
+  const expectedSrc = artifactHtmlUrl('b 1', 'c04', htmlName, 'light').replaceAll('&', '&amp;')
   ok('the iframe loads the artifact-html route for this chapter',
     activeHtml.includes(`src="${expectedSrc}"`), expectedSrc)
   ok('the iframe is sandboxed and titled with the file name',
@@ -341,7 +342,7 @@ if (renderToStaticMarkup !== null) {
     && !activeHtml.includes('allow-same-origin')
     && activeHtml.includes(`title="${htmlName}"`), activeHtml.indexOf('<iframe'))
   ok('the iframe fills the pane content area',
-    activeHtml.includes('style="border:0;width:100%;height:100%;background:#fff;display:block"'), activeHtml.indexOf('<iframe'))
+    activeHtml.includes('style="border:0;width:100%;height:100%;background:var(--dsw-alias-bg-base);display:block"'), activeHtml.indexOf('<iframe'))
   const inactiveHtml = renderToStaticMarkup(createElement(SplitPane, paneProps([{ kind: 'blank' }, { kind: 'html', name: htmlName }], 0)))
   ok('an inactive html tab draws no iframe', !inactiveHtml.includes('<iframe'), inactiveHtml.slice(0, 300))
 

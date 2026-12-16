@@ -28,10 +28,12 @@ import { ChatPane } from '../chat/pane.js'
 import { QuotePickButton } from '../chat/attachments.js'
 import { NoteViewStage, fetchNoteHtml } from '../notes/view.js'
 import { addQuoteToChat, counterpartHtmlTab, isBridgeAddress, isBridgeExtensionAct, isBridgePaneAct, readActMessage, readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, requestFrameFocus, restoreScrollPosition, scrollMemoryKey } from './address-bridge.js'
+import { bankViewKey, bankViewOf, readBankViewMessage, rememberBankView, restoreBankView } from './html-view.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { artifactHtmlUrl } from '../../shared/api.js'
+import { useThemeDark } from '../../shared/theme.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import {
@@ -739,6 +741,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      */
     function SplitPane(props) {
       const { sessionRecords, onCreateChatSession, onCreateChatPrefix } = props
+      const themeDark = useThemeDark()
       const {
         aiCatalog, sessionModel, sessionModelPinned, onChooseSessionModel,
         workspaceTarget, workspaceLabel, onChooseWorkspace,
@@ -804,6 +807,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const htmlScrollKey = tab === undefined || tab === null || tab.kind !== 'html' || typeof tab.name !== 'string'
         ? ''
         : scrollMemoryKey('html', props.bookId, props.code, tab.name)
+      // 2026-12-16: the bank's inner view (home/question/subpage) survives the
+      // iframe rebuild that a scaffold/solution write triggers. Parent memory
+      // only — never localStorage — and restored before scroll/focus so those
+      // older jumps still arrive last and win.
+      const htmlViewKey = tab === undefined || tab === null || tab.kind !== 'html' || typeof tab.name !== 'string'
+        ? ''
+        : bankViewKey(props.bookId, props.code, tab.name)
 
       // A page selection belongs to the document that reported it: a tab or
       // chapter change drops it, so an old passage can never be quoted into the
@@ -841,6 +851,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const win = node === null || node === undefined ? null : node.contentWindow
         if (win === null || win === undefined) return
         if (htmlFrameOff.current !== null) htmlFrameOff.current()
+        restoreBankView(win, bankViewOf(htmlViewKey))
         restoreScrollPosition(win, htmlScrollKey)
         htmlFrameOff.current = registerAddressFrame(win, { kind: 'html', bookId: props.bookId, code: props.code })
       }
@@ -875,6 +886,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           const node = htmlFrame.current
           const win = node === null || node === undefined ? null : node.contentWindow
           if (win === null) return
+          const bankView = readBankViewMessage(event, win)
+          if (bankView !== null) {
+            rememberBankView(htmlViewKey, bankView)
+            return
+          }
           // The page's place in itself: the sandbox has no same-origin, so the
           // parent can only be told where the reader is and hand it back when
           // this tab is rebuilt. It is never a click and never climbs further.
@@ -913,7 +929,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [props.index, props.bookId, props.code, htmlScrollKey, props.onOpenAddress, props.onHtmlAction])
+      }, [props.index, props.bookId, props.code, htmlScrollKey, htmlViewKey, props.onOpenAddress, props.onHtmlAction])
 
       // N6b-3 follow-up (2026-12-13, boss: 超链跳转像卡住): an exercise page's
       // own click lights this chapter's notebook in the other half, and that
@@ -1088,7 +1104,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       // of being repainted with the stale document.
                       key: `${props.index}|${layoutTabId(tab)}|${artifactRevision}`,
                       className: 'md-artifact-html',
-                      src: artifactHtmlUrl(props.bookId, props.code, tab.name),
+                      src: artifactHtmlUrl(props.bookId, props.code, tab.name, themeDark ? 'dark' : 'light'),
                       title: tab.name,
                       // N6b-3: the page's fixed bridge reports a clicked card or
                       // exercise section to this pane; `onLoad` is when its own
@@ -1100,7 +1116,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       // `allow-same-origin`: the artifact must not reach the
                       // workbench's storage or parent document.
                       sandbox: 'allow-scripts allow-modals',
-                      style: { border: '0', width: '100%', height: '100%', background: '#fff', display: 'block' },
+                      style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
                     }),
                     quotePick === null ? null : h(QuotePickButton, { onPick: pickQuote }))
                   // B1 (2026-12-11): the chapter's saved notebook is a tab like

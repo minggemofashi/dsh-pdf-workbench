@@ -75,6 +75,8 @@ const ladder = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简
   + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题。'
   + '子题标题只写原题编号与这道小题目名：页面会把标题和题干原样显示，所以不要写「对应原题第几步」这类步骤标注。'
   + '不要在聊天里写子题、题干或证明；完整内容只写进末尾 pdfdesk-card 围栏的 scaffold 字段（围栏内只有一行 JSON）。'
+  + 'scaffold.mode 必须照本次实际用的拆法写：同逻辑写 "same"，按逻辑写 "steps"；'
+  + '若本次是「自动」，先选定一种再写实际选中的 "same" 或 "steps"，永远不要写 "auto"。'
   + '围栏里的 scaffold 字段必须是 Markdown：'
   + 'scaffold.steps 的 title / statement / proof 里，公式只能用 $…$（行内）或独占一行的 $$…$$，'
   + '不要用 ∑、∫、≤、≃、ₙ、ⁿ 这类 Unicode 裸数学或上下标，也不要写没包在 $…$ 里的 LaTeX 命令；'
@@ -346,10 +348,14 @@ ok('the POST body is exactly the six keys the Host accepts',
 ok('mode and steps travel as the fence wrote them',
   scaffoldBody !== null && scaffoldBody.mode === 'same' && scaffoldBody.steps.length === 2
   && scaffoldBody.steps[0].statement === '先证一个更弱的命题。', scaffoldBody && scaffoldBody.steps)
-ok('an auto 拆解 posts "auto", not the mode the model picked',
+ok('an auto 拆解 never posts "auto": it maps to the chosen real mode or posts nothing',
   (() => {
-    const auto = scaffoldTurnOf(turnTarget, { ...scaffoldCard, scaffold: { ...scaffoldCard.scaffold, mode: 'auto' } })
-    return auto !== null && auto.mode === 'auto'
+    const autoCard = { ...scaffoldCard, scaffold: { ...scaffoldCard.scaffold, mode: 'auto' } }
+    const auto = scaffoldTurnOf(turnTarget, autoCard, '拆法：自动（本次用按逻辑）\n已收到你的指令。')
+    const same = scaffoldTurnOf(turnTarget, autoCard, '拆法：自动（本次用同逻辑）\n已收到你的指令。')
+    return auto !== null && auto.mode === 'steps' && auto.name === '习题3.1 解答.md'
+      && same !== null && same.mode === 'same'
+      && scaffoldTurnOf(turnTarget, autoCard) === null
   })())
 ok('the product stem with its own extension is never doubled',
   scaffoldTurnOf({ ...turnTarget, link: 'x.md' }, scaffoldCard)?.name === 'x.md'
@@ -435,7 +441,7 @@ ok('the act family rides the turn instead of being re-derived from the answer',
 ok('a guard hand-off names no page act, so it can never post a scaffold',
   /pendingSendRef\.current = \{ key: chatKey, slot: exerciseSlot, text \}/u.test(paneText))
 ok('the settled turn posts the scaffold beside the notebook write',
-  /const scaffoldBody = scaffoldTurnOf\(target, parsed === null \? null : parsed\.card\)/u.test(paneText)
+  /const scaffoldBody = scaffoldTurnOf\(target, parsed === null \? null : parsed\.card, parsed === null \? '' : parsed\.textWithoutFence\)/u.test(paneText)
   && /void postArtifactScaffold\(scaffoldBody\)/u.test(paneText)
   && paneText.indexOf('void postArtifactScaffold(scaffoldBody)')
     < paneText.indexOf('const writeBlock = cardWriteBlockOf(parsed === null ? null : parsed.card)'))

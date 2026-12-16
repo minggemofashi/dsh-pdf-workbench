@@ -408,10 +408,18 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           const stem = payload !== null && typeof payload === 'object' && typeof payload.stem === 'string'
             ? payload.stem
             : ''
+          // 2026-12-16: the ensure answer carries the full group; the solving
+          // request asks the model for bank metadata for the whole group even
+          // though only the picked subset is solved.
+          const group = payload !== null && typeof payload === 'object'
+            && payload.group !== null && typeof payload.group === 'object'
+            && Array.isArray(payload.group.addresses)
+            ? payload.group.addresses
+            : []
           forgetNoteHtml(pickBook, pickCode)
           setNotePageRevision(value => value + 1)
           if (typeof loadArtifacts === 'function') void loadArtifacts(pickBook, pickCode, true)
-          queueChatAct(pickerActBody(pickBook, pickCode, pickAddress, picker.label, selected, stem))
+          queueChatAct(pickerActBody(pickBook, pickCode, pickAddress, picker.label, selected, stem, group))
           if (typeof revealChatNow.current === 'function') revealChatNow.current()
           setExercisePicker(null)
         }).catch(reason => {

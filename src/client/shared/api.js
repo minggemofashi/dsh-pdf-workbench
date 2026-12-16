@@ -147,10 +147,12 @@ import { format } from './locale.js'
      * @param {string} bookId - catalog book id.
      * @param {string} code - chapter code.
      * @param {string} name - the produced file's name.
+     * @param {'dark'|'light'|''} [theme] - the shell's reading theme; only those two literals are appended, every other value leaves the URL unchanged (2026-12-16).
      * @returns {string} the URL to load in the iframe.
      */
-    function artifactHtmlUrl(bookId, code, name) {
-      return `/pdfdesk/artifact-html?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`
+    function artifactHtmlUrl(bookId, code, name, theme = '') {
+      const base = `/pdfdesk/artifact-html?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`
+      return theme === 'dark' || theme === 'light' ? `${base}&theme=${theme}` : base
     }
 
 export { ENDPOINT, REQUEST_TIMEOUT_MS, request, requestRaw, errorText, artifactHtmlUrl }

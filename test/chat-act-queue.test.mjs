@@ -358,8 +358,10 @@ ok('leaving the 习题 slot spends the waiting click with the old pending reques
 // sentence buys a second chance. The fence itself is a protocol block, so the
 // bubble never paints it.
 ok('a 习题 solving answer posts its solutions fence to the exercise page',
-  /if \(target\.kind === 'exercise-solution'\) \{[\s\S]{0,240}const body = extractSolutionsFence\(message\.text\)[\s\S]{0,160}writeSolutions\(target, body\)/u.test(paneText)
-  && /request\('POST', 'exercise-page', \{[\s\S]{0,160}action: 'solutions',[\s\S]{0,240}address: target\.address,[\s\S]{0,160}text: body,/u.test(paneText))
+  /if \(target\.kind === 'exercise-solution'\) \{[\s\S]{0,240}const body = extractSolutionsFence\(message\.text\)[\s\S]{0,160}writeSolutions\(target, body, extractExerciseMetaFence\(message\.text\)\)/u.test(paneText)
+  && /const payload = \{[\s\S]{0,160}action: 'solutions',[\s\S]{0,240}address: target\.address,[\s\S]{0,160}text: body,/u.test(paneText)
+  && /if \(Array\.isArray\(catalog\) && catalog\.length > 0\) payload\.catalog = catalog/u.test(paneText)
+  && /request\('POST', 'exercise-page', payload, 60000\)/u.test(paneText))
 ok('a written solutions fence re-reads the note page and the chapter products',
   /markNoteWritten\(target\.bookId, target\.code\)[\s\S]{0,320}props\.onArtifactWritten\(\)[\s\S]{0,240}props\.loadArtifacts\(target\.bookId, target\.code, true\)/u.test(paneText))
 ok('an answer without the fence offers 收入习题页 and owes one follow-up',
@@ -368,7 +370,7 @@ ok('an answer without the fence offers 收入习题页 and owes one follow-up',
   && /pendingSolutions\.current = \{[\s\S]{0,200}baselineKey: lastAnswerKey,/u.test(paneText)
   && /void sendDraft\(\{ bypass: true, text: SOLUTIONS_RETRY_TEXT \}\)/u.test(paneText))
 ok('the follow-up\'s next settled answer is read for the fence exactly once',
-  /const retry = pendingSolutions\.current[\s\S]{0,800}extractSolutionsFence\(message\.text\)[\s\S]{0,200}writeSolutions\(retry, body\)/u.test(paneText)
+  /const retry = pendingSolutions\.current[\s\S]{0,800}extractSolutionsFence\(message\.text\)[\s\S]{0,200}writeSolutions\(retry, body, extractExerciseMetaFence\(message\.text\)\)/u.test(paneText)
   && /pendingSolutions\.current = null/u.test(paneText)
   && /session: effectiveId,/u.test(paneText)
   && /if \(retry\.session !== '' && effectiveId !== retry\.session\) return/u.test(paneText)

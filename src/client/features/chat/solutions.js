@@ -28,7 +28,7 @@
  * and pinned by `test/exercise-picker.test.mjs`.
  * @module dsh-pdf-workbench/client/features/chat/solutions
  */
-import { PROTOCOL_FENCE_TAGS, SOLUTIONS_FENCE_TAG, scanFences } from './card.js'
+import { EXERCISE_META_FENCE_TAG, PROTOCOL_FENCE_TAGS, SOLUTIONS_FENCE_TAG, scanFences } from './card.js'
 
     /**
      * The solutions fence of one 习题 answer, exactly as the model wrote it.
@@ -63,7 +63,41 @@ import { PROTOCOL_FENCE_TAGS, SOLUTIONS_FENCE_TAG, scanFences } from './card.js'
       return scanFences(text, PROTOCOL_FENCE_TAGS).text
     }
 
+    /**
+     * The structured exercise metadata a solving answer carries (2026-12-16).
+     *
+     * The first closed ```pdfdesk-exercise-meta fence wins. Its body is one
+     * JSON array (or `{ items: [...] }`) of
+     * `{ address, shortTitle, stars, tags }`; the Host owns all field bounds
+     * and the fixed mystery summary, so this pure reader only refuses
+     * malformed JSON / a non-array and leaves validation to the write route.
+     * An absent or broken fence is not an error: the solutions write still
+     * succeeds and the page keeps honest "information pending" placeholders.
+     * @param {unknown} text - one settled assistant message.
+     * @returns {object[] | null} metadata items, or null when none parsed.
+     */
+    function extractExerciseMetaFence(text) {
+      if (typeof text !== 'string') return null
+      const scan = scanFences(text, [EXERCISE_META_FENCE_TAG])
+      const first = scan.blocks.find(block => block.closed === true)
+      if (first === undefined) return null
+      const body = typeof first.body === 'string' ? first.body.trim() : ''
+      if (body === '') return null
+      let parsed
+      try {
+        parsed = JSON.parse(body)
+      } catch {
+        return null
+      }
+      const items = Array.isArray(parsed)
+        ? parsed
+        : (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.items) ? parsed.items : null)
+      if (items === null) return null
+      return items.filter(item => item !== null && typeof item === 'object' && !Array.isArray(item))
+    }
+
 export {
+  extractExerciseMetaFence,
   extractSolutionsFence,
   stripSolutionsFence,
 }

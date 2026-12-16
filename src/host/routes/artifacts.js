@@ -16,7 +16,9 @@ import { parseScaffold, readScaffold, scaffoldNameOf, SCAFFOLD_FORMAT, SCAFFOLD_
 import { revealInFileManager } from '../exports.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { renderMarkdownHtml } from '../html-render.js'
-import { exerciseHeadingCount, inferredExerciseAnchors } from '../exercise-page.js'
+import { catalogNameOf, ensureCatalogGalaxy, readCatalog } from '../exercise-catalog.js'
+import { renderExerciseBankHtml } from '../exercise-bank.js'
+import { exerciseHeadingCount, exerciseLabelFromStem, inferredExerciseAnchors } from '../exercise-page.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
 import { readSource } from '../stores/source.js'
@@ -56,8 +58,13 @@ const HTML_META_FORMAT = 1
  * `data-pdfdesk-action="ext-math-figure-open"` and a title-row open button, and
  * the bridge forwards `figure`; a page rendered by 17 keeps a card that only
  * reports its address.
+ * 19 (2026-12-16) renders exercise-bank products through the dedicated
+ * star-map/single-question shell. The document sidecar now also records the
+ * catalog identity, so a title/stars update or a changed ring layout count
+ * re-renders even when the Markdown did not move; a page rendered by 18 keeps
+ * the streaming document and is rendered once more on next open.
  */
-const HTML_RENDERER_VERSION = 18
+const HTML_RENDERER_VERSION = 19
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
@@ -116,7 +123,7 @@ function themeOf(value) {
  * renderer wrote it; the caller compares `renderer` so an upgrade re-renders
  * the old page instead of freezing it.
  * @param {string} path - the `<stem>.html.meta.json` path.
- * @returns {Promise<{ renderer: number, size: number, mtimeMs: number, scaffold: { size: number, mtimeMs: number } | null } | null>} the sidecar, or null.
+ * @returns {Promise<{ renderer: number, size: number, mtimeMs: number, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null } | null>} the sidecar, or null.
  */
 async function readHtmlMeta(path) {
   let parsed
@@ -132,7 +139,13 @@ async function readHtmlMeta(path) {
   const size = Number(source.size)
   const mtimeMs = Number(source.mtimeMs)
   if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) return null
-  return { renderer: Number(parsed.renderer), size, mtimeMs, scaffold: scaffoldMarkOf(parsed.scaffold) }
+  return {
+    renderer: Number(parsed.renderer),
+    size,
+    mtimeMs,
+    scaffold: scaffoldMarkOf(parsed.scaffold),
+    catalog: catalogMarkOf(parsed.catalog),
+  }
 }
 
 /**
@@ -155,6 +168,22 @@ function scaffoldMarkOf(value) {
 }
 
 /**
+ * The catalog identity recorded beside the rendered document. An older
+ * sidecar has no `catalog` field and reads as null, which is also "no catalog
+ * existed" — the version bump makes those documents fresh once, after which
+ * every meta carries the field.
+ * @param {unknown} value - the meta's `catalog` (or missing).
+ * @returns {{ size: number, mtimeMs: number } | null} the identity, or null.
+ */
+function catalogMarkOf(value) {
+  if (value === null || typeof value !== 'object') return null
+  const record = /** @type {{ size?: unknown, mtimeMs?: unknown }} */ (value)
+  return typeof record.size === 'number' && Number.isFinite(record.size)
+    && typeof record.mtimeMs === 'number' && Number.isFinite(record.mtimeMs)
+    ? { size: record.size, mtimeMs: record.mtimeMs } : null
+}
+
+/**
  * Whether the recorded scaffold identity still describes the sidecar on disk.
  *
  * Both fields are compared strictly, for the same reason the Markdown identity
@@ -165,6 +194,18 @@ function scaffoldMarkOf(value) {
  * @returns {boolean} true when nothing about the sidecar moved.
  */
 function sameScaffold(recorded, info) {
+  if (info === null) return recorded === null
+  return recorded !== null && recorded.size === info.size && recorded.mtimeMs === Math.round(info.mtimeMs)
+}
+
+/**
+ * Whether the recorded catalog identity still describes the catalog on disk.
+ * A missing file is current only when the render recorded its absence too.
+ * @param {{ size: number, mtimeMs: number } | null} recorded - the meta's `catalog`.
+ * @param {import('node:fs').Stats | null} info - the catalog on disk.
+ * @returns {boolean} true when nothing moved.
+ */
+function sameCatalog(recorded, info) {
   if (info === null) return recorded === null
   return recorded !== null && recorded.size === info.size && recorded.mtimeMs === Math.round(info.mtimeMs)
 }
@@ -229,13 +270,15 @@ async function writeAtomic(target, body) {
  * The sidecar body for one render.
  * @param {{ size: number, mtimeMs: number }} source - the Markdown identity that was rendered.
  * @param {{ size: number, mtimeMs: number } | null} scaffold - the break-down sidecar in place while rendering, or null.
+ * @param {{ size: number, mtimeMs: number } | null} [catalog] - the exercise-bank catalog in place while rendering, or null.
  * @returns {string} JSON text.
  */
-export function htmlMetaBody(source, scaffold) {
+export function htmlMetaBody(source, scaffold, catalog = null) {
   return `${JSON.stringify({
     format: HTML_META_FORMAT,
     source: { size: source.size, mtimeMs: source.mtimeMs },
     scaffold: scaffold === null ? null : { size: scaffold.size, mtimeMs: scaffold.mtimeMs },
+    catalog: catalog === null ? null : { size: catalog.size, mtimeMs: catalog.mtimeMs },
     renderer: HTML_RENDERER_VERSION,
     generatedAt: Date.now(),
   }, null, 2)}\n`
@@ -382,7 +425,7 @@ async function headingAnchorsFor(library, book, chapter, markdownName, markdown,
  * @param {object} book - catalog book row.
  * @param {object} chapter - catalog chapter row.
  * @param {string[]} sources - Markdown file names in priority order.
- * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, the source identity and the break-down sidecar identity, or why it failed.
+ * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, the source identity and both optional sidecar identities, or why it failed.
  */
 export async function renderArtifactHtml(library, book, chapter, sources) {
     const dir = chapterArtifactDir(library, book.id, chapter.code)
@@ -410,25 +453,60 @@ export async function renderArtifactHtml(library, book, chapter, sources) {
         source: identity,
       })
       const scaffoldInfo = await fileInfo(scaffoldPath)
-      const html = await renderMarkdownHtml(source.text, {
-        title: `${book.id} / ${chapter.code} / ${markdownName}`,
-        assetDir: dir,
-        inlineFonts: true,
-        headingAnchors,
-        scaffolds,
-        // This document lives in the split pane's iframe: the fixed bridge lets
-        // a card/section click reach the parent, which places the counterpart.
-        bridge: true,
-        // The product itself, so an act sent from this page names the artifact
-        // its round is about: the chat's 加载习题 row can only open it when the
-        // stem came in with the act (N2b/N3, `data-pdfdesk-link`).
-        pageStem: markdownName.replace(/\.(?:md|markdown)$/iu, ''),
-      })
+      const markdownStem = markdownName.replace(/\.(?:md|markdown)$/iu, '')
+      // Only an exercise product with a usable exr address for every heading
+      // gets the bank shell. Plain articles / notes and hand-written HTML keep
+      // the streaming document / untouched user file respectively.
+      const isBank = headingAnchors.length > 0
+        && headingAnchors.every(anchor => typeof anchor.address === 'string' && anchor.address.startsWith('thm-exr'))
+      let catalogInfo = null
+      let catalog = null
+      if (isBank) {
+        const catalogPath = join(dir, catalogNameOf(markdownName))
+        const existingCatalog = await readCatalog(catalogPath, { book: book.id, code: chapter.code })
+        const ensured = ensureCatalogGalaxy(existingCatalog, headingAnchors.length, {
+          book: book.id,
+          code: chapter.code,
+        })
+        if (ensured.changed) await writeAtomic(catalogPath, `${JSON.stringify(ensured.catalog, null, 2)}\n`)
+        catalog = ensured.catalog
+        catalogInfo = await fileInfo(catalogPath)
+      }
+      const groupLabel = exerciseLabelFromStem(markdownStem) || '习题'
+      const html = isBank
+        ? await renderExerciseBankHtml(source.text, {
+          title: `${book.title ?? book.id} · ${chapter.title ?? chapter.code} · ${groupLabel}`,
+          assetDir: dir,
+          inlineFonts: true,
+          headingAnchors,
+          scaffolds,
+          catalog,
+          pageStem: markdownStem,
+          bookTitle: book.title ?? book.id,
+          chapterTitle: chapter.title ?? chapter.code,
+          chapterCode: chapter.code,
+          groupLabel,
+        })
+        : await renderMarkdownHtml(source.text, {
+          title: `${book.id} / ${chapter.code} / ${markdownName}`,
+          assetDir: dir,
+          inlineFonts: true,
+          headingAnchors,
+          scaffolds,
+          // This document lives in the split pane's iframe: the fixed bridge lets
+          // a card/section click reach the parent, which places the counterpart.
+          bridge: true,
+          // The product itself, so an act sent from this page names the artifact
+          // its round is about: the chat's 加载习题 row can only open it when the
+          // stem came in with the act (N2b/N3, `data-pdfdesk-link`).
+          pageStem: markdownStem,
+        })
       return {
         ok: true,
         html,
         source: identity,
         scaffold: scaffoldInfo === null ? null : { size: scaffoldInfo.size, mtimeMs: Math.round(scaffoldInfo.mtimeMs) },
+        catalog: catalogInfo === null ? null : { size: catalogInfo.size, mtimeMs: Math.round(catalogInfo.mtimeMs) },
       }
     }
     return { ok: false, reason: 'not-found' }
@@ -643,6 +721,9 @@ export function createArtifactRoutes(context) {
           const scaffoldInfo = markdownName === ''
             ? null
             : await fileInfo(join(chapterArtifactDir(library, match.book.id, match.chapter.code), scaffoldNameOf(markdownName)))
+          const catalogInfo = markdownName === ''
+            ? null
+            : await fileInfo(join(chapterArtifactDir(library, match.book.id, match.chapter.code), catalogNameOf(markdownName)))
           // A sidecar always marks the page as ours. It is current only when
           // this renderer wrote it and the Markdown has not moved since; an
           // older renderer's page falls through and is rendered again instead
@@ -654,6 +735,7 @@ export function createArtifactRoutes(context) {
             && meta.size === markdownInfo.size
             && meta.mtimeMs === Math.round(markdownInfo.mtimeMs)
             && sameScaffold(meta.scaffold, scaffoldInfo)
+            && sameCatalog(meta.catalog, catalogInfo)
           // No sidecar at all: a file the user put there themselves. It wins
           // even when a same-stem Markdown exists, so a custom export is never
           // replaced.
@@ -697,7 +779,7 @@ export function createArtifactRoutes(context) {
           }
           await writeAtomic(htmlPath, body)
           try {
-            await writeAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold))
+            await writeAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold, rendered.catalog))
           } catch (error) {
             // A document without its sidecar would be mistaken for the user's
             // file on the next request; if this render created it, take it back.

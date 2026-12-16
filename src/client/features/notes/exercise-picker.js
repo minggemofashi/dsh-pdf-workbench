@@ -297,16 +297,17 @@ import { loadKatex, overlayMathNode } from '../reader/overlay.js'
      * @param {unknown} label - the group's name (`习题一`).
      * @param {ReadonlyArray<string>} selected - the picked addresses.
      * @param {unknown} [stem] - the product stem the `ensure` response named; carried as `link` so the solved answer's bubble can show the existing HTML product row.
-     * @returns {{ action: string, address: string, exercises: string, text: string, bookId: string, code: string, link: string }} the act to park in the chat queue.
+     * @param {ReadonlyArray<string>} [group] - every address of the group, in book order; optional and additive (2026-12-16), so the solving prompt can ask for star-map metadata for all questions while solving only the picked subset.
+     * @returns {{ action: string, address: string, exercises: string, text: string, bookId: string, code: string, link: string, group?: string }} the act to park in the chat queue.
      */
-    function pickerActBody(bookId, code, address, label, selected, stem) {
+    function pickerActBody(bookId, code, address, label, selected, stem, group) {
       const list = []
       for (const item of Array.isArray(selected) ? selected : []) {
         const value = textOf(item)
         if (value === '' || !isBridgeAddress(value) || list.includes(value)) continue
         list.push(value)
       }
-      return {
+      const act = {
         action: 'exercise-solve',
         address: textOf(address),
         exercises: list.join(','),
@@ -315,6 +316,19 @@ import { loadKatex, overlayMathNode } from '../reader/overlay.js'
         code: textOf(code),
         link: textOf(stem),
       }
+      // Additive: keep the old six-key shape when no group list is supplied
+      // (existing callers and their pinned tests).
+      if (Array.isArray(group)) {
+        const members = []
+        for (const item of group) {
+          const value = textOf(item)
+          if (value === '' || !isBridgeAddress(value) || members.includes(value)) continue
+          members.push(value)
+          if (members.length >= 60) break
+        }
+        act.group = members.join(',')
+      }
+      return act
     }
 
     /* ------------------------------------------------------------- styles -- */
