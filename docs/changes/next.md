@@ -360,7 +360,8 @@
 - 原因：工作台是独立 iframe，父页 DSH 属性和 CSS 变量不会自动进入；旧 `ui.html` 只有亮色 hex 变量，品牌位只是字符 `∑` 方块，回收站按钮文字被 JS `textContent` 整块重写。修复保持预览内容固定纸色，主题只影响工作台 chrome。
 - 契约：新增 iframe 内部消息类型 `pdfdesk-ext:theme`（`{dark:boolean}`，additive，旧页面忽略未知消息）；不改 HTTP 路由、存储结构、生成/导出 SVG 逻辑或颜色；不改 `packages/math-figure/icon.svg`、包 `exports`/版本；不在导出 SVG 中写入主题 token/currentColor。
 - 验证：`node --check packages/math-figure/client.js`、`index.js`、抽取内联脚本语法检查均 0；`math-figure-workbench-client` 219、`math-figure-service` 51、`math-figure-trash` 79、`math-figure-workbench-jobs` 89、`math-figure-illustration` 172、`illustration-extensions` 19、`illustration-gating` 90 全 0（主工作树无 CRLF 问题）；全仓 173/173。
-- 风险 / 未覆盖：当前沙箱无法启动 headless Edge/Chrome（子进程受限，cdp 端口未起），因此**未生成 1280/1600/1920 × 明暗的 6 张以上真机截图**，也未在真实 DSH iframe 中手切主题；已准备仓库外静态 harness（`.dsh-scratch/math-figure-theme-review/`，未提交）供可运行浏览器的会话直接出矩阵截图。需真机重点看：深色下顶部工具条/目标栏/左图库/预览/编辑区/按钮/空态/确认弹层的可读性与对比度、iframe 首帧加载瞬间的底色过渡、系统与 DSH 主题相反时的极短闪色、1280 下长标题与右侧编辑区换行、回收站 badge 与返回态。真实主题服务 `theme/change` 路径仅 fake ctx 覆盖，DOM 属性路径与仓库 `shared/theme.js` 对齐。
+- 截图验证（CUA 桌面自动化，后补）：headless 子进程受沙箱限制后，改用已安装 Edge 的独立新窗口打开只读 mock harness（真实 `packages/math-figure/client.js` + `ui.html`，不碰用户书库/标签页；结束后关闭新窗口并恢复 DSH）。在 100% / 80% / 67% 页面缩放下等效约 1280 / 1600 / 1910 CSS px（1920 档近似），对 7 个状态（图库空态、生成中、有图、回收站、错误 banner、删除确认弹层、图库列表示例）各做浅/深两套，共 **42 张 WebP**；已逐张拼出 6 张 contact sheet 目检：深浅 chrome、logo 切换、固定白纸预览、三栏在 3 档宽度下无可见溢出/重叠，错误和确认弹层可读，回收站 active 状态与 badge 正常。截图与目检图留在仓库外 `.dsh-scratch/math-figure-theme-review/cua-shots/`（`{theme}-{state}-{width}.webp` 与 `contact-{theme}-{width}.png`，未提交）。
+- 风险 / 未覆盖：上述截图是 mock API 的静态只读 harness + Edge 缩放等效宽度，**不是真实 DSH iframe 内的手测**；仍需重启后在真实 DSH 深色/浅色中切主题看 iframe 首帧过渡、系统与 DSH 主题相反时极短闪色、实际覆盖层遮罩/键盘焦点；真实 `theme/change` 服务路径仅 fake ctx 覆盖，DOM 属性路径与仓库 `shared/theme.js` 对齐。数学插图仍保持无自动化 headless/CDP 断言，只由源码/Node 回归 + 本次目检支撑。
 - 用户可见（CHANGELOG 草稿）：数学插图工作台现在跟随 DSH 的浅色/深色主题实时切换，打开、重开或切主题都保持正确；独立打开时跟随系统。主题只改工作台外围，预览公式、线条与导出 SVG 字节不变。左上角换成「星图 Σ」品牌标识（浅色纸白+朱砂、深色夜墨+琥珀），图库回收站改为带数量角标的图标按钮，进入回收站后变成返回箭头。
 
 ## 集成验证（2026-12-16 本轮收尾）
@@ -368,4 +369,4 @@
 - 全仓 `test/*.test.mjs`：**173 个文件，173 通过，0 失败**（含 `math-figure-workbench-client` 219、`note-task` 380、`note-task-client` 257、`note-view` 111、`client-build` 16）。
 - 守门：`arch-snapshot` → routes=127 source=modules prefix=2 zh=en=1528 localStorage=51 endpoints=107；`check-routes` → 32 files / 36 context names；外层 `check-keys`/`check-deps`/`release-guard-test` → 0；`node --check client.js/index.js` 与全部 host 文件 → 0；`client-build` 16 → 0；`npm.cmd`/脚本构建 client → 0（2566.4 KB）。
 - 构建环境：`npm` 的 PowerShell 包装被 ExecutionPolicy 拦截，改用 `node scripts/build-client.mjs --out client.js`；`build-host-ui` 的 esbuild 子进程在 workspace-write 下 EPERM，用一次性更宽权限执行成功，产物与仓库内既有内容无 diff。外层旧 `host-test.mjs` 夹具 rename EPERM 未过（非本次源改动）。
-- 本地提交（未 push、未升版本、未发版）：`904a80c` 客户端过程窗/填空卡入口，`7048fd0` Host 定义发现/填空卡，`233967b` 数学插图主题/品牌/回收站；随后提交构建产物、快照与本记录。真实模型与浏览器手测仍待用户重启 DSH 完成。
+- 本地提交（未 push、未升版本、未发版）：`904a80c` 客户端过程窗/填空卡入口，`7048fd0` Host 定义发现/填空卡，`233967b` 数学插图主题/品牌/回收站，`d377a9d` client 构建产物，`dda0425` 快照与项目文档（本记录另随截图验证补记提交）。真实模型与真实 DSH 内的重启手测仍待用户完成；数学插图静态只读 harness 已用 CUA 桌面自动化截图 42 张（见 T-11）。
