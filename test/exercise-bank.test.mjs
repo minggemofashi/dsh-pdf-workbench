@@ -175,6 +175,13 @@ ok('opening a missing scaffold tab only shows its quiet panel; a request waits f
   && /switchTab\(tab\)/u.test(chooseBody)
   && chooseBody.includes("if (tab === 'answer' || hasContent(question, tab))")
   && BANK_SCRIPT.includes("target.closest('[data-bank-request-scaffold]')"))
+ok('a waiting scaffold panel offers 「查看生成过程」 through the same request button',
+  BANK_SCRIPT.includes("requestButton.textContent = waiting ? '查看生成过程' :")
+  && BANK_SCRIPT.includes("if (state.waiting !== null && state.waiting.index === state.index && state.waiting.tab === tab)")
+  && docBody.includes('data-bank-idle-label="请求同逻辑拆解"'))
+ok('scaffold step proofs are collapsed disclosures by default',
+  docBody.includes('<details class="bank-step-proof"><summary class="bank-step-proof-label">证明 / PROOF</summary>')
+  && !docBody.includes('<details class="bank-step-proof" open'))
 ok('only the print buttons open the print dialog; the question article\'s print-state attribute is not a click target',
   BANK_SCRIPT.includes("if (target.closest('button[data-bank-print-all]') !== null) { printAll(); return; }")
   && BANK_SCRIPT.includes("if (target.closest('button[data-bank-print-current]') !== null) { printCurrent(); return; }")

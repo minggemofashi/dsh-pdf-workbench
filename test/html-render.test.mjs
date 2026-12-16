@@ -471,6 +471,9 @@ try {
     && body.includes('<td><span class="katex">'))
   ok('a | inside table math stays in one cell', (body.match(/<td>/gu) ?? []).length === 4
     && body.includes('<td>c</td>'))
+  const tableHtml = body.slice(body.indexOf('<table>'), body.indexOf('</table>') + 8)
+  ok('inline math in a table cell leaves no trailing dollar sign', tableHtml.includes('<td><span class="katex">')
+    && !tableHtml.includes('$'), tableHtml.slice(0, 240))
   ok('fenced code keeps its language and escapes <', body.includes('<code class="language-js">')
     && body.includes('const x = 1 &lt; 2'))
   ok('a plain quote stays a blockquote', body.includes('<blockquote>') && body.includes('普通引用'))

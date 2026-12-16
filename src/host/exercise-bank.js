@@ -476,12 +476,14 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
           stepParts.push(`<div class="bank-step"><span class="bank-step-no" aria-hidden="true">${pad2(stepIndex + 1)}</span>`
             + `<h3 class="bank-step-title">${stepTitle}</h3>`
             + `<div class="bank-prose bank-step-statement">${stepStatement}</div>`
-            + (stepProof === '' ? '' : `<div class="bank-step-proof"><div class="bank-step-proof-label">证明 / PROOF</div><div class="bank-prose">${stepProof}</div></div>`)
+            // The proof is a disclosure, closed by default: a step first shows
+            // its statement, and 「证明 / PROOF」 expands on demand.
+            + (stepProof === '' ? '' : `<details class="bank-step-proof"><summary class="bank-step-proof-label">证明 / PROOF</summary><div class="bank-prose">${stepProof}</div></details>`)
             + '</div>')
         }
         panelBody = `<div class="bank-steps">${stepParts.join('')}</div>`
       } else {
-        panelBody = `<div class="bank-empty"><p class="bank-empty-title" data-bank-wait-title data-bank-idle-title="${escapeAttr(idleTitle)}">${escapeHtml(idleTitle)}</p><p>${escapeHtml(idleDescription)}</p><p class="bank-empty-note" data-bank-wait-note data-bank-idle-note=""></p><button type="button" class="bank-btn" data-bank-request-scaffold="${mode}">${escapeHtml(requestLabel)}</button></div>`
+        panelBody = `<div class="bank-empty"><p class="bank-empty-title" data-bank-wait-title data-bank-idle-title="${escapeAttr(idleTitle)}">${escapeHtml(idleTitle)}</p><p>${escapeHtml(idleDescription)}</p><p class="bank-empty-note" data-bank-wait-note data-bank-idle-note=""></p><button type="button" class="bank-btn" data-bank-request-scaffold="${mode}" data-bank-idle-label="${escapeAttr(requestLabel)}">${escapeHtml(requestLabel)}</button></div>`
       }
       scaffoldPanels.push(`<section class="bank-panel bank-panel-scaffold" id="bank-panel-${question.index}-${mode}" role="tabpanel" aria-labelledby="bank-tab-${question.index}-${mode}" data-bank-panel="${mode}" data-bank-existing="${entry !== null}" data-bank-sig="${sig}" hidden>`
         + `<div class="bank-panel-head"><h3>${label}</h3><span>${english}</span></div>${panelBody}</section>`)

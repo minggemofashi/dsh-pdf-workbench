@@ -2665,7 +2665,7 @@ function isTableRow(line) {
  */
 function protectTableMathPipes(line) {
   return line.replace(/(?<!\$)\$(?!\$)([^$\n]+)\$(?!\$)/gu, (match, body) =>
-    `$${body.replace(/(^|[^\\])\|/gu, '$1\\vert ')}$$`)
+    `$${body.replace(/(^|[^\\])\|/gu, '$1\\vert{}')}$`)
 }
 
 /**

@@ -537,6 +537,9 @@ p.bank-qkicker { margin: 0 0 9px; color: var(--bk-muted); font: 600 10px/1.4 var
 .bank-step-statement { margin-bottom: 4px; }
 .bank-step-proof { margin-top: 16px; padding: 15px 18px 1px; border-left: 2px solid var(--bk-line); border-radius: 0 10px 10px 0; background: var(--bk-soft); }
 .bank-step-proof-label { margin-bottom: 11px; color: var(--bk-muted); font: 700 9px/1 var(--bk-mono); letter-spacing: .15em; }
+.bank-step-proof > summary { cursor: pointer; }
+.bank-step-proof:not([open]) { padding-bottom: 14px; }
+.bank-step-proof:not([open]) > .bank-step-proof-label { margin-bottom: 0; }
 .bank-step-proof .bank-prose { font-size: clamp(15px, 1.05vw, 17px); }
 
 .bank-empty { margin: 4px 0 0; padding: 24px; border: 1px dashed var(--bk-line-strong); border-radius: 10px; background: var(--bk-soft); color: var(--bk-ink-2); font: 14px/1.7 var(--bk-sans); }
@@ -553,7 +556,6 @@ p.bank-qkicker { margin: 0 0 9px; color: var(--bk-muted); font: 600 10px/1.4 var
 .bank-btn-solid { border-color: var(--bk-accent); background: var(--bk-accent); color: var(--bk-accent-ink); }
 .bank-btn-solid:hover { filter: brightness(1.04); background: var(--bk-accent); }
 .bank-empty[data-bank-waiting="true"] { border-style: solid; border-color: var(--bk-line); }
-.bank-empty[data-bank-waiting="true"] .bank-btn { display: none; }
 
 /* ----------------------------------------------------------------------- *
  * Narrow / split-pane reader
@@ -938,6 +940,12 @@ export const BANK_SCRIPT = String.raw`(function () {
   function requestScaffold(tab) {
     var question = currentQuestion();
     if (state.view !== 'question' || question === null || tab === 'answer' || hasContent(question, tab)) return;
+    if (state.waiting !== null && state.waiting.index === state.index && state.waiting.tab === tab) {
+      // The waiting panel's button is 「查看生成过程」 now: ask the parent to
+      // reopen the existing process panel, never to launch a second task.
+      postAct('scaffold-' + tab, question, question.actText || question.title || '');
+      return;
+    }
     var now = Date.now();
     if (state.waiting !== null && state.waiting.index === state.index && state.waiting.tab === tab && now - state.waiting.at < 2500) return;
     if (now - lastRequestAt < 2500) return;
@@ -971,8 +979,10 @@ export const BANK_SCRIPT = String.raw`(function () {
       empty.setAttribute('data-bank-waiting', waiting ? 'true' : 'false');
       var title = empty.querySelector('[data-bank-wait-title]');
       var note = empty.querySelector('[data-bank-wait-note]');
+      var requestButton = empty.querySelector('[data-bank-request-scaffold]');
       if (title !== null) title.textContent = waiting ? waitTitle(tab) : (empty.getAttribute('data-bank-idle-title') || title.getAttribute('data-bank-idle-title') || title.textContent);
       if (note !== null) note.textContent = waiting ? waitNote(tab) : (empty.getAttribute('data-bank-idle-note') || note.getAttribute('data-bank-idle-note') || '');
+      if (requestButton !== null) requestButton.textContent = waiting ? '查看生成过程' : (requestButton.getAttribute('data-bank-idle-label') || requestButton.textContent);
     }
   }
   function paintTabs() {

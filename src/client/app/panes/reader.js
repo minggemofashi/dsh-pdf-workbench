@@ -444,6 +444,8 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       // and receives no message. The page refreshes once the Host has written
       // the scaffold sidecar.
       const [scaffoldTask, setScaffoldTask] = useState(null)
+      const scaffoldTaskRef = useRef(null)
+      scaffoldTaskRef.current = scaffoldTask
       const scaffoldDone = useRef('')
       const startScaffoldTask = useCallback(payload => {
         const address = typeof payload.address === 'string' ? payload.address : ''
@@ -453,6 +455,16 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         const name = artifactScaffoldName(payload.link)
         if (name === '') {
           if (typeof showNotice === 'function') showNotice('这份习题页没有可写入的文件名')
+          return true
+        }
+        const existing = scaffoldTaskRef.current
+        if (existing !== null && existing.taskId !== '' && existing.state !== 'failed'
+          && existing.book === payload.bookId && existing.code === payload.code
+          && existing.name === name && existing.address === address
+          && existing.mode === (kind.mode || 'auto')) {
+          // A waiting page (or a returning reader) presses its request button
+          // to open the process panel again; it must not launch a second task.
+          setScaffoldTask(previous => previous === null ? previous : { ...previous, hidden: false })
           return true
         }
         setScaffoldTask({
@@ -536,8 +548,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           setScaffoldTask(previous => {
             if (previous !== null && previous.book === bookId && previous.code === code) return previous
             if (latest === null) return null
-            const active = latest.state === 'starting' || latest.state === 'running' || latest.feedbackState === 'running'
-            return { ...latest, hidden: !active }
+            // Restoring never forces the dialog open. The page's own request
+            // panel has the 「查看生成过程」 button; the chip is a second door.
+            return { ...latest, hidden: true }
           })
         }).catch(() => {})
         return () => { alive = false }
