@@ -330,3 +330,42 @@
 - `client-build` 16、`note-task` 352、`note-task-client` 231、`branch-brief` 90、`tools` 13、`workspace-split` 343、`split-shortcuts` 22、`chat-card` 338、`chat-pane` 409、`note-projection` 343 全 0；`arch-snapshot` → routes=127 / source=modules / prefix=2 / zh=en=1527 / localStorage=51 / endpoints=107；`check-routes` 0；外层 `check-keys`、`check-deps`、`release-guard-test` 全 0；`node --check client.js/index.js/全部 host` 与 `git diff --check` 通过。
 - 客户端构建：`npm.cmd run build:client` → 2557.0 KB，`test/client-build.test.mjs` 16 通过。**未发版、未升版本号。**
 - 未覆盖：没有重启运行中的 DSH、没有真实模型调用、没有浏览器/截图手测；新增过程窗口/续跑/复盘与真实 `tools.restrict` 对 `cua_run_code` 的拦截都需用户重启后手测。
+
+## T-20261216-10 · 生成过程改为独立弹窗，分节定义发现只扫本节，并新增「填入全文的空卡片」
+
+- 用户确认的方案（2026-12-16）：过程窗口从笔记顶栏「本章图库」旁打开，不再长显在笔记正文；可关闭，底部复盘按钮必须始终可达；「填入全文的空卡片（不含习题）」只有章节已有卡片且确有未写地址时可用，点击后自动打开过程窗口；已隐藏/删除的剪枝卡不恢复、不填入。
+- 入口：
+  - 客户端：`src/client/features/notes/process.js` 的 `NoteProcessDialog` / `NoteProcessPanel` / `NoteProcessReview`（独立 `role=dialog`、背景点击与 Esc 关闭、稳定 `closeRef` 避免轮询重绑监听、固定 footer、续跑和主按钮「提问」）；`view.js` 的 `NoteViewStage`（顶栏 `md-note-process-open` 按钮、移除内嵌过程面板、`processOpen` 受控、`fillEmpty` 成功后自动开窗）与 `panel.js` 的 `NoteNotebookActions` / `NoteTaskPanel`（加号卡片 SVG 图标 `md-note-fill-empty`、禁用态与自动开窗）；`task.js` 的 `noteFillableAddresses` / `noteCardHasGuide` / `noteCardPruned` / `noteFillEmptyReady` / `useNoteFillEmptyReady`（从 chapter-source + notebook 证明是否存在可填空卡，读取前清 reader 的 source 缓存）；`app/theme.js` 过程弹窗样式；`shared/locale.js` 中英新增 `noteFillEmpty`。
+  - Host：`src/host/note-task.js` 的 `beginNoteTask`（`discoveryText` / `fullDiscoveryKey` / `fillEmpty`）、`discoverProseDefinitions`（prompt、apply、cacheKey 全用同一 scope 文本）、`runTask`（空卡预检提前到 discovery 之前、保留/目标重算、写入过滤与 coverage）、`noteTaskPrompt`（`existing` 从索引及 only 头部剔除，不逐地址点名已有卡）、`hasGuideCard` / `isPrunedCard` / `existingGuideAddressesOf` / `dropReusedDrafts` / `submitNoteCards`；`src/host/routes/notes.js` 转发 generate 的可选 `fillEmpty:true`。
+- 根因：
+  - 扫描章分节任务的 `task.chapterText` 是整章，旧 `discoverProseDefinitions` 的 prompt / apply / cacheKey 无条件读它，导致 §4.1 的任务扫完整章并先持久化 §4.2 的定义，主生成却只写本节，留下待写孤儿并浪费约 189 秒。现在分节只读 `sectionText`（扫描章只读 `scanSection.text`），缺本地原文就跳过发现；整章旧扫描戳的 `fullDiscoveryKey` 仍能命中，不重付一次全章扫描。
+  - WIP 的 `hasGuideCard` 用 `deletedAt !== undefined`，而真实 notebook 把正常卡规范成 `deletedAt:null`，会把所有正常卡误判成删除；已改为真实契约（非空删除戳才算 tombstone）。name-only 的空壳 guide-card 不算已有正文，且 fill-empty 目标写入时允许用新 guide-card 替换该空槽；旧式 condition/conclusion 四字段卡与例子卡的 example 仍算有内容。
+  - 空章节 / 无空卡由客户端在读取后禁用按钮；Host 也把「无空卡」提前到 discovery 之前，整章无空卡时零模型调用、不建 session。`fillEmpty` 强制 `replace:false`，已有卡（含副本/工具提交/恢复草稿路径）不重写、不追加 guide-gap，新卡 append，不调用 organize，不产生 `only`。
+- 行为与边界：
+  - 已有完好 guide-card 的内容、身份、顺序保持；只有 guide-gap-only、无卡、仅空壳 guide-card 的未剪枝地址成为目标；`hidden:true` 或 `deletedAt` 非空的剪枝卡按用户决定跳过并计入保留/覆盖，不恢复；coverage 成功 = 新写 ∪ 保留，失败/取消只把保留算已覆盖，本次新发现但未写成的仍为 missing。
+  - 生成过程主体（阶段耗时、思考纯文本 `<pre>`、工具调用、事件）滚动，footer 固定显示续跑与复盘；running 时提示先结束/停止再复盘，结束后「问这次的模型」为唯一主按钮；轮询更新不再重绑 document Escape 监听。
+- 契约：`POST /pdfdesk/note-task` 的 `kind:'generate'` 新增可选 additive 字段 `fillEmpty:true`（不传时所有旧请求形状不变）；任务对象/日志 additive `fillEmpty/discoveryText/fullDiscoveryKey/reusedAddresses`；locale zh/en 各 +1 `noteFillEmpty`（1527→1528，`test/arch/snapshot.json` 已按惯例 `--write`）；不改存储 schema、sidecar、路由路径与计数（仍 127 路由、107 endpoints）。`client.js` 重建（约 2566.4 KB）。
+- 验证（实际命令 / 退出码）：
+  - `node test/note-task.test.mjs` → 0，380/380；`node test/routes-notes.test.mjs` → 0，152/152；`node test/definition-discovery.test.mjs` → 0，30/30。
+  - `node test/note-task-client.test.mjs` → 0，257 checks；`node test/note-view.test.mjs` → 0，111/111；`node test/note-live-tab.test.mjs` → 0，132 checks；`node test/client-modules.test.mjs` → 0，9 checks；`node test/client-build.test.mjs` → 0，16 checks。
+  - 全仓 `test/*.test.mjs` → **173 个文件全部 exit 0**；`node scripts/arch-snapshot.mjs` → 0（routes=127 source=modules prefix=2 zh=en=1528 localStorage=51 endpoints=107）；`node scripts/check-routes.mjs` → 0（32 files / 36 context names）；shelf-tree 68、shelf-actions 26、settings-tabs 25、events 23、figure-types 29、tools 13、hook-bindings 33 全 0；`node --check client.js/index.js` 与全部 host 源 → 0。
+  - 构建：`node scripts/build-client.mjs --out client.js` → 0（2566.4 KB）；`node scripts/build-host-ui.mjs` 在 workspace-write 下因 esbuild spawn EPERM 失败，按仓库约束用一次性更宽权限重跑 → 0（host-ui.cjs 151713 bytes、host-ui.css 18804 bytes，与已提交内容无 diff）。外层 `check-keys`、`check-deps`、`release-guard-test` 均 → 0；外层旧 `host-test.mjs` 在本机测试夹具 `artifact-fixture` 的 `importBackup` rename 处报 EPERM（与本次改动无关，仓库内 173 套回归全过）。
+- 风险 / 未覆盖：未调用真实模型、未重启 DSH 真机手测。分节定义发现局部化与旧缓存戳复用、填空卡/剪枝/草稿过滤均为纯 Node fake harness 回归；真实库 c04 的 189 秒阶段下降与 12 条历史孤儿能否一次补齐待用户重启后验证。主生成失败/取消后新发现的定义仍可能留在 source 成为待写孤儿（未做事务回滚或 pending 分离，下一次填空卡可补）。`resumeFrom + fillEmpty` 且草稿已覆盖全部空卡的极端组合未在客户端使用；若模型顽固只写保留地址会被判 `bad-cards`，不会写坏已有卡。过程弹窗的实际浏览器排版/焦点/滚动与 3 档宽度未截图手测。
+- 用户可见（CHANGELOG 草稿）：生成笔记时不再被正文里又高又长的过程区挤占——点顶栏「生成过程」打开独立窗口，阶段、思考、工具和收卡进度都在里面，底部随时能继续草稿或问这次模型为什么慢，关掉窗口就回到笔记。分节生成的定义发现只看本节，扫描章不再每次重扫整章，旧的整章缓存继续有效。笔记底部新增「填入全文的空卡片（不含习题）」：已有卡片和顺序原样保留，只补缺的；整章没有空卡或还没写笔记时按钮禁用，点下去会自动打开进度窗口。
+
+## T-20261216-11 · 数学插图工作台跟随 DSH 深浅主题，换星图 Σ 左上标识与 SVG 回收站按钮
+
+- 用户要求（2026-12-16）：工作台在 DSH 深色主题下整体变深、浅色保持原样；生成图本身纸面/公式/导出 SVG 不受主题影响；左上角品牌位换成正式 logo（不需要动插件入口图标），指定 `math-illustration-logo/A-star-sigma.zip` 的浅/深两枚；回收站改 SVG 图标并保留数量与返回态。
+- 入口：`packages/math-figure/client.js` 的 `shellThemeDark(ctx)` / `installBridge(ctx)`（主题服务优先级 → `body[data-ds-dark-theme]` / 旧 `html[data-ds-theme-source]` → 系统偏好，MutationObserver + `theme/change` + media 监听，经 additive iframe 消息 `pdfdesk-ext:theme` `{dark}` 发送；打开/重开/load 重发；dispose 清理）；`packages/math-figure/ui.html` 的成对 light / explicit dark CSS 变量、独立打开 `prefers-color-scheme` 回退（收到父主题后锁定）、全 chrome token 化、固定 `--paper-bg:#fff` 预览底座、品牌位内联 A-star-sigma 浅深 SVG（36×36，按主题切换；标题「数学插图」保留可访问）、`#btnTrashToggle` 双 SVG `#trashIcon`/`#trashBackIcon` + 独立 `#trashCount` badge（`aria-label` / `title` / `aria-pressed`，进入回收站切换返回箭头，不再整体覆盖 `textContent`）；`packages/math-figure/docs/DETAIL.md` 同步。
+- 原因：工作台是独立 iframe，父页 DSH 属性和 CSS 变量不会自动进入；旧 `ui.html` 只有亮色 hex 变量，品牌位只是字符 `∑` 方块，回收站按钮文字被 JS `textContent` 整块重写。修复保持预览内容固定纸色，主题只影响工作台 chrome。
+- 契约：新增 iframe 内部消息类型 `pdfdesk-ext:theme`（`{dark:boolean}`，additive，旧页面忽略未知消息）；不改 HTTP 路由、存储结构、生成/导出 SVG 逻辑或颜色；不改 `packages/math-figure/icon.svg`、包 `exports`/版本；不在导出 SVG 中写入主题 token/currentColor。
+- 验证：`node --check packages/math-figure/client.js`、`index.js`、抽取内联脚本语法检查均 0；`math-figure-workbench-client` 219、`math-figure-service` 51、`math-figure-trash` 79、`math-figure-workbench-jobs` 89、`math-figure-illustration` 172、`illustration-extensions` 19、`illustration-gating` 90 全 0（主工作树无 CRLF 问题）；全仓 173/173。
+- 风险 / 未覆盖：当前沙箱无法启动 headless Edge/Chrome（子进程受限，cdp 端口未起），因此**未生成 1280/1600/1920 × 明暗的 6 张以上真机截图**，也未在真实 DSH iframe 中手切主题；已准备仓库外静态 harness（`.dsh-scratch/math-figure-theme-review/`，未提交）供可运行浏览器的会话直接出矩阵截图。需真机重点看：深色下顶部工具条/目标栏/左图库/预览/编辑区/按钮/空态/确认弹层的可读性与对比度、iframe 首帧加载瞬间的底色过渡、系统与 DSH 主题相反时的极短闪色、1280 下长标题与右侧编辑区换行、回收站 badge 与返回态。真实主题服务 `theme/change` 路径仅 fake ctx 覆盖，DOM 属性路径与仓库 `shared/theme.js` 对齐。
+- 用户可见（CHANGELOG 草稿）：数学插图工作台现在跟随 DSH 的浅色/深色主题实时切换，打开、重开或切主题都保持正确；独立打开时跟随系统。主题只改工作台外围，预览公式、线条与导出 SVG 字节不变。左上角换成「星图 Σ」品牌标识（浅色纸白+朱砂、深色夜墨+琥珀），图库回收站改为带数量角标的图标按钮，进入回收站后变成返回箭头。
+
+## 集成验证（2026-12-16 本轮收尾）
+
+- 全仓 `test/*.test.mjs`：**173 个文件，173 通过，0 失败**（含 `math-figure-workbench-client` 219、`note-task` 380、`note-task-client` 257、`note-view` 111、`client-build` 16）。
+- 守门：`arch-snapshot` → routes=127 source=modules prefix=2 zh=en=1528 localStorage=51 endpoints=107；`check-routes` → 32 files / 36 context names；外层 `check-keys`/`check-deps`/`release-guard-test` → 0；`node --check client.js/index.js` 与全部 host 文件 → 0；`client-build` 16 → 0；`npm.cmd`/脚本构建 client → 0（2566.4 KB）。
+- 构建环境：`npm` 的 PowerShell 包装被 ExecutionPolicy 拦截，改用 `node scripts/build-client.mjs --out client.js`；`build-host-ui` 的 esbuild 子进程在 workspace-write 下 EPERM，用一次性更宽权限执行成功，产物与仓库内既有内容无 diff。外层旧 `host-test.mjs` 夹具 rename EPERM 未过（非本次源改动）。
+- 本地提交（未 push、未升版本、未发版）：`904a80c` 客户端过程窗/填空卡入口，`7048fd0` Host 定义发现/填空卡，`233967b` 数学插图主题/品牌/回收站；随后提交构建产物、快照与本记录。真实模型与浏览器手测仍待用户重启 DSH 完成。
