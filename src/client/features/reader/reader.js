@@ -119,6 +119,20 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // held; releasing it gives the previous tool back without a mode change.
       const [spaceHeld, setSpaceHeld] = useState(false)
       const [toolsOpen, setToolsOpen] = useState(false)
+      const hasHtmlStage = props.htmlStage !== null && props.htmlStage !== undefined
+      // 2026-12-16: a produced HTML page is the whole page being read; the
+      // PDF toolbar above it would only talk about a hidden document. Fold
+      // the top bar for HTML, show it again for every other tab. The tab row
+      // carries the toggle so it can always be brought back.
+      const [barOpen, setBarOpen] = useState(!hasHtmlStage)
+      useEffect(() => {
+        setBarOpen(!hasHtmlStage)
+        if (hasHtmlStage) setToolsOpen(false)
+      }, [hasHtmlStage])
+      const toggleBar = () => {
+        if (barOpen) setToolsOpen(false)
+        setBarOpen(!barOpen)
+      }
       // 2026-12-14: the review panel the tool row's 笔记 block opens. The block
       // owns it, like the side toolbar's notes row owns its own, so the panel
       // anchors under that row instead of the whole reader.
@@ -157,7 +171,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         if (subbarRef.current !== null) observer.observe(subbarRef.current)
         measure()
         return () => observer.disconnect()
-      }, [props.paneRef, toolsOpen, hasTabs])
+      }, [props.paneRef, toolsOpen, hasTabs, barOpen])
 
       // The tool panel is a popover now, not a second row: one press outside it,
       // or Escape, puts it away. Escape is stopped here so the same press does
@@ -2397,6 +2411,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         props.onNext()
       }
       const sub = [reader.bookTitle, `${reader.code} ${reader.title}`].filter(item => typeof item === 'string' && item !== '').join(' · ')
+      // 2026-12-16: the bar names the focused tab, not the PDF behind it. The
+      // dialog's own label stays the document being shown behind the stage.
+      const pageTitle = typeof props.pageTitle === 'string' && props.pageTitle !== '' ? props.pageTitle : label
+      const pageSubtitle = typeof props.pageSubtitle === 'string' ? props.pageSubtitle : sub
       const modeOf = mode => reader.mode === mode
       // The block button is a toggle: pressed while the page still holds exactly
       // the boxes it made, plain when the user has moved or added their own.
@@ -3131,7 +3149,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         },
       },
         h(EnhanceDefs, { key: 'enh-defs' }),
-        h('div', { className: 'md-reader-bar', ref: barRef },
+        h('div', { className: 'md-reader-bar', ref: barRef, style: barOpen ? undefined : { display: 'none' } },
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-icon-btn md-reader-shelf',
             title: format('readerShelfHint'), 'aria-label': format('readerShelf'),
@@ -3139,8 +3157,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           }, '⌂'),
           h(KitButton, { type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-reader-back', title: format('readerBackHint'), 'aria-label': format('readerBack'), onClick: props.onBack }, `‹ ${format('readerBack')}`),
           h('div', { className: 'md-reader-titles' },
-            h('span', { className: 'md-reader-name', title: label }, label),
-            sub === '' ? null : h('span', { className: 'md-reader-sub', title: sub }, sub)
+            h('span', { className: 'md-reader-name', title: pageTitle }, pageTitle),
+            pageSubtitle === '' ? null : h('span', { className: 'md-reader-sub', title: pageSubtitle }, pageSubtitle)
           ),
           h('div', { className: 'md-reader-tools' },
             h('div', { className: 'md-reader-pager' },
@@ -3266,7 +3284,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 ? props.onStartChat
                 : undefined,
               onNewBlank: newBlankHere,
-            }))
+            }),
+            h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-btn-ghost md-reader-bar-toggle',
+              title: format(barOpen ? 'readerBarCollapse' : 'readerBarExpand'),
+              'aria-label': format(barOpen ? 'readerBarCollapse' : 'readerBarExpand'),
+              'aria-expanded': barOpen ? 'true' : 'false',
+              onClick: toggleBar,
+            }, format(barOpen ? 'readerBarCollapse' : 'readerBarExpand')))
           : null,
         h('div', { className: 'md-reader-subbar', ref: subbarRef, style: toolsOpen ? undefined : { display: 'none' } },
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionRead') },

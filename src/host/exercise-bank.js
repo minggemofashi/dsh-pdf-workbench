@@ -154,6 +154,18 @@ function withoutLegacyStars(text) {
 }
 
 /**
+ * Drop a printed page-number line copied out of the textbook, such as
+ * `· 454 ·`. It is a running header, not part of the question or its proof.
+ * Only a whole line made of the marker and a short page number is removed;
+ * a numeric line inside a formula or a proof step is left alone.
+ * @param {string} text - statement or proof Markdown.
+ * @returns {string} the Markdown without standalone page markers.
+ */
+function withoutPageMarkers(text) {
+  return String(text ?? '').replace(/^[ \t]*[·•∙・][ \t]*\d{1,4}[ \t]*[·•∙・][ \t]*(?:\r?\n|$)/gmu, '')
+}
+
+/**
  * Fallback statement body when an older page has no `::: stmt` box: text up to
  * the first box marker. Never guesses an answer from it.
  * @param {string} body - section Markdown.
@@ -300,8 +312,8 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
     const ordinal = index + 1
     const stmtRaw = boxBodyOf(section.body, 'stmt')
     const proofRaw = boxBodyOf(section.body, 'prf')
-    const statementMarkdown = withoutLegacyStars(stmtRaw !== '' ? stmtRaw : fallbackStatementOf(section.body))
-    const solutionMarkdown = normalizeSolutionBody(proofRaw)
+    const statementMarkdown = withoutLegacyStars(withoutPageMarkers(stmtRaw !== '' ? stmtRaw : fallbackStatementOf(section.body)))
+    const solutionMarkdown = normalizeSolutionBody(withoutPageMarkers(proofRaw))
     const solved = solutionMarkdown !== '' && solutionMarkdown !== PENDING_SOLUTION_TEXT
     const item = catalogItems.get(address) ?? {}
     const shortTitle = typeof item.shortTitle === 'string' ? item.shortTitle.trim() : ''
@@ -335,10 +347,10 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
   const solvedTotal = questions.filter(question => question.solved).length
   const breakdownTotal = questions.reduce((sum, question) => sum + (question.scaffold.same ? 1 : 0) + (question.scaffold.steps ? 1 : 0), 0)
   const titleLength = Array.from(groupLabel).length
-  const titleSize = titleLength <= 3 ? 'clamp(96px, 13.6vw, 246px)'
-    : titleLength === 4 ? 'clamp(80px, 10.8vw, 194px)' : 'clamp(62px, 8.2vw, 148px)'
-  const titleSizeSm = titleLength <= 3 ? 'clamp(62px, 16vw, 112px)'
-    : titleLength === 4 ? 'clamp(54px, 13.5vw, 92px)' : 'clamp(44px, 10vw, 72px)'
+  const titleSize = titleLength <= 3 ? 'clamp(88px, 11vw, 200px)'
+    : titleLength === 4 ? 'clamp(72px, 9.2vw, 168px)' : 'clamp(56px, 7.2vw, 128px)'
+  const titleSizeSm = titleLength <= 3 ? 'clamp(54px, 12vw, 88px)'
+    : titleLength === 4 ? 'clamp(46px, 10.5vw, 76px)' : 'clamp(38px, 8vw, 60px)'
 
   /* -------------------------------------------------------------- home -- */
   const firstPage = pages[0]

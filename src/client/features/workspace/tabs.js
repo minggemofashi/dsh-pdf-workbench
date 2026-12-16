@@ -10,7 +10,7 @@
  * @module dsh-pdf-workbench/client/features/workspace/tabs
  */
 
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace, tabChapterOf } from './layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOwnerOf, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace, tabChapterOf } from './layout.js'
 import { TabItem, useTabDrag } from './tab-drag.js'
 import { annotIcon } from '../reader/icons.js'
 import { KitButton } from '../../shared/kit.js'
@@ -56,6 +56,75 @@ import { createPortal } from 'react-dom'
       if (tab.kind === 'chat') return format('chatTabLabel')
       if (tab.kind === 'notebook') return format('noteGroup')
       return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.(?:pdf|html)$/iu, '')
+    }
+
+    /**
+     * The short title a produced page shows at the top of the workspace:
+     * drop the extension and the book / chapter prefix the artifact name
+     * carries, so `书 第十八章 … 习题二 解答.html` reads `习题二 解答`.
+     * @param {string} name - the file name.
+     * @param {{ title?: string, bookTitle?: string }} base - the chapter around it.
+     * @returns {string} the short title (the stem when nothing is left).
+     */
+    function shortProductLabel(name, base) {
+      const stem = String(name === null || name === undefined ? '' : name).replace(/\.(?:pdf|html)$/iu, '')
+      let label = stem
+      const around = base !== null && typeof base === 'object' ? base : {}
+      const book = typeof around.bookTitle === 'string' ? around.bookTitle.trim() : ''
+      const chapter = typeof around.title === 'string' ? around.title.trim() : ''
+      if (book !== '' && label.startsWith(book)) label = label.slice(book.length).replace(/^[\s·•\-—_：:]+/u, '')
+      if (chapter !== '' && label.startsWith(chapter)) label = label.slice(chapter.length).replace(/^[\s·•\-—_：:]+/u, '')
+      label = label.trim()
+      return label === '' ? stem : label
+    }
+
+    /**
+     * The title and subtitle of the page the reader is focused on (2026-12-16):
+     * a chapter PDF reads its chapter title, a produced page reads its short
+     * product title, and notebook / chat / blank read their own tab names.
+     * An owned blank (another chapter's worksheet) keeps that chapter's title
+     * in the subtitle, so `白纸` still says which chapter it belongs to.
+     * @param {{ kind?: string, name?: string, bookId?: string, code?: string, title?: string } | null | undefined} tab - the focused pane's lit tab.
+     * @param {{ bookId?: string, code?: string, title?: string, bookTitle?: string }} base - the workspace chapter.
+     * @param {Array<{ code?: string, title?: string }>} [chapters] - the book's chapter rows (owner-title lookup).
+     * @returns {{ title: string, subtitle: string, chapterTitle: string, owner: { bookId: string, code: string } | null }} the display strings.
+     */
+    function tabDisplayOf(tab, base, chapters) {
+      const around = base !== null && typeof base === 'object' ? base : {}
+      const bookTitle = typeof around.bookTitle === 'string' ? around.bookTitle : ''
+      const baseTitle = typeof around.title === 'string' && around.title !== '' ? around.title : format('pdfLabel')
+      const rows = Array.isArray(chapters) ? chapters : []
+      const rowTitleOf = owner => {
+        const row = rows.find(item => item !== null && typeof item === 'object' && String(item.code) === String(owner.code))
+        return row !== undefined && typeof row.title === 'string' ? row.title : ''
+      }
+      if (tab === null || typeof tab !== 'object') {
+        return { title: baseTitle, subtitle: bookTitle, chapterTitle: typeof around.title === 'string' ? around.title : '', owner: null }
+      }
+      if (tab.kind === 'reader') {
+        const owner = tabChapterOf(tab)
+        if (owner === null) {
+          return { title: baseTitle, subtitle: bookTitle, chapterTitle: typeof around.title === 'string' ? around.title : '', owner: null }
+        }
+        const own = typeof tab.title === 'string' && tab.title.trim() !== '' ? tab.title.trim() : ''
+        const title = own !== '' ? own : (rowTitleOf(owner) || owner.code)
+        return { title, subtitle: bookTitle, chapterTitle: title, owner }
+      }
+      const owner = chapterOwnerOf(tab)
+      let chapterTitle = typeof around.title === 'string' ? around.title : ''
+      if (owner !== null) {
+        const own = typeof tab.title === 'string' && tab.title.trim() !== '' ? tab.title.trim() : ''
+        chapterTitle = rowTitleOf(owner) || own || owner.code
+      }
+      let title
+      if (tab.kind === 'translated') title = format('translatedLabel')
+      else if (tab.kind === 'blank') title = format('blankTitle')
+      else if (tab.kind === 'chat') title = format('chatTabLabel')
+      else if (tab.kind === 'notebook') title = format('noteGroup')
+      else if (tab.kind === 'html' || tab.kind === 'note') title = shortProductLabel(tab.name, { ...around, title: chapterTitle })
+      else title = tabLabel(tab, baseTitle)
+      const subtitle = [chapterTitle, bookTitle].filter(item => typeof item === 'string' && item !== '').join(' · ')
+      return { title: title === '' ? baseTitle : title, subtitle, chapterTitle, owner }
     }
 
     /**
@@ -474,6 +543,8 @@ import { createPortal } from 'react-dom'
 export {
   useChapterLayout,
   tabLabel,
+  shortProductLabel,
+  tabDisplayOf,
   showableIndex,
   WorkspaceTabs,
   TabAddMenu,

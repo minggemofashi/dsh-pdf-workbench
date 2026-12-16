@@ -31,7 +31,7 @@ import {
   reduceWorkspace,
   validTab,
 } from '../src/client/features/workspace/layout.js'
-import { WorkspaceTabs, tabLabel } from '../src/client/features/workspace/tabs.js'
+import { WorkspaceTabs, shortProductLabel, tabDisplayOf, tabLabel } from '../src/client/features/workspace/tabs.js'
 import { ArtifactHtmlStage, SplitPane } from '../src/client/features/workspace/split.js'
 import { artifactHtmlUrl } from '../src/client/shared/api.js'
 
@@ -220,6 +220,21 @@ ok('the extension strip is case-insensitive', tabLabel({ kind: 'html', name: 'A.
   tabLabel({ kind: 'html', name: 'A.HTML' }, ''))
 ok('an html tab name without an extension is kept', tabLabel({ kind: 'html', name: 'a' }, '') === 'a',
   tabLabel({ kind: 'html', name: 'a' }, ''))
+const displayBase = { bookId: 'b', code: 'c04', title: '第十八章 傅里叶级数与傅里叶变换', bookTitle: '卓里奇数分二' }
+const displayChapters = [{ code: 'c19', title: '第十九章 渐近展开式' }]
+ok('the focused HTML title drops the book and chapter prefix',
+  shortProductLabel('卓里奇数分二 第十八章 傅里叶级数与傅里叶变换 习题二 解答.html', displayBase) === '习题二 解答',
+  shortProductLabel('卓里奇数分二 第十八章 傅里叶级数与傅里叶变换 习题二 解答.html', displayBase))
+const pageDisplay = tabDisplayOf({ kind: 'html', name: '卓里奇数分二 第十八章 傅里叶级数与傅里叶变换 习题二 解答.html' }, displayBase, [])
+ok('an HTML page is titled by its short product name and its chapter/book subtitle',
+  pageDisplay.title === '习题二 解答' && pageDisplay.subtitle.includes('第十八章 傅里叶级数与傅里叶变换')
+  && pageDisplay.subtitle.includes('卓里奇数分二'), pageDisplay)
+const foreignDisplay = tabDisplayOf({ kind: 'reader', bookId: 'b', code: 'c19', title: '第十九章 渐近展开式' }, displayBase, displayChapters)
+ok('a foreign chapter PDF titles the top bar by that chapter', foreignDisplay.title === '第十九章 渐近展开式', foreignDisplay)
+const ownedBlankDisplay = tabDisplayOf({ kind: 'blank', bookId: 'b', code: 'c19', title: '第十九章 渐近展开式' }, displayBase, displayChapters)
+ok('an owned worksheet keeps its own chapter in the subtitle even inside another chapter record',
+  ownedBlankDisplay.title !== '第十九章 渐近展开式' && ownedBlankDisplay.chapterTitle === '第十九章 渐近展开式'
+  && ownedBlankDisplay.subtitle.includes('第十九章 渐近展开式'), ownedBlankDisplay)
 
 /* --------------------------------------------------------------- split -- */
 // A row click on an `.html` product must take the split route: the open
@@ -271,6 +286,18 @@ ok('ReaderView renders the html stage instead of the PDF stage while it is lit',
   && /: noteStage \?\? htmlStage,/u.test(readerText), true)
 ok('the tab strip effect does not let the PDF behind an html tab steal its light',
   /if \(lit !== undefined && lit\.kind === 'html'\) return/u.test(source('features/workspace/tabs.js')), true)
+ok('the single-column top bar names the focused tab and folds for HTML',
+  /const pageDisplay = tabDisplayOf\(litTab/u.test(paneText)
+  && /pageTitle: pageDisplay\.title/u.test(paneText) && /pageSubtitle: pageDisplay\.subtitle/u.test(paneText)
+  && /const hasHtmlStage = props\.htmlStage !== null && props\.htmlStage !== undefined/u.test(readerText)
+  && /const \[barOpen, setBarOpen\] = useState\(!hasHtmlStage\)/u.test(readerText)
+  && /style: barOpen \? undefined : \{ display: 'none' \}/u.test(readerText)
+  && /className: 'md-btn md-btn-small md-btn-ghost md-reader-bar-toggle'/u.test(readerText)
+  && /format\(barOpen \? 'readerBarCollapse' : 'readerBarExpand'\)/u.test(readerText), true)
+ok('the split top bar follows the focused pane tab, not the record chapter only',
+  /const focusedDisplay = tabDisplayOf\(focusedTab, base,/u.test(splitText)
+  && /h\('span', \{ className: 'md-reader-name', title: focusedDisplay\.title \}, focusedDisplay\.title\)/u.test(splitText)
+  && /focusedDisplay\.subtitle === ''/u.test(splitText), true)
 
 /* ------------------------------------------------------------- deletion -- */
 const canDeleteLine = artifactsText.split('\n').find(line => line.includes('const canDelete = file =>')) ?? ''

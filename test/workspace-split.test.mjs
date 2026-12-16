@@ -1315,7 +1315,9 @@ ok('the pane menu offers the chapter blank sheet',
   /onBlank: \(\) => props\.onOpenBlank\(props\.index\)/u.test(splitText)
   && /format\('blankNew'\)/u.test(splitText), true)
 ok('the split wires the blank tab opener',
-  /const openBlank = useCallback\(index => openInPane\(index, \{ kind: 'blank' \}\), \[openInPane\]\)/u.test(splitText)
+  /const openBlank = useCallback\(index => \{/u.test(splitText)
+  && /const owner = chapterOwnerOf\(active\)/u.test(splitText)
+  && /kind: 'blank', bookId: owner\.bookId, code: owner\.code/u.test(splitText)
   && (splitText.match(/onOpenBlank: openBlank/gu) ?? []).length === 2, true)
 const retired = ['blankPane', 'closeBlankPane', 'openBlankPane', 'md-blank-pane', 'beginBlankSplit', 'readBlankSplit', 'writeBlankSplit']
 ok('the beside-the-PDF blank pane is retired',

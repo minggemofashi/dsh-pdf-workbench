@@ -8,7 +8,7 @@ import { ReaderView } from '../../features/reader/reader.js'
 import { useSplitPaneShortcutScope } from '../../features/reader/panel.js'
 import { ArtifactHtmlStage, SplitWorkspace, bilingualActions, chapterHasNotebook, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
-import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
+import { ViewMenu, WorkspaceTabs, tabDisplayOf, useChapterLayout } from '../../features/workspace/tabs.js'
 import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js'
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
@@ -1271,6 +1271,15 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         : null
 
       const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })
+      // 2026-12-16: the top bar names the page that is actually focused, not
+      // the PDF hidden behind an HTML / notebook tab. `pageTitle` is the lit
+      // tab's short title; `pageSubtitle` keeps its chapter and book.
+      const pageDisplay = tabDisplayOf(litTab, {
+        bookId,
+        code,
+        title: reader.title,
+        bookTitle: reader.bookTitle,
+      }, book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [])
 
       // The workspace strip (1.2): one tab per open document of this chapter
       // under the reader's top bar.
@@ -1345,6 +1354,8 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         })
         : h(ReaderView, {
           reader,
+          pageTitle: pageDisplay.title,
+          pageSubtitle: pageDisplay.subtitle,
           railSide,
           roughness,
           canTranslate,

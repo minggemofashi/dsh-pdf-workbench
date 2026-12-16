@@ -64,7 +64,7 @@ const HTML_META_FORMAT = 1
  * re-renders even when the Markdown did not move; a page rendered by 18 keeps
  * the streaming document and is rendered once more on next open.
  */
-const HTML_RENDERER_VERSION = 19
+const HTML_RENDERER_VERSION = 20
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

@@ -173,6 +173,10 @@ ok('an html pane still starts at page one', paneStartPage(htmlTab, at('b', 'c04'
 ok('a foreign reader starts the chat on its own chapter',
   JSON.stringify(chatChapterOf(chap(0, [foreign], []), 0, base)) === JSON.stringify({ bookId: 'b', code: 'c05', title: '第5章' }),
   chatChapterOf(chap(0, [foreign], []), 0, base))
+ok('an owned blank (chapter 19 worksheet) starts the chat on its own chapter',
+  JSON.stringify(chatChapterOf(chap(0, [{ kind: 'blank', bookId: 'b', code: 'c05', title: '第5章' }], []), 0, base))
+    === JSON.stringify({ bookId: 'b', code: 'c05', title: '第5章' }),
+  chatChapterOf(chap(0, [{ kind: 'blank', bookId: 'b', code: 'c05', title: '第5章' }], []), 0, base))
 ok('a foreign reader without a title starts the chat on its code',
   JSON.stringify(chatChapterOf(chap(1, [], [foreignB]), 1, base)) === JSON.stringify({ bookId: 'b', code: 'c06', title: 'c06' }),
   chatChapterOf(chap(1, [], [foreignB]), 1, base))

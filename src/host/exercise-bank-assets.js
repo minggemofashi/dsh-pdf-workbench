@@ -182,8 +182,8 @@ html[data-theme="dark"] .bank-home {
 .pdfdesk-bank .bank-title {
   margin: clamp(72px, 14.4vh, 160px) 0 clamp(12px, 1.8vh, 20px); padding: 0; border: 0;
   color: var(--bk-ink); font-family: var(--bk-sans); font-weight: 900;
-  font-size: var(--bank-title-size, clamp(96px, 13.6vw, 246px));
-  line-height: .84; letter-spacing: -.075em; white-space: nowrap;
+  font-size: var(--bank-title-size, clamp(88px, 11vw, 200px));
+  line-height: .9; letter-spacing: -.075em; white-space: nowrap;
   text-shadow: 0 16px 60px var(--bk-glow);
 }
 html[data-theme="dark"] .pdfdesk-bank .bank-title { text-shadow: 0 18px 70px rgba(0, 0, 0, .62); }
@@ -585,7 +585,7 @@ p.bank-qkicker { margin: 0 0 9px; color: var(--bk-muted); font: 600 10px/1.4 var
   .bank-intro { display: block; padding-top: 0; }
   .bank-kicker { margin-bottom: 9px; font-size: clamp(10px, 1.45vw, 12px); letter-spacing: .1em; gap: 8px; }
   .bank-kicker-rule { width: 24px; }
-  .pdfdesk-bank .bank-title { margin: 0 0 10px; font-size: var(--bank-title-size-sm, clamp(62px, 16vw, 112px)); line-height: .84; }
+  .pdfdesk-bank .bank-title { margin: 0 0 12px; font-size: var(--bank-title-size-sm, clamp(54px, 12vw, 88px)); line-height: .95; }
   p.bank-chapter { margin-bottom: 14px; font-size: clamp(18px, 2.8vw, 25px); gap: 10px; }
   .bank-shortcuts { margin: 0 0 5px; gap: 2px 10px; }
   .bank-shortcut { font-size: clamp(23px, 3.2vw, 30px); }
@@ -1012,13 +1012,15 @@ export const BANK_SCRIPT = String.raw`(function () {
     if (state.view !== 'question') return;
     var question = currentQuestion();
     if (question === null) return;
+    if (tab !== 'answer' && tab !== 'same' && tab !== 'steps' && tab !== 'auto') return;
+    // 2026-12-16: opening a tab never spends a model request. A missing page
+    // (same / steps / auto, like an unsolved answer) opens the quiet empty
+    // panel first; only its explicit request button posts the act.
     if (tab === 'answer' || hasContent(question, tab)) {
       state.waiting = null;
       state.pendingAutoBefore = null;
-      switchTab(tab);
-      return;
     }
-    requestScaffold(tab);
+    switchTab(tab);
   }
 
   function closeToc() {

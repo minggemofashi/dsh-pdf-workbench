@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs'
 import { WORKSPACE_LAYOUT_KEY } from '../src/client/shared/storage-keys.js'
 import {
   emptyChapter,
+  chapterOwnerOf,
   layoutTabId,
   layoutTabTarget,
   openChapterOptions,
@@ -69,6 +70,10 @@ ok('a reader with only a book id has no owner', tabChapterOf({ kind: 'reader', b
 ok('a reader with only a code has no owner', tabChapterOf({ kind: 'reader', code: 'c05' }) === null, tabChapterOf({ kind: 'reader', code: 'c05' }))
 ok('an empty half does not make an owner', tabChapterOf({ kind: 'reader', bookId: '', code: 'c05' }) === null, tabChapterOf({ kind: 'reader', bookId: '', code: 'c05' }))
 ok('a non-object has no owner', tabChapterOf(null) === null && tabChapterOf('reader') === null, tabChapterOf('reader'))
+const foreignBlank = { kind: 'blank', bookId: 'b', code: 'c05', title: '第5章' }
+ok('an owned blank names its chapter too', JSON.stringify(chapterOwnerOf(foreignBlank)) === JSON.stringify({ bookId: 'b', code: 'c05' }), chapterOwnerOf(foreignBlank))
+ok('a bare blank has no owner chapter; it belongs to the record chapter', chapterOwnerOf({ kind: 'blank' }) === null, chapterOwnerOf({ kind: 'blank' }))
+ok('tabChapterOf stays reader-only for the older document callers', tabChapterOf(foreignBlank) === null, tabChapterOf(foreignBlank))
 
 /* ---------------------------------------------------------- tab cleaning -- */
 ok('a foreign reader keeps bookId, code and title', JSON.stringify(validTab(foreignA)) === JSON.stringify(foreignA), validTab(foreignA))
@@ -78,6 +83,8 @@ ok('a reader with only a book id falls back to this chapter', JSON.stringify(val
 ok('a reader missing its code falls back to this chapter', JSON.stringify(validTab({ kind: 'reader', code: 'c05' })) === JSON.stringify({ kind: 'reader' }), validTab({ kind: 'reader', code: 'c05' }))
 ok('a foreign reader drops the stray name', JSON.stringify(validTab({ ...foreignA, name: 'x.pdf' })) === JSON.stringify(foreignA), validTab({ ...foreignA, name: 'x.pdf' }))
 ok('a plain reader is still exactly one kind', JSON.stringify(validTab({ kind: 'reader', name: 'x' })) === JSON.stringify({ kind: 'reader' }), validTab({ kind: 'reader', name: 'x' }))
+ok('a blank keeps its owner chapter and title', JSON.stringify(validTab(foreignBlank)) === JSON.stringify(foreignBlank), validTab(foreignBlank))
+ok('a plain blank stays exactly one kind', JSON.stringify(validTab({ kind: 'blank', name: 'x' })) === JSON.stringify({ kind: 'blank' }), validTab({ kind: 'blank', name: 'x' }))
 
 const baseId = layoutTabId({ kind: 'reader' })
 const idA = layoutTabId(foreignA)
@@ -87,6 +94,10 @@ ok('a foreign reader is reader|bookId|code', idA === 'reader|b|c05', idA)
 ok('two foreign chapters have different ids', idA !== idB, [idA, idB])
 ok('the base reader id differs from every foreign id', baseId !== idA && baseId !== idB, [baseId, idA, idB])
 ok('the title is not part of a tab identity', layoutTabId({ ...foreignA, title: '另一个名字' }) === idA, layoutTabId({ ...foreignA, title: '另一个名字' }))
+ok('owned blanks get one id per chapter, bare blanks keep blank|',
+  layoutTabId(foreignBlank) === 'blank|b|c05' && layoutTabId({ kind: 'blank' }) === 'blank|'
+  && layoutTabId({ ...foreignBlank, title: '另一个名字' }) === 'blank|b|c05',
+  [layoutTabId(foreignBlank), layoutTabId({ kind: 'blank' })])
 
 /* ---------------------------------------------------------- reader target -- */
 ok('a foreign reader has no target in this chapter', layoutTabTarget(foreignA, base) === null, layoutTabTarget(foreignA, base))
@@ -137,6 +148,12 @@ ok('one foreign chapter is stored once per pane', deduped.chapters['b|c04'].pane
 const KEY = 'b|c04'
 const empty = readLayout({ version: 1, chapters: {} })
 const openedA = reduceWorkspace(empty, { type: 'openTab', chapter: KEY, pane: 1, tab: foreignA })
+const withOwnBlank = reduceWorkspace(empty, { type: 'openTab', chapter: KEY, pane: 0, tab: { kind: 'blank' } })
+const withTwoBlanks = reduceWorkspace(withOwnBlank, { type: 'openTab', chapter: KEY, pane: 1, tab: foreignBlank })
+ok('a chapter-19 worksheet is a second tab beside chapter 18\'s blank',
+  withTwoBlanks.chapters[KEY].panes[0].tabs.some(tab => layoutTabId(tab) === 'blank|')
+  && withTwoBlanks.chapters[KEY].panes[1].tabs.some(tab => layoutTabId(tab) === 'blank|b|c05'),
+  withTwoBlanks.chapters[KEY].panes)
 ok('openTab puts the foreign chapter in the clicked pane', openedA.chapters[KEY].panes[1].tabs.length === 1 && JSON.stringify(openedA.chapters[KEY].panes[1].tabs[0]) === JSON.stringify(foreignA), openedA.chapters[KEY].panes)
 ok('openTab focuses the pane that received it', openedA.chapters[KEY].focus === 1, openedA.chapters[KEY].focus)
 

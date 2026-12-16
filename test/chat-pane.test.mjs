@@ -58,6 +58,7 @@ import {
   chatMessages,
   chatPendingBaseline,
   chatPendingReplaced,
+  chatHasLiveAssistant,
   chatPendingSeconds,
   chatPromptText,
   FENCE_REMINDER,
@@ -860,6 +861,11 @@ ok('a later assistant row replaces the next send even when one is already shown'
   }, pendingBaseOne) === true)
 ok('an already-live row does not replace a send that started while it was streaming',
   chatPendingReplaced(pendingLive, pendingBaseStreaming) === false)
+ok('a live assistant row hides the temporary pending row even mid-stream',
+  chatHasLiveAssistant(pendingLive) === true
+  && chatHasLiveAssistant(pendingAssistant) === false
+  && chatHasLiveAssistant(pendingUserOnly) === false
+  && chatHasLiveAssistant(null) === false, [chatHasLiveAssistant(pendingLive), chatHasLiveAssistant(pendingAssistant)])
 ok('the elapsed seconds floor to whole seconds and never go negative',
   chatPendingSeconds(1000, 1000) === 0
   && chatPendingSeconds(1000, 5250) === 4
@@ -1202,7 +1208,7 @@ ok('the streaming bubble gets the turn stopwatch and the locale copy',
 ok('a pending row only shows in the conversation it was started in, until the answer starts',
   paneText.includes('const pendingVisible = pendingSince !== null && !pendingStarted')
   && paneText.includes('&& pendingKeyRef.current === pendingConversation')
-  && /const pendingStarted = pendingSince !== null && chatPendingReplaced\(view, pendingBaseRef\.current\)/u.test(paneText)
+  && /const pendingStarted = pendingSince !== null\s*\n\s*&& \(chatPendingReplaced\(view, pendingBaseRef\.current\) \|\| chatHasLiveAssistant\(view\)\)/u.test(paneText)
   && /const pendingMessage = pendingVisible\s*\? h\(ChatPendingBubble, \{ seconds: pendingElapsed, mode: activeSlot \}\)/u.test(paneText))
 const pendingListBlock = paneText.slice(
   paneText.indexOf('const pendingConversation'),
@@ -1214,6 +1220,16 @@ ok('the pending row is the last list child, after the mapped messages',
   && /messages\.length === 0 && pendingMessage === null[\s\S]{0,120}sideSessionsEmpty/u.test(pendingListBlock))
 ok('the pending row is plain text: a bubble child, not a Markdown text prop',
   /h\('span', null, format\('chatGeneratingElapsed', \{ seconds \}\)\)/u.test(paneText))
+ok('an empty live row uses the pending row\'s bubble type instead of the muted inline note',
+  /const emptyStreaming = streaming && \(typeof props\.text !== 'string' \|\| props\.text\.trim\(\) === ''\)/u.test(paneText)
+  && /style: emptyStreaming \? undefined : MUTED_STYLE/u.test(paneText))
+ok('an open chat follows the focused page chapter when the focus tab changes',
+  /const focus = props\.focusChapter !== null && props\.focusChapter !== undefined/u.test(paneText)
+  && /const focusNonce = focus !== null && typeof focus\.focusNonce === 'number'/u.test(paneText)
+  && /const focusNonceRef = useRef\(focusNonce\)/u.test(paneText)
+  && /if \(focusNonce === previous \|\| focusKey === ''\) return/u.test(paneText)
+  && /setChatChapter\(next\)/u.test(paneText)
+  && /setTargetKey\(chatTargetKey\(chapterTarget\(next\.bookId, next\.code\)\)\)/u.test(paneText), true)
 
 /* ---------------------------------- scroll & turn memory across tabs -- */
 // boss 2026-12-13: switching tab unmounts the pane, so the reading position and

@@ -907,6 +907,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-workspace-tabrow::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
 .md-workspace-tabrow:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 55%, transparent); }
 .md-workspace-tabs { display: flex; align-items: center; flex: 0 0 auto; gap: 4px; }
+.md-workspace-tabrow .md-reader-bar-toggle { margin-left: auto; flex: 0 0 auto; }
 /* Compact tab blocks (boss 2026-12-10 19:1x): a whole rounded rectangle told
    apart by gray only — no outline, no bottom line, no blue edge. The grades are
    one token mixed at three strengths: ordinary, inactive pane's shown tab, and

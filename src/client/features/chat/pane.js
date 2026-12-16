@@ -2076,6 +2076,10 @@ import {
         ? Math.max(0, Math.floor(props.seconds))
         : null
       const elapsed = seconds === null ? '' : format('chatGeneratingElapsed', { seconds })
+      // A live row that has no text yet shows only the stopwatch. Keep the
+      // same bubble type as the pending row it replaces; a muted inline note
+      // is for the time that follows real body text, not for this empty state.
+      const emptyStreaming = streaming && (typeof props.text !== 'string' || props.text.trim() === '')
       const attachments = attachmentsOf(props.attachments)
       const quote = user && attachments.length > 0
         ? h(MessageAttachmentQuote, { attachments, onOpen: props.onOpenAttachment })
@@ -2097,7 +2101,7 @@ import {
           })
           : props.children,
         streaming && seconds !== null
-          ? h('span', { style: MUTED_STYLE },
+          ? h('span', { style: emptyStreaming ? undefined : MUTED_STYLE },
             `${typeof props.text === 'string' && props.text.trim() !== '' ? ' ' : ''}${elapsed}`)
           : null)
       return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
@@ -2153,6 +2157,24 @@ import {
       if (key === '') return false
       const last = assistants.length === 0 ? '' : assistants[assistants.length - 1].key
       return last !== key
+    }
+
+    /**
+     * Whether the window already paints a streaming assistant row.
+     *
+     * The pending stopwatch is only the stand-in for the moment before that
+     * row exists. When a send starts while a live row is already present the
+     * replacement test alone says "not replaced" (the live row is older than
+     * the send), so both rows painted the same copy with two different styles
+     * (2026-12-16, user screenshot). One live row is already the status: hide
+     * the temporary one.
+     * @param {{ messages?: Array<object> } | null} view - the current window.
+     * @returns {boolean} true when at least one assistant row is streaming.
+     */
+    function chatHasLiveAssistant(view) {
+      const messages = view !== null && typeof view === 'object' && Array.isArray(view.messages) ? view.messages : []
+      return messages.some(message => message !== null && typeof message === 'object'
+        && message.role === 'assistant' && message.streaming === true)
     }
 
     /**
@@ -3052,6 +3074,18 @@ import {
       // fallback for the switcher. The outer key remounts the body when this
       // chapter changes, so one mount sees one base chapter.
       const baseChapter = { bookId: props.bookId, code: props.code, title: props.title }
+      // 2026-12-16: the focused page's chapter drives an open chat too, not
+      // only the 开始聊天 hand-over. Empty when the focused tab is the chat
+      // itself or no tab has a chapter.
+      const focus = props.focusChapter !== null && props.focusChapter !== undefined
+        && typeof props.focusChapter === 'object'
+        && typeof props.focusChapter.bookId === 'string' && props.focusChapter.bookId !== ''
+        && typeof props.focusChapter.code === 'string' && props.focusChapter.code !== ''
+        ? props.focusChapter
+        : null
+      const focusKey = focus === null ? '' : `${focus.bookId}|${focus.code}`
+      const focusNonce = focus !== null && typeof focus.focusNonce === 'number' && Number.isFinite(focus.focusNonce)
+        ? focus.focusNonce : 0
       // P3 W3: the chapter the conversation is on. 开始聊天 may hand in the
       // chapter PDF the focused pane is reading; that is accepted here even
       // before the layout lists it. Without a request the chat starts on the
@@ -3067,9 +3101,17 @@ import {
             title: typeof request.title === 'string' && request.title !== '' ? request.title : request.code,
           }
         }
+        if (focus !== null) {
+          return {
+            bookId: focus.bookId,
+            code: focus.code,
+            title: typeof focus.title === 'string' && focus.title !== '' ? focus.title : focus.code,
+          }
+        }
         return baseChapter
       })
       const chatKey = `${chatChapter.bookId}|${chatChapter.code}`
+      const focusNonceRef = useRef(focusNonce)
       const chapter = useChapterLayout(chatChapter.bookId, chatChapter.code)
       // A chapter switched to has its own produced PDF list; the workspace's
       // own list only describes the chapter around the tabs.
@@ -3512,6 +3554,7 @@ import {
         if (open.length === 0) return
         const listed = open.some(item => item !== null && typeof item === 'object'
           && item.bookId === chatChapter.bookId && item.code === chatChapter.code)
+          || (focusKey !== '' && focusKey === `${chatChapter.bookId}|${chatChapter.code}`)
         if (listed) {
           // C4: the chapter a panel pick named has reached the panes; the
           // one-shot pass is spent.
@@ -3529,6 +3572,24 @@ import {
         setChatChapter(fallback)
         setTargetKey(chatTargetKey(chapterTarget(fallback.bookId, fallback.code)))
       }, [props.openChapters, chatChapter, props.chatRequest, baseChapter.bookId, baseChapter.code, baseChapter.title])
+
+      // Moving focus to another chapter's page switches an already-open chat
+      // with it (2026-12-16, user-chosen behavior). Only a focus-key change is
+      // followed: a manual choice in this chat's own chapter picker stays until
+      // focus moves again, and the chat tab itself keeps the last page chapter.
+      useEffect(() => {
+        const previous = focusNonceRef.current
+        focusNonceRef.current = focusNonce
+        if (focusNonce === previous || focusKey === '') return
+        if (focusKey === `${chatChapter.bookId}|${chatChapter.code}` || focus === null) return
+        const next = {
+          bookId: focus.bookId,
+          code: focus.code,
+          title: typeof focus.title === 'string' && focus.title !== '' ? focus.title : focus.code,
+        }
+        setChatChapter(next)
+        setTargetKey(chatTargetKey(chapterTarget(next.bookId, next.code)))
+      }, [focusNonce, focusKey, focus, chatChapter.bookId, chatChapter.code])
 
       // P3 W3: the chapter switched to has its own produced PDFs.
       useEffect(() => {
@@ -5258,7 +5319,8 @@ import {
       // interval). The key compare keeps a switch from flashing it in the newly
       // selected slot before that effect runs.
       const pendingConversation = `${chatKey}|${activeSlot}|${effectiveId}`
-      const pendingStarted = pendingSince !== null && chatPendingReplaced(view, pendingBaseRef.current)
+      const pendingStarted = pendingSince !== null
+        && (chatPendingReplaced(view, pendingBaseRef.current) || chatHasLiveAssistant(view))
       const pendingVisible = pendingSince !== null && !pendingStarted
         && pendingKeyRef.current === pendingConversation
       const pendingMessage = pendingVisible
@@ -5869,6 +5931,7 @@ export {
   chatAtBottom,
   chatPendingBaseline,
   chatPendingReplaced,
+  chatHasLiveAssistant,
   chatPendingSeconds,
   ChatAvatar,
   ChatBubble,

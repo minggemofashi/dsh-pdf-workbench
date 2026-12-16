@@ -110,6 +110,9 @@ ok('the bank CSS still uses the deep-space lime / light blue-grey tokens and sep
   && BANK_CSS.includes('--bk-star-solved: #8ebbef') && BANK_CSS.includes('--bk-star-solved: #d7ff55')
   && BANK_CSS.includes('.bank-core-halo') && BANK_CSS.includes('radial-gradient(circle, rgba(201, 241, 90, .26)')
   && BANK_CSS.includes('.bank-planet::before') && BANK_CSS.includes('scale(1.5)'))
+ok('the split-width title is reduced and leaves room above the chapter subtitle (2026-12-16)',
+  docBody.includes('--bank-title-size:clamp(88px, 11vw, 200px);--bank-title-size-sm:clamp(54px, 12vw, 88px)')
+  && /@media \(max-width: 1100px\) \{[\s\S]*?\.pdfdesk-bank \.bank-title \{ margin: 0 0 12px; font-size: var\(--bank-title-size-sm, clamp\(54px, 12vw, 88px\)\); line-height: \.95; \}/u.test(BANK_CSS))
 
 /* ----------------------------------------------------------- interaction -- */
 ok('the bounty starts hidden and carries the exact status labels/data slots',
@@ -164,6 +167,14 @@ ok('legacy auto data remains readable in its own auto tab, but never adds a thir
   && !JSON.stringify(payload.questions).includes('自动拆解')
   && payload.questions[0].statusItems.map(item => item.label).join(',') === '已生成解答,有同逻辑拆解'
   && payload.questions[1].statusItems.map(item => item.label).join(',') === '待生成解答,有按逻辑拆解')
+const chooseStart = BANK_SCRIPT.indexOf('function chooseTab(tab)')
+const chooseEnd = BANK_SCRIPT.indexOf('function closeToc()', chooseStart)
+const chooseBody = chooseStart < 0 || chooseEnd < 0 ? '' : BANK_SCRIPT.slice(chooseStart, chooseEnd)
+ok('opening a missing scaffold tab only shows its quiet panel; a request waits for its explicit button',
+  chooseBody !== '' && !chooseBody.includes('requestScaffold(')
+  && /switchTab\(tab\)/u.test(chooseBody)
+  && chooseBody.includes("if (tab === 'answer' || hasContent(question, tab))")
+  && BANK_SCRIPT.includes("target.closest('[data-bank-request-scaffold]')"))
 ok('the embedded payload carries the short title, stars, script summary, tags and act text',
   payload.questions[0].title === '环上的加法' && payload.questions[0].stars === '★★☆☆☆'
   && payload.questions[0].summary === ITEMS[0].summary && payload.questions[0].tags === '#基础  #证明'
@@ -176,6 +187,14 @@ ok('the page shows honest placeholders for a catalog without an item (no invente
   }).then(html => html.includes('题目信息待生成') && html.includes('暂无星级')
     && bankDataOf(html).questions[0].title === '题目信息待生成'
     && bankDataOf(html).questions[0].summary === '题目信息待生成'))
+const pageMarkerHtml = await renderExerciseBankHtml('## 第 1 题\n\n::: stmt\n第一句。\n\n· 454 ·\n\n则：第二句。\n:::\n', {
+  title: 't', headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], scaffolds: [],
+  catalog: null, pageStem: '习题 解答', bookTitle: '书', chapterTitle: '第一章', groupLabel: '习题',
+})
+ok('a printed page-number line inside a question is dropped at render time, never stored back to the Markdown',
+  !pageMarkerHtml.includes('· 454 ·') && pageMarkerHtml.includes('第二句')
+  && !bankDataOf(pageMarkerHtml).questions[0].actText.includes('454'),
+  bankDataOf(pageMarkerHtml).questions[0].actText)
 
 /* ------------------------------------------------------------- print/JS -- */
 ok('print CSS hides the star-map home, bounty, arrival and reader chrome; all/current rules exist',

@@ -63,18 +63,32 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
+     * The chapter an owned tab belongs to. A `reader` tab has carried an owner
+     * since P3 W1 (2026-12-10, another chapter's PDF opened into this pane);
+     * 2026-12-16 the owned `blank` tab joins it so a worksheet opened while
+     * reading chapter 19 stays chapter 19's, even inside chapter 18's record.
+     * A bare kind (no owner) belongs to the chapter that owns the record.
+     * @param {*} tab - the candidate.
+     * @returns {{ bookId: string, code: string } | null} the owner, or null.
+     */
+    function chapterOwnerOf(tab) {
+      if (tab === null || typeof tab !== 'object') return null
+      if (tab.kind !== 'reader' && tab.kind !== 'blank') return null
+      if (typeof tab.bookId !== 'string' || typeof tab.code !== 'string') return null
+      if (tab.bookId === '' || tab.code === '') return null
+      return { bookId: tab.bookId, code: tab.code }
+    }
+
+    /**
      * The chapter a `reader` tab reads from, when it is not this chapter's own
-     * PDF (P3 W1, 2026-12-10). A tab with an owner is another chapter's PDF
-     * opened into this pane; the 100% reader is still one chapter, so the
-     * strip must not show such a tab and leaving the split must not open it.
+     * PDF (P3 W1, 2026-12-10). Kept reader-only: most callers reason about PDF
+     * documents, while {@link chapterOwnerOf} also sees an owned worksheet.
      * @param {*} tab - the candidate.
      * @returns {{ bookId: string, code: string } | null} the owner, or null.
      */
     function tabChapterOf(tab) {
       if (tab === null || typeof tab !== 'object' || tab.kind !== 'reader') return null
-      if (typeof tab.bookId !== 'string' || typeof tab.code !== 'string') return null
-      if (tab.bookId === '' || tab.code === '') return null
-      return { bookId: tab.bookId, code: tab.code }
+      return chapterOwnerOf(tab)
     }
 
     /**
@@ -87,8 +101,8 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       if (tab === null || typeof tab !== 'object') return null
       const kind = typeof tab.kind === 'string' ? tab.kind : ''
       if (!TAB_KINDS.has(kind)) return null
-      if (kind === 'reader') {
-        const owner = tabChapterOf(tab)
+      if (kind === 'reader' || kind === 'blank') {
+        const owner = chapterOwnerOf(tab)
         if (owner === null) return { kind }
         const title = typeof tab.title === 'string' ? tab.title : ''
         return title === ''
@@ -97,8 +111,8 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       }
       const name = typeof tab.name === 'string' ? tab.name : ''
       if (NAMED_KINDS.has(kind)) return name === '' ? null : { kind, name }
-      // `blank` and `translated` describe the chapter itself; a stray name on
-      // them is dropped rather than stored.
+      // `translated` describes the chapter itself; a stray name on it is
+      // dropped rather than stored.
       return { kind }
     }
 
@@ -108,11 +122,9 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * @returns {string} the id.
      */
     function layoutTabId(tab) {
-      if (tab.kind === 'reader') {
-        const owner = tabChapterOf(tab)
-        if (owner !== null) return `reader|${owner.bookId}|${owner.code}`
-        return 'reader|'
-      }
+      const owner = chapterOwnerOf(tab)
+      if (owner !== null) return `${tab.kind}|${owner.bookId}|${owner.code}`
+      if (tab.kind === 'reader' || tab.kind === 'blank') return `${tab.kind}|`
       return `${tab.kind}|${tab.name ?? ''}`
     }
 
@@ -209,16 +221,25 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * otherwise focus the left pane instead of opening the right one.
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
+     * @param {{ bookId?: string, code?: string, title?: string }} [owner] - another chapter's worksheet (2026-12-16); omitted opens this record's own blank.
      * @returns {object[]} actions, in the order they must be dispatched.
      */
-    function blankTabActions(chapter, key) {
+    function blankTabActions(chapter, key, owner) {
       if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const owned = owner !== null && owner !== undefined && typeof owner === 'object'
+        && typeof owner.bookId === 'string' && owner.bookId !== ''
+        && typeof owner.code === 'string' && owner.code !== ''
+      const tab = owned
+        ? { kind: 'blank', bookId: owner.bookId, code: owner.code, ...(typeof owner.title === 'string' && owner.title !== '' ? { title: owner.title } : {}) }
+        : { kind: 'blank' }
+      const id = layoutTabId(tab)
       const panes = Array.isArray(chapter.panes) ? chapter.panes : []
       const left = panes[0] ?? { tabs: [], active: 0 }
       const actions = []
-      const leftBlank = left.tabs.findIndex(tab => tab.kind === 'blank')
+      const leftBlank = left.tabs.findIndex(candidate => candidate !== null && typeof candidate === 'object'
+        && candidate.kind === 'blank' && layoutTabId(candidate) === id)
       if (leftBlank >= 0) actions.push({ type: 'closeTab', chapter: key, pane: 0, index: leftBlank })
-      actions.push({ type: 'openTab', chapter: key, pane: 1, tab: { kind: 'blank' } })
+      actions.push({ type: 'openTab', chapter: key, pane: 1, tab })
       // The openTab may be a no-op when the right pane already had the blank tab
       // lit; focusing it anyway makes the sheet the one that receives input.
       actions.push({ type: 'focusPane', chapter: key, pane: 1 })
@@ -835,6 +856,7 @@ export {
   LAYOUT_SPLIT,
   clampRatio,
   layoutKey,
+  chapterOwnerOf,
   tabChapterOf,
   validTab,
   layoutTabId,

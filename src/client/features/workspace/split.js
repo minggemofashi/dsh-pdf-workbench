@@ -39,6 +39,7 @@ import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shar
 import {
   LAYOUT_SINGLE,
   chapterLayout,
+  chapterOwnerOf,
   clampRatio,
   dispatchWorkspace,
   emptyPaneActions,
@@ -52,7 +53,7 @@ import {
   placeTabActions,
   tabChapterOf,
 } from './layout.js'
-import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
+import { tabDisplayOf, tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
 import { TabItem, useTabDrag } from './tab-drag.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 
@@ -458,7 +459,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       if (pane === null || typeof pane !== 'object') return { ...around }
       const tabs = Array.isArray(pane.tabs) ? pane.tabs : []
       const tab = tabs[pane.active]
-      const owner = tabChapterOf(tab)
+      const owner = chapterOwnerOf(tab)
       if (owner === null) return { ...around }
       const title = typeof tab.title === 'string' && tab.title !== '' ? tab.title : owner.code
       return { bookId: owner.bookId, code: owner.code, title }
@@ -984,6 +985,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
       const owner = tabChapterOf(tab)
+      const blankChapter = chapterOwnerOf(tab)
       // The catalog's printed range (`11-17`) for the document this pane shows,
       // so its address menu can pair the chapter page with the book's own page.
       // A tab owned by another book is not in this list; the chip then keeps
@@ -1062,8 +1064,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
               // close button of its own.
               ? h(BlankPane, {
                 key: `${props.index}|${layoutTabId(tab)}`,
-                bookId: props.bookId,
-                code: props.code,
+                bookId: blankChapter === null ? props.bookId : blankChapter.bookId,
+                code: blankChapter === null ? props.code : blankChapter.code,
               })
               // P3: a chat tab is the read-only chat preview, never the chapter
               // PDF. `layoutTabTarget` keeps returning null for it, so the
@@ -1105,6 +1107,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // group the chat's session panel; a pick in another chapter
                   // opens that chapter's PDF in the pane the chat is not in.
                   bookChapters: props.bookChapters,
+                  focusChapter: props.focusChapter,
                   onOpenChatChapter: item => props.onOpenChapter(props.index === 0 ? 1 : 0, item),
                   // S4: a 拆解 write in this chat makes this chapter's produced
                   // page read again; the workspace owns that counter.
@@ -1283,6 +1286,40 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // P3 W3's chapter switcher lists only the chapter PDFs already open in
       // the panes; the layout contract (W1) owns that rule.
       const openChapters = useMemo(() => openChapterOptions(chapter, base), [chapter, base])
+      // 2026-12-16: the bar and the verbs below follow the focused pane's lit
+      // tab, not only the chapter that owns this layout record. A foreign PDF
+      // or an owned worksheet names its own chapter; a chat tab keeps the last
+      // focused page's chapter so returning to chat does not snap back to base.
+      const focusedPaneRecord = chapter.panes[chapter.focus === 1 ? 1 : 0]
+      const focusedTab = focusedPaneRecord !== null && focusedPaneRecord !== undefined
+        && Array.isArray(focusedPaneRecord.tabs) ? focusedPaneRecord.tabs[focusedPaneRecord.active] : undefined
+      const focusedDisplay = tabDisplayOf(focusedTab, base, props.bookChapters ?? props.chapters)
+      const focusedOwner = chapterOwnerOf(focusedTab)
+      const lastFocusChapter = useRef({ bookId: props.bookId, code: props.code, title: props.title })
+      const focusEpoch = useRef(0)
+      const lastFocusTabKey = useRef('')
+      const focusTabKey = focusedTab === undefined || focusedTab === null
+        ? ''
+        : `${chapter.focus}|${layoutTabId(focusedTab)}`
+      if (lastFocusTabKey.current !== focusTabKey) {
+        lastFocusTabKey.current = focusTabKey
+        focusEpoch.current += 1
+      }
+      let focusChapter = null
+      if (focusedTab !== undefined && focusedTab !== null && focusedTab.kind !== 'chat') {
+        focusChapter = {
+          bookId: focusedOwner === null ? props.bookId : focusedOwner.bookId,
+          code: focusedOwner === null ? props.code : focusedOwner.code,
+          title: focusedDisplay.chapterTitle !== '' ? focusedDisplay.chapterTitle : props.title,
+        }
+        lastFocusChapter.current = focusChapter
+      } else if (focusedTab !== undefined && focusedTab !== null && focusedTab.kind === 'chat') {
+        focusChapter = lastFocusChapter.current
+      }
+      // The epoch lets the chat follow even a focus move back to the same
+      // chapter after a chatRequest started it elsewhere; it only changes when
+      // the focused tab changes, so a manual chapter pick is not overwritten.
+      if (focusChapter !== null) focusChapter = { ...focusChapter, focusNonce: focusEpoch.current }
       // P3 W3: a chapter the chat switches to has its own produced-file list,
       // folded by stem with its HTML screen product first (S4).
       const productsFor = useCallback((bookId, code) => chatProducts(props.artifacts?.[`${bookId}|${code}`]), [props.artifacts])
@@ -1550,7 +1587,18 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       }, [key])
 
       const openReader = useCallback(index => openInPane(index, { kind: 'reader' }), [openInPane])
-      const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
+      const openBlank = useCallback(index => {
+        // 2026-12-16: a worksheet opened beside chapter 19 belongs to chapter
+        // 19 even while the layout record is chapter 18's. The blank's owner
+        // rides on the tab, so its pane reads the right chapter's sheet.
+        const pane = chapter.panes[index]
+        const active = pane !== undefined && pane !== null && Array.isArray(pane.tabs) ? pane.tabs[pane.active] : undefined
+        const owner = chapterOwnerOf(active)
+        const activeTitle = active !== undefined && active !== null && typeof active.title === 'string' ? active.title : ''
+        openInPane(index, owner === null
+          ? { kind: 'blank' }
+          : { kind: 'blank', bookId: owner.bookId, code: owner.code, ...(activeTitle === '' ? {} : { title: activeTitle }) })
+      }, [chapter, openInPane])
       // S2b: the screen product's HTML opens the same tab the artifacts panel
       // opens; everything else (a produced PDF) stays a `note` tab.
       const openProduct = useCallback((index, name) => openInPane(
@@ -1885,9 +1933,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onClick: () => leave(props.onBack),
           }, `‹ ${format('readerBack')}`),
           h('div', { className: 'md-split-titles' },
-            h('span', { className: 'md-reader-name', title: props.title === '' ? format('pdfLabel') : props.title },
-              props.title === '' ? format('pdfLabel') : props.title),
-            props.bookTitle === '' ? null : h('span', { className: 'md-reader-sub', title: props.bookTitle }, props.bookTitle)),
+            h('span', { className: 'md-reader-name', title: focusedDisplay.title }, focusedDisplay.title),
+            focusedDisplay.subtitle === ''
+              ? null
+              : h('span', { className: 'md-reader-sub', title: focusedDisplay.subtitle }, focusedDisplay.subtitle)),
           h(ViewMenu, {
             bookId: props.bookId,
             code: props.code,
@@ -1946,6 +1995,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             workspaceLabel,
             onChooseWorkspace,
             bookChapters: props.bookChapters,
+            focusChapter,
             addOpen: addPane === 0,
             pageJump,
             onPageJumpConsumed: clearPageJump,
@@ -2011,6 +2061,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             workspaceLabel,
             onChooseWorkspace,
             bookChapters: props.bookChapters,
+            focusChapter,
             addOpen: addPane === 1,
             pageJump,
             onPageJumpConsumed: clearPageJump,
