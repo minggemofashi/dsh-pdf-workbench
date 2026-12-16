@@ -11,7 +11,7 @@
  *     text for that address), the card's current `guide-card` block(s) and the
  *     optional KaTeX errors the page collected, and nothing else;
  *   - the model is the current default (`agentOptions(null)`), called directly
- *     through `llm.stream` with the low reasoning effort when the model
+ *     through `llm.stream` with the high reasoning effort when the model
  *     advertises it — no global default changes, no agent session, no note task
  *     registry and no chapter `sessions.json`;
  *   - the reply is one `guide-card` block, checked with `validateNoteCards`
@@ -70,8 +70,12 @@ export const NOTE_RELOAD_MAX_TOKENS = 6 * 1024
 /** Wall-clock budget of one reload's model call. */
 export const NOTE_RELOAD_TIMEOUT_MS = 90 * 1000
 
-/** The reasoning effort requested when the current model advertises it. */
-export const NOTE_RELOAD_REASONING_EFFORT = 'low'
+/**
+ * The reasoning effort requested when the current model advertises it. Reload
+ * stays a bounded, minimal correction of one existing guide card; it does not
+ * discover new definitions or add cards.
+ */
+export const NOTE_RELOAD_REASONING_EFFORT = 'high'
 
 /** One initial attempt plus at most one validation retry. */
 export const NOTE_RELOAD_MAX_ATTEMPTS = 2
@@ -477,7 +481,7 @@ export function mergeReloadedGuideBlocks(oldBlocks, newBlocks, now) {
 
 /**
  * The model route one reload runs on: the current default selection, plus the
- * `low` reasoning effort only when that model advertises it. A missing effort
+ * `high` reasoning effort only when that model advertises it. A missing effort
  * leaves the model selection untouched, never fails the call; the deployment
  * default is never modified.
  * @param {object} services - the session services.

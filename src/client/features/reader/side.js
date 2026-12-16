@@ -35,6 +35,7 @@ import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
 import { useInkStyle } from '../settings/ink-style.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
 import { nextPaperMode, usePaperMode } from '../settings/prefs.js'
+import { shortcutActionOf } from '../settings/shortcuts.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 import { errorText, request } from '../../shared/api.js'
 import { ROUGHNESS_KEY, SIDE_TOOLBAR_KEY, readTranslateMode, writeTranslateMode } from '../../shared/storage-keys.js'
@@ -52,6 +53,7 @@ import { CHAT_SLOTS } from '../../shared/session-modes.js'
 import { SIDE_MENU_KIND, sideMenuProviders, sideTarget } from '../../shared/side-panel.js'
 import { trace } from '../../shared/trace.js'
 import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
+import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
 
     /**
      * The current paper mode's name for the quick switch's tooltip, so the
@@ -79,6 +81,41 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
      */
     function usePaneInfo() {
       return PANE_TAB_INFO
+    }
+
+    /**
+     * The local move one split pane makes for one page/scroll action in the
+     * user's shortcut table. Keys resolve to action ids before this rule, so
+     * PageUp/PageDown and custom bindings keep working. Continuous mode keeps
+     * its existing left/right sideways scroll (other page keys stay inert);
+     * single mode turns pages through the pane's own goPage.
+     * @param {string} action - shortcut action id.
+     * @param {string} key - KeyboardEvent.key.
+     * @param {string} mode - the pane's local reading mode.
+     * @param {number} page - the pane's current page.
+     * @param {number} count - the pane's document page count.
+     * @returns {{ kind: 'page', page: number } | { kind: 'scroll', options: object } | null} the local move.
+     */
+    function paneShortcutIntent(action, key, mode, page, count) {
+      if (action === 'prevPage' || action === 'nextPage') {
+        if (mode === 'continuous') {
+          if (key !== 'ArrowLeft' && key !== 'ArrowRight') return null
+          return { kind: 'scroll', options: { left: action === 'nextPage' ? 96 : -96, behavior: 'auto' } }
+        }
+        const current = Math.round(Number(page))
+        const limit = Math.round(Number(count))
+        if (!Number.isFinite(current) || !Number.isFinite(limit) || limit <= 0) return null
+        if (action === 'nextPage') {
+          if (current >= limit) return null
+          return { kind: 'page', page: current + 1 }
+        }
+        if (current <= 1) return null
+        return { kind: 'page', page: current - 1 }
+      }
+      if (action === 'scrollUp' || action === 'scrollDown') {
+        return { kind: 'scroll', options: { top: action === 'scrollDown' ? 96 : -96, behavior: 'smooth' } }
+      }
+      return null
     }
 
     // A group popover narrower than this no longer fits its buttons in a
@@ -1305,6 +1342,36 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         // The chapter owns the page: this end only asks for the move.
         setChapterPage(bookId, code, 'side', number, 'navigate')
       }, [bookId, code, paneMode, pane, count])
+      // A focused split pane owns the workbench's page/scroll shortcuts. The
+      // single ReaderView is not mounted here, so its workbench listener yields
+      // these four actions (see SPLIT_PANE_SHORTCUT_ACTIONS): this effect moves
+      // this pane's own page and stage, never the hidden single-reader state.
+      // Text fields and the inline note editor keep their native keys, and
+      // only the pane the workspace marks focused answers.
+      useEffect(() => {
+        if (!paneMode || !paneFocused) return undefined
+        const onKeyDown = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function'
+            && target.closest('.md-note-editor') !== null) return
+          const typing = target !== null && target !== undefined
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true)
+          if (typing) return
+          const action = shortcutActionOf(event)
+          if (!SPLIT_PANE_SHORTCUT_ACTIONS.has(action)) return
+          event.preventDefault()
+          const intent = paneShortcutIntent(action, event.key, mode, pageRef.current, countRef.current)
+          if (intent === null) return
+          if (intent.kind === 'page') {
+            goPage(intent.page)
+            return
+          }
+          const node = stage.current
+          if (node !== null && node !== undefined) node.scrollBy(intent.options)
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [goPage, mode, paneFocused, paneMode])
       // An address jump from the workspace. A pane owns its page, so the only
       // way into it is this viewer's `goPage`; the nonce makes a second jump to
       // the same page distinguishable from the first. `0` is "nothing pending".
@@ -2972,6 +3039,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
     }
 
 export {
+  paneShortcutIntent,
   SidePdfView,
   usePaneInfo,
 }

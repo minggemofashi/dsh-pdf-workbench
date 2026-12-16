@@ -29,6 +29,7 @@ import {
   paneStartPage,
   productFiles,
   ratioFromDrag,
+  savedExitPageOf,
 } from '../src/client/features/workspace/split.js'
 import { closeDocumentTabActions, documentOpenActions, emptyPaneActions } from '../src/client/features/workspace/layout.js'
 import { counterpartHtmlTab } from '../src/client/features/workspace/address-bridge.js'
@@ -229,6 +230,49 @@ ok('a kind without a reader target is skipped', exitTargetOf(chapterOf(0, [{ kin
 ok('an html tab has no reader target on exit',
   exitTargetOf(chapterOf(0, [{ kind: 'html', name: 'a 笔记.html' }], []), chapterBase, pageOf) === null,
   exitTargetOf(chapterOf(0, [{ kind: 'html', name: 'a 笔记.html' }], []), chapterBase, pageOf))
+
+/* ------------------------------------------ saving the page before leaving -- */
+const leaveTarget = exitTargetOf(chapterOf(0, [readerTab], []), { ...base, fileName: '' }, pageOf)
+ok('leaving the split saves this chapter PDF\'s pane page',
+  savedExitPageOf(leaveTarget, base) === 33, savedExitPageOf(leaveTarget, base))
+ok('the page is read from the same focused-pane fallback as exitTargetOf',
+  (() => {
+    const byTab = (_, tab) => (tab.kind === 'reader' ? 33 : 1)
+    const target = exitTargetOf(chapterOf(0, [{ kind: 'chat', name: 'chat' }], [readerTab]), { ...base, fileName: '' }, byTab)
+    return savedExitPageOf(target, base) === 33
+  })(), exitTargetOf(chapterOf(0, [{ kind: 'chat', name: 'chat' }], [readerTab]), { ...base, fileName: '' }, (_, tab) => (tab.kind === 'reader' ? 33 : 1)))
+ok('a translated chapter tab saves its pane page too',
+  savedExitPageOf(exitTargetOf(chapterOf(0, [{ kind: 'translated' }], []), base, () => 11), base) === 11,
+  savedExitPageOf(exitTargetOf(chapterOf(0, [{ kind: 'translated' }], []), base, () => 11), base))
+ok('a produced PDF never writes the chapter page',
+  savedExitPageOf(exitTargetOf(chapterOf(0, [noteTab], []), base, () => 42), base) === 0,
+  savedExitPageOf(exitTargetOf(chapterOf(0, [noteTab], []), base, () => 42), base))
+ok('another chapter\'s PDF never writes this chapter\'s page',
+  savedExitPageOf({ ...base, bookId: 'other-book', code: 'c09', name: '', page: 42 }, base) === 0
+  && savedExitPageOf({ ...base, code: 'c09', name: '', page: 42 }, base) === 0,
+  savedExitPageOf({ ...base, code: 'c09', name: '', page: 42 }, base))
+ok('a missing or non-positive exit page saves nothing',
+  savedExitPageOf(null, base) === 0
+  && savedExitPageOf({ ...base, name: '', page: 0 }, base) === 0
+  && savedExitPageOf({ ...base, name: '', page: 'x' }, base) === 0, true)
+ok('the split bar\'s shelf and chapter buttons save before they leave',
+  /title: format\('readerShelfHint'\)[\s\S]*?onClick: \(\) => leave\(props\.onShelf\)/u.test(splitText)
+  && /title: format\('readerBackHint'\)[\s\S]*?onClick: \(\) => leave\(props\.onBack\)/u.test(splitText)
+  && /const leave = useCallback\(after => \{[\s\S]*?saveExitPage\(target\)\s*\n\s*if \(typeof after === 'function'\) after\(\)/u.test(splitText)
+  && splitText.includes('if (target === null) {')
+  && splitText.includes('exitTargetOf({ ...chapter, focus: otherFocus }, base'), true)
+ok('all split exits save through the one guard and never publish a shared page',
+  (() => {
+    const open = splitText.indexOf('const saveExitPage = useCallback(')
+    const end = splitText.indexOf('// The divider is dragged', open)
+    const block = splitText.slice(open, end)
+    return open >= 0 && end > open
+      && block.includes('savedExitPageOf(target, { bookId: props.bookId, code: props.code })')
+      && block.includes('saveReaderPage(props.bookId, props.code, page)')
+      && (block.match(/saveExitPage\(target\)/gu) ?? []).length === 2
+      && !block.includes('setChapterPage')
+      && !block.includes('syncView')
+  })(), splitText.slice(splitText.indexOf('const saveExitPage = useCallback('), splitText.indexOf('// The divider is dragged')))
 
 /* ------------------------------------------------------------- the viewer -- */
 ok('the split mounts the right column viewer', /import \{ SidePdfView, usePaneInfo \} from '\.\.\/reader\/side\.js'/u.test(splitText), splitText.slice(0, 200))

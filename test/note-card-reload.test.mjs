@@ -11,7 +11,7 @@
  *     errors — never another card, never a non-guide block, never a chapter;
  *   - a huge source is clipped to the byte cap and still names only that card;
  *   - the model call is the current default (`agentOptions(null)`) through
- *     `llm.stream`, with low reasoning when advertised, a token budget and a
+ *     `llm.stream`, with high reasoning when advertised, a token budget and a
  *     wall-clock deadline;
  *   - `validateNoteCards` + the exact-address rule accept exactly one
  *     `guide-card`; one validation retry is allowed and never more;
@@ -401,8 +401,8 @@ try {
     ok('one stream call and one model-info lookup happen', harness.calls.stream.length === 1 && harness.calls.info.length === 1,
       { streams: harness.calls.stream.length, infos: harness.calls.info.length })
     const request = harness.calls.stream[0]
-    ok('the model call uses the current default, low reasoning, a temperature, a token budget and a routing id',
-      request.provider === 'fake' && request.model === 'fake-model' && request.reasoningEffort === 'low'
+    ok('the model call uses the current default, high reasoning, a temperature, a token budget and a routing id',
+      request.provider === 'fake' && request.model === 'fake-model' && request.reasoningEffort === 'high'
       && request.temperature === 0.2 && request.maxTokens === NOTE_RELOAD_MAX_TOKENS
       && typeof request.sessionId === 'string' && request.sessionId.startsWith('session-note-reload-')
       && Array.isArray(request.messages) && request.messages.length === 1
@@ -667,11 +667,11 @@ try {
     // A model without reasoning metadata still gets the plain default route;
     // a failing metadata lookup must not turn a working model into a refusal.
     await seed()
-    const noInfo = llmHarness([VALID_REPLY], { info: { reasoning: { efforts: [{ id: 'high' }] } } })
+    const noInfo = llmHarness([VALID_REPLY], { info: { reasoning: { efforts: [{ id: 'low' }, { id: 'max' }] } } })
     const first = await reloadNoteCard({
       library, book: BOOK, code: CODE, address: 'thm-thm-1.1', services: noInfo.services, timeoutMs: 5000,
     })
-    ok('a model that does not advertise low gets no reasoningEffort field',
+    ok('a model that does not advertise high gets no reasoningEffort field',
       first.ok === true && noInfo.calls.stream[0].reasoningEffort === undefined, noInfo.calls.stream[0])
     const failedInfo = llmHarness([VALID_REPLY], { infoError: true })
     const second = await reloadNoteCard({

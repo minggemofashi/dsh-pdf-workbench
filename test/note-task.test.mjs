@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
+import { applyDefinitionDiscovery } from '../src/host/definition-discovery.js'
 import { resolveChapter } from '../src/host/artifacts.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
@@ -175,6 +176,78 @@ const COVERAGE_TEXT = [
 const COVERAGE_MISSING = ['thm-thm-1.3', 'thm-thm-1.7', 'thm-thm-1.11', 'thm-thm-1.15']
 
 /**
+ * A paragraph definition the structural parser cannot index, followed by an
+ * ordinary numbered theorem. The discovery reply names paragraph P0001; the
+ * Host must take its statement and page from this text, not from the reply.
+ */
+const PROSE_DEFINITION_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 域扩张',
+  '',
+  '如果 $E$ 是 $F$ 的扩域，且 $E/F$ 是代数扩张，那么就称 $E$ 为 $F$ 的代数扩域。',
+  '',
+  '定理 1.1 设 $F$ 是域，则存在 $F$ 的代数闭包。',
+].join('\n')
+const PROSE_DEFINITION_REPLY = JSON.stringify({
+  definitions: [{ start: 'P0001', end: 'P0001', name: '代数扩域' }],
+})
+const PROSE_PARSED = applyDefinitionDiscovery(
+  buildSourceRecord({ book: 'book1', code: 'c25', text: PROSE_DEFINITION_TEXT, provider: 'text' }),
+  PROSE_DEFINITION_TEXT,
+  PROSE_DEFINITION_REPLY,
+)
+const PROSE_DEFINITION_ID = PROSE_PARSED.added[0].id
+const PROSE_DEFINITION_CARD = JSON.stringify({
+  address: PROSE_DEFINITION_ID,
+  blocks: [{
+    type: 'guide-card',
+    fields: { name: '代数扩域' },
+    text: PROSE_PARSED.added[0].statement,
+  }],
+})
+
+/** Two sections, each opening with an unlabelled paragraph definition. */
+const PROSE_SECTION_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 域扩张',
+  '',
+  '如果 $E$ 是 $F$ 的扩域，且 $E/F$ 是代数扩张，那么就称 $E$ 为 $F$ 的代数扩域。',
+  '',
+  '定理 1.1 设 $F$ 是域，则存在 $F$ 的代数闭包。',
+  '',
+  '## 第 2 页',
+  '',
+  '## 1.2 可分扩张',
+  '',
+  '如果域扩张没有重根，那么就称这个扩张为可分扩张。',
+  '',
+  '定理 1.2 每个特征零域上的代数扩张都是可分的。',
+].join('\n')
+const PROSE_SECTION_REPLY = JSON.stringify({
+  definitions: [
+    { start: 'P0001', end: 'P0001', name: '代数扩域' },
+    { start: 'P0003', end: 'P0003', name: '可分扩张' },
+  ],
+})
+const PROSE_SECTION_PARSED = applyDefinitionDiscovery(
+  buildSourceRecord({ book: 'book1', code: 'c29', text: PROSE_SECTION_TEXT, provider: 'text' }),
+  PROSE_SECTION_TEXT,
+  PROSE_SECTION_REPLY,
+)
+const PROSE_SECTION_DEF1 = PROSE_SECTION_PARSED.added.find(row => row.page === 1).id
+const PROSE_SECTION_DEF2 = PROSE_SECTION_PARSED.added.find(row => row.page === 2).id
+const PROSE_SECTION_CARD = JSON.stringify({
+  address: PROSE_SECTION_DEF1,
+  blocks: [{
+    type: 'guide-card',
+    fields: { name: '代数扩域' },
+    text: PROSE_SECTION_PARSED.added.find(row => row.page === 1).statement,
+  }],
+})
+
+/**
  * A slide-shaped chapter (2026-12-15): only `18-1`-style section numbers,
  * a contents page, and almost no theorem labels. The reading-unit layer has
  * to find the two sections and give each page group a point address.
@@ -266,7 +339,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24', 'c25', 'c26', 'c27', 'c28', 'c29']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -324,6 +397,14 @@ const chapterTexts = {
   // chapters the generation/merge cases write so their notebooks stay pristine.
   c23: GOOD_TEXT,
   c24: GOOD_TEXT,
+  // c25–c28: one independent high-reasoning definition-discovery turn per
+  // generation (success, non-blocking failure, only extension, duplicate skip).
+  c25: PROSE_DEFINITION_TEXT,
+  c26: PROSE_DEFINITION_TEXT,
+  c27: PROSE_DEFINITION_TEXT,
+  c28: PROSE_DEFINITION_TEXT,
+  // c29: a section-scoped run discovers and writes only its own new definition.
+  c29: PROSE_SECTION_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -677,6 +758,7 @@ function makeHarness(options = {}) {
     agentOptions: options.agentOptions ?? (() => ({ provider: 'fake', model: 'fake-model' })),
     watchAssistantStream: watch.watch,
   }
+  if (options.llm !== undefined) services.llm = options.llm
   const context = {
     config: { dataDir, toolsDir: join(dataDir, 'tools') },
     options: options.noServices === true ? {} : { sessionServices: () => services },
@@ -971,20 +1053,20 @@ const WALK_REDO = '取 $A=\\{1,2\\}$：对 $1$ 与 $2$ 分别都有 $x\\in A\\Ri
   }
   const started = await startTask(harness, 'book1', 'c23')
   const task = await waitTask(harness, started.json.taskId, 'done')
-  ok('the hidden generation branch asks for the advertised low reasoning effort',
+  ok('the hidden generation branch asks for the advertised high reasoning effort',
     task.state === 'done'
-    && harness.state.created.some(item => item.agentOptions.reasoningEffort === 'low'),
+    && harness.state.created.some(item => item.agentOptions.reasoningEffort === 'high'),
     harness.state.created.map(item => item.agentOptions))
 
   const fallback = makeHarness({ output: CARD_OUTPUT })
   fallback.services.llm = {
     async resolveModelInfo() {
-      return { reasoning: { efforts: [{ id: 'high' }, { id: 'max' }] } }
+      return { reasoning: { efforts: [{ id: 'low' }, { id: 'medium' }, { id: 'max' }] } }
     },
   }
   const fallbackStarted = await startTask(fallback, 'book1', 'c24')
   await waitTask(fallback, fallbackStarted.json.taskId, 'done')
-  ok('a model without a low effort keeps its default selection',
+  ok('a model without a high effort keeps its default selection',
     fallback.state.created.every(item => item.agentOptions.reasoningEffort === undefined),
     fallback.state.created.map(item => item.agentOptions))
 }
@@ -3214,6 +3296,168 @@ ok('a rerun fills missing classes without duplicating the first block',
     && pointCard.blocks[0]?.fields?.name === '导体静电平衡', pointCard)
   ok('the slide task does not write the next unit\'s point address',
     slideNotebook.cards.every(card => card.address !== 'point-18.2-1'), slideNotebook.cards.map(card => card.address))
+}
+
+/* -------------------------------- prose-definition discovery ---------------- */
+{
+  const calls = []
+  const harness = makeHarness({
+    output: PROSE_DEFINITION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'max' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_DEFINITION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c25')
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  const stored = await readSource(library, 'book1', 'c25')
+  const discoveredRow = stored?.theorems.find(theorem => theorem.id === PROSE_DEFINITION_ID)
+  ok('generation makes one independent discovery call on the high-effort model route',
+    started.statusCode === 202 && calls.length === 1 && calls[0].reasoningEffort === 'high'
+    && calls[0].provider === 'fake' && calls[0].model === 'fake-model', calls.map(call => call.reasoningEffort))
+  ok('the discovery prompt carries the real paragraph and page, and the main prompt carries the new address',
+    String(calls[0]?.messages?.[0]?.content?.[0]?.text).includes('如果 $E$ 是 $F$ 的扩域')
+    && log.prompt.includes(`${PROSE_DEFINITION_ID} | definition | 定义 代数扩域 | p.1`), log.prompt.slice(-900))
+  ok('the discovered definition is persisted in the existing source shape with the real statement',
+    discoveredRow !== undefined && discoveredRow.kind === 'def' && discoveredRow.number === ''
+    && discoveredRow.page === 1 && discoveredRow.pageEnd === 1 && discoveredRow.proofId === ''
+    && discoveredRow.statement === PROSE_PARSED.added[0].statement, discoveredRow)
+  ok('the main generation receives the new address from the updated source and writes its guide-card',
+    task.state === 'done' && task.coverage?.expected === 2
+    && task.coverage?.written === 1 && !task.coverage?.missing.includes(PROSE_DEFINITION_ID),
+    task.coverage)
+  const proseNotebook = await readNotebook(library, 'book1', 'c25')
+  const proseCard = proseNotebook.cards.find(card => card.address === PROSE_DEFINITION_ID)
+  ok('the written prose-definition card uses the existing definition kind/title and verbatim text',
+    proseCard !== undefined && proseCard.kind === 'definition' && proseCard.title === '定义 代数扩域'
+    && proseCard.blocks[0]?.text === PROSE_PARSED.added[0].statement, proseCard)
+}
+
+{
+  const calls = []
+  const existingCard = JSON.stringify({
+    address: 'thm-thm-1.1',
+    blocks: [{ type: 'guide-card', fields: { name: '代数闭包' }, text: '设 $F$ 是域，则存在 $F$ 的代数闭包。' }],
+  })
+  const harness = makeHarness({
+    output: existingCard,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        throw new Error('discovery model down')
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c26')
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const stored = await readSource(library, 'book1', 'c26')
+  const notebook = await readNotebook(library, 'book1', 'c26')
+  ok('a failed discovery call does not block the ordinary generation or add a fake definition',
+    started.statusCode === 202 && calls.length === 1 && task.state === 'done'
+    && stored?.theorems.length === 1
+    && notebook.cards.some(card => card.address === 'thm-thm-1.1'), { state: task.state, saved: stored?.theorems.length })
+  ok('the failed discovery card cannot make the main coverage count a non-existent definition',
+    task.coverage?.expected === 1 && task.coverage?.written === 1, task.coverage)
+}
+
+{
+  const calls = []
+  const harness = makeHarness({
+    output: [
+      '{"address":"thm-thm-1.1","blocks":[{"type":"guide-card","fields":{"name":"代数闭包"},"text":"设 $F$ 是域，则存在 $F$ 的代数闭包。"}]}',
+      PROSE_DEFINITION_CARD,
+    ].join('\n'),
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_DEFINITION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c27', { only: ['thm-thm-1.1'] })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  const notebook = await readNotebook(library, 'book1', 'c27')
+  ok('an only / fill-missing run extends its allowed list with the newly discovered definition in scope',
+    calls.length === 1 && log.prompt.startsWith(`本次只补这些地址：thm-thm-1.1、${PROSE_DEFINITION_ID}；`)
+    && task.coverage?.expected === 2 && task.coverage?.written === 2, { head: log.prompt.slice(0, 180), coverage: task.coverage })
+  ok('the fill-missing run writes both the requested existing card and the new definition card',
+    notebook.cards.some(card => card.address === 'thm-thm-1.1')
+    && notebook.cards.some(card => card.address === PROSE_DEFINITION_ID), notebook.cards.map(card => card.address))
+}
+
+{
+  const calls = []
+  const harness = makeHarness({
+    output: PROSE_DEFINITION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_DEFINITION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const firstStarted = await startTask(harness, 'book1', 'c28')
+  await waitTask(harness, firstStarted.json.taskId, 'done')
+  const firstSource = await readSource(library, 'book1', 'c28')
+  const secondStarted = await startTask(harness, 'book1', 'c28')
+  await waitTask(harness, secondStarted.json.taskId, 'done')
+  const secondSource = await readSource(library, 'book1', 'c28')
+  ok('a later generation rediscovers harmlessly and never duplicates the stable definition address',
+    calls.length === 2 && firstSource.theorems.filter(row => row.id === PROSE_DEFINITION_ID).length === 1
+    && secondSource.theorems.filter(row => row.id === PROSE_DEFINITION_ID).length === 1
+    && secondSource.theorems.map(row => row.id).join('|') === firstSource.theorems.map(row => row.id).join('|'),
+    secondSource.theorems.map(row => row.id))
+}
+
+{
+  const calls = []
+  const harness = makeHarness({
+    output: PROSE_SECTION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_SECTION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c29', { scope: 'section', section: 's-1.1' })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  const stored = await readSource(library, 'book1', 'c29')
+  const notebook = await readNotebook(library, 'book1', 'c29')
+  ok('a section run discovers from its real section text and persists only its in-window definition',
+    calls.length === 1 && stored?.theorems.some(row => row.id === PROSE_SECTION_DEF1)
+    && !stored?.theorems.some(row => row.id === PROSE_SECTION_DEF2), stored?.theorems.map(row => row.id))
+  ok('the section prompt offers its new definition but not the other section\'s new definition',
+    log.prompt.includes(`${PROSE_SECTION_DEF1} | definition | 定义 代数扩域 | p.1`)
+    && !log.prompt.includes(PROSE_SECTION_DEF2) && !log.prompt.includes('可分扩张'), log.prompt.slice(-1000))
+  ok('the section run expects and writes the new definition inside its updated address scope',
+    task.state === 'done' && task.coverage?.expected === 2 && task.coverage?.written === 1
+    && notebook.cards.some(card => card.address === PROSE_SECTION_DEF1)
+    && !notebook.cards.some(card => card.address === PROSE_SECTION_DEF2), task.coverage)
 }
 
 /* --------------------------------------------------- done-report -- */

@@ -1459,7 +1459,7 @@ export function createNoteRoutes(context) {
     },
       // 2026-12-15: one note card's 重载. POST `{ book, code, address, katex? }`
       // asks the Host to regenerate exactly that card's guide content with one
-      // short direct model call (`llm.stream`, low reasoning when advertised).
+      // short direct model call (`llm.stream`, high reasoning when advertised).
       // It is deliberately not a `note-task` kind: no chapter single-flight
       // slot, no hidden agent session, no task log. The module validates the
       // reply with `validateNoteCards`, replaces only that card's `guide-card`

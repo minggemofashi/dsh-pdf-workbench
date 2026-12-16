@@ -64,7 +64,11 @@ import {
   FENCE_REMINDER_END,
   FENCE_REMINDER_START,
   FENCE_REMINDER_TEXT,
+  QA_STYLE_HINT_PREFIX,
+  QA_STYLE_HINTS,
+  openAttachmentPage,
   promptWithFenceReminder,
+  qaStyleHint,
   stripFenceReminder,
   chatTargetKey,
   chatTargetLabel,
@@ -75,6 +79,7 @@ import {
 import { promptWithAttachments } from '../src/client/features/chat/attachment-model.js'
 import { chatSlotOf } from '../src/client/shared/session-modes.js'
 import { bindLocale, en, format, zh } from '../src/client/shared/locale.js'
+import { readView } from '../src/client/shared/viewer-bus.js'
 
 let checks = 0
 let failures = 0
@@ -558,7 +563,7 @@ const questionAttachment = {
   label: '疑问 1',
   payload: { page: 12, address: 's-1.1' },
 }
-const remindedPrompt = promptWithFenceReminder('问题', 'qa')
+const remindedPrompt = promptWithFenceReminder('问题', 'qa', { rng: () => 0 })
 ok('the reminder is on and names the fence the notes pipeline reads',
   FENCE_REMINDER === true
   && FENCE_REMINDER_TEXT.includes('pdfdesk-card')
@@ -580,9 +585,22 @@ ok('the reminder re-states the new voice and bans the old habits',
   && FENCE_REMINDER_TEXT.includes('不留口子、不要自测')
   && FENCE_REMINDER_TEXT.includes('「你卡的是 / 念头只有一个」')
   && FENCE_REMINDER_TEXT.includes('「三段 / 500 字」作废'), FENCE_REMINDER_TEXT)
+// 2026-12-16: an old conversation's frozen seed cannot learn the new
+// variation/confirmation rules from `qaContract`, so the per-turn reminder
+// carries the same two rules in the same voice.
+ok('the reminder re-states the variation rule and the option-confirmation rule',
+  FENCE_REMINDER_TEXT.includes('写法不设模板')
+  && FENCE_REMINDER_TEXT.includes('每轮换起手、衔接、句长、公式排布和可选加粗')
+  && FENCE_REMINDER_TEXT.includes('答案、公式、结论、结构、字数上限和围栏都不变')
+  && FENCE_REMINDER_TEXT.includes('不确定时先自己查书')
+  && FENCE_REMINDER_TEXT.includes('2–4 个具体编号选项')
+  && FENCE_REMINDER_TEXT.includes('确认轮是唯一允许编号列表的地方')
+  && FENCE_REMINDER_TEXT.includes('不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark')
+  && !FENCE_REMINDER_TEXT.includes('信息不足只反问一句'),
+  FENCE_REMINDER_TEXT)
 ok('a qa turn carries the hidden reminder block',
   remindedPrompt.startsWith(`${FENCE_REMINDER_START}\n`)
-  && remindedPrompt.includes(`${FENCE_REMINDER_TEXT}\n${FENCE_REMINDER_END}`), remindedPrompt)
+  && remindedPrompt.includes(`${FENCE_REMINDER_TEXT}\n${QA_STYLE_HINT_PREFIX}${QA_STYLE_HINTS[0]}\n${FENCE_REMINDER_END}`), remindedPrompt)
 ok('the reminder sits ahead of the reader text, which stays last',
   remindedPrompt.endsWith('\n\n问题')
   && remindedPrompt.indexOf(FENCE_REMINDER_END) < remindedPrompt.lastIndexOf('问题'),
@@ -594,7 +612,7 @@ ok('a body that already carries the block is not doubled',
 // A new session's seed already holds the fence paragraph in `qaContract`; the
 // extra block is redundant there, and that redundancy is still just one block.
 ok('a session whose seed already has the contract still gets one reminder',
-  promptWithFenceReminder(`${zh.qaContract}\n\n问题`, 'qa').split(FENCE_REMINDER_START).length - 1 === 1)
+  promptWithFenceReminder(`${zh.qaContract}\n\n问题`, 'qa', { rng: () => 0.5 }).split(FENCE_REMINDER_START).length - 1 === 1)
 ok('the qa contract opens as a continuation of the book notes',
   zh.qaContract.startsWith('答疑写法：像给这本书的笔记续写一段。用「我们」')
   && en.qaContract.startsWith("Answer style: write as if continuing this book's notes. Use 「we」"),
@@ -664,6 +682,7 @@ ok('the reminder strips back to the reader text alone',
 const remindedWithAttachment = promptWithFenceReminder(
   promptWithAttachments('问题', [questionAttachment]),
   'qa',
+  { rng: () => 0.25 },
 )
 const remindedView = chatMessages(windowOf([userEvent(1, remindedWithAttachment)]))
 ok('the reminder never reaches the rendered user row',
@@ -674,6 +693,55 @@ ok('the reminder beside an attachment keeps the quote row',
   Array.isArray(remindedView.messages[0].attachments)
   && remindedView.messages[0].attachments.length === 1
   && remindedView.messages[0].attachments[0].id === 'q1', remindedView.messages[0].attachments)
+
+/* ----------------------- per-turn surface-only style hint (12-16) -- */
+// The ordinary qa turn draws one whitelisted surface hint into the SAME
+// hidden reminder block: wording only — answer, formulas, structure, length
+// and fence are unchanged. `rng` is injected so no test depends on chance.
+ok('the style-hint whitelist holds 3–4 distinct non-empty hints',
+  Array.isArray(QA_STYLE_HINTS)
+  && QA_STYLE_HINTS.length >= 3 && QA_STYLE_HINTS.length <= 4
+  && new Set(QA_STYLE_HINTS).size === QA_STYLE_HINTS.length
+  && QA_STYLE_HINTS.every(hint => typeof hint === 'string' && hint.includes('本轮') && hint.trim() === hint),
+  QA_STYLE_HINTS)
+ok('every style hint is guarded as wording-only, with the same fixed tail',
+  QA_STYLE_HINT_PREFIX.includes('答案、公式、结论、结构、字数上限与围栏都不变')
+  && QA_STYLE_HINTS.every(hint => !/[≤≥]|\d{2,}/u.test(hint)),
+  QA_STYLE_HINT_PREFIX)
+ok('qaStyleHint draws from the whitelist, including invalid rng values',
+  qaStyleHint(() => 0) === QA_STYLE_HINTS[0]
+  && qaStyleHint(() => 0.2499) === QA_STYLE_HINTS[0]
+  && qaStyleHint(() => 0.25) === QA_STYLE_HINTS[1]
+  && qaStyleHint(() => 0.9999) === QA_STYLE_HINTS[QA_STYLE_HINTS.length - 1]
+  && [Number.NaN, -1, 1, 2, 9e99, undefined, null, 'x'].every(draw => QA_STYLE_HINTS.includes(qaStyleHint(() => draw))),
+  QA_STYLE_HINTS.map((_, index) => qaStyleHint(() => (index + 0.5) / QA_STYLE_HINTS.length)))
+ok('the random pick can reach every whitelisted hint',
+  new Set(Array.from({ length: 40 }, (_, index) => qaStyleHint(() => (index + 0.5) / 40))).size === QA_STYLE_HINTS.length)
+const deterministicDraws = Array.from({ length: QA_STYLE_HINTS.length }, (_, index) => (index + 0.5) / QA_STYLE_HINTS.length)
+const saltedPrompts = deterministicDraws.map(draw => promptWithFenceReminder('问题', 'qa', { rng: () => draw }))
+ok('a qa turn carries exactly one hidden block with exactly one whitelisted hint',
+  saltedPrompts.every(text => text.split(FENCE_REMINDER_START).length - 1 === 1
+    && text.split(FENCE_REMINDER_END).length - 1 === 1
+    && text.includes(FENCE_REMINDER_TEXT)
+    && QA_STYLE_HINTS.some(hint => text.includes(`${QA_STYLE_HINT_PREFIX}${hint}\n${FENCE_REMINDER_END}`))
+    && stripFenceReminder(text) === '问题'),
+  saltedPrompts.map(text => text.slice(-360)))
+ok('different rng draws select different whitelisted hints inside the block',
+  new Set(saltedPrompts.map(text => text.slice(text.indexOf(QA_STYLE_HINT_PREFIX), text.indexOf(FENCE_REMINDER_END)))).size === QA_STYLE_HINTS.length)
+{
+  const earlyPaneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')
+  const noSalt = promptWithFenceReminder('问题', 'qa', { vary: false, rng: () => 0 })
+  ok('the fixed-structure longform outline turn carries no random style hint',
+    noSalt.includes(`${FENCE_REMINDER_TEXT}\n${FENCE_REMINDER_END}`)
+    && !noSalt.includes(QA_STYLE_HINT_PREFIX)
+    && noSalt.split(FENCE_REMINDER_START).length - 1 === 1
+    && stripFenceReminder(noSalt) === '问题',
+    noSalt.slice(-320))
+  ok('the send path exempts only the longform outline turn from the random hint',
+    /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,\s*\{\s*vary: opts\.longform !== 'outline'\s*\},?\s*\)/u.test(earlyPaneText)
+    && /const promptText = internal\s*\?\s*text\s*:\s*\(opts\.longform === 'outline' \? longformOutlinePrompt\(ordinaryPrompt\) : ordinaryPrompt\)/u.test(earlyPaneText),
+    earlyPaneText.slice(earlyPaneText.indexOf('const ordinaryPrompt = promptWithFenceReminder'), earlyPaneText.indexOf('const ordinaryPrompt = promptWithFenceReminder') + 460))
+}
 
 /* ----------------------------------------------------------- locale -- */
 // The keys must be paired, and the values are the product copy, not
@@ -907,7 +975,7 @@ ok('the target list merges the chapter products',
 ok('the pane sends the target-aware prompt text',
   /chatPromptText\(text, target\)/u.test(paneText) && /text: promptText/u.test(paneText))
 ok('a qa send appends the fence reminder to the prompt it actually sends',
-  /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,?\s*\)/u.test(paneText)
+  /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,\s*\{\s*vary: opts\.longform !== 'outline'\s*\},?\s*\)/u.test(paneText)
   && /FENCE_REMINDER !== true \|\| slot !== QA_SLOT/u.test(paneText))
 ok('the sent prompt is stripped of the reminder before it becomes a bubble',
   /stripFenceReminder\(stripAttachmentContext\(raw\)\)/u.test(paneText))
@@ -1688,8 +1756,46 @@ ok('the float is the shared quote button in a body portal',
 ok('a sent quote row goes back to its address through the workspace jump',
   /if \(attachment\.kind === 'quote'\) \{/u.test(paneText)
   && /props\.onOpenAddress\(props\.paneIndex, address, 'note', chatChapter\.bookId, chatChapter\.code\)/u.test(paneText)
-  && /if \(Number\.isFinite\(page\) && page > 0\) \{\s*setChapterPage/u.test(paneText),
+  && /if \(Number\.isFinite\(page\) && page > 0\) \{\s*openAttachmentPage\(page, pageTarget\)/u.test(paneText),
   paneText.slice(paneText.indexOf('const openAttachment'), paneText.indexOf('const openAttachment') + 1200))
+/* --------------------- page-bearing attachment jump (2026-12-16) -- */
+// A page-bearing question/quote chip used to call only setChapterPage, which
+// does not wake the visible split pane or remember its per-tab page. With the
+// workspace's onOpenPage it now travels openChatPage → jumpPane; without that
+// prop the old setChapterPage fallback is kept.
+{
+  const jumpBook = 'book-attachment-jump'
+  const jumpCode = 'c-attach-jump'
+  const jumped = []
+  const viaWorkspace = openAttachmentPage(12.4, {
+    onOpenPage: (...args) => { jumped.push(args) },
+    bookId: jumpBook,
+    code: jumpCode,
+    title: '测试章',
+  })
+  ok('a page attachment uses props.onOpenPage with the conversation chapter when present',
+    viaWorkspace === 'workspace' && jumped.length === 1
+    && JSON.stringify(jumped[0]) === JSON.stringify([12, jumpBook, jumpCode, '测试章'])
+    && readView(jumpBook, jumpCode).page === undefined, jumped)
+  const viaState = openAttachmentPage(7, { bookId: jumpBook, code: jumpCode, title: '测试章' })
+  ok('without onOpenPage the page attachment keeps the setChapterPage fallback',
+    viaState === 'state'
+    && readView(jumpBook, jumpCode).page === 7
+    && readView(jumpBook, jumpCode).cause === 'navigate'
+    && readView(jumpBook, jumpCode).origin === 'reader',
+    readView(jumpBook, jumpCode))
+  ok('an invalid attachment page takes neither route',
+    openAttachmentPage(0, { onOpenPage: () => { jumped.push('bad') }, bookId: jumpBook, code: jumpCode }) === ''
+    && openAttachmentPage(Number.NaN, { bookId: jumpBook, code: jumpCode }) === ''
+    && jumped.length === 1,
+    jumped)
+  ok('openAttachment routes both page-bearing kinds through the shared helper',
+    /if \(attachment\.kind === 'question' && Number\.isFinite\(page\) && page > 0\) \{\s*openAttachmentPage\(page, pageTarget\)/u.test(paneText)
+    && /if \(attachment\.kind === 'quote'\) \{\s*if \(Number\.isFinite\(page\) && page > 0\) \{\s*openAttachmentPage\(page, pageTarget\)/u.test(paneText)
+    && /const pageTarget = \{\s*onOpenPage: props\.onOpenPage,\s*bookId: chatChapter\.bookId,\s*code: chatChapter\.code,\s*title: chatChapter\.title,\s*\}/u.test(paneText)
+    && !/if \(Number\.isFinite\(page\) && page > 0\) \{\s*setChapterPage/u.test(paneText),
+    paneText.slice(paneText.indexOf('const openAttachment'), paneText.indexOf('const openAttachment') + 1200))
+}
 ok('a quote never adds a bubble or opens a session by itself',
   !/addQuoteToChat|QUESTION_INJECT_EVENT/u.test(quotePickBlock)
   && !/sendDraft|setSlot\(|createChatSession/u.test(quotePickBlock + addQuoteBlock))

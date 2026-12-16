@@ -361,6 +361,28 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
+     * The page a split exit writes to the chapter's stored position.
+     *
+     * `exitTargetOf` has already chosen the document. Only this chapter's own
+     * PDF may write `pdfdesk:page:<book>:<code>`: a produced PDF has its own
+     * pagination and another chapter owns its own key. The "视图 → 整页"
+     * hand-over and closing the reader from the split bar use this one rule,
+     * so leaving cannot lose the pane's page or let one pane overwrite another
+     * chapter's memory.
+     * @param {object|null} target - what exitTargetOf returns.
+     * @param {{ bookId: string, code: string }} props - the chapter around the tabs.
+     * @returns {number} a positive page to save, or 0 when this exit has none.
+     */
+    function savedExitPageOf(target, props) {
+      if (target === null || target === undefined || typeof target !== 'object') return 0
+      if (props === null || props === undefined || typeof props !== 'object') return 0
+      const sameChapter = target.bookId === props.bookId && target.code === props.code
+      if (target.name !== '' || !sameChapter) return 0
+      const page = Math.round(Number(target.page))
+      return Number.isFinite(page) && page > 0 ? page : 0
+    }
+
+    /**
      * The chapter a chat started from one pane belongs to (P3 W2,
      * 2026-12-10): the chapter PDF that pane is actually showing. A pane
      * reading another chapter's PDF starts the conversation on that chapter;
@@ -1641,19 +1663,33 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         void refreshTranslationFacts(props.bookId, props.code)
       }, [props.bookId, props.code, translation.known])
 
+      // One hand-over rule for every way out of the split: "视图 → 整页"
+      // opens the target, while the bar's 返回章节 / 返回书架 only need its
+      // page saved before the reader closes. Pages stay pane-local until here;
+      // nothing is published through setChapterPage/syncView.
+      const saveExitPage = useCallback(target => {
+        const page = savedExitPageOf(target, { bookId: props.bookId, code: props.code })
+        if (page > 0) saveReaderPage(props.bookId, props.code, page)
+      }, [props.bookId, props.code])
+
+      const leave = useCallback(after => {
+        let target = exitTargetOf(chapter, base, (index, tab) => pageOf(index, tab))
+        // `exitTargetOf` returns null when the notebook is focused so the
+        // reader's own document is kept. Closing the reader still saves the
+        // chapter PDF beside that notebook when the other pane has one.
+        if (target === null) {
+          const otherFocus = chapter.focus === 1 ? 0 : 1
+          target = exitTargetOf({ ...chapter, focus: otherFocus }, base, (index, tab) => pageOf(index, tab))
+        }
+        saveExitPage(target)
+        if (typeof after === 'function') after()
+      }, [chapter, base, pageOf, saveExitPage])
+
       const exit = useCallback(() => {
         const target = exitTargetOf(chapter, base, (index, tab) => pageOf(index, tab))
-        // A chapter document hands its pane's page back to the chapter's stored
-        // position before the reader opens it; a produced PDF has no chapter
-        // page to write (slice §3.2). Another chapter's PDF (P3 W2) never
-        // writes into this chapter's page: the guard stays even though
-        // `layoutTabTarget` already refuses to hand that tab over.
-        if (target !== null && target.name === ''
-          && target.bookId === props.bookId && target.code === props.code) {
-          saveReaderPage(props.bookId, props.code, target.page)
-        }
+        saveExitPage(target)
         props.onExit(target)
-      }, [chapter, base, pageOf, props.onExit, props.bookId, props.code])
+      }, [chapter, base, pageOf, props.onExit, saveExitPage])
 
       // The divider is dragged with window listeners and writes the CSS
       // variable straight onto the grid: a re-render per pointermove would
@@ -1705,14 +1741,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             className: 'md-btn md-btn-small md-btn-ghost',
             title: format('readerShelfHint'),
             'aria-label': format('readerShelf'),
-            onClick: props.onShelf,
+            onClick: () => leave(props.onShelf),
           }, `⌂ ${format('readerShelf')}`),
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-btn-ghost',
             title: format('readerBackHint'),
             'aria-label': format('readerBack'),
-            onClick: props.onBack,
+            onClick: () => leave(props.onBack),
           }, `‹ ${format('readerBack')}`),
           h('div', { className: 'md-split-titles' },
             h('span', { className: 'md-reader-name', title: props.title === '' ? format('pdfLabel') : props.title },
@@ -1878,6 +1914,7 @@ export {
   addressTargetPane,
   paneStartPage,
   exitTargetOf,
+  savedExitPageOf,
   chatChapterOf,
   bilingualActions,
   bilingualPaneActions,

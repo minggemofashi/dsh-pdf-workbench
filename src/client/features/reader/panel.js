@@ -19,6 +19,49 @@ import { useCallback, useEffect, useMemo, useRef, useState } from '../../shared/
 import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
 
     /**
+     * Reader actions owned by whichever PDF surface is actually on screen.
+     * The single ReaderView keeps the existing readerRef/readerStage path;
+     * while the split workspace is visible, its focused SidePdfView takes
+     * these four actions instead.
+     */
+    const SPLIT_PANE_SHORTCUT_ACTIONS = new Set(['prevPage', 'nextPage', 'scrollUp', 'scrollDown'])
+
+    // Number of visible split workspaces claiming those actions. This is an
+    // explicit mount contract from ReaderPaneBody, never a DOM/focus guess:
+    // the workbench's single reader state stays loaded in memory while split
+    // is on screen, and document.activeElement does not name the logical pane.
+    const splitPaneShortcutOwners = { count: 0 }
+
+    /**
+     * Claim the page/scroll shortcuts for the visible split workspace. The
+     * split's focused SidePdfView listens for them against its own page and
+     * stage; the workbench listener must yield rather than move the hidden
+     * single reader or swallow the press.
+     * @param {boolean} active - whether ReaderPaneBody is actually showing split.
+     * @returns {void}
+     */
+    export function useSplitPaneShortcutScope(active) {
+      const claimed = active === true
+      useEffect(() => {
+        if (!claimed) return undefined
+        splitPaneShortcutOwners.count += 1
+        return () => {
+          splitPaneShortcutOwners.count = Math.max(0, splitPaneShortcutOwners.count - 1)
+        }
+      }, [claimed])
+    }
+
+    /**
+     * Whether the workbench listener must leave one action to the split pane.
+     * @param {string} action - the shortcut action id.
+     * @param {boolean} splitVisible - whether a split workspace owns the keys.
+     * @returns {boolean} true when the split pane is the handler.
+     */
+    function splitPaneOwnsShortcut(action, splitVisible) {
+      return splitVisible === true && SPLIT_PANE_SHORTCUT_ACTIONS.has(action)
+    }
+
+    /**
      * The reader panel's state and verbs.
      *
      * The page hands in its reader state, refs and setters; everything below
@@ -531,6 +574,10 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
           // Tool and page-box keys belong to the reader, which owns their state;
           // leaving them alone here lets that listener run unswallowed.
           if (READER_ACTIONS.has(action)) return
+          // A visible split workspace owns the page/scroll keys. Its focused
+          // SidePdfView applies them to its own page and stage, so neither
+          // preventDefault nor the single reader's state belongs to this path.
+          if (splitPaneOwnsShortcut(action, splitPaneShortcutOwners.count > 0)) return
           event.preventDefault()
           if (action === 'closeReader') event.stopPropagation()
           if (action === 'closeReader') closeReader()
@@ -606,3 +653,8 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
         saveBookmarks,
       }
     }
+
+export {
+  SPLIT_PANE_SHORTCUT_ACTIONS,
+  splitPaneOwnsShortcut,
+}

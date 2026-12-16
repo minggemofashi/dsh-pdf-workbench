@@ -1445,7 +1445,38 @@ import {
      * before that change needs these rules too; its seed is frozen and this
      * prompt is still the only channel.
      */
-    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，用「我们」，纯文字为主、式子用 $…$；第一句写清我们在问什么，紧接着直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。末尾仍要输出三行 pdfdesk-card 围栏（单行 JSON）。'
+    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，用「我们」，纯文字为主、式子用 $…$；第一句写清我们在问什么，紧接着直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；答题不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。写法不设模板：每轮换起手、衔接、句长、公式排布和可选加粗，答案、公式、结论、结构、字数上限和围栏都不变，正例只学语感不照抄句式。不确定时先自己查书；查不到或问题有歧义（哪一步、哪个定理、哪个符号、OCR 看不清），不猜、不答，直接在正文列 2–4 个具体编号选项（每项写清指哪一步、哪页、哪个式子或哪种理解），请读者选一个或补充；这一轮只确认问题：不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark、不写文件——确认轮是唯一允许编号列表的地方。读者选定后的下一轮再按完整写法作答并输出围栏。正式作答时末尾输出三行 pdfdesk-card 围栏（单行 JSON）。'
+
+    /**
+     * The per-turn surface-style whitelist. Every hint changes only how one
+     * answer is phrased — never the answer, its formulas, structure, length or
+     * fence. They are a closed list so a test can prove the random pick never
+     * adds anything beyond wording to the turn prompt.
+     * @type {readonly string[]}
+     */
+    const QA_STYLE_HINTS = Object.freeze([
+      '本轮换个起句形式：不照搬正例的起手句，可以直接点明要问什么，也可以从要证的式子起句。',
+      '本轮换一套句子长短和衔接词的走法：理由仍只一条链，每句话仍要自足。',
+      '本轮调整行内与独立成行的公式排布：独立式子仍单独一行；没有式子就略过这一条。',
+      '本轮可以不加粗术语（要加也最多一个），把重音交给句子本身。',
+    ])
+
+    /** The guard that travels with every random surface-style hint. */
+    const QA_STYLE_HINT_PREFIX = '只换写法（答案、公式、结论、结构、字数上限与围栏都不变）：'
+
+    /**
+     * Pick one surface-style hint. `rng` is injectable so tests never depend on
+     * a true random draw; an omitted, invalid or out-of-range rng still
+     * resolves to a member of {@link QA_STYLE_HINTS}.
+     * @param {unknown} [rng] - optional `() => number` in the Math.random range.
+     * @returns {string} one whitelisted hint.
+     */
+    function qaStyleHint(rng) {
+      const draw = typeof rng === 'function' ? Number(rng()) : Math.random()
+      const safe = Number.isFinite(draw) ? draw : 0
+      const index = Math.min(QA_STYLE_HINTS.length - 1, Math.max(0, Math.floor(safe * QA_STYLE_HINTS.length)))
+      return QA_STYLE_HINTS[index]
+    }
 
     /**
      * Put the hidden reminder ahead of one turn's prompt.
@@ -1456,13 +1487,47 @@ import {
      * body that already carries the block comes back unchanged.
      * @param {unknown} text - the prompt body ({@link promptWithAttachments}'s result).
      * @param {unknown} slot - the active chat slot.
+     * @param {{ rng?: Function, vary?: boolean }} [options] - `vary:false` keeps
+     *   the fixed-structure longform outline turn free of the random style
+     *   hint; `rng` injects the hint draw (tests only).
      * @returns {string} the prompt to send.
      */
-    function promptWithFenceReminder(text, slot) {
+    function promptWithFenceReminder(text, slot, options) {
       const body = typeof text === 'string' ? text : ''
       if (FENCE_REMINDER !== true || slot !== QA_SLOT || body.trim() === '') return body
       if (body.includes(FENCE_REMINDER_START)) return body
-      return `${FENCE_REMINDER_START}\n${FENCE_REMINDER_TEXT}\n${FENCE_REMINDER_END}\n\n${body}`
+      const settings = options !== null && typeof options === 'object' ? options : {}
+      const salt = settings.vary === false
+        ? ''
+        : `\n${QA_STYLE_HINT_PREFIX}${qaStyleHint(settings.rng)}`
+      return `${FENCE_REMINDER_START}\n${FENCE_REMINDER_TEXT}${salt}\n${FENCE_REMINDER_END}\n\n${body}`
+    }
+
+    /**
+     * Send a page-bearing attachment to the workspace's page jump when the
+     * caller supplies one, otherwise keep the shared chapter page fallback.
+     *
+     * The split workspace remembers a page per tab and wakes the visible pane
+     * through `openChatPage → jumpPane`; writing only the shared chapter page
+     * leaves that pane where it was. `onOpenPage` is that workspace jump — it
+     * receives the conversation's chapter so a foreign-chapter chat still
+     * lands on its own PDF. Without it the old `setChapterPage` writer stays.
+     * @param {number} page - the attachment's PDF page (1-based).
+     * @param {{ onOpenPage?: unknown, bookId?: unknown, code?: unknown, title?: unknown }} target - the workspace jump and the conversation's chapter.
+     * @returns {'workspace' | 'state' | ''} which route took the page, or '' for no page.
+     */
+    function openAttachmentPage(page, target) {
+      const wanted = Math.round(Number(page))
+      if (!Number.isFinite(wanted) || wanted < 1) return ''
+      const record = target !== null && typeof target === 'object' ? target : {}
+      const bookId = typeof record.bookId === 'string' ? record.bookId : ''
+      const code = typeof record.code === 'string' ? record.code : ''
+      if (typeof record.onOpenPage === 'function') {
+        record.onOpenPage(wanted, bookId, code, typeof record.title === 'string' ? record.title : '')
+        return 'workspace'
+      }
+      setChapterPage(bookId, code, 'reader', wanted)
+      return 'state'
     }
 
     /**
@@ -4534,7 +4599,9 @@ import {
 
       /**
        * Open one attachment's address: a question jumps the chapter PDF to its
-       * physical page; an artifact opens the product its stem names, the HTML
+       * physical page (the workspace's onOpenPage when one is supplied, so the
+       * visible split pane moves; without it the shared page writer is the
+       * fallback); an artifact opens the product its stem names, the HTML
        * screen page first and the PDF second (both through the same tab the
        * artifacts panel draws); a quote goes back to where the passage sits —
        * its page when the caller knew one, otherwise the workspace's address
@@ -4549,13 +4616,19 @@ import {
         if (attachment === null || typeof attachment !== 'object') return
         const payload = attachment.payload !== null && typeof attachment.payload === 'object' ? attachment.payload : {}
         const page = Math.round(Number(payload.page))
+        const pageTarget = {
+          onOpenPage: props.onOpenPage,
+          bookId: chatChapter.bookId,
+          code: chatChapter.code,
+          title: chatChapter.title,
+        }
         if (attachment.kind === 'question' && Number.isFinite(page) && page > 0) {
-          setChapterPage(chatChapter.bookId, chatChapter.code, 'reader', page)
+          openAttachmentPage(page, pageTarget)
           return
         }
         if (attachment.kind === 'quote') {
           if (Number.isFinite(page) && page > 0) {
-            setChapterPage(chatChapter.bookId, chatChapter.code, 'reader', page)
+            openAttachmentPage(page, pageTarget)
             return
           }
           const address = typeof payload.address === 'string' ? payload.address.trim() : ''
@@ -4607,6 +4680,7 @@ import {
         const ordinaryPrompt = promptWithFenceReminder(
           promptWithAttachments(chatPromptText(text, target), attached),
           activeSlot,
+          { vary: opts.longform !== 'outline' },
         )
         // The confirmed 长文·脉络 turn: ordinary qa style + fence, with one
         // per-turn hint only (never in the frozen seed), so the next sends
@@ -5735,8 +5809,12 @@ export {
   FENCE_REMINDER_END,
   FENCE_REMINDER_START,
   FENCE_REMINDER_TEXT,
+  QA_STYLE_HINT_PREFIX,
+  QA_STYLE_HINTS,
+  qaStyleHint,
   SOLUTIONS_RETRY_LABEL,
   SOLUTIONS_RETRY_TEXT,
+  openAttachmentPage,
   promptWithFenceReminder,
   stripFenceReminder,
   chatModelOptions,

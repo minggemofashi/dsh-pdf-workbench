@@ -55,10 +55,12 @@
  * and a finished one is pruned from memory after its TTL. The support log
  * outlives both, and the status route falls back to {@link noteTaskFromLog}, so
  * a tab that still follows an ended task reads its terminal state instead of a
- * 404. The notebook is the only durable output; this task writes no links or
- * titles and leaves no pending record behind (a temporary pending intent binds
- * the reader tools for the one turn), and its branch is archived when the turn
- * ends.
+ * 404. The notebook is the user's durable output. A generate run may also add
+ * validated `def` rows to the existing derived source record (model-assisted
+ * prose-definition discovery), never a new store or route; it writes no links
+ * or titles and leaves no pending record behind (a temporary pending intent
+ * binds the reader tools for the one turn), and its branch is archived when the
+ * turn ends.
  *
  * @module dsh-pdf-workbench/note-task
  */
@@ -69,6 +71,9 @@ import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } fro
 import { buildSourceRecord, PARSER_VERSION } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
 import { chapterTextPath, readChapterText, textQualityOf } from './chapter-text.js'
+import {
+  applyDefinitionDiscovery, definitionDiscoveryPrompt, parseDefinitionDiscovery,
+} from './definition-discovery.js'
 import {
   buildNoteIndex, isNoteAddress, NOTE_FIELD_LIMIT, NOTE_TEXT_LIMIT, parseNoteJsonl, toNotebookCards,
   validateNoteCards, validateNotePatch,
@@ -84,13 +89,19 @@ import { readSource, writeSource } from './stores/source.js'
 export const NOTE_TASK_TIMEOUT_MS = 15 * 60 * 1000
 
 /**
- * Reasoning effort the hidden note-generation branch asks for when the selected
- * model advertises it. The task is mostly copying and classification; a full
- * reasoning pass made one 26-card section spend 31k output tokens (621s in
- * reasoning alone). Only this background branch is capped; visible chats keep
- * the user's chosen effort.
+ * Reasoning effort the hidden note-generation branch and its definition
+ * discovery turn ask for when the selected model advertises it. The earlier
+ * low cap sped up copying, but missed definitional prose whose wording has no
+ * label. Only this background task explicitly asks for `high`; visible chats
+ * and the other note kinds keep the user's chosen effort.
  */
-export const NOTE_TASK_REASONING_EFFORT = 'low'
+export const NOTE_TASK_REASONING_EFFORT = 'high'
+
+/** Wall-clock ceiling of the independent high-reasoning definition discovery call. */
+export const NOTE_DEFINITION_DISCOVERY_TIMEOUT_MS = 5 * 60 * 1000
+
+/** Output-token budget of the one definition discovery call. */
+export const NOTE_DEFINITION_DISCOVERY_MAX_TOKENS = 16 * 1024
 
 /** Creating the branch (preset mount) may take this long at most. */
 export const NOTE_TASK_SETUP_TIMEOUT_MS = 3 * 60 * 1000
@@ -961,7 +972,7 @@ export function noteTaskPrompt(input) {
     ]),
     ...(pointAddresses.length === 0 ? [] : ['']),
     'blocks 类型（只用下面两种：guide-card 与 guide-gap；不要输出 qa、guide-derivation、exercise）：',
-'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行；a) b) c) 等并列条件/步骤也逐项单独成行，每项之间同样写 \\n），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（一句话，≤200 字，中文按字计、$…$ 或 $$…$$ 里的公式不计；只写这条定理的哪一条/哪个条件、用在哪一步、于是得到什么，可以带 1–2 个关键式子，不要复述题面、不要写计算过程、不要写「于是这个例子说明了…」这类空话）。例子的 guide-card 不要写 text、不要抄原文——原文在页面上本来就有；不写 condition/conclusion/trigger。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。笔记只收定义、定理、例子；书上的背景、历史、前言式叙述（这门学科为什么要研究它、本章如何安排之类）一律不要写进任何卡片——这类内容由答疑去讲，用户要求时才由「收入笔记」落成问答卡，且不超过 300 字、讲故事式、形象简明。',
+'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行；a) b) c) 等并列条件/步骤也逐项单独成行，每项之间同样写 \\n），把关键处（条件、结论、定义中的术语）用 **…** 加粗。尤其：若一个定义/定理正文的后续自然段继续给出命名、约定或定义说明（无论用什么措辞，例如「如果…就称…为…」「称…为…」「…叫作…」），它们都属于同一地址的原文，必须完整抄入本卡的 text，不能只抄第一句或编号后的第一段，也不能截断——这是定义说明最常见的一类漏抄。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（一句话，≤200 字，中文按字计、$…$ 或 $$…$$ 里的公式不计；只写这条定理的哪一条/哪个条件、用在哪一步、于是得到什么，可以带 1–2 个关键式子，不要复述题面、不要写计算过程、不要写「于是这个例子说明了…」这类空话）。例子的 guide-card 不要写 text、不要抄原文——原文在页面上本来就有；不写 condition/conclusion/trigger。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。笔记只收定义、定理、例子；书上的背景、历史、前言式叙述（这门学科为什么要研究它、本章如何安排之类）一律不要写进任何卡片——这类内容由答疑去讲，用户要求时才由「收入笔记」落成问答卡，且不超过 300 字、讲故事式、形象简明。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
     '',
     '数学写法（所有块都要遵守）：',
@@ -2419,6 +2430,16 @@ async function runTask(task) {
     // A cancel that arrived between registration and this turn's first await
     // must not create a branch at all; one that lands during the read below
     // still stops before the branch is asked for.
+    throwIfCancelled(task)
+    // One separate high-reasoning pass looks for definitions stated in prose.
+    // Its result is an additive source record, so a failure here must never
+    // block the ordinary generation; cancellation still stops the run before
+    // any branch or notebook write.
+    try {
+      await discoverProseDefinitions(task)
+    } catch {
+      // Discovery is best-effort; the main generation below is the product.
+    }
     throwIfCancelled(task)
     // A chat click between the preflight and the run may have forked a branch;
     // re-reading keeps this run from writing back an older branch map.
@@ -3891,9 +3912,9 @@ export async function startNoteTask(input) {
 }
 
 /**
- * Ask for the low reasoning effort when the selected model advertises it.
+ * Ask for the configured high reasoning effort when the selected model advertises it.
  * A provider without that effort (or a failed metadata lookup) keeps the plain
- * model selection, so this cap cannot turn a working model choice into an
+ * model selection, so this request cannot turn a working model choice into an
  * unsupported request. The user's deployment default is never changed.
  * @param {object} services - the note task's session services.
  * @param {{ provider: string, model: string }} model - the selected model route.
@@ -3915,6 +3936,164 @@ async function withNoteTaskReasoning(services, model) {
   const hit = efforts.find(item => item !== null && typeof item === 'object'
     && String(item.id).toLowerCase() === NOTE_TASK_REASONING_EFFORT)
   return hit === undefined ? model : { ...model, reasoningEffort: hit.id }
+}
+
+/**
+ * The discovered definition addresses inside the run's requested scope.
+ * A section run owns every address whose start page is inside its window; a
+ * whole-chapter run owns them all.
+ * @param {object} task - the live generation task.
+ * @param {object} source - the source after merging the discoveries.
+ * @param {string[]} addresses - every newly discovered address.
+ * @returns {string[]} those the run may write.
+ */
+function discoveredAddressesInScope(task, source, addresses) {
+  if (!Array.isArray(addresses) || addresses.length === 0) return []
+  if (!isRecord(task.target)) return addresses.slice()
+  const allowed = noteSectionAddresses(source, task.target, {
+    page: Number(task.target.page),
+    pageEnd: Number(task.target.pageEnd),
+  })
+  return addresses.filter(address => allowed.has(address))
+}
+
+/**
+ * Feed persisted discoveries into this run's existing scope filters.
+ *
+ * Newly found definitions are part of the requested generation: a whole run
+ * expects them, a section run expects those in its window, and a 「补齐缺的」
+ * or rebuild run (which carries `only`) adds them to that allow-list. Existing
+ * address filters remain untouched; no old notebook is rewritten here.
+ * @param {object} task - the live generation task.
+ * @param {object} source - the saved source with the new rows.
+ * @param {string[]} addedAddresses - the newly persisted definition addresses.
+ * @returns {void}
+ */
+function includeDiscoveredInTaskScope(task, source, addedAddresses) {
+  if (!Array.isArray(addedAddresses) || addedAddresses.length === 0) return
+  task.source = source
+  const inScope = discoveredAddressesInScope(task, source, addedAddresses)
+  if (isRecord(task.target)) {
+    const full = noteSectionAddresses(source, task.target, {
+      page: Number(task.target.page),
+      pageEnd: Number(task.target.pageEnd),
+    })
+    if (Array.isArray(task.only)) {
+      task.only = [...new Set([...task.only, ...inScope])]
+      task.sectionAddresses = new Set(task.only)
+    } else {
+      task.sectionAddresses = full
+    }
+    return
+  }
+  if (Array.isArray(task.only)) {
+    task.only = [...new Set([...task.only, ...inScope])]
+    task.sectionAddresses = new Set(task.only)
+  }
+}
+
+/**
+ * One independent high-reasoning definition discovery call for a generation.
+ *
+ * The main generation still works if anything here is missing or fails: no
+ * LLM handle, stream error, timeout, cancellation, bad JSON, unknown paragraph
+ * ids or a failed source write all return quietly. Only a valid reply whose
+ * paragraph range exists verbatim is materialised, saved into the existing
+ * source record and fed into this run's prompt/coverage. Existing addresses
+ * and notebook cards are never changed by this function.
+ * @param {object} task - the live generation task.
+ * @returns {Promise<void>} resolved on success or every non-blocking failure.
+ */
+async function discoverProseDefinitions(task) {
+  const services = isRecord(task.services) ? task.services : null
+  const llm = services !== null && isRecord(services.llm) ? services.llm : null
+  const model = isRecord(task.model) ? task.model : null
+  if (llm === null || typeof llm.stream !== 'function' || model === null
+    || typeof model.provider !== 'string' || typeof model.model !== 'string') return
+  const prompt = definitionDiscoveryPrompt({
+    source: task.source,
+    text: task.chapterText,
+    bookTitle: task.bookTitle,
+    chapterTitle: task.chapterTitle,
+  })
+  let output = ''
+  let timer = null
+  let failure = ''
+  const controller = new AbortController()
+  const request = {
+    provider: model.provider,
+    model: model.model,
+    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+    temperature: 0.1,
+    maxTokens: NOTE_DEFINITION_DISCOVERY_MAX_TOKENS,
+    sessionId: `session-pdfdesk-definition-${randomUUID()}`,
+    signal: controller.signal,
+  }
+  if (typeof model.reasoningEffort === 'string' && model.reasoningEffort !== '') {
+    request.reasoningEffort = model.reasoningEffort
+  }
+  const read = (async () => {
+    for await (const chunk of llm.stream(request)) {
+      if (!isRecord(chunk)) continue
+      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
+        output += chunk.text
+        continue
+      }
+      if (chunk.type !== 'finish') continue
+      const reason = isRecord(chunk.reason) ? chunk.reason : {}
+      if (reason.kind === 'error' || reason.kind === 'aborted') {
+        const detail = isRecord(reason.failure) ? reason.failure.message : ''
+        failure = typeof detail === 'string' && detail !== '' ? detail : 'model-failed'
+      }
+    }
+  })()
+  const deadline = new Promise(resolve => {
+    timer = setTimeout(() => resolve('timeout'), NOTE_DEFINITION_DISCOVERY_TIMEOUT_MS)
+  })
+  const cancelled = task.cancelSignal !== null && task.cancelSignal !== undefined
+    && task.cancelSignal.promise instanceof Promise
+    ? task.cancelSignal.promise.then(() => 'cancelled')
+    : new Promise(() => {})
+  let outcome
+  try {
+    outcome = await Promise.race([
+      read.then(() => (failure === '' ? 'done' : 'failed')).catch(() => 'failed'),
+      deadline,
+      cancelled,
+    ])
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+  }
+  if (outcome !== 'done') controller.abort()
+  if (outcome !== 'done' || output.trim() === '') return
+  if (parseDefinitionDiscovery(output).ok !== true) return
+
+  // Re-read just before writing so a source rebuilt during the model call is
+  // not overwritten. Applying the same reply to the latest record is cheap and
+  // still validates every paragraph id against the real text.
+  let base = task.source
+  try {
+    const latest = await readSource(task.library, task.book, task.code)
+    if (latest !== null && latest.parserVersion === base.parserVersion && latest.provider === base.provider) {
+      base = latest
+    }
+  } catch {
+    // The task's prepared source is already a valid base.
+  }
+  if (task.cancelRequested === true) return
+  const applied = applyDefinitionDiscovery(base, task.chapterText, output)
+  if (applied.ok !== true || applied.added.length === 0) return
+  if (task.cancelRequested === true) return
+  let saved
+  try {
+    saved = await writeSource(task.library, task.book, task.code, {
+      ...applied.source,
+      updatedAt: Date.now(),
+    })
+  } catch {
+    return
+  }
+  includeDiscoveredInTaskScope(task, saved, applied.addedAddresses)
 }
 
 /**

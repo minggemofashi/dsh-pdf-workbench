@@ -255,3 +255,39 @@
 - 截图证据：`.dsh-scratch/locate-ui/shots/` 下 `picker-1280-{light,dark}.png`、`picker-1600-{light,dark}.png`、`picker-1920-{light,dark}.png`（另 `after-insert-1600-light.png`）。
 - 风险：**未在真实 DSH 中重启点击验收**，仅静态 mock harness + 单测；旧 `kind:'locate'` 接口与旧 helper 仍在仓库中但无 UI 调用；目标条目来自聊天侧 notebook 探针，探针尚在读取时选择器禁用并显示加载，不自动重试；`answerCardTargets` 的标签是内联中文文案（沿用该行既有做法，未新增 locale key）；`build-host-ui` 按仓库规则尝试时仍因受限环境 esbuild JS API `spawn EPERM` 失败，未改 vendor/构建链（`vendor/` 无 diff）。
 - 用户可见：答疑卡仍找不到落点时，不再让你手打条目名再等模型猜；直接从本章已有笔记卡片里选一个，点「放到这里」即可插入，失败可重试，成功后可直接跳到那张卡片。
+
+## T-20261216-04 · 分栏 PDF 的方向键恢复，离开分栏与聊天跳页保存可见 pane 页码
+
+- 入口：`src/client/features/reader/side.js` 的 `paneShortcutIntent` 与 `SidePdfView` 局部 keydown；`src/client/features/reader/panel.js` 的 `useSplitPaneShortcutScope` / `splitPaneOwnsShortcut`；`src/client/app/panes/reader.js` 用 `showSplit` 声明快捷键归属；`src/client/features/workspace/split.js` 的 `savedExitPageOf` / `saveExitPage` / `leave`（返回书架、返回章节、视图切整页共用）；`src/client/features/chat/pane.js` 的 `openAttachmentPage`（带页码的 question / quote 附件优先走 `onOpenPage`，无时保留 `setChapterPage` fallback）。
+- 原因：分栏时单栏 `ReaderView` 已卸载，但全局快捷键仍操作隐藏 reader 的页码/空 stage，且提前 `preventDefault()`；两个分栏 pane 的页码和滚动容器都是 `SidePdfView` 本地状态，所以方向键完全失效。页码记忆则是分栏 pane 页码不写 `pdfdesk:page:*`，聊天带页附件只改共享 page 而可见 pane 仍停在旧页（现场 reader.page=7 而 localStorage=3）；分栏顶部返回路径也没有保存 pane 页码。
+- 行为：只有当前聚焦且在分栏中的 PDF pane 响应 `prevPage` / `nextPage`（单页调本地 `goPage(page±1)`；连续模式仅左右键本地 stage 横滚 ±96px）与 `scrollUp` / `scrollDown`（本地 stage 纵滚 ±96px smooth）；另一个 pane、隐藏单栏 reader、输入框/textarea/contenteditable/笔记编辑器不响应。单栏与 ≤900px 自动回落路径保持原逻辑。离开分栏（返回书架/章节/切整页）前按 `exitTargetOf` 规则保存当前章 PDF pane 页码，焦点在笔记时再尝试另一 pane 的本章 PDF；外章与产物 PDF 不写本章键。聊天跳页改经现有 `openChatPage → jumpPage → goPage` 链路，不产生第三份页码或共享同步回声。
+- 契约：无路由、locale key、事件名、localStorage 键、schema 或 package 配置变化；复用既有 `onOpenPage` 与 `saveReaderPage`。`client.js` 用 `npm.cmd run build:client` 重建（2531.4 KB），client-only 需重启 DSH。
+- 验证：`test/workspace-split.test.mjs` 336（新增 8 条离开保存/页码归属断言）、新增 `test/split-shortcuts.test.mjs` 22、`test/chat-pane.test.mjs` 409（含带页附件走 `onOpenPage` 与无回调 fallback）、`test/reader-polish.test.mjs` 46、`test/reader-note.test.mjs` 16、`test/reader-presence.test.mjs` 17、`test/workspace-pane-chapters.test.mjs` 66、`test/workspace-layout.test.mjs` 120、`test/workspace-tab-drag.test.mjs` 42、`test/client-modules.test.mjs` 9、`test/hook-bindings.test.mjs` 33 全部 exit 0。全仓 170/170 测试文件通过；`arch-snapshot`、`check-routes`（32 files/36 names）、`client-build` 16、外层 `check-keys` / `check-deps` / `release-guard-test` 与 `node --check` 全 0。
+- 风险：未做真实 DSH 浏览器手测（未再为验证申请提权）；方向键测试为纯函数 + 源码接线，滚动行为需手测。只修四类方向键；`Home`/`End`、缩放、模式切换与工具快捷键在分栏中的既有缺口未扩展。若两个 pane 同时有本章 PDF，退出只保存当前聚焦/规则选中的那个 pane（与既有 `exitTargetOf` 一致）；非笔记焦点时的 `exitTargetOf` 既有语义未改。
+- 用户可见：分栏里点哪个 PDF 页，方向键就翻/滚哪一页；切换整页、返回章节或点聊天里的页码附件，也不会再把页码丢回旧的第 3 页。
+
+## T-20261216-05 · 高推理模型自主发现段落定义，并纳入既有 def 地址与笔记卡片
+
+- 入口：`src/host/definition-discovery.js`（新增纯模块：段落编号、发现提示、回复校验、原文提取与合并）；`src/host/note-task.js`（`NOTE_TASK_REASONING_EFFORT='high'`、`discoverProseDefinitions`、`includeDiscoveredInTaskScope`、生成提示要求补全后续自然段说明）；`src/host/note-card-reload.js`（`NOTE_RELOAD_REASONING_EFFORT='high'`，仍只做最小修正，不发现、不新增卡）。`test/definition-discovery.test.mjs` 为新增测试，`test/note-task.test.mjs`、`test/note-card-reload.test.mjs` 更新断言与端到端用例。
+- 原因：既有解析器只认编号标签及 `…的概念/的定义` 形式，普通自然段里的定义（如「如果…就称…为…」「称…为…」「…叫作…」）没有 def 地址，模型无法合法写卡。这次不按措辞关键词打补丁：每次 generate（整章/分节/`only` 补齐或重建）在主生成前调用一次高推理模型，仅由模型按语义选择尚未索引的连续自然段范围与短名（输入为真实章节/分节文本的 `P####` 段号与页码；模型不得写 statement、地址或页号）；程序逐字取原段落并按页生成 `source.theorems` 的既有 `def` 行（`def-prose-<sha256前12位>` 内容哈希 id，冲突加后缀；与原 statement/proofs 双向包含去重；按阅读顺序插入）。随后 `buildNoteIndex`、生成提示、校验、coverage、投影与 `toNotebookCards` 均沿用现有链，无需新家族/块类型/存储键。已有 definition/theorem 正文里的后续命名/定义说明段仍归该地址，生成提示要求整篇抄入，不拆成新定义。发现调用的无 llm、流错误、超时、取消、坏 JSON、未知段号、写源失败都静默跳过，不阻断主生成；单卡重载不发现；旧笔记不自动回填，需重新生成/补齐该节。
+- 契约：不改路由、事件、locale key、localStorage 键、package 配置；不新增 source 字段或 note 块类型，继续用既有 `source.theorems` 的 `def` 形状与 sanitizer。新增的是加法 `def-prose-*` 地址命名空间（与既有 `def-s*` 未编号定义形式同风格），原 `s-*`/`thm-*`/`def-s*`/`proof-*`/`step-*` 地址不动。两个后台常量从 low 改 high，仍只在模型声明支持时附加；generate 的定义发现与主生成共用该高推理模型路由，吸收/定位/答疑按钮仍走默认档。
+- 验证：`test/definition-discovery.test.mjs` 30/30；`test/note-task.test.mjs` 334/334（含高推理调用、真实原文/页/id 持久化、新定义写卡、发现失败不阻断、`only` 补齐、分节只收本节、二次生成不重复）；`test/note-card-reload.test.mjs` 100；`note-cards` 271、`note-projection` 343、`chapter-source` 154、`chapter-source-concept-defs` 13、`chapter-source-route` 47、`note-preview` 44 均 exit 0；`check-routes`、`arch-snapshot`（routes=127、zh=en=1499、localStorage=51、endpoints=107）、全部 host/node `--check` 与全仓 170/170 文件通过。
+- 风险/未覆盖：未调用真实模型、未真机手测；段落边界由模型判断，仍可能漏报或误报，Host 只能验证字数、段号、原文归属与去重，无法语义复核。一次只接受完整正文段范围（不选标题；跨标题拒绝）；合计超过既有 4000 字上限的定义会跳过而非截断。每次 generate（含重试/重建）都会再次调用 discovery，重复结果去重但增加时延与费用；发现结果写入派生 source 缓存，若 source 被整份重算/清空，要等下一次 generate 再发现。`note-task` 测试不证明真实模型一定发现某定义，只证明链路与防伪造边界。
+- 用户可见：书里用自然段下的定义（不一定有「定义 N」编号）也会经高推理模型识别为定义条目并生成定义卡；定义原文和页码由程序从书上抄取，不是模型编造。旧的已生成笔记不会自动补新定义，重新生成或补齐那一节后出现。
+
+## T-20261216-06 · 答疑文风不再模板化，歧义时先列 2–4 个选项确认问题
+
+- 入口：`src/client/shared/locale.js` 中英 `qaContract`；`src/client/features/chat/pane.js` 的 `FENCE_REMINDER_TEXT`、`QA_STYLE_HINTS` / `QA_STYLE_HINT_PREFIX` / `qaStyleHint` / `promptWithFenceReminder` 与 `sendDraft` 的 `vary` 参数（长文脉络轮 `vary:false`，长文细节 `internal` 原样发送）。测试：`test/chat-card.test.mjs` 338、`test/chat-pane.test.mjs` 409、`test/chat-longform.test.mjs` 67。
+- 原因：旧的唯一「语感正例」加逐字模板式开头要求，使模型反复照抄同一套起手句/连接词/句长；「信息不足只反问一句」又既没有给选项、又可能被模型当作随意道歉或猜测。本次保持答疑结构不变（第一句点清在问什么 → 直接给答案 → 一条链 → 每句自足 → 长度/公式/围栏协议），只放开表层写法：每轮可换起句形式、句长与衔接、独立公式排布、是否加粗那一个可选术语；明文禁止换答案、公式、符号、页码、结论、步骤链、长度与围栏。普通答疑每轮隐藏提醒里从 4 条白名单随机抽一条表层提示附带（可注入 rng，单次只有一个隐藏块，用户气泡剥除不变）；旧会话通过每轮提醒吃到，新会话由 seed + 提醒双覆盖。
+- 行为：不确定时先自查本章（`chapter_index`/`pdf_find`/`pdf_text`/`pdf_page`）；查不到或问题有歧义（哪一步/定理/符号、OCR 不清、两种理解答案不同）不猜、不答，直接在正文列 2–4 个具体编号选项（写清所指，最后请选择或补充）；这一轮是唯一允许编号列表的地方，不答选项、不输出 `pdfdesk-card` 围栏、不调用 `concept_mark`、不写文件；读者选后下一轮再完整作答并输出围栏。纯文本选项走现有聊天正文与发送，无按钮/路由/状态/schema；上下文能唯一确定的不要反问。
+- 契约：无新增或修改路由、事件名、locale key（仅改两个已有字符串值）、localStorage 键或包配置；无新 UI 组件/状态。`client.js` 重新构建（2531.4 KB），需重启 DSH。
+- 验证：`chat-card` 338（＋5 中英提示断言）、`chat-pane` 409（＋随机提示白名单/注入 rng/单隐藏块/`vary:false`/带页附件 `onOpenPage`）、`chat-longform` 67、`chat-question-inject`、`seed-attachments`、`session-modes`、`chat-slots`、`output-mode`、`client-modules`、`hook-bindings`、`arch-snapshot`（1499 键不变）与 `check-routes` 全 0；全仓 170/170 文件通过。`test/client-build.test.mjs` 重建后 16 通过。
+- 风险：随机只是提示词层（`session.prompt` 没有温度/seed 参数），仍依赖模型遵从；实际多样性需真机连续问 4–6 个同型题观察起手句/句长/连接词，且数学正确性、长度和围栏不回归。确认轮仍会出现既有「＋ 添加概念」入口（不调概念工具，不是卡片）；若读者整题复述可能触发既有解题 guard，确认即可。`tools/规范/02_答疑.md` 等书库工具链规范未改（不属本聊天主链路），以免扩大到书库安装副本。
+- 用户可见：答疑不再像同一模板复制，措辞、起句和句长会随题目自然变化，数学结论和长度边界不变；题意不明时不再硬猜，而是先列出 2–4 个具体理解让你选，确认后再作答。
+
+## 集成验证（2026-12-16，本轮多轨改动后）
+
+- 全仓 `test/*.test.mjs`：**170 个文件，170 通过，0 失败**（新增 `definition-discovery.test.mjs` 30 checks、`split-shortcuts.test.mjs` 22 checks）。
+- 关键回归：`chat-card` 338、`chat-pane` 409、`chat-longform` 67、`workspace-split` 336、`note-task` 334、`note-card-reload` 100、`definition-discovery` 30、`client-build` 16、`client-modules` 9、`hook-bindings` 33。
+- 守门：`arch-snapshot` → routes=127 / source=modules / prefix=2 / zh=en=1499 / localStorage=51 / endpoints=107；`check-routes` → 32 files / 36 context names；`shelf-tree` 68、`shelf-actions` 26、`settings-tabs` 25、`events` 23、`figure-types` 29、`tools` 13；`node --check` client/index/全部 host 与 `git diff --check`、外层 `check-keys`、`check-deps`、`release-guard-test` 全 0。
+- 环境/未覆盖：未在真实 DSH 重启手测，未调用真实模型；本轮方向键/页码/问答均为纯 Node 逻辑与源码接线验证（前轮答疑卡选择器的无头 Chrome 截图仍见 T-03）。`build-host-ui` 环境已知受限（esbuild JS API spawn EPERM），本轮未改 vendor/host-ui 源，`vendor/` 无 diff。

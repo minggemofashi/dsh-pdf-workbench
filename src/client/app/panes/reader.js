@@ -5,6 +5,7 @@
  */
 
 import { ReaderView } from '../../features/reader/reader.js'
+import { useSplitPaneShortcutScope } from '../../features/reader/panel.js'
 import { SplitWorkspace, bilingualActions, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
@@ -1243,6 +1244,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       })
 
       const showSplit = chapter.layout === LAYOUT_SPLIT && !tooNarrow
+      useSplitPaneShortcutScope(showSplit)
       const content = showSplit
         ? h(SplitWorkspace, {
           bookId,

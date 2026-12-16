@@ -1184,6 +1184,33 @@ ok('the qa contract bans lists, dashes and whole-sentence bold',
   zh.qaContract.includes('不列表、不用破折号') && zh.qaContract.includes('最多把一个术语加粗')
   && en.qaContract.includes('do not use lists or dashes') && en.qaContract.includes('bold at most one term')
   && !zh.qaContract.includes('（i）（ii）（iii）') && !en.qaContract.includes('(i)(ii)(iii)'))
+// 2026-12-16: same structure, wording is no longer a template — and an
+// ambiguous question becomes a 2–4-option confirmation turn instead of a guess
+// or a bare one-line question.
+ok('the qa contract allows surface variation without touching the answer',
+  zh.qaContract.includes('写法不设模板') && en.qaContract.includes('Style is not a template')
+  && zh.qaContract.includes('起句的形式') && zh.qaContract.includes('句子的长短与衔接')
+  && zh.qaContract.includes('哪些式子独立成行') && zh.qaContract.includes('是否加粗那一个术语')
+  && en.qaContract.includes('sentence length and linkage') && en.qaContract.includes('which formulas stand on their own line')
+  && zh.qaContract.includes('不能换的是答案、公式、符号、页码、结论、一条链、每句自足、只答被问的点与字数上限')
+  && en.qaContract.includes('Never vary the answer, formulas, symbols, page numbers, the claim, the one chain, self-contained sentences, the scope, or the length caps'))
+ok('the qa contract asks 2–4 numbered options when the question is ambiguous',
+  zh.qaContract.includes('不确定时（先查书再问）')
+  && zh.qaContract.includes('不猜、不答')
+  && zh.qaContract.includes('2–4 个具体选项')
+  && zh.qaContract.includes('确认轮是唯一允许编号列表的地方')
+  && en.qaContract.includes('When unsure (look it up first, then ask)')
+  && en.qaContract.includes('do not guess and do not answer')
+  && en.qaContract.includes('2–4 concrete options')
+  && en.qaContract.includes('the confirmation turn is the only place a numbered list is allowed'))
+ok('the confirmation turn answers nothing, keeps no card fence and scans no concepts',
+  zh.qaContract.includes('不回答任何一项，不写 pdfdesk-card 围栏，不调用 concept_mark')
+  && en.qaContract.includes('answer none of the options, write no pdfdesk-card fence, do not call concept_mark'))
+ok('the old one-line clarification wording is gone from both qa contracts',
+  !zh.qaContract.includes('信息不足只反问一句') && !en.qaContract.includes('If information is missing, ask one short question'))
+ok('the no-list rule names the confirmation turn as its only exception',
+  zh.qaContract.includes('不列表、不用破折号（唯一例外见「不确定时」）')
+  && en.qaContract.includes('do not use lists or dashes (the one exception is the confirmation turn below)'))
 ok('the exercise contract asks for the scaffold key in both languages',
   zh.exerciseContract.includes('"scaffold"') && en.exerciseContract.includes('"scaffold"'))
 ok('the exercise contract names the three modes and the three step fields in both languages',
