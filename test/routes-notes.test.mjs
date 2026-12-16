@@ -135,6 +135,8 @@ try {
   const archivedBranches = []
   /** The one short session `/pdfdesk/intent` created, for the fake log to answer. */
   let intentSessionId = ''
+  /** Every `agents.create` call, so a passthrough test can prove no branch opened. */
+  let sessionCreates = 0
   /** The handler under test, or null when construction failed. */
   let handler = null
   /** Why construction failed, for the assertion above it. */
@@ -157,6 +159,7 @@ try {
         agents: {
           get: () => null,
           async create(createOptions) {
+            sessionCreates += 1
             intentSessionId = createOptions.sessionId
             return {
               agent: { followup() {}, whenIdle: async () => {}, cancel() {} },
@@ -956,6 +959,63 @@ try {
       onlyUnknown.status === 400 && onlyUnknown.json?.error?.code === 'bad-only'
       && String(onlyUnknown.json?.error?.message).includes('thm-not-in-this-chapter'),
       onlyUnknown.json)
+
+    // ------------------------------------------- fillEmpty passthrough --
+    // 「填入全文的空卡片」 is the same generate endpoint with fillEmpty:true.
+    // A notebook that already covers every expected address must end done
+    // without opening a session, sending a prompt or calling a model — an
+    // ordinary generate would open a branch and fail on the empty fake log.
+    // So that outcome is the runtime proof this field crossed the route.
+    const sessionsBeforeFill = sessionCreates
+    await seedNotebook([
+      {
+        id: 'card-thm-thm-1.1',
+        address: 'thm-thm-1.1',
+        kind: 'theorem',
+        blocks: [{ id: 'blk-1', type: 'guide-card', fields: { name: '已有卡' }, text: '已有正文' }],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+      {
+        id: 'card-thm-ex-1',
+        address: 'thm-ex-1',
+        kind: 'example',
+        blocks: [{ id: 'blk-2', type: 'guide-card', fields: { name: '已有例' }, text: '已有正文' }],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+    ])
+    const fillAnswer = await call('POST', '/pdfdesk/note-task', {
+      kind: 'generate', book: 'book1', code: 'c01', fillEmpty: true,
+    })
+    let fillTask = null
+    let fillLog = null
+    if (fillAnswer.status === 202 && typeof fillAnswer.json?.taskId === 'string') {
+      const fillId = encodeURIComponent(fillAnswer.json.taskId)
+      for (let attempt = 0; attempt < 80; attempt += 1) {
+        const read = await call('GET', `/pdfdesk/note-task?task=${fillId}&log=1`)
+        fillTask = read.json?.task ?? null
+        fillLog = read.json?.log ?? null
+        if (fillTask !== null && ['done', 'failed', 'cancelled'].includes(fillTask.state)
+          && fillLog !== null) break
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      // The single-flight slot is freed in the runner's finally, just after
+      // the terminal state is visible; let it settle before the next start.
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    ok('note-task forwards fillEmpty: a fully covered chapter ends done with no session or prompt',
+      fillAnswer.status === 202 && fillTask?.state === 'done'
+      && fillTask.coverage?.expected === 2 && fillTask.coverage?.written === 2
+      && fillTask.coverage?.missing?.length === 0
+      && fillLog?.prompt === ''
+      && sessionCreates === sessionsBeforeFill
+      && Array.isArray(fillTask.process?.notes)
+      && fillTask.process.notes.some(note => note.text.includes('本章没有需要填写的空卡片')),
+      { status: fillAnswer.status, coverage: fillTask?.coverage, prompt: fillLog?.prompt,
+        sessions: [sessionsBeforeFill, sessionCreates], notes: fillTask?.process?.notes })
 
     // ------------------------------------ the answer card's empty address --
     // The model writes `"address":""` when the turn named no printed item.

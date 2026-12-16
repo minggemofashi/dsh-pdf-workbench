@@ -919,7 +919,9 @@ function addressLine(address, entry) {
  * @param {{ source: object, bookTitle: string, chapterTitle: string, scan: boolean,
  *   section?: { id: string, number: string, title: string, page: number, pageEnd: number } | null,
  *   sectionText?: boolean, sectionMissing?: { from: number, to: number } | null,
- *   only?: string[] }} input - the chapter, optional section and optional `only` addresses.
+ *   only?: string[], done?: string[], existing?: string[] }} input - the chapter, optional section,
+ *   optional `only` addresses, the addresses already in this run's draft, and the
+ *   addresses whose stored card is left untouched by 「填入空卡片」.
  * @returns {{ prompt: string, addresses: number, listed: number }} the prompt and index sizes.
  */
 export function noteTaskPrompt(input) {
@@ -930,6 +932,8 @@ export function noteTaskPrompt(input) {
   // "no restriction", exactly like an absent one.
   const only = Array.isArray(input.only) && input.only.length > 0 ? new Set(input.only) : null
   const done = new Set((Array.isArray(input.done) ? input.done : [])
+    .filter(address => typeof address === 'string' && address !== ''))
+  const existing = new Set((Array.isArray(input.existing) ? input.existing : [])
     .filter(address => typeof address === 'string' && address !== ''))
   const allowed = section === null
     ? null
@@ -943,6 +947,7 @@ export function noteTaskPrompt(input) {
     if (allowed !== null && !allowed.has(address)) continue
     if (only !== null && !only.has(address)) continue
     if (done.has(address)) continue
+    if (existing.has(address)) continue
     // 2026-12-14: an exercise address gets no card at all. 习题 live on their
     // 「习题一」 product page, which the exercise session generates; the note task
     // used to list them and ask for a 解题思路 derivation, which the reader saw
@@ -973,9 +978,16 @@ export function noteTaskPrompt(input) {
   const missingTo = input.sectionMissing === null || input.sectionMissing === undefined
     ? 0
     : Math.max(missingFrom, Math.round(Number(input.sectionMissing.to)) || missingFrom)
+  // An `only` list may still name an address this fill run keeps; those kept
+  // addresses and their content must stay out of the prompt entirely.
+  const onlyLabel = only === null ? null : [...only].filter(address => !existing.has(address))
   const head = [
-    ...(only === null ? [] : [`本次只补这些地址：${[...only].join('、')}；其它地址一个都不要写。`]),
+    ...(onlyLabel === null || onlyLabel.length === 0
+      ? []
+      : [`本次只补这些地址：${onlyLabel.join('、')}；其它地址一个都不要写。`]),
     ...(done.size === 0 ? [] : [`这些地址的卡片已经收下，不要重写：${[...done].join('、')}。只处理下面索引里剩余的地址。`]),
+    // 「填入空卡片」的已有卡地址不进地址索引（下面的 `existing` 过滤）；也不在
+    // 提示里逐个点名——它们的地址和正文都不该再占模型的注意力。
     '你在为一章数学书生成笔记卡片。使用 note_cards_put 工具分批提交：每次 1–8 张，参数形状是 {"cards":[{"address":"...","blocks":[...]}]}。不要等最后再输出整批 JSONL，也不要在最终正文重复已提交的卡片，不要写文件或 Markdown 围栏。',
     'Host 会立即校验并保留通过的部分，然后告诉你还剩哪些地址。被退回的只修那一张；已收下的不要重交。把所有要写的卡片提交完，再用一两句话说明结束。',
     'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会被退回）。',
@@ -1590,6 +1602,92 @@ function expectedNoteAddressesOf(task) {
 }
 
 /**
+ * Whether one stored card already carries a guide-card with content. This is
+ * the additive definition used by 「填入空卡片」: it never inspects/reworks a
+ * card that already has its explanation. A guide-gap-only card still counts as
+ * empty for this purpose.
+ *
+ * The stored shape is the notebook store's, not the route payload's: a live
+ * card has `deletedAt: null` (never a missing key) and its blocks carry
+ * `type: 'guide-card'` with `text` and/or `fields` (`name` + body). Both the
+ * current `name`+`text`/`example` shape and the older condition/conclusion
+ * fields are real explanations, so any non-blank text/field counts; only a
+ * completely blank guide-card (which the card validator refuses to write) is
+ * empty.
+ * @param {object} card - one notebook card.
+ * @returns {boolean} true when a live card with a non-blank guide-card exists.
+ */
+function hasGuideCard(card) {
+  if (!isRecord(card) || (card.deletedAt !== null && card.deletedAt !== undefined)) return false
+  const blocks = Array.isArray(card.blocks) ? card.blocks : []
+  return blocks.some(block => {
+    if (!isRecord(block) || block.type !== 'guide-card') return false
+    if (typeof block.text === 'string' && block.text.trim() !== '') return true
+    const fields = isRecord(block.fields) ? block.fields : {}
+    // `name` alone is only a heading, not an answer. Legacy four-field cards
+    // have no name/text (condition/conclusion/...), and an example card has
+    // `example`; both still count through this content check.
+    return Object.keys(fields).some(key => key !== 'name'
+      && typeof fields[key] === 'string' && fields[key].trim() !== '')
+  })
+}
+
+/**
+ * Whether one stored card was pruned out of the polished note page (`hidden`
+ * downgrade or the `deletedAt` tombstone). 「填入空卡片」 leaves such addresses
+ * alone: generation preserves both tombstones and never resurrects a card, so
+ * writing one would stay invisible and only claim coverage. The reader restores
+ * a pruned card explicitly; filling others must not undo that decision.
+ * @param {object} card - one notebook card.
+ * @returns {boolean} true when the card is hidden or tombstoned.
+ */
+function isPrunedCard(card) {
+  return isRecord(card)
+    && (card.hidden === true || (card.deletedAt !== null && card.deletedAt !== undefined))
+}
+
+/**
+ * Existing guide-card addresses which a fill-empty run must leave untouched.
+ * Unknown/prose addresses not expected in this run are ignored, as are pruned
+ * cards (they are already handled, not empty work the run may write).
+ * @param {object} task - the running task (already scoped).
+ * @returns {Promise<string[]>} covered expected addresses in reading order.
+ */
+async function existingGuideAddressesOf(task) {
+  let notebook
+  try {
+    notebook = await readNotebook(task.library, task.book, task.code)
+  } catch {
+    return []
+  }
+  const cards = isRecord(notebook) && Array.isArray(notebook.cards) ? notebook.cards : []
+  const covered = new Set()
+  for (const card of cards) {
+    if ((hasGuideCard(card) || isPrunedCard(card)) && typeof card.address === 'string') covered.add(card.address)
+  }
+  return expectedNoteAddressesOf(task).filter(address => covered.has(address))
+}
+
+/**
+ * Drop restored drafts whose address the notebook already answers with a card.
+ * A resumed fill-empty run must never rewrite a usable card that appeared after
+ * the draft was accepted (the reader may have generated or restored it since).
+ * @param {object} task - the running task; `reusedAddresses` is already known.
+ * @returns {void}
+ */
+function dropReusedDrafts(task) {
+  if (!Array.isArray(task.stagedCards)) return
+  const reused = new Set(Array.isArray(task.reusedAddresses) ? task.reusedAddresses : [])
+  if (reused.size === 0) return
+  const kept = task.stagedCards.filter(card => !reused.has(card.address))
+  if (kept.length === task.stagedCards.length) return
+  task.stagedCards = kept
+  task.cards = publicCards(kept)
+  if (isRecord(task.process)) task.process.draftCount = kept.length
+  task.progress = noteProgress(typeof task.output === 'string' ? task.output : '', kept.length)
+}
+
+/**
  * What one generation run was supposed to write, and what it actually did.
  * @param {object} task - the running task.
  * @param {string[]} writtenAddresses - addresses whose cards were written.
@@ -1800,12 +1898,18 @@ export function submitNoteCards(sessionId, args) {
   const input = Array.isArray(record.cards) ? record.cards : null
   const expected = expectedNoteAddressesOf(task)
   task.process.total = expected.length
-  const remainingBefore = expected.filter(address => !task.stagedCards.some(card => card.address === address))
+  // 「填入空卡片」: the cards kept by the notebook are not work the model still
+  // owes, so the remaining list and the draft denominator only count targets.
+  const reused = task.fillEmpty === true && Array.isArray(task.reusedAddresses)
+    ? new Set(task.reusedAddresses)
+    : null
+  const targets = reused === null ? expected : expected.filter(address => !reused.has(address))
+  const remainingBefore = targets.filter(address => !task.stagedCards.some(card => card.address === address))
   if (input === null || input.length === 0) {
     return {
       ok: false,
       error: 'cards 必须是非空数组，每项为 {"address":"…","blocks":[…]}。',
-      accepted: 0, rejected: [], draftCount: task.stagedCards.length, total: expected.length,
+      accepted: 0, rejected: [], draftCount: task.stagedCards.length, total: targets.length,
       remainingCount: remainingBefore.length, remainingSample: remainingBefore.slice(0, 12),
     }
   }
@@ -1813,7 +1917,7 @@ export function submitNoteCards(sessionId, args) {
     return {
       ok: false,
       error: `一次最多提交 ${NOTE_CARD_BATCH_MAX} 张；请把这一批拆小。`,
-      accepted: 0, rejected: [], draftCount: task.stagedCards.length, total: expected.length,
+      accepted: 0, rejected: [], draftCount: task.stagedCards.length, total: targets.length,
       remainingCount: remainingBefore.length, remainingSample: remainingBefore.slice(0, 12),
     }
   }
@@ -1842,6 +1946,13 @@ export function submitNoteCards(sessionId, args) {
       })
       continue
     }
+    if (reused !== null && reused.has(card.address)) {
+      rejected.push({
+        index: index + 1, address: card.address, code: 'out-of-scope',
+        message: '这个地址已有卡片，本次只填空卡片，不要重写它。',
+      })
+      continue
+    }
     const at = task.stagedCards.findIndex(item => item.address === card.address)
     let stored = card
     if (at >= 0) {
@@ -1857,22 +1968,22 @@ export function submitNoteCards(sessionId, args) {
   task.cards = publicCards(task.stagedCards)
   task.progress = noteProgress(typeof task.output === 'string' ? task.output : '', task.stagedCards.length)
   if (accepted.length > 0) {
-    noteProcessEvent(task, `收下 ${accepted.length} 张草稿（当前 ${task.stagedCards.length}/${expected.length}）`)
+    noteProcessEvent(task, `收下 ${accepted.length} 张草稿（当前 ${task.stagedCards.length}/${targets.length}）`)
   }
   if (rejected.length > 0) noteProcessEvent(task, `退回 ${rejected.length} 张卡片，等待模型修正`)
   const have = new Set(task.stagedCards.map(card => card.address))
-  const remaining = expected.filter(address => !have.has(address))
+  const remaining = targets.filter(address => !have.has(address))
   return {
     ok: rejected.length === 0,
     accepted: accepted.length,
     updated,
     rejected,
     draftCount: task.stagedCards.length,
-    total: expected.length,
+    total: targets.length,
     remainingCount: remaining.length,
     remainingSample: remaining.slice(0, 12),
     message: rejected.length === 0
-      ? `已收下 ${accepted.length} 张；草稿 ${task.stagedCards.length}/${expected.length}。`
+      ? `已收下 ${accepted.length} 张；草稿 ${task.stagedCards.length}/${targets.length}。`
       : `收下 ${accepted.length} 张，退回 ${rejected.length} 张；只修正退回的卡片后继续。`,
   }
 }
@@ -2690,6 +2801,29 @@ async function runTask(task) {
     // must not create a branch at all; one that lands during the read below
     // still stops before the branch is asked for.
     throwIfCancelled(task)
+    // 「填入空卡片」 is intentionally additive: every address which already has
+    // a usable guide-card is left untouched and never sent to the model. The
+    // check comes BEFORE discovery: a chapter with no empty card finishes here
+    // without spending a discovery model call on work it cannot use.
+    if (task.fillEmpty === true) {
+      task.reusedAddresses = await existingGuideAddressesOf(task)
+      dropReusedDrafts(task)
+      const expected = expectedNoteAddressesOf(task)
+      if (isRecord(task.process)) task.process.total = expected.length
+      const covered = new Set(task.reusedAddresses)
+      for (const card of task.stagedCards) covered.add(card.address)
+      const remaining = expected.filter(address => !covered.has(address))
+      if (remaining.length === 0 && task.stagedCards.length === 0) {
+        task.coverage = coverageOf(task, task.reusedAddresses)
+        task.endedAt = Date.now()
+        task.state = 'done'
+        beginNoteStage(task, 'discover')
+        endNoteStage(task, 'discover', 'skipped', '没有空卡片，未扫描定义')
+        if (isRecord(task.process)) task.process.phase = 'done'
+        noteProcessEvent(task, '本章没有需要填写的空卡片')
+        return
+      }
+    }
     // One separate high-reasoning pass looks for definitions stated in prose.
     // Its result is an additive source record, so a failure here must never
     // block the ordinary generation; cancellation still stops the run before
@@ -2706,6 +2840,30 @@ async function runTask(task) {
     // Discovery may add definition addresses inside this run's scope; the
     // progress denominator must follow the source the prompt is about to send.
     if (isRecord(task.process)) task.process.total = expectedNoteAddressesOf(task).length
+    throwIfCancelled(task)
+    // Discovery can add definition rows inside this run's scope and the fresh
+    // source may expose a card the pre-check did not see. Recompute what the
+    // notebook already answers before the main prompt is built.
+    if (task.fillEmpty === true) {
+      const reused = await existingGuideAddressesOf(task)
+      task.reusedAddresses = reused
+      dropReusedDrafts(task)
+      const expected = expectedNoteAddressesOf(task)
+      if (isRecord(task.process)) task.process.total = expected.length
+      const covered = new Set(reused)
+      for (const card of task.stagedCards) covered.add(card.address)
+      const remaining = expected.filter(address => !covered.has(address))
+      if (reused.length > 0) noteProcessEvent(task, `保留 ${reused.length} 张已有卡片，不重写`)
+      if (remaining.length === 0 && task.stagedCards.length === 0) {
+        task.coverage = coverageOf(task, reused)
+        task.endedAt = Date.now()
+        task.state = 'done'
+        if (isRecord(task.process)) task.process.phase = 'done'
+        noteProcessEvent(task, '本章没有需要填写的空卡片')
+        return
+      }
+      noteProcessEvent(task, `本次只填 ${remaining.length} 个空卡片`)
+    }
     throwIfCancelled(task)
     beginNoteStage(task, 'prepare')
     // A chat click between the preflight and the run may have forked a branch;
@@ -2848,6 +3006,7 @@ async function runTask(task) {
         : null,
       only: task.only,
       done: task.stagedCards.map(card => card.address),
+      existing: task.reusedAddresses,
     })
     task.prompt = built.prompt
     task.section = {
@@ -2962,15 +3121,25 @@ async function runTask(task) {
     // of landing in that section's notebook; when the whole answer missed the
     // scope, the task fails so the tab never claims 「笔记已生成」 over an empty
     // write.
+    // 「填入空卡片」 keeps the cards the notebook already has: a model that
+    // ignores the reduced index and writes one of those addresses anyway must
+    // not touch that card (its guide-card would be kept but a guide-gap would
+    // append). Drop such cards before the write, like any out-of-scope address.
+    const keptAddresses = task.fillEmpty === true && Array.isArray(task.reusedAddresses)
+      ? new Set(task.reusedAddresses)
+      : null
     const owned = scopedCards(task, verdict.cards)
-    if (task.sectionAddresses instanceof Set && owned.length < verdict.cards.length) {
+      .filter(card => keptAddresses === null || !keptAddresses.has(card.address))
+    if (owned.length < verdict.cards.length) {
       const dropped = verdict.cards.filter(card => !owned.includes(card))
       task.warnings = [
         ...(Array.isArray(task.warnings) ? task.warnings : []),
         ...dropped.map(card => ({
           line: card.line,
           address: card.address,
-          code: task.target !== null ? 'other-section' : 'out-of-scope',
+          code: task.target !== null && !(keptAddresses !== null && keptAddresses.has(card.address))
+            ? 'other-section'
+            : 'out-of-scope',
         })),
       ]
     }
@@ -2979,12 +3148,15 @@ async function runTask(task) {
         ? `模型只写了其它节的卡片（本次只做 ${sectionLabelOf(task.target)}），没有写入任何内容`
         : '模型只写了本次范围外的地址，没有写入任何内容')
     }
+    if (keptAddresses !== null && owned.length === 0 && verdict.cards.length > 0) {
+      throw taskFailure('bad-cards', '模型只写了已有卡片的地址，本次的空卡片没有写入')
+    }
     accepted = owned.length
     endNoteStage(task, 'validate', 'done')
     beginNoteStage(task, 'write')
     const now = Date.now()
     const inputs = toNotebookCards(owned, task.source, { sessionId, createdAt: now })
-    const replaceGuides = task.replace === true
+    const regenerateGuides = task.replace === true
     let notebook = await readNotebook(library, book, code)
     let next = notebook
     for (const input of inputs) {
@@ -2998,6 +3170,13 @@ async function runTask(task) {
           .filter(block => isRecord(block) && NOTE_TASK_BLOCK_TYPES.has(String(block.type))),
       }
       if (wanted.blocks.length === 0) continue
+      // A fill-empty target may be a live card whose only guide-card is a
+      // heading with no answer (or an empty shell). It has no usable content to
+      // preserve, so let this answer's guide-card replace that empty slot;
+      // otherwise blocksToAdd would skip it and the target would stay empty.
+      // Kept cards are excluded from `owned` before reaching this loop.
+      const replaceGuides = regenerateGuides
+        || (task.fillEmpty === true && !hasGuideCard(cardOf(next, wanted.address)))
       const blocks = blocksToAdd(next, wanted, replaceGuides)
       if (blocks.length === 0) continue
       next = replaceGuides
@@ -3014,7 +3193,10 @@ async function runTask(task) {
       await writeNotebook(library, book, code, next)
     }
     task.endedAt = Date.now()
-    task.coverage = coverageOf(task, [...writtenAddresses])
+    task.coverage = coverageOf(task, [
+      ...writtenAddresses,
+      ...(Array.isArray(task.reusedAddresses) ? task.reusedAddresses : []),
+    ])
     task.state = 'done'
     endNoteStage(task, 'write', 'done')
     task.process.phase = 'done'
@@ -3041,7 +3223,7 @@ async function runTask(task) {
     }
     // Nothing reached the notebook on a failed/cancelled run: the expected set
     // is still known, so the coverage names every address the run owed.
-    task.coverage = coverageOf(task, [])
+    task.coverage = coverageOf(task, task.fillEmpty === true && Array.isArray(task.reusedAddresses) ? task.reusedAddresses : [])
     if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
   } finally {
     // Covers success, failure, cancellation and timeout alike: a finished task
@@ -4380,9 +4562,17 @@ async function discoverProseDefinitions(task) {
   const model = isRecord(task.model) ? task.model : null
   if (llm === null || typeof llm.stream !== 'function' || model === null
     || typeof model.provider !== 'string' || typeof model.model !== 'string') return
-  const cacheKey = definitionDiscoveryCacheKey({ text: task.chapterText, model })
+  const discoveryText = typeof task.discoveryText === 'string' ? task.discoveryText : task.chapterText
+  if (discoveryText.trim() === '') {
+    noteProcessEvent(task, '本节没有可单独扫描的原文，跳过定义发现，不扫描整章')
+    endNoteStage(task, 'discover', 'skipped', '只扫描本节，缺原文')
+    return
+  }
+  const cacheKey = definitionDiscoveryCacheKey({ text: discoveryText, model })
+  const fullKey = typeof task.fullDiscoveryKey === 'string' ? task.fullDiscoveryKey : ''
   const cached = Array.isArray(task.source.definitionScans)
-    ? task.source.definitionScans.find(item => isRecord(item) && item.key === cacheKey)
+    ? task.source.definitionScans.find(item => isRecord(item)
+      && (item.key === cacheKey || (fullKey !== '' && item.key === fullKey)))
     : undefined
   if (cached !== undefined) {
     noteProcessEvent(task, '段落定义发现：原文与模型都没变，复用上次扫描，不再调用模型')
@@ -4391,7 +4581,7 @@ async function discoverProseDefinitions(task) {
   }
   const prompt = definitionDiscoveryPrompt({
     source: task.source,
-    text: task.chapterText,
+    text: discoveryText,
     bookTitle: task.bookTitle,
     chapterTitle: task.chapterTitle,
   })
@@ -4464,7 +4654,7 @@ async function discoverProseDefinitions(task) {
     // The task's prepared source is already a valid base.
   }
   if (task.cancelRequested === true) return
-  const applied = applyDefinitionDiscovery(base, task.chapterText, output)
+  const applied = applyDefinitionDiscovery(base, discoveryText, output)
   if (applied.ok !== true) return
   if (task.cancelRequested === true) return
   const scans = [
@@ -4550,6 +4740,10 @@ async function beginNoteTask(input) {
     return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再生成笔记')
   }
   model = await withNoteTaskReasoning(services, model)
+  // A full-chapter scan also covers every section; keep its cache key so a
+  // section run can reuse that older whole-chapter result instead of paying
+  // for the same scan again.
+  const fullDiscoveryKey = definitionDiscoveryCacheKey({ text: chapterText, model })
   // 4. The address space. Building it may write the derived source record,
   //    exactly like the read-only chapter-source route would on its next read.
   const prepared = await ensureTaskSource({
@@ -4634,6 +4828,17 @@ async function beginNoteTask(input) {
       scanSection = await readSectionScanText(library.libraryDir, book, code, { ...chosen, text: chapterText }, target)
     }
   }
+  // Definition discovery must see the same slice as this run, never the whole
+  // chapter for a section task. A scan section keeps its literal pages in
+  // `scanSection`; without a usable local slice discovery is skipped rather
+  // than persisting definitions which this run cannot card (they would show
+  // up as 「待写」 in some other section).
+  let discoveryText = chapterText
+  if (target !== null) {
+    if (!chosen.scan) discoveryText = slice === 'pages' ? sectionText : ''
+    else discoveryText = scanSection !== null && isRecord(scanSection) && typeof scanSection.text === 'string'
+      ? scanSection.text : ''
+  }
   // `only` and the section window intersect: a run that asked for both may
   // write only the addresses in both. A section run whose intersection is empty
   // would prompt for nothing and only fail after a full model call, so it is
@@ -4664,7 +4869,10 @@ async function beginNoteTask(input) {
     // An explicit regeneration replaces the guide classes this answer writes
     // instead of only filling the classes the card is missing. The route
     // defaults it to false, so an older client keeps the additive merge.
-    replace: input.replace === true,
+    replace: input.fillEmpty === true ? false : input.replace === true,
+    fillEmpty: input.fillEmpty === true,
+    fullDiscoveryKey,
+    reusedAddresses: [],
     state: 'waiting',
     startedAt: Date.now(),
     endedAt: undefined,
@@ -4687,6 +4895,7 @@ async function beginNoteTask(input) {
     scanMap,
     scanSection,
     chapterText: sectionText,
+    discoveryText,
     bookTitle: typeof input.bookTitle === 'string' ? input.bookTitle : '',
     chapterTitle: typeof input.chapterTitle === 'string' ? input.chapterTitle : '',
     library,

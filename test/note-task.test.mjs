@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
-import { applyDefinitionDiscovery } from '../src/host/definition-discovery.js'
+import { applyDefinitionDiscovery, definitionDiscoveryCacheKey } from '../src/host/definition-discovery.js'
 import { resolveChapter } from '../src/host/artifacts.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
@@ -249,6 +249,58 @@ const PROSE_SECTION_CARD = JSON.stringify({
 })
 
 /**
+ * 2026-12-16: a scan chapter with one unlabelled prose definition on each of
+ * its two pages. The OCR markdown is exactly what formatOcrMarkdown emits —
+ * page markers plus the page body — so a section's `scanSection.text` is the
+ * first page block below.
+ */
+const PROSE_SCAN_P1 = [
+  '## 1.1 域扩张',
+  '',
+  '如果 $E$ 是 $F$ 的扩域，且 $E/F$ 是代数扩张，那么就称 $E$ 为 $F$ 的代数扩域。',
+  '',
+  '定理 1.1 设 $F$ 是域，则存在 $F$ 的代数闭包。',
+].join('\n')
+const PROSE_SCAN_P2 = [
+  '## 1.2 可分扩张',
+  '',
+  '如果域扩张没有重根，那么就称这个扩张为可分扩张。',
+  '',
+  '定理 1.2 每个特征零域上的代数扩张都是可分的。',
+].join('\n')
+const PROSE_SCAN_FULL = `## 第 1 页\n\n${PROSE_SCAN_P1}\n\n## 第 2 页\n\n${PROSE_SCAN_P2}`
+const PROSE_SCAN_SECTION1 = `## 第 1 页\n\n${PROSE_SCAN_P1}`
+const PROSE_SCAN_SECTION2 = `## 第 2 页\n\n${PROSE_SCAN_P2}`
+const PROSE_SCAN_REPLY = JSON.stringify({
+  definitions: [
+    { start: 'P0001', end: 'P0001', name: '代数扩域' },
+    { start: 'P0003', end: 'P0003', name: '可分扩张' },
+  ],
+})
+const PROSE_SCAN_SECTION2_REPLY = JSON.stringify({
+  definitions: [{ start: 'P0001', end: 'P0001', name: '可分扩张' }],
+})
+const PROSE_SCAN_PARSED_FULL = applyDefinitionDiscovery(
+  buildSourceRecord({ book: 'book1', code: 'c33', text: PROSE_SCAN_FULL, provider: 'ocr', quality: 'ok', pdf: null }),
+  PROSE_SCAN_FULL,
+  PROSE_SCAN_REPLY,
+)
+const PROSE_SCAN_FULL_DEF1 = PROSE_SCAN_PARSED_FULL.addedAddresses[0]
+const PROSE_SCAN_FULL_DEF2 = PROSE_SCAN_PARSED_FULL.addedAddresses[1]
+const PROSE_SCAN_SECTION1_PARSED = applyDefinitionDiscovery(
+  buildSourceRecord({ book: 'book1', code: 'c33', text: PROSE_SCAN_SECTION1, provider: 'ocr', quality: 'ok', pdf: null }),
+  PROSE_SCAN_SECTION1,
+  JSON.stringify({ definitions: [{ start: 'P0001', end: 'P0001', name: '代数扩域' }] }),
+)
+const PROSE_SCAN_SECTION1_DEF = PROSE_SCAN_SECTION1_PARSED.addedAddresses[0]
+const PROSE_SCAN_SECTION2_PARSED = applyDefinitionDiscovery(
+  buildSourceRecord({ book: 'book1', code: 'c33', text: PROSE_SCAN_SECTION2, provider: 'ocr', quality: 'ok', pdf: null }),
+  PROSE_SCAN_SECTION2,
+  PROSE_SCAN_SECTION2_REPLY,
+)
+const PROSE_SCAN_SECTION2_DEF = PROSE_SCAN_SECTION2_PARSED.addedAddresses[0]
+
+/**
  * A slide-shaped chapter (2026-12-15): only `18-1`-style section numbers,
  * a contents page, and almost no theorem labels. The reading-unit layer has
  * to find the two sections and give each page group a point address.
@@ -340,7 +392,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24', 'c25', 'c26', 'c27', 'c28', 'c29', 'c30', 'c31', 'c32']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24', 'c25', 'c26', 'c27', 'c28', 'c29', 'c30', 'c31', 'c32', 'c33', 'c34', 'c35', 'c37', 'c38', 'c39']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -410,6 +462,15 @@ const chapterTexts = {
   c30: GOOD_TEXT,
   c31: GOOD_TEXT,
   c32: PROSE_DEFINITION_TEXT,
+  // c33: a scan chapter whose OCR pages each open with a prose definition —
+  // the section-scoped discovery fixtures (its OCR is set up below).
+  c33: SCAN_TEXT,
+  // c34–c39: 「填入空卡片」 fixtures (source records are seeded per case).
+  c34: PROSE_DEFINITION_TEXT,
+  c35: PROSE_SECTION_TEXT,
+  c37: PROSE_DEFINITION_TEXT,
+  c38: PROSE_SECTION_TEXT,
+  c39: PROSE_SECTION_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -500,6 +561,28 @@ await writeSource(library, 'book1', 'c17', buildSourceRecord({
   quality: 'ok',
   pdf: null,
 }))
+
+/* c33: a scan chapter whose two OCR pages each open with a prose definition. */
+const c33info = await stat(pdfPaths.c33)
+const c33Ocr = {
+  version: 1,
+  engine: { id: 'deepseek-ocr', mode: 'text_recognition', api: 'v1/tools/ocr' },
+  pdf: { size: c33info.size, mtimeMs: Math.round(c33info.mtimeMs), pages: 2 },
+  quality: { text: 'ocr', coverage: 1, needsReview: [] },
+  pages: [
+    { n: 1, text: PROSE_SCAN_P1, chars: PROSE_SCAN_P1.length },
+    { n: 2, text: PROSE_SCAN_P2, chars: PROSE_SCAN_P2.length },
+  ],
+}
+await writeOcr(ocrPaths(libraryDir, 'book1', 'c33'), c33Ocr, formatOcrMarkdown(c33Ocr))
+await writeChapterSessions(libraryDir, 'book1', 'c33', {
+  format: CHAPTER_SESSIONS_FORMAT,
+  base: { id: 'base-c33', atSeq: 3 },
+  pdf: { size: c33info.size, mtimeMs: Math.round(c33info.mtimeMs) },
+  branches: {},
+  scan: true,
+  scanText: '## 章节地图\n1.1 域扩张：p1，代数扩域。\n1.2 可分扩张：p2，可分扩张。',
+})
 
 
 /* -------------------------------------------------------- fake host -- */
@@ -3463,6 +3546,537 @@ ok('a rerun fills missing classes without duplicating the first block',
     task.state === 'done' && task.coverage?.expected === 2 && task.coverage?.written === 1
     && notebook.cards.some(card => card.address === PROSE_SECTION_DEF1)
     && !notebook.cards.some(card => card.address === PROSE_SECTION_DEF2), task.coverage)
+}
+
+/* -------------------- 2026-12-16: scan-section discovery is section-local -------------------- */
+{
+  const calls = []
+  const harnessFor = output => makeHarness({
+    output,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_SCAN_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const guide = (address, name, text) => JSON.stringify({
+    address, blocks: [{ type: 'guide-card', fields: { name }, text }],
+  })
+  const section1Def = PROSE_SCAN_SECTION1_PARSED.added[0]
+  const section2Def = PROSE_SCAN_SECTION2_PARSED.added[0]
+  const section1Output = [
+    guide('thm-thm-1.1', '代数闭包', '设 $F$ 是域，则存在 $F$ 的代数闭包。'),
+    guide(section1Def.id, '代数扩域', section1Def.statement),
+  ].join('\n')
+  const section2Output = [
+    guide('thm-thm-1.2', '可分扩张', '每个特征零域上的代数扩张都是可分的。'),
+    guide(section2Def.id, '可分扩张', section2Def.statement),
+  ].join('\n')
+  const fullOutput = [
+    guide('thm-thm-1.1', '代数闭包', '设 $F$ 是域，则存在 $F$ 的代数闭包。'),
+    guide('thm-thm-1.2', '可分扩张', '每个特征零域上的代数扩张都是可分的。'),
+    guide(PROSE_SCAN_FULL_DEF1, '代数扩域', PROSE_SCAN_SECTION1_PARSED.added[0].statement),
+    guide(PROSE_SCAN_FULL_DEF2, '可分扩张', section2Def.statement),
+  ].join('\n')
+  ok('the scan fixture addresses are stable across whole and section scopes',
+    PROSE_SCAN_FULL_DEF1 === section1Def.id && PROSE_SCAN_FULL_DEF2 === section2Def.id
+    && section1Def.page === 1 && section2Def.page === 2,
+    { full: [PROSE_SCAN_FULL_DEF1, PROSE_SCAN_FULL_DEF2], section: [section1Def.id, section2Def.id] })
+
+  const modelIdentity = { provider: 'fake', model: 'fake-model', reasoningEffort: 'high' }
+  // The OCR markdown file ends with a newline (writeOcr appends one), and that
+  // exact `chosen.text` is what the task's whole-chapter key hashes.
+  const fullKey = definitionDiscoveryCacheKey({ text: `${PROSE_SCAN_FULL}\n`, model: modelIdentity })
+  const section1Key = definitionDiscoveryCacheKey({ text: PROSE_SCAN_SECTION1, model: modelIdentity })
+
+  // (1) A section run on the scanned chapter must give discovery only its own
+  // page. The reply still names the whole chapter's P0003: it is out of range
+  // for the section text, which is the proof prompt and apply used the same
+  // scoped text; the other section's definition is never materialised.
+  const first = harnessFor(section1Output)
+  const firstStart = await startTask(first, 'book1', 'c33', { scope: 'section', section: 's-1.1' })
+  const firstTask = await waitTask(first, firstStart.json.taskId, 'done')
+  const firstLog = await waitTaskLog(first, firstStart.json.taskId)
+  const discoveryPrompt = String(calls[0]?.messages?.[0]?.content?.[0]?.text ?? '')
+  ok('scan-section discovery prompt contains only the section\'s OCR page',
+    calls.length === 1 && discoveryPrompt.includes('代数扩域') && discoveryPrompt.includes('定理 1.1 设')
+    && !discoveryPrompt.includes('如果域扩张没有重根') && !discoveryPrompt.includes('每个特征零域上的代数扩张都是可分的')
+    && !discoveryPrompt.includes('## 1.2 可分扩张'),
+    discoveryPrompt.slice(-900))
+  const firstSource = await readSource(library, 'book1', 'c33')
+  ok('scan-section discovery applies against the scoped text: only its in-window definition is persisted',
+    firstSource.theorems.some(row => row.id === section1Def.id)
+    && !firstSource.theorems.some(row => row.id === section2Def.id), firstSource.theorems.map(row => row.id))
+  ok('scan-section discovery records the section cache stamp, not the whole-chapter stamp',
+    Array.isArray(firstSource.definitionScans) && firstSource.definitionScans.length === 1
+    && firstSource.definitionScans[0].key === section1Key && firstSource.definitionScans[0].key !== fullKey,
+    firstSource.definitionScans)
+  ok('the discovered scan-section definition joins this run\'s prompt and coverage',
+    firstLog.prompt.includes(`${section1Def.id} | definition | 定义 代数扩域 | p.1`)
+    && firstTask.coverage?.expected === 2 && firstTask.coverage?.written === 2
+    && firstTask.coverage?.missing?.length === 0
+    && firstTask.process.stages.discover.status === 'done'
+    && firstTask.process.stages.discover.endedAt !== undefined, firstTask.coverage)
+
+  // (2) The same section again hits its own stamp: zero discovery model calls.
+  const second = harnessFor(section1Output)
+  const secondStart = await startTask(second, 'book1', 'c33', { scope: 'section', section: 's-1.1' })
+  const secondTask = await waitTask(second, secondStart.json.taskId, 'done')
+  ok('repeating the same scan section reuses its section stamp with zero discovery calls',
+    calls.length === 1 && secondTask.process.stages.discover.status === 'skipped'
+    && secondTask.process.stages.discover.detail === '复用已完成的扫描'
+    && secondTask.process.notes.some(note => note.text.includes('复用上次扫描'))
+    && secondTask.coverage?.expected === 2,
+    { calls: calls.length, discover: secondTask.process.stages.discover })
+
+  // (3) A whole-chapter run still hands discovery the whole chapter text and
+  // stamps the whole-chapter key. P0003 resolves there and adds the second
+  // definition (the first is skipped as already covered by its source row).
+  const fullRun = harnessFor(fullOutput)
+  const fullStart = await startTask(fullRun, 'book1', 'c33')
+  const fullTask = await waitTask(fullRun, fullStart.json.taskId, 'done')
+  const fullPrompt = String(calls[1]?.messages?.[0]?.content?.[0]?.text ?? '')
+  const fullSource = await readSource(library, 'book1', 'c33')
+  ok('a whole-chapter scan still discovers from the whole chapter, not one section',
+    calls.length === 2 && fullPrompt.includes('代数扩域') && fullPrompt.includes('可分扩张')
+    && fullPrompt.includes('定理 1.1 设') && fullPrompt.includes('定理 1.2 每个'),
+    fullPrompt.slice(-900))
+  ok('the whole-chapter discovery adds the second definition and stamps the whole-chapter key',
+    fullSource.theorems.some(row => row.id === section2Def.id)
+    && fullSource.theorems.filter(row => row.id === section2Def.id).length === 1
+    && Array.isArray(fullSource.definitionScans)
+    && fullSource.definitionScans.some(item => item.key === fullKey)
+    && fullTask.state === 'done' && fullTask.coverage?.expected === 4,
+    { scans: fullSource.definitionScans, coverage: fullTask.coverage })
+
+  // (4) 74ab4a3 and earlier wrote whole-chapter keys for scan-section tasks.
+  // That key is the whole-chapter stamp just recorded; a section run must hit
+  // it (zero calls) instead of paying for the same 22-page scan again.
+  const cached = harnessFor(section2Output)
+  const cachedStart = await startTask(cached, 'book1', 'c33', { scope: 'section', section: 's-1.2' })
+  const cachedTask = await waitTask(cached, cachedStart.json.taskId, 'done')
+  ok('a section run reuses an existing whole-chapter scan stamp with zero model calls',
+    calls.length === 2 && cachedTask.process.stages.discover.status === 'skipped'
+    && cachedTask.process.stages.discover.detail === '复用已完成的扫描'
+    && cachedTask.coverage?.expected === 2,
+    { calls: calls.length, discover: cachedTask.process.stages.discover, coverage: cachedTask.coverage })
+}
+
+/* -------------------- 2026-12-16: empty discovery text skips discovery -------------------- */
+{
+  // c17's OCR cache has no `## 第 N 页` lines, so readSectionScanText returns
+  // nothing: the discovery text is empty and the run skips prose discovery
+  // (never widens it to the whole chapter), keeping the pdf_text fallback.
+  const scanCalls = []
+  const scanHarness = makeHarness({
+    output: CARD_OUTPUT,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        scanCalls.push(request)
+        yield { type: 'text-delta', text: PROSE_SCAN_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const scanStart = await startTask(scanHarness, 'book1', 'c17', { scope: 'section', section: 's-1.1' })
+  const scanTask = await waitTask(scanHarness, scanStart.json.taskId, 'done')
+  ok('a scan section with no usable page text skips discovery with zero calls and keeps the pdf_text fallback',
+    scanCalls.length === 0 && scanTask.state === 'done'
+    && scanTask.process.stages.discover.status === 'skipped'
+    && scanTask.process.stages.discover.detail === '只扫描本节，缺原文'
+    && scanTask.process.notes.some(note => note.text.includes('不扫描整章'))
+    && scanHarness.state.messages.length === 1,
+    { calls: scanCalls.length, discover: scanTask.process.stages.discover })
+}
+
+/* -------------------- 2026-12-16: 「填入空卡片」 is additive -------------------- */
+{
+  // c34: a pre-discovered chapter (thm + one prose definition). One existing
+  // live card (deletedAt:null, written by the store) and one empty address.
+  // fillEmpty is posted with replace:true too, to prove everything the request
+  // carries about rewriting is ignored; the existing card must stay byte-equal.
+  const seededSource = applyDefinitionDiscovery(
+    buildSourceRecord({ book: 'book1', code: 'c34', text: PROSE_DEFINITION_TEXT, provider: 'text', quality: 'ok', pdf: null }),
+    PROSE_DEFINITION_TEXT,
+    PROSE_DEFINITION_REPLY,
+  ).source
+  await writeSource(library, 'book1', 'c34', { ...seededSource, updatedAt: Date.now() })
+  let seeded = emptyNotebook('book1', 'c34')
+  seeded = upsertCard(seeded, {
+    address: 'thm-thm-1.1',
+    kind: 'theorem',
+    title: '定理 1.1',
+    page: 1,
+    blocks: [
+      { type: 'guide-card', fields: { name: '既有卡' }, text: '既有正文不进模型提示' },
+      { type: 'guide-gap', text: '既有缺口' },
+    ],
+  }, 1000)
+  await writeNotebook(library, 'book1', 'c34', seeded)
+  const beforeNotebook = await readNotebook(library, 'book1', 'c34')
+  const beforeCard = beforeNotebook.cards.find(card => card.address === 'thm-thm-1.1')
+  ok('the fill-empty fixture stores a live card with deletedAt:null (the real store shape)',
+    beforeCard !== undefined && beforeCard.deletedAt === null && beforeCard.hidden === false
+    && beforeCard.blocks.some(block => block.type === 'guide-card'), beforeCard)
+
+  const discoveryCalls = []
+  const harness = makeHarness({
+    output: PROSE_DEFINITION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        discoveryCalls.push(request)
+        yield { type: 'text-delta', text: JSON.stringify({ definitions: [] }) }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c34', { fillEmpty: true, replace: true })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  const prompt = String(harness.state.messages[0]?.content?.[0]?.text ?? '')
+  ok('fill-empty keeps the existing card\'s address and body out of the generation prompt',
+    started.statusCode === 202 && harness.state.messages.length === 1
+    && !prompt.includes('thm-thm-1.1') && !prompt.includes('既有正文不进模型提示')
+    && prompt.includes(`${PROSE_DEFINITION_ID} | definition | 定义 代数扩域 | p.1`)
+    && log.prompt === prompt, prompt.slice(-900))
+  ok('fill-empty still runs the chapter\'s discovery pass when an empty card exists',
+    discoveryCalls.length === 1 && String(discoveryCalls[0]?.messages?.[0]?.content?.[0]?.text).includes('如果 $E$ 是 $F$ 的扩域'))
+  const afterNotebook = await readNotebook(library, 'book1', 'c34')
+  const afterCard = afterNotebook.cards.find(card => card.address === 'thm-thm-1.1')
+  ok('fill-empty leaves the existing guide-card, its guide-gap and its identity untouched even with replace:true',
+    JSON.stringify(afterCard) === JSON.stringify(beforeCard), { before: beforeCard, after: afterCard })
+  ok('fill-empty appends the new card at the end without reordering or organizing the notebook',
+    JSON.stringify(afterNotebook.cards.map(card => card.address))
+      === JSON.stringify(['thm-thm-1.1', PROSE_DEFINITION_ID])
+    && afterNotebook.cards[1].blocks.length === 1
+    && afterNotebook.cards[1].blocks[0].type === 'guide-card'
+    && afterNotebook.cards[1].blocks[0].fields.name === '代数扩域'
+    && afterNotebook.cards[1].blocks[0].text === PROSE_PARSED.added[0].statement,
+    afterNotebook.cards.map(card => card.address))
+  ok('fill-empty coverage counts the kept card and the newly written one',
+    task.state === 'done' && task.coverage?.expected === 2 && task.coverage?.written === 2
+    && task.coverage?.missing?.length === 0
+    && log.cards.accepted === 1 && log.cards.blocksWritten === 1,
+    { coverage: task.coverage, cards: log.cards })
+  ok('fill-empty reports the kept and target counts and never creates an only list',
+    log.only === undefined && task.process.notes.some(note => note.text.includes('保留 1 张已有卡片'))
+    && task.process.notes.some(note => note.text.includes('本次只填 1 个空卡片'))
+    && task.process.total === 2, { only: log.only, notes: task.process.notes, total: task.process.total })
+  const explicitOnly = noteTaskPrompt({
+    source: PROSE_PARSED.source,
+    bookTitle: '一本书',
+    chapterTitle: '33',
+    only: ['thm-thm-1.1', PROSE_DEFINITION_ID],
+    existing: ['thm-thm-1.1'],
+  })
+  ok('noteTaskPrompt drops existing addresses from the index and from an explicit only header',
+    !explicitOnly.prompt.includes('thm-thm-1.1')
+    && explicitOnly.prompt.includes(`本次只补这些地址：${PROSE_DEFINITION_ID}；`)
+    && explicitOnly.prompt.includes(`${PROSE_DEFINITION_ID} | definition |`), explicitOnly.prompt.slice(0, 400))
+
+  // A second fill-empty run now finds every expected address covered: it ends
+  // done with zero model work and the existing cards stay exactly as they are.
+  const secondCalls = []
+  const second = makeHarness({
+    output: PROSE_DEFINITION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        secondCalls.push(request)
+        yield { type: 'text-delta', text: '{"definitions":[]}' }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const beforeSecond = await readNotebook(library, 'book1', 'c34')
+  const secondStart = await startTask(second, 'book1', 'c34', { fillEmpty: true })
+  const secondTask = await waitTask(second, secondStart.json.taskId, 'done')
+  const secondLog = await waitTaskLog(second, secondStart.json.taskId)
+  const afterSecond = await readNotebook(library, 'book1', 'c34')
+  ok('fill-empty with no empty cards finishes done without creating a session or calling any model',
+    secondTask.state === 'done' && secondCalls.length === 0
+    && second.state.created.length === 0 && second.state.messages.length === 0
+    && secondLog.prompt === ''
+    && secondTask.coverage?.expected === 2 && secondTask.coverage?.written === 2
+    && secondTask.coverage?.missing?.length === 0
+    && secondTask.process.notes.some(note => note.text.includes('本章没有需要填写的空卡片'))
+    && JSON.stringify(afterSecond) === JSON.stringify(beforeSecond),
+    { calls: secondCalls.length, created: second.state.created.length, coverage: secondTask.coverage })
+}
+
+{
+  // c37: the same "nothing empty" early-done, but on a chapter whose source has
+  // NO discovery stamp at all. Discovery before the empty-card check would have
+  // to call the model; ending before discovery is the only zero-call outcome.
+  const seededSource = applyDefinitionDiscovery(
+    buildSourceRecord({ book: 'book1', code: 'c37', text: PROSE_DEFINITION_TEXT, provider: 'text', quality: 'ok', pdf: null }),
+    PROSE_DEFINITION_TEXT,
+    PROSE_DEFINITION_REPLY,
+  ).source
+  await writeSource(library, 'book1', 'c37', { ...seededSource, updatedAt: Date.now() })
+  let seeded = emptyNotebook('book1', 'c37')
+  seeded = upsertCard(seeded, {
+    address: 'thm-thm-1.1', kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '代数闭包' }, text: '设 $F$ 是域，则存在 $F$ 的代数闭包。' }],
+  }, 1000)
+  seeded = upsertCard(seeded, {
+    address: PROSE_DEFINITION_ID, kind: 'definition', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '代数扩域' }, text: PROSE_PARSED.added[0].statement }],
+  }, 1001)
+  await writeNotebook(library, 'book1', 'c37', seeded)
+  const before = await readNotebook(library, 'book1', 'c37')
+  const calls = []
+  const harness = makeHarness({
+    output: PROSE_DEFINITION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_DEFINITION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c37', { fillEmpty: true })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  const stored = await readSource(library, 'book1', 'c37')
+  const after = await readNotebook(library, 'book1', 'c37')
+  ok('fill-empty with no empty cards ends before discovery: zero LLM calls even without a discovery stamp',
+    task.state === 'done' && calls.length === 0 && harness.state.created.length === 0
+    && harness.state.messages.length === 0
+    && task.coverage?.expected === 2 && task.coverage?.written === 2
+    && task.coverage?.missing?.length === 0
+    && task.process.notes.some(note => note.text.includes('本章没有需要填写的空卡片'))
+    && log.prompt === ''
+    && !Array.isArray(stored.definitionScans)
+    && JSON.stringify(after) === JSON.stringify(before),
+    { calls: calls.length, coverage: task.coverage, scans: stored.definitionScans })
+}
+
+{
+  // c35: the empty-card definition against the real notebook shape. A live card
+  // with a guide-card (current or legacy fields) is kept; guide-gap-only and no
+  // card are filled; a hidden or tombstoned card is pruned and left alone
+  // (generation never restores pruning state, so filling it would be invisible).
+  const ids = ['thm-thm-1.1', 'thm-thm-1.2', 'thm-thm-1.3', 'thm-thm-1.4', 'thm-thm-1.5', 'thm-thm-1.6', 'thm-thm-1.7']
+  await writeSource(library, 'book1', 'c35', {
+    format: 1,
+    version: 1,
+    parserVersion: PARSER_VERSION,
+    book: 'book1',
+    code: 'c35',
+    provider: 'text',
+    pdf: null,
+    quality: { chars: 100, pageCount: 1, provider: 'text', labelLoss: false, warnings: [] },
+    sections: [{ id: 's-1.1', number: '1.1', title: '集合', page: 1, order: 0 }],
+    theorems: ids.map((id, index) => ({
+      id, kind: 'thm', number: `1.${index + 1}`, title: `定理 1.${index + 1}`, page: 1, pageEnd: 1,
+      statement: `定理 ${index + 1} 的原文。`, proofId: '',
+    })),
+    proofs: [],
+    figures: [],
+    tables: [],
+    updatedAt: Date.now(),
+  })
+  let seeded = emptyNotebook('book1', 'c35')
+  seeded = upsertCard(seeded, {
+    address: ids[0], kind: 'theorem', page: 1, blocks: [{ type: 'guide-gap', text: '只有一个缺口' }],
+  }, 1000)
+  seeded = upsertCard(seeded, {
+    address: ids[1], kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '已有卡' }, text: '已有正文' }],
+  }, 1001)
+  seeded = upsertCard(seeded, {
+    address: ids[2], kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { condition: '旧条件', conclusion: '旧结论' } }],
+  }, 1002)
+  seeded = upsertCard(seeded, {
+    address: ids[3], kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '隐藏卡' }, text: '隐藏正文' }],
+  }, 1003)
+  seeded = hideCard(seeded, ids[3], 1004)
+  seeded = upsertCard(seeded, {
+    address: ids[4], kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '已删卡' }, text: '删除正文' }],
+  }, 1005)
+  seeded = deleteCard(seeded, ids[4], 1006)
+  seeded = upsertCard(seeded, {
+    address: ids[5], kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '只有名字' } }],
+  }, 1007)
+  await writeNotebook(library, 'book1', 'c35', seeded)
+  const beforeNotebook = await readNotebook(library, 'book1', 'c35')
+  const beforeById = new Map(beforeNotebook.cards.map(card => [card.address, JSON.stringify(card)]))
+  const guide = (address, name) => JSON.stringify({
+    address, blocks: [{ type: 'guide-card', fields: { name }, text: `${name} 的正文。` }],
+  })
+  const calls = []
+  const harness = makeHarness({
+    output: [guide(ids[0], '补缺口'), guide(ids[5], '补名卡'), guide(ids[6], '新卡')].join('\n'),
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: '{"definitions":[]}' }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c35', { fillEmpty: true })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  const prompt = String(harness.state.messages[0]?.content?.[0]?.text ?? '')
+  ok('fill-empty prompts only for the gap-only, name-only and absent cards, not live/legacy/pruned ones',
+    prompt.includes(`${ids[0]} | theorem |`) && prompt.includes(`${ids[5]} | theorem |`) && prompt.includes(`${ids[6]} | theorem |`)
+    && ids.slice(1, 5).every(id => !prompt.includes(id)), prompt.slice(-1400))
+  const afterNotebook = await readNotebook(library, 'book1', 'c35')
+  ok('fill-empty fills a guide-gap-only card, replaces a name-only empty guide and appends a missing card',
+    afterNotebook.cards.map(card => card.address).join('|') === ids.join('|')
+    && cardOf(afterNotebook, ids[0]).blocks.some(block => block.type === 'guide-gap')
+    && cardOf(afterNotebook, ids[0]).blocks.filter(block => block.type === 'guide-card').length === 1
+    && cardOf(afterNotebook, ids[5]).blocks.filter(block => block.type === 'guide-card').length === 1
+    && cardOf(afterNotebook, ids[5]).blocks[0].fields.name === '补名卡'
+    && cardOf(afterNotebook, ids[5]).blocks[0].text === '补名卡 的正文。'
+    && cardOf(afterNotebook, ids[6]) !== null
+    && cardOf(afterNotebook, ids[6]).blocks[0].type === 'guide-card',
+    afterNotebook.cards.map(card => card.address))
+  ok('fill-empty leaves a live card, a legacy-fields guide-card, a hidden card and a tombstone byte-equal',
+    ids.slice(1, 5).every(id => JSON.stringify(cardOf(afterNotebook, id)) === beforeById.get(id)),
+    ids.slice(1, 5).map(id => ({ id, same: JSON.stringify(cardOf(afterNotebook, id)) === beforeById.get(id) })))
+  ok('fill-empty coverage counts kept live/pruned cards and all three newly filled ones',
+    task.state === 'done' && task.coverage?.expected === 7 && task.coverage?.written === 7
+    && task.coverage?.missing?.length === 0
+    && task.process.notes.some(note => note.text.includes('保留 4 张已有卡片'))
+    && task.process.notes.some(note => note.text.includes('本次只填 3 个空卡片'))
+    && log.only === undefined,
+    { coverage: task.coverage, notes: task.process.notes })
+}
+
+{
+  // c38: discovery succeeds and materialises TWO new prose definitions inside
+  // this full-chapter fill run, then the main turn fails. Coverage counts only
+  // the kept card; the notebook is untouched; the discovered source rows stay
+  // (the known orphan risk), and the next fill-empty can pick them up.
+  const source = buildSourceRecord({
+    book: 'book1', code: 'c38', text: PROSE_SECTION_TEXT, provider: 'text', quality: 'ok', pdf: null,
+  })
+  await writeSource(library, 'book1', 'c38', { ...source, updatedAt: Date.now() })
+  let seeded = emptyNotebook('book1', 'c38')
+  seeded = upsertCard(seeded, {
+    address: 'thm-thm-1.1', kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '已有卡' }, text: '已有正文' }],
+  }, 1000)
+  seeded = upsertCard(seeded, {
+    address: 'thm-thm-1.2', kind: 'theorem', page: 2,
+    blocks: [{ type: 'guide-gap', text: '只有一个缺口' }],
+  }, 1001)
+  await writeNotebook(library, 'book1', 'c38', seeded)
+  const beforeNotebook = await readNotebook(library, 'book1', 'c38')
+  const calls = []
+  const harness = makeHarness({
+    output: PROSE_SECTION_CARD,
+    turnFailure: '上游在写卡片前中断',
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_SECTION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c38', { fillEmpty: true })
+  const task = await waitTask(harness, started.json.taskId, 'failed')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  const stored = await readSource(library, 'book1', 'c38')
+  const afterNotebook = await readNotebook(library, 'book1', 'c38')
+  ok('a fill-empty run that fails after discovery keeps the kept card in coverage and reports the new work missing',
+    calls.length === 1 && task.state === 'failed'
+    && task.coverage?.expected === 4 && task.coverage?.written === 1
+    && task.coverage?.missing?.length === 3
+    && task.coverage.missing.includes(PROSE_SECTION_DEF1)
+    && task.coverage.missing.includes(PROSE_SECTION_DEF2)
+    && task.coverage.missing.includes('thm-thm-1.2'), task.coverage)
+  ok('a failed fill-empty main turn writes no notebook change',
+    JSON.stringify(afterNotebook) === JSON.stringify(beforeNotebook), afterNotebook.cards.map(card => card.address))
+  ok('the discovered definitions remain in source (notebook orphans) with their scan stamp',
+    stored.theorems.some(row => row.id === PROSE_SECTION_DEF1)
+    && stored.theorems.some(row => row.id === PROSE_SECTION_DEF2)
+    && Array.isArray(stored.definitionScans) && stored.definitionScans.length === 1
+    && log.coverage?.written === 1, { theorems: stored.theorems.map(row => row.id), scans: stored.definitionScans })
+}
+
+{
+  // c39: cancel after discovery + branch start. The task settles cancelled,
+  // the notebook is untouched, and coverage still counts the kept card.
+  const source = buildSourceRecord({
+    book: 'book1', code: 'c39', text: PROSE_SECTION_TEXT, provider: 'text', quality: 'ok', pdf: null,
+  })
+  await writeSource(library, 'book1', 'c39', { ...source, updatedAt: Date.now() })
+  let seeded = emptyNotebook('book1', 'c39')
+  seeded = upsertCard(seeded, {
+    address: 'thm-thm-1.1', kind: 'theorem', page: 1,
+    blocks: [{ type: 'guide-card', fields: { name: '已有卡' }, text: '已有正文' }],
+  }, 1000)
+  seeded = upsertCard(seeded, {
+    address: 'thm-thm-1.2', kind: 'theorem', page: 2,
+    blocks: [{ type: 'guide-gap', text: '只有一个缺口' }],
+  }, 1001)
+  await writeNotebook(library, 'book1', 'c39', seeded)
+  const beforeNotebook = await readNotebook(library, 'book1', 'c39')
+  let release = null
+  const gate = new Promise(resolve => { release = resolve })
+  const calls = []
+  const harness = makeHarness({
+    output: PROSE_SECTION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        calls.push(request)
+        yield { type: 'text-delta', text: PROSE_SECTION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  harness.state.whenIdle = () => gate
+  harness.state.onCancel = () => { release() }
+  const started = await startTask(harness, 'book1', 'c39', { fillEmpty: true })
+  await waitForTask(harness, started.json.taskId,
+    task => task.state === 'running' && harness.state.messages.length > 0)
+  const cancelled = cancelNoteTask(started.json.taskId)
+  const task = await waitTask(harness, started.json.taskId, 'cancelled')
+  const afterNotebook = await readNotebook(library, 'book1', 'c39')
+  const stored = await readSource(library, 'book1', 'c39')
+  ok('cancelling a fill-empty run after discovery leaves the notebook untouched and counts only the kept card',
+    cancelled.ok === true && calls.length === 1 && task.state === 'cancelled' && task.error === undefined
+    && task.coverage?.expected === 4 && task.coverage?.written === 1
+    && task.coverage?.missing?.length === 3
+    && JSON.stringify(afterNotebook) === JSON.stringify(beforeNotebook)
+    && stored.theorems.some(row => row.id === PROSE_SECTION_DEF1)
+    && stored.theorems.some(row => row.id === PROSE_SECTION_DEF2),
+    { coverage: task.coverage, cancelled })
 }
 
 /* ------------------------------------- Host card workbench + draft process -- */

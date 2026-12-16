@@ -1264,6 +1264,7 @@ export function createNoteRoutes(context) {
             ...(kind === 'generate' && typeof record.resumeFrom === 'string' && record.resumeFrom.trim() !== ''
               ? { resumeFrom: record.resumeFrom.trim() }
               : {}),
+            ...(kind === 'generate' && record.fillEmpty === true ? { fillEmpty: true } : {}),
             chapterPdf,
             pending,
             services,
