@@ -16,7 +16,7 @@ import { format } from '../../shared/locale.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback, useEffect } from '../../shared/react.js'
 import { trace } from '../../shared/trace.js'
-import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpenActions, emptyPaneActions, getWorkspace, layoutKey, readerBesideActions } from '../workspace/layout.js'
+import { LAYOUT_SINGLE, chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpenActions, emptyPaneActions, getWorkspace, layoutKey, readerBesideActions } from '../workspace/layout.js'
 
     /**
      * Which view a bootstrap response opens.
@@ -279,19 +279,20 @@ import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpen
           })
           return
         }
-        // S2b: a produced HTML is the screen product, so it opens as a split
-        // tab beside the chapter — never in the text preview and never as the
-        // artifact's own 100% page. `openReader` only brings the chapter's
-        // reader up (the tab was found in the book drawer); the tab itself is
-        // drawn by the split's iframe, which asks the Host for the page.
+        // S2b (2026-12-16): a produced HTML is the screen product and now has
+        // a place in the 100% column too. Opening it from the chapter page or
+        // the artifact list lights its html tab and enters the single layout
+        // directly; the same tab strip still switches back to the PDF. It
+        // never reaches the text preview below.
         if (item.kind === 'html') {
           const key = layoutKey(book.id, chapter.code)
           const tab = { kind: 'html', name: item.name }
           const live = chapterLayout(getWorkspace(), key)
-          // 2026-12-13: same as a produced PDF — the reading page stays lit in
-          // the half the product does not take.
-          for (const action of readerBesideActions(live, key)) dispatchWorkspace(action)
-          for (const action of documentOpenActions(live, key, tab)) dispatchWorkspace(action)
+          // `openTab` lights the tab wherever it already lives (one copy per
+          // content) or appends it to the focused pane; the explicit layout
+          // makes that same pane the 100% column's page.
+          dispatchWorkspace({ type: 'openTab', chapter: key, pane: live.focus === 1 ? 1 : 0, tab })
+          dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
           openReader({
             bookId: book.id,
             code: chapter.code,

@@ -235,8 +235,8 @@ ok('the other pane\'s notebook does not change the document hand-over',
     const target = exitTargetOf(chapterOf('split', 0, [readerTab], [notebookTab]), base, pageOf)
     return target !== null && target.name === '' && target.bookId === 'book' && target.page === 33
   })(), true)
-ok('the exit skips a notebook exactly where the reader has its own document',
-  /if \(tab\.kind === 'notebook'\) return null/u.test(splitText), true)
+ok('the exit skips a notebook or html page instead of falling back to the PDF beside it',
+  /if \(tab\.kind === 'notebook' \|\| tab\.kind === 'html'\) return null/u.test(splitText), true)
 
 /* -------------------------------------------------------- 4. the label -- */
 
@@ -284,8 +284,9 @@ if (renderToStaticMarkup !== null) {
 
   seedChapter(chapterOf('single', 0, [readerTab, { kind: 'html', name: 'screen-only.html' }], [], 1, 0))
   const htmlStrip = strip()
-  ok('a produced html is still hidden by the 100% strip',
-    !htmlStrip.includes('screen-only') && htmlStrip.includes('第四章'), htmlStrip.slice(0, 400))
+  ok('the 100% strip now shows a produced html tab and lights it (2026-12-16)',
+    htmlStrip.includes('screen-only') && /title="screen-only"[^>]*aria-selected="true"|aria-selected="true"[^>]*title="screen-only"/u.test(htmlStrip)
+    && htmlStrip.includes('第四章'), htmlStrip.slice(0, 500))
 
   const paneProps = (tabs, active) => ({
     chapter: chapterOf('split', 0, tabs, [], active, 0),
@@ -459,19 +460,22 @@ ok('a restored notebook is not taken over by the document tab',
     const first = tabsText.indexOf('const first = before.key !== key')
     const changed = tabsText.indexOf('const changed = before.documentId !== documentId')
     const skip = tabsText.indexOf('if (!first && !changed) return')
-    const lit = tabsText.indexOf("if (lit !== undefined && lit.kind === 'notebook') return")
+    const live = tabsText.indexOf('const live = chapterLayout(getWorkspace(), key).panes[paneIndex]')
+    const lit = tabsText.indexOf("lit.kind === 'notebook'")
     const open = tabsText.indexOf("dispatchWorkspace({ type: 'openTab', chapter: key, pane: paneIndex, tab: documentTab })")
-    return first >= 0 && changed > first && skip > changed && lit > skip && open > lit
+    return first >= 0 && changed > first && skip > changed && live > skip && lit > live && open > lit
   })(), [tabsText.indexOf('const first ='), tabsText.indexOf("lit.kind === 'notebook'")])
 ok('the strip reads the live record before it skips the document tab',
   /const live = chapterLayout\(getWorkspace\(\), key\)\.panes\[paneIndex\]/u.test(tabsText), true)
 ok('the strip follows a real document jump but not a pane switch',
-  /if \(!first && !changed\) return/u.test(tabsText) && /if \(first\) \{\s*\n\s*const live/u.test(tabsText), true)
+  /if \(!first && !changed\) return/u.test(tabsText)
+  && /if \(first && lit !== undefined && lit\.kind === 'notebook'\) return/u.test(tabsText)
+  && /if \(lit !== undefined && lit\.kind === 'html'\) return/u.test(tabsText), true)
 
 ok('the reader draws the notebook instead of the document stages',
   /const noteStage = props\.notebook === null \|\| props\.notebook === undefined \? null : props\.notebook/u.test(readerText)
-  && /noteStage === null\s*\n\s*\? cover && translatedDoc === null/u.test(readerText)
-  && /: noteStage,/u.test(readerText), true)
+  && /noteStage === null && htmlStage === null\s*\n\s*\? cover && translatedDoc === null/u.test(readerText)
+  && /: noteStage \?\? htmlStage,/u.test(readerText), true)
 ok('the top-bar entry asks the page for the tab and shows its state',
   /onOpen: props\.onOpenNotebook,\s*\n\s*active: noteStage !== null,/u.test(readerText), true)
 ok('the reader stage is the same sandboxed frame', readerText.includes("from '../notes/view.js'"), true)

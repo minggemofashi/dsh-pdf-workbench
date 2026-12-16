@@ -5,9 +5,8 @@
  * @module dsh-pdf-workbench/client/features/env/diagnostics
  */
 
-import { ChapterFiles } from '../artifacts/artifacts.js'
+import { ChapterEntries } from '../artifacts/artifacts.js'
 import { readStoredPage } from '../reader/state.js'
-import { ChapterSessions } from '../sessions/dialogs.js'
 import { request } from '../../shared/api.js'
 import { bookPageTotal } from '../../shared/books.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
@@ -183,7 +182,6 @@ import { ALL_MODES } from '../../shared/session-modes.js'
 
     function ChapterRow(props) {
       const chapter = props.chapter
-      const [sessionsOpen, setSessionsOpen] = useState(false)
       const [translatedPdf, setTranslatedPdf] = useState('')
       // Which language the finished translation is in; empty when the Host
       // cannot tell (translated before the language sidecar existed).
@@ -384,35 +382,9 @@ import { ALL_MODES } from '../../shared/session-modes.js'
                 onClick: () => props.onOpenPdf(chapter),
               }, format('lastPageResume'))
             ),
-          h('div', {
-            className: 'md-sessions-wrap',
-            'data-collapsed': sessionsOpen ? 'false' : 'true',
-          }, h(ChapterSessions, {
-            bookId: props.bookId,
-            onOpenQuestion: question => props.onOpenQuestion(chapter, question),
-            open: sessionsOpen,
-            onToggle: () => setSessionsOpen(value => !value),
-            chapter,
-            groups: props.groups,
-            creatingMode: props.creatingMode,
-            loaded: props.loaded,
-            available: props.available,
-            error: props.createError,
-            errorSession: props.errorSession,
-            renaming: props.renaming,
-            onNewSession: props.onNewSession,
-            onOpenSession: props.onOpenSession,
-            onArchiveSession: props.onArchiveSession,
-            onRetryRename: props.onRetryRename,
-            onDigest: props.onDigest,
-            onImport: props.onImport,
-            onUnlink: props.onUnlink,
-            onStartRename: props.onStartRename,
-            onRenameInput: props.onRenameInput,
-            onCommitRename: props.onCommitRename,
-            onCancelRename: props.onCancelRename,
-          })),
-          h(ChapterFiles, {
+          // 2026-12-16: the old 会话 + 产物 area is now the chapter's three
+          // entries — 笔记 / 习题 / 过往产物 (and the 白纸 group below them).
+          h(ChapterEntries, {
             bookId: props.bookId,
             bookTitle: props.bookTitle,
             chapter,
@@ -437,6 +409,7 @@ import { ALL_MODES } from '../../shared/session-modes.js'
             onReveal: (item, code) => props.onRevealArtifact(item, code),
             onCopyPath: props.onCopyPath,
             registerRef: props.registerFileRef,
+            onNewSession: props.onNewSession,
           })
         ) : null
       )

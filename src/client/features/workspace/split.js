@@ -345,12 +345,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const tab = pane.tabs[pane.active]
         if (tab === undefined) continue
         const target = layoutTabTarget(tab, base)
-        // `blank`/`chat`/`html` have no reader target in this slice: fall
-        // through to the other pane instead of leaving the reader on a document
-        // the tab strip does not show. A notebook stops here: it is the surface
-        // the user was reading, and the reader's own document is the answer.
+        // `blank`/`chat` have no reader target in this slice: fall through to
+        // the other pane instead of leaving the reader on a document the tab
+        // strip does not show. A notebook or a produced HTML page stops here
+        // (2026-12-16: the 100% column draws both): it is the surface the user
+        // was reading, so exit keeps the reader behind it and the single layout
+        // lights the same tab.
         if (target === null) {
-          if (tab.kind === 'notebook') return null
+          if (tab.kind === 'notebook' || tab.kind === 'html') return null
           continue
         }
         if (tab.kind === 'reader' || tab.kind === 'translated') {
@@ -715,6 +717,210 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
+     * One produced HTML page (S2b; 2026-12-16: also shown in the 100% column).
+     *
+     * The page is a self-contained document inside a script-only sandbox. This
+     * component owns the one iframe and its parent-side memories — the
+     * exercise bank's inner view, its scroll position and a pending selection —
+     * and registers the frame with the address bridge. A split pane and the
+     * single column mount the same stage, so switching between them keeps the
+     * page, its question/subpage and its scroll place.
+     *
+     * `index` is the sender the address resolver gets (the split pane index;
+     * the single column passes one it ignores). `notebookOpen` only gates the
+     * background note warm-up: a chapter with no notebook tab asks nobody.
+     * @param {{
+     *   bookId: string, code: string, name: string, index: number,
+     *   artifactRevision?: number, notebookOpen?: boolean,
+     *   onHtmlAction?: Function, onOpenAddress?: Function,
+     * }} props - the page, the surface showing it and the workspace verbs.
+     * @returns {import('react').ReactElement} the frame box.
+     */
+    function ArtifactHtmlStage(props) {
+      const themeDark = useThemeDark()
+      const artifactRevision = typeof props.artifactRevision === 'number' ? props.artifactRevision : 0
+      const tab = { kind: 'html', name: props.name }
+      const htmlFrame = useRef(null)
+      const htmlFrameOff = useRef(null)
+      // The passage this page last reported, waiting for the「引用」click.
+      const [quotePick, setQuotePick] = useState(null)
+      // The produced page's own scroll memory key (`html|book|code|tabName`):
+      // a chapter can open several products, and each one has to come back at
+      // its own place instead of sharing one number with its neighbours.
+      const htmlScrollKey = scrollMemoryKey('html', props.bookId, props.code, tab.name)
+      // The bank's inner view (home/question/subpage) survives the iframe
+      // rebuild that a scaffold/solution write triggers. Parent memory only —
+      // never localStorage — restored before scroll/focus so older jumps win.
+      const htmlViewKey = bankViewKey(props.bookId, props.code, tab.name)
+
+      // A page selection belongs to the document that reported it: a tab or
+      // chapter change drops it, so an old passage can never be quoted into the
+      // next page's chapter.
+      useEffect(() => {
+        setQuotePick(null)
+      }, [htmlScrollKey, props.bookId, props.code])
+
+      /**
+       * The iframe's ref callback. It is stable so React does not detach and
+       * re-attach the frame on a repaint; on unmount it drops the bridge
+       * registration, so a message is never posted into a replaced window.
+       * @param {object|null} node - the iframe, or null when it unmounts.
+       * @returns {void}
+       */
+      const attachHtmlFrame = useCallback(node => {
+        htmlFrame.current = node
+        if (node !== null && node !== undefined) return
+        if (htmlFrameOff.current === null) return
+        htmlFrameOff.current()
+        htmlFrameOff.current = null
+      }, [])
+
+      /**
+       * Register the loaded exercise page with the bridge and deliver the focus
+       * message that arrived before its script existed.
+       *
+       * The remembered view and scroll position go first: registering may post
+       * a pending `focus-address` for a card the reader just clicked, and the
+       * explicit jump has to be the later message so it wins.
+       * @returns {void}
+       */
+      const bindHtmlFrame = () => {
+        const node = htmlFrame.current
+        const win = node === null || node === undefined ? null : node.contentWindow
+        if (win === null || win === undefined) return
+        if (htmlFrameOff.current !== null) htmlFrameOff.current()
+        restoreBankView(win, bankViewOf(htmlViewKey))
+        restoreScrollPosition(win, htmlScrollKey)
+        htmlFrameOff.current = registerAddressFrame(win, { kind: 'html', bookId: props.bookId, code: props.code })
+      }
+
+      /**
+       * The one「引用」action for a selection reported by this page: now — not
+       * when the words were selected — the passage becomes the same generic
+       * chip a 疑问 writes, in this chapter's 答疑 draft. Nothing is sent and
+       * no conversation is switched.
+       * @returns {void}
+       */
+      const pickQuote = () => {
+        const pick = quotePick
+        setQuotePick(null)
+        if (pick === null) return
+        addQuoteToChat(props.bookId, props.code, pick)
+      }
+
+      // The produced page reports a clicked card to this surface. Only this
+      // frame's messages count (`event.source`), and only a P4 address survives
+      // the gate; the workspace never reads a path or product name from it.
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        const onMessage = event => {
+          const node = htmlFrame.current
+          const win = node === null || node === undefined ? null : node.contentWindow
+          if (win === null) return
+          const bankView = readBankViewMessage(event, win)
+          if (bankView !== null) {
+            rememberBankView(htmlViewKey, bankView)
+            return
+          }
+          // The page's place in itself: the sandbox has no same-origin, so the
+          // parent can only be told where the reader is and hand it back when
+          // this tab is rebuilt. It is never a click and never climbs further.
+          const top = readScrollMessage(event, win)
+          if (top !== null) {
+            rememberScrollPosition(htmlScrollKey, top)
+            return
+          }
+          // A finished text selection is not a click and not an address jump:
+          // it only offers the surface's「引用」button, and nothing is written
+          // until that button is pressed.
+          const picked = readSelectionMessage(event, win)
+          if (picked !== null) {
+            setQuotePick(picked)
+            return
+          }
+          // The page's 给简单题 button is an act, not an address jump. It goes
+          // up with the frame's own chapter (an address is chapter-local) and
+          // leaves the open-address path below untouched.
+          const act = readActMessage(event, win)
+          if (act !== null) {
+            // N2b/N3 (2026-12-13): 隐藏/恢复 one note block and opening the
+            // counterpart document are the page layer's own moves — it hears
+            // every registered frame, this surface included. They are never a
+            // chat turn, so they stop here instead of entering the queue.
+            if (isBridgePaneAct(act.action) || isBridgeExtensionAct(act.action)) return
+            if (typeof props.onHtmlAction === 'function') {
+              props.onHtmlAction({ ...act, kind: 'html', bookId: props.bookId, code: props.code })
+            }
+            return
+          }
+          const address = readOpenAddress(event, win)
+          if (address === '') return
+          if (typeof props.onOpenAddress !== 'function') return
+          props.onOpenAddress(props.index, address, 'html', props.bookId, props.code)
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+      }, [props.index, props.bookId, props.code, htmlScrollKey, htmlViewKey, props.onOpenAddress, props.onHtmlAction])
+
+      // N6b-3 follow-up (2026-12-13, boss: 超链跳转像卡住): an exercise page's
+      // own click lights this chapter's notebook in the other half, and that
+      // stage can only appear after the Host has projected and rendered the
+      // whole notebook (0.5–2.8 MB, 0.1–0.3 s) and the frame has parsed it.
+      // While the exercise page is the one on screen, read that page in the
+      // background, so the click finds it in the memory cache and the frame has
+      // only its own parse left. Only when the chapter already keeps a notebook
+      // tab: a chapter whose notes were never opened asks the Host for nothing.
+      // The delay is deliberate: the page being read must win the Host's one
+      // render loop first. The cache de-duplicates (one read per `book|code|view`).
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        if (!props.notebookOpen) return undefined
+        const bookId = props.bookId
+        const code = props.code
+        const timer = window.setTimeout(() => {
+          void fetchNoteHtml(bookId, code, 'full').catch(() => {})
+        }, NOTE_WARMUP_DELAY_MS)
+        return () => window.clearTimeout(timer)
+      }, [props.notebookOpen, props.bookId, props.code])
+
+      return h('div', {
+        // The frame's own box: the page fills it and a live text selection gets
+        // one「引用」button in the corner. The box is always here (not only while
+        // a selection exists), so the iframe is never remounted — a remount
+        // would reload the page and lose the reader's place.
+        style: {
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          flex: '1 1 auto',
+          minWidth: 0,
+          minHeight: 0,
+        },
+      },
+        h('iframe', {
+          // One frame per tab: switching tabs drops the old document (and its
+          // script state) instead of reusing the element. S4: the revision
+          // joins the key on purpose — a written 拆解 section is a new page, so
+          // the old frame is replaced instead of being repainted with stale data.
+          key: `${props.index}|${layoutTabId(tab)}|${artifactRevision}`,
+          className: 'md-artifact-html',
+          src: artifactHtmlUrl(props.bookId, props.code, tab.name, themeDark ? 'dark' : 'light'),
+          title: tab.name,
+          // N6b-3: the page's fixed bridge reports a clicked card or exercise
+          // section to this surface; `onLoad` is when its own message listener
+          // exists, so registration waits for it.
+          ref: attachHtmlFrame,
+          onLoad: bindHtmlFrame,
+          // The page is inert data with inline CSS/fonts/images; only its fixed
+          // print helper and bridge script may run. No `allow-same-origin`: the
+          // artifact must not reach the workbench's storage or parent document.
+          sandbox: 'allow-scripts allow-modals',
+          style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
+        }),
+        quotePick === null ? null : h(QuotePickButton, { onPick: pickQuote }))
+    }
+
+    /**
      * One pane: its tab strip and either the document or the empty state.
      * @param {{
      *   chapter: object, index: number, bookId: string, code: string, title: string,
@@ -741,7 +947,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      */
     function SplitPane(props) {
       const { sessionRecords, onCreateChatSession, onCreateChatPrefix } = props
-      const themeDark = useThemeDark()
       const {
         aiCatalog, sessionModel, sessionModelPinned, onChooseSessionModel,
         workspaceTarget, workspaceLabel, onChooseWorkspace,
@@ -791,167 +996,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           && String(item.code) === String(shownCode))
         return row === undefined || typeof row.pages !== 'string' ? '' : row.pages
       })()
-      // N6b-3: the produced HTML page and the notebook page both carry the
-      // Host's fixed bridge script. Each pane is the parent of its own frame,
-      // so this pane registers only the frame it is showing and hears only
-      // that frame's messages.
-      const htmlFrame = useRef(null)
-      const htmlFrameOff = useRef(null)
-      // The passage this pane's produced page last reported, waiting for the
-      // reader's「引用」click. A selection never adds a chip by itself; a tab or
-      // chapter change drops the pick (see the reset below).
-      const [quotePick, setQuotePick] = useState(null)
-      // The produced page's own scroll memory key (`html|book|code|tabName`):
-      // a chapter can open several products, and each one has to come back at
-      // its own place instead of sharing one number with its neighbours.
-      const htmlScrollKey = tab === undefined || tab === null || tab.kind !== 'html' || typeof tab.name !== 'string'
-        ? ''
-        : scrollMemoryKey('html', props.bookId, props.code, tab.name)
-      // 2026-12-16: the bank's inner view (home/question/subpage) survives the
-      // iframe rebuild that a scaffold/solution write triggers. Parent memory
-      // only — never localStorage — and restored before scroll/focus so those
-      // older jumps still arrive last and win.
-      const htmlViewKey = tab === undefined || tab === null || tab.kind !== 'html' || typeof tab.name !== 'string'
-        ? ''
-        : bankViewKey(props.bookId, props.code, tab.name)
-
-      // A page selection belongs to the document that reported it: a tab or
-      // chapter change drops it, so an old passage can never be quoted into the
-      // next page's chapter.
-      useEffect(() => {
-        setQuotePick(null)
-      }, [htmlScrollKey, props.bookId, props.code])
-
-      /**
-       * The iframe's ref callback. It is stable so React does not detach and
-       * re-attach the frame on a repaint; on unmount it drops the bridge
-       * registration, so a message is never posted into a replaced window.
-       * @param {object|null} node - the iframe, or null when it unmounts.
-       * @returns {void}
-       */
-      const attachHtmlFrame = useCallback(node => {
-        htmlFrame.current = node
-        if (node !== null && node !== undefined) return
-        if (htmlFrameOff.current === null) return
-        htmlFrameOff.current()
-        htmlFrameOff.current = null
-      }, [])
-
-      /**
-       * Register the loaded exercise page with the bridge and deliver the focus
-       * message that arrived before its script existed.
-       *
-       * The remembered scroll position goes first: registering may post a
-       * pending `focus-address` for a card the reader just clicked, and the
-       * explicit jump has to be the later message so it wins.
-       * @returns {void}
-       */
-      const bindHtmlFrame = () => {
-        const node = htmlFrame.current
-        const win = node === null || node === undefined ? null : node.contentWindow
-        if (win === null || win === undefined) return
-        if (htmlFrameOff.current !== null) htmlFrameOff.current()
-        restoreBankView(win, bankViewOf(htmlViewKey))
-        restoreScrollPosition(win, htmlScrollKey)
-        htmlFrameOff.current = registerAddressFrame(win, { kind: 'html', bookId: props.bookId, code: props.code })
-      }
-
-      /**
-       * The one「引用」action for a selection reported by this pane's produced
-       * page: now — not when the words were selected — the passage becomes the
-       * same generic chip a 疑问 writes, in this chapter's 答疑 draft. Nothing is
-       * sent and no conversation is switched.
-       * @returns {void}
-       */
-      const pickQuote = () => {
-        const pick = quotePick
-        setQuotePick(null)
-        if (pick === null) return
-        addQuoteToChat(props.bookId, props.code, pick)
-      }
-
       // The note stage inside this pane hands its clicks up with the pane's own
       // index; the workspace decides which half shows the counterpart.
       const noteAddress = useCallback((address, kind, bookId, code) => {
         if (typeof props.onOpenAddress !== 'function') return
         props.onOpenAddress(props.index, address, kind, bookId, code)
       }, [props.onOpenAddress, props.index])
-
-      // A note page reports a clicked card to this pane. Only this frame's
-      // messages count (`event.source`), and only a P4 address survives the
-      // gate; the workspace never reads a path or product name from it.
-      useEffect(() => {
-        if (typeof window === 'undefined') return undefined
-        const onMessage = event => {
-          const node = htmlFrame.current
-          const win = node === null || node === undefined ? null : node.contentWindow
-          if (win === null) return
-          const bankView = readBankViewMessage(event, win)
-          if (bankView !== null) {
-            rememberBankView(htmlViewKey, bankView)
-            return
-          }
-          // The page's place in itself: the sandbox has no same-origin, so the
-          // parent can only be told where the reader is and hand it back when
-          // this tab is rebuilt. It is never a click and never climbs further.
-          const top = readScrollMessage(event, win)
-          if (top !== null) {
-            rememberScrollPosition(htmlScrollKey, top)
-            return
-          }
-          // A finished text selection is not a click and not an address jump:
-          // it only offers the pane's「引用」button, and nothing is written until
-          // that button is pressed.
-          const picked = readSelectionMessage(event, win)
-          if (picked !== null) {
-            setQuotePick(picked)
-            return
-          }
-          // The page's 给简单题 button is an act, not an address jump. It goes
-          // up with the frame's own chapter (an address is chapter-local) and
-          // leaves the open-address path below untouched.
-          const act = readActMessage(event, win)
-          if (act !== null) {
-            // N2b/N3 (2026-12-13): 隐藏/恢复 one note block and opening the
-            // counterpart document are the page layer's own moves — it hears
-            // every registered frame, this pane included. They are never a chat
-            // turn, so they stop here instead of entering the queue.
-            if (isBridgePaneAct(act.action) || isBridgeExtensionAct(act.action)) return
-            if (typeof props.onHtmlAction === 'function') {
-              props.onHtmlAction({ ...act, kind: 'html', bookId: props.bookId, code: props.code })
-            }
-            return
-          }
-          const address = readOpenAddress(event, win)
-          if (address === '') return
-          if (typeof props.onOpenAddress !== 'function') return
-          props.onOpenAddress(props.index, address, 'html', props.bookId, props.code)
-        }
-        window.addEventListener('message', onMessage)
-        return () => window.removeEventListener('message', onMessage)
-      }, [props.index, props.bookId, props.code, htmlScrollKey, htmlViewKey, props.onOpenAddress, props.onHtmlAction])
-
-      // N6b-3 follow-up (2026-12-13, boss: 超链跳转像卡住): an exercise page's
-      // own click lights this chapter's notebook in the other half, and that
-      // stage can only appear after the Host has projected and rendered the
-      // whole notebook (0.5–2.8 MB, 0.1–0.3 s) and the frame has parsed it.
-      // While the exercise page is the one on screen, read that page in the
-      // background, so the click finds it in the memory cache and the frame has
-      // only its own parse left. Only when the chapter already keeps a notebook
-      // tab: a chapter whose notes were never opened asks the Host for nothing.
-      // The delay is deliberate: the page being read must win the Host's one
-      // render loop first. The cache de-duplicates (one read per `book|code|view`).
-      useEffect(() => {
-        if (typeof window === 'undefined') return undefined
-        if (tab === undefined || tab === null || tab.kind !== 'html') return undefined
-        if (!notebookOpen) return undefined
-        const bookId = props.bookId
-        const code = props.code
-        const timer = window.setTimeout(() => {
-          void fetchNoteHtml(bookId, code, 'full').catch(() => {})
-        }, NOTE_WARMUP_DELAY_MS)
-        return () => window.clearTimeout(timer)
-      }, [tab, notebookOpen, props.bookId, props.code])
 
       const menu = h(PaneAddMenu, {
         products: props.products,
@@ -1081,44 +1131,16 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // produced (one written by hand would only ask this chapter for
                 // a file of that name, never read another chapter's file).
                 : tab.kind === 'html'
-                  ? h('div', {
-                    // The frame's own box: the page fills it and a live text
-                    // selection gets one「引用」button in the corner. The box is
-                    // always here (not only while a selection exists), so the
-                    // iframe is never remounted — a remount would reload the
-                    // page and lose the reader's place.
-                    style: {
-                      position: 'relative',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      flex: '1 1 auto',
-                      minWidth: 0,
-                      minHeight: 0,
-                    },
-                  },
-                    h('iframe', {
-                      // One frame per tab: switching tabs drops the old document
-                      // (and its script state) instead of reusing the element.
-                      // S4: the revision joins the key on purpose — a written 拆解
-                      // section is a new page, so the old frame is replaced instead
-                      // of being repainted with the stale document.
-                      key: `${props.index}|${layoutTabId(tab)}|${artifactRevision}`,
-                      className: 'md-artifact-html',
-                      src: artifactHtmlUrl(props.bookId, props.code, tab.name, themeDark ? 'dark' : 'light'),
-                      title: tab.name,
-                      // N6b-3: the page's fixed bridge reports a clicked card or
-                      // exercise section to this pane; `onLoad` is when its own
-                      // message listener exists, so registration waits for it.
-                      ref: attachHtmlFrame,
-                      onLoad: bindHtmlFrame,
-                      // The page is inert data with inline CSS/fonts/images; only
-                      // its fixed print helper and bridge script may run. No
-                      // `allow-same-origin`: the artifact must not reach the
-                      // workbench's storage or parent document.
-                      sandbox: 'allow-scripts allow-modals',
-                      style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
-                    }),
-                    quotePick === null ? null : h(QuotePickButton, { onPick: pickQuote }))
+                  ? h(ArtifactHtmlStage, {
+                    bookId: props.bookId,
+                    code: props.code,
+                    name: tab.name,
+                    index: props.index,
+                    artifactRevision,
+                    notebookOpen,
+                    onHtmlAction: props.onHtmlAction,
+                    onOpenAddress: props.onOpenAddress,
+                  })
                   // B1 (2026-12-11): the chapter's saved notebook is a tab like
                   // any other, so a pane can hold it beside the PDF in the other
                   // half. It owns no document and asks the Host for its page;
@@ -2034,6 +2056,7 @@ export {
   bilingualPaneActions,
   PaneAddMenu,
   PaneTabStrip,
+  ArtifactHtmlStage,
   SplitPane,
   SplitWorkspace,
 }

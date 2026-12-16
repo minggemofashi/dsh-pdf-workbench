@@ -13,6 +13,10 @@ import { formatSize, formatDate } from '../../shared/format.js'
 import { KitButton, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { ChapterBlanks } from '../blanks/blanks.js'
+import { NoteTaskButton } from '../notes/panel.js'
+import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
+import { NoteViewButton } from '../notes/view.js'
 
     /** Lines the preview renders before it says the view is cut. */
     const MAX_PREVIEW_LINES = 4000
@@ -509,13 +513,14 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
             ))
         }))
       }
+      const title = typeof props.title === 'string' && props.title !== '' ? props.title : format('artifactsTitle')
       return h('section', {
         className: 'md-artifacts',
-        'aria-label': `${props.code} ${format('artifactsTitle')}`,
+        'aria-label': `${props.code} ${title}`,
         'aria-busy': phase === 'loading' ? 'true' : undefined,
       },
         h('div', { className: 'md-artifacts-head' },
-          h('span', { className: 'md-artifacts-title' }, format('artifactsTitle')),
+          h('span', { className: 'md-artifacts-title' }, title),
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
             onClick: () => setCollapsed(value => !value),
@@ -535,6 +540,101 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           }, format('artifactsReload'))
         ),
         collapsed ? null : body
+      )
+    }
+
+    /**
+     * The chapter page's three entries (2026-12-16, user-chosen shape):
+     * 笔记 (generate / view / review), 习题 (open an existing exercise bank or
+     * start one through the exercise conversation) and 过往产物 (the complete
+     * historical file list). It replaces the old 会话 + 产物 area only; the PDF
+     * row, attachments and last-page line above it are untouched, and the
+     * 白纸 group stays below it.
+     *
+     * The note buttons are the reader toolbar's own components, so their
+     * source gate, live task state and wording cannot drift from the reader.
+     * The historical list is the existing ChapterFiles block with the section
+     * title it now sits under.
+     * @param {object} props - the ChapterFiles props plus `onNewSession`; the
+     *   chapter's own entries are derived from the loaded artifact listing.
+     * @returns {import('react').ReactElement} the chapter's learning entries.
+     */
+    function ChapterEntries(props) {
+      const chapter = props.chapter
+      const bookId = props.bookId
+      const code = typeof props.code === 'string' && props.code !== '' ? props.code : chapter.code
+      const state = props.state
+      const phase = state === undefined ? 'loading' : state.phase
+      const items = state !== undefined && Array.isArray(state.items) ? state.items : []
+      const products = productsOf(items)
+      // Exercise products are named by the exercise contract: an optional
+      // book/chapter prefix, then 习题 (or an English exercise word) and usually
+      // 解答. This only selects the quick-open rows; every file stays listed in
+      // 过往产物 below, including old notes and old exercise PDFs.
+      const exercises = products.filter(product => /习题|exercises?/iu.test(product.stem))
+      const [reviewOpen, setReviewOpen] = useState(false)
+      const openNotebook = () => {
+        if (typeof props.onOpenNotebook === 'function') props.onOpenNotebook(chapter)
+      }
+      const openExercise = item => {
+        if (typeof props.onOpen === 'function') props.onOpen(item)
+      }
+      const startExercise = () => {
+        if (typeof props.onNewSession === 'function') props.onNewSession(chapter, 'exercise', {})
+      }
+      const exerciseBody = phase !== 'ready'
+        ? h('span', { className: 'md-detail-empty' },
+          format(phase === 'error' ? 'artifactsFailed' : 'artifactsLoading'))
+        : exercises.length === 0
+          ? h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-chapter-exercise-start',
+            onClick: startExercise,
+          }, format('chapterExerciseGenerate'))
+          : h('span', { className: 'md-chapter-entry-actions' }, exercises.map(product => h(KitButton, {
+            key: product.stem,
+            type: 'button',
+            className: 'md-btn md-btn-small md-chapter-exercise-open',
+            title: product.primary.name,
+            onClick: () => openExercise(product.primary),
+          }, product.stem)))
+      return h('div', { className: 'md-chapter-entries' },
+        h('div', { className: 'md-detail-line md-chapter-entry', 'data-chapter-entry': 'notes' },
+          h('span', { className: 'md-detail-key' }, format('noteGroup')),
+          h('span', { className: 'md-chapter-entry-actions' },
+            h(NoteTaskButton, { key: `note-task|${bookId}|${code}`, bookId, code, onOpen: openNotebook }),
+            h(NoteViewButton, {
+              key: `note-view|${bookId}|${code}`,
+              bookId,
+              code,
+              onOpen: openNotebook,
+              active: false,
+              review: false,
+            }),
+            h(NotesReviewButton, {
+              key: `note-review|${bookId}|${code}`,
+              bookId,
+              code,
+              open: reviewOpen,
+              onToggle: () => setReviewOpen(value => !value),
+            })
+          )
+        ),
+        reviewOpen
+          ? h(NotesReviewPanel, {
+            key: `note-review-panel|${bookId}|${code}`,
+            bookId,
+            code,
+            inline: true,
+            onClose: () => setReviewOpen(false),
+          })
+          : null,
+        h('div', { className: 'md-detail-line md-chapter-entry', 'data-chapter-entry': 'exercises' },
+          h('span', { className: 'md-detail-key' }, format('mode.exercise')),
+          exerciseBody
+        ),
+        h(ChapterFiles, { ...props, state, title: format('pastArtifacts') }),
+        h('div', { className: 'md-chapter-blanks' }, h(ChapterBlanks, { bookId, code }))
       )
     }
 
@@ -625,6 +725,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     }
 
 export {
+  ChapterEntries,
   ChapterFiles,
   PreviewPane,
   noteRowOf,

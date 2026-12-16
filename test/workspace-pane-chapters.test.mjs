@@ -113,12 +113,12 @@ ok('an empty focused pane falls back to a displayable base tab',
 ok('the exit target of a foreign-only split is null, not a foreign document',
   exitTargetOf(chap(1, [foreign], [foreignB]), { ...base, fileName: '' }, pageOf) === null,
   exitTargetOf(chap(1, [foreign], [foreignB]), { ...base, fileName: '' }, pageOf))
-// S2b: an html tab is a split-only surface, so the exit hand-over skips it and
-// keeps looking at the other pane.
-ok('an html tab is skipped on exit (the other pane still hands back)',
+// 2026-12-16: an html tab now lives in the 100% column too, so a focused html
+// tab stops the exit hand-over (the single layout keeps showing that page).
+ok('a focused html tab stops the exit hand-over',
   (() => {
     const target = exitTargetOf(chap(1, [readerTab], [htmlTab]), { ...base, fileName: '' }, pageOf)
-    return target !== null && target.name === '' && target.page === 33
+    return target === null
   })(), exitTargetOf(chap(1, [readerTab], [htmlTab]), { ...base, fileName: '' }, pageOf))
 ok('an html-only split hands nothing back',
   exitTargetOf(chap(0, [htmlTab], []), { ...base, fileName: '' }, pageOf) === null,

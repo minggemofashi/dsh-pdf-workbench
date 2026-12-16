@@ -626,6 +626,13 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-detail-value { color: var(--dsw-alias-label-primary); word-break: break-all; }
 .md-detail-actions { display: flex; gap: 8px; }
 .md-detail-empty { color: var(--dsw-alias-label-secondary); }
+/* 2026-12-16: the chapter page's three entries — 笔记 / 习题 / 过往产物. */
+.md-chapter-entries { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-chapter-entry { align-items: flex-start; }
+.md-chapter-entry-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.md-chapter-entry-actions .md-note-task-entry { display: inline-flex; align-items: center; }
+.md-chapter-exercise-open { max-width: min(100%, 560px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-chapter-blanks { margin-top: 4px; }
 .md-sessions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--dsw-alias-border-l2); }
 .md-sessions-head { display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap; }
 .md-session-digest { margin-left: auto; }

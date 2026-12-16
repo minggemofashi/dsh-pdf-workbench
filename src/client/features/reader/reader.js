@@ -79,7 +79,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * are rendered by the page and placed here; the reader does not own them.
      * `notebook` (B1) is the saved-notes stage the page derives from the layout;
      * while it is handed in it stands in for the document's stages.
-     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, figureAddon?: boolean, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode,
+     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, figureAddon?: boolean, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode, htmlStage?: import('react').ReactNode,
      *   railSide?: 'left' | 'right', roughness?: number, wholeBook?: boolean,
      *   chapterPages?: string, onAddress?: Function,
      *   canExport?: boolean, canTranslate?: boolean, fitMode?: boolean, translateModel?: object,
@@ -3106,6 +3106,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // page; otherwise the stage replaces them and the top-bar entry reads as
       // pressed. The reader itself never learns a second "notes open" flag.
       const noteStage = props.notebook === null || props.notebook === undefined ? null : props.notebook
+      // S2b (2026-12-16): a produced HTML page is the lit tab's content in the
+      // 100% column too. Like the notebook stage it replaces the document's
+      // stages while the reader behind it keeps its page, zoom and ink.
+      const htmlStage = props.htmlStage === null || props.htmlStage === undefined ? null : props.htmlStage
       const planeBoundsLayer = h(PlaneBounds, { margins: planeMargins, onExpand: expandPlane })
       const readerPane = h(PaperInvertProvider, { value: inverted }, h('section', {
         className: 'md-reader',
@@ -3582,7 +3586,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         // document. When the page hands its stage in, that stage takes the
         // document's place; the reader's own document, its page and its ink
         // wait untouched behind the tab.
-        noteStage === null
+        noteStage === null && htmlStage === null
           ? cover && translatedDoc === null
             ? h('div', { className: 'md-reader-stage' },
               h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
@@ -3667,7 +3671,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   }),
                   overlayPage: inkPage,
                 })
-          : noteStage,
+          : noteStage ?? htmlStage,
         diag
           ? h(DiagPanel, {
             lines: [

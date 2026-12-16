@@ -262,7 +262,7 @@ html[data-theme="dark"] .bank-sky::before {
   --bank-planet-dot: 13px;
   --bank-planet-frame: 16px;
   transform: translate(-50%, -50%) scale(var(--bank-planet-scale, 1));
-  transition: transform .17s ease;
+  transition: transform .32s cubic-bezier(.22, .61, .36, 1);
 }
 .bank-planet[data-solved="true"] {
   --bank-planet-colour: var(--bk-star-solved);
@@ -275,14 +275,14 @@ html[data-theme="dark"] .bank-sky::before {
   width: var(--bank-planet-dot); height: var(--bank-planet-dot); border-radius: 50%;
   background: var(--bank-planet-colour);
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--bk-ink) 14%, transparent), 0 0 9px var(--bank-planet-glow);
-  transition: transform .17s ease, box-shadow .17s ease;
+  transition: transform .32s cubic-bezier(.22, .61, .36, 1), box-shadow .32s cubic-bezier(.22, .61, .36, 1);
 }
 .bank-planet::before {
   content: ""; position: absolute; z-index: 1; left: 50%; top: 50%;
   width: calc(var(--bank-planet-dot) + var(--bank-planet-frame)); height: calc(var(--bank-planet-dot) + var(--bank-planet-frame));
   border: 1px solid var(--bank-planet-ring); border-radius: 50%;
   transform: translate(-50%, -50%) scale(1); transform-origin: center;
-  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+  transition: transform .36s cubic-bezier(.22, .61, .36, 1), border-color .36s cubic-bezier(.22, .61, .36, 1), box-shadow .36s cubic-bezier(.22, .61, .36, 1);
   pointer-events: none;
 }
 .bank-planet:hover, .bank-planet:focus-visible {
@@ -343,11 +343,16 @@ html[data-theme="dark"] .bank-sky::before {
 /* ----------------------------------------------------------------------- *
  * Bounty popover / bottom sheet
  * ----------------------------------------------------------------------- */
+@keyframes bank-bounty-in {
+  from { opacity: 0; transform: translateY(12px) scale(.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 .bank-bounty {
   position: fixed; z-index: 70; width: min(332px, calc(100vw - 24px));
   padding: 18px 20px 16px; border: 1px solid var(--bk-line-strong); border-top: 2px solid var(--bk-accent);
   border-radius: 12px; background: var(--bk-panel); color: var(--bk-ink); box-shadow: var(--bk-shadow);
   backdrop-filter: none;
+  animation: bank-bounty-in .46s cubic-bezier(.22, .61, .36, 1) both;
 }
 html[data-theme="dark"] .bank-bounty { background: #0a1410; }
 .bank-bounty[data-bank-pinned="false"] { pointer-events: none; }
@@ -850,6 +855,13 @@ export const BANK_SCRIPT = String.raw`(function () {
     }
     bounty.hidden = false;
     bounty.setAttribute('data-bank-pinned', pinned === true ? 'true' : 'false');
+    // A click may only pin a card the hover preview already showed. Replaying
+    // the same entrance keeps that click's hand-over smooth instead of snapping.
+    if (pinned === true) {
+      bounty.style.animation = 'none';
+      void bounty.offsetWidth;
+      bounty.style.animation = '';
+    }
     placeBounty(currentPlanet(index));
   }
   function hoverPlanet(index) {

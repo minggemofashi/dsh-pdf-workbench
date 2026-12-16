@@ -68,6 +68,14 @@ import { NoteIconButton } from './panel.js'
       maxHeight: 'min(72vh, calc(100vh - 240px))',
     }
 
+    /** A chapter-page entry opens the same panel in the page flow, not floating. */
+    const INLINE_PANEL_STYLE = {
+      ...PANEL_STYLE,
+      position: 'static',
+      width: '100%',
+      maxHeight: 'none',
+    }
+
     /** The queue body scrolls on its own, so the panel's head/actions stay put. */
     const BODY_STYLE = {
       display: 'flex',
@@ -437,7 +445,7 @@ import { NoteIconButton } from './panel.js'
      * every answer. `phase.state` drives loading / failed / ready. `zone` is set
      * by the side toolbar's notes row: the panel then uses the full-width zone
      * geometry.
-     * @param {{ bookId: string, code: string, onClose?: Function, onChanged?: Function, transport?: Function, zone?: boolean }} props - the chapter, the close/refresh handlers, an optional test transport and the optional zone anchor.
+     * @param {{ bookId: string, code: string, onClose?: Function, onChanged?: Function, transport?: Function, zone?: boolean, inline?: boolean }} props - the chapter, the close/refresh handlers, an optional test transport, the optional zone anchor and the chapter page's in-flow mode.
      * @returns {import('react').ReactElement} the panel.
      */
     function NotesReviewPanel(props) {
@@ -524,7 +532,7 @@ import { NoteIconButton } from './panel.js'
         'aria-label': format('noteReview'),
         tabIndex: -1,
         ref: root,
-        style: props.zone === true ? ZONE_PANEL_STYLE : PANEL_STYLE,
+        style: props.inline === true ? INLINE_PANEL_STYLE : (props.zone === true ? ZONE_PANEL_STYLE : PANEL_STYLE),
         onKeyDown: event => {
           if (event.key !== 'Escape') return
           event.stopPropagation()

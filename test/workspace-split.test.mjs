@@ -232,6 +232,13 @@ ok('a kind without a reader target is skipped', exitTargetOf(chapterOf(0, [{ kin
 ok('an html tab has no reader target on exit',
   exitTargetOf(chapterOf(0, [{ kind: 'html', name: 'a 笔记.html' }], []), chapterBase, pageOf) === null,
   exitTargetOf(chapterOf(0, [{ kind: 'html', name: 'a 笔记.html' }], []), chapterBase, pageOf))
+const htmlExitTab = { kind: 'html', name: '4.1 笔记.html' }
+const focusedHtmlExit = exitTargetOf(chapterOf(1, [readerTab], [htmlExitTab]), chapterBase, pageOf)
+ok('a focused html tab stops the exit so the single column keeps showing it',
+  focusedHtmlExit === null, focusedHtmlExit)
+ok('leaving for good still saves the chapter PDF behind an html tab',
+  savedExitPageOf(leaveTargetOf(chapterOf(1, [readerTab], [htmlExitTab]), base, () => 33), base) === 33,
+  leaveTargetOf(chapterOf(1, [readerTab], [htmlExitTab]), base, () => 33))
 
 /* ------------------------------------------ saving the page before leaving -- */
 const leaveTarget = exitTargetOf(chapterOf(0, [readerTab], []), { ...base, fileName: '' }, pageOf)
@@ -604,7 +611,7 @@ const firstBeside = openVerbText.indexOf('readerBesideActions(')
 const firstPlacement = openVerbText.indexOf('documentOpenActions(')
 ok('the open verb lights the other half before the product is placed',
   firstBeside >= 0 && firstPlacement > firstBeside
-  && (openVerbText.match(/readerBesideActions\(/gu) ?? []).length === 2, openVerbText.slice(0, 300))
+  && (openVerbText.match(/readerBesideActions\(/gu) ?? []).length === 1, openVerbText.slice(0, 300))
 
 /* ------------------------------- an emptied pane falls back (B) -- */
 // 2026-12-13: closing a pane's last tab left `tabs: []`, and the split drew
@@ -1193,7 +1200,7 @@ ok('a pane holding only hidden tabs has no strip target',
   showableIndex([{ kind: 'blank' }], 0, showable))
 
 /* ------------------------------------------------------------- the seams -- */
-ok('the reader pane mounts the split workspace', /import \{ SplitWorkspace/u.test(paneText), paneText.slice(0, 200))
+ok('the reader pane mounts the split workspace', /import \{[^}]*\bSplitWorkspace\b/u.test(paneText), paneText.slice(0, 200))
 ok('the reader pane picks the layout from the chapter record', /chapter\.layout === LAYOUT_SPLIT/u.test(paneText), true)
 ok('entering the split places the open document',
   /const tab = layoutTabOfDocument\(\{ name: reader\.name, variant: reader\.variant \}\)/u.test(paneText)
@@ -1325,7 +1332,7 @@ ok('the blank cards and their CSS are gone',
   && !/md-blank-card|md-blank-grip|--md-blank-pane/u.test(themeText)
   && !/pdfdesk:edit-blank|EDIT_BLANK_EVENT/u.test(eventsText), true)
 ok('the single strip hides split-only tabs, and shows the notebook (B1)',
-  /const showable = tab => tab\.kind === 'notebook' \|\| layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
+  /const showable = tab => tab\.kind === 'notebook' \|\| tab\.kind === 'html' \|\| layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
   && /filter\(entry => showable\(entry\.tab\)\)/u.test(tabsText)
   && /showableIndex\(nextPane\.tabs, nextPane\.active, showable\)/u.test(tabsText), true)
 

@@ -6,7 +6,7 @@
 
 import { ReaderView } from '../../features/reader/reader.js'
 import { useSplitPaneShortcutScope } from '../../features/reader/panel.js'
-import { SplitWorkspace, bilingualActions, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
+import { ArtifactHtmlStage, SplitWorkspace, bilingualActions, chapterHasNotebook, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js'
@@ -321,6 +321,12 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         notify(ADDRESS_LOCATING)
         void readChapterSource(clickedBook, clickedCode).then(apply).catch(() => fail('source read failed'))
       }, [book, openAtPage, showNotice])
+
+      // ArtifactHtmlStage hands the sender slot first (its split-pane shape);
+      // the single column has no pane index and reads the same chapter anyway.
+      const htmlOpenAddress = useCallback((paneIndex, address, kind, targetBook, targetCode) => {
+        openNoteAddress(address, kind, targetBook, targetCode)
+      }, [openNoteAddress])
 
       /**
        * Open the 习题 picker for one press (2026-12-14, T-111).
@@ -1081,7 +1087,14 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
         if (mode === LAYOUT_SPLIT) {
-          const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
+          // A lit HTML page is what the single column shows (2026-12-16): the
+          // split picture places that visible page, not the PDF hidden behind it.
+          const shown = chapter.panes[chapter.focus === 1 ? 1 : 0]
+          const shownTab = shown !== undefined && Array.isArray(shown.tabs) ? shown.tabs[shown.active] : undefined
+          const tab = shownTab !== undefined && shownTab !== null && shownTab.kind === 'html'
+            && typeof shownTab.name === 'string'
+            ? { kind: 'html', name: shownTab.name }
+            : layoutTabOfDocument({ name: reader.name, variant: reader.variant })
           for (const action of placeTabActions(chapter, key, tab, pane)) dispatchWorkspace(action)
           return
         }
@@ -1118,7 +1131,14 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       const openChat = () => {
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
-        const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
+        // A lit HTML page is the document on screen (2026-12-16): keep it in
+        // the left pane when the chat opens beside it, like the reader's PDF.
+        const shown = chapter.panes[chapter.focus === 1 ? 1 : 0]
+        const shownTab = shown !== undefined && Array.isArray(shown.tabs) ? shown.tabs[shown.active] : undefined
+        const tab = shownTab !== undefined && shownTab !== null && shownTab.kind === 'html'
+          && typeof shownTab.name === 'string'
+          ? { kind: 'html', name: shownTab.name }
+          : layoutTabOfDocument({ name: reader.name, variant: reader.variant })
         for (const action of chatOpenActions(chapter, key, tab)) dispatchWorkspace(action)
       }
 
@@ -1232,6 +1252,23 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           onOpenAddress: openNoteAddress,
         })
         : null
+      // S2b (2026-12-16): the produced HTML page is lit in the 100% column the
+      // same way. The shared stage restores its inner view/scroll and keeps the
+      // bridge, so 题库 pages look and act the same in one column and in a pane.
+      const htmlActive = litTab !== undefined && litTab !== null && litTab.kind === 'html'
+        && typeof litTab.name === 'string' && litTab.name !== ''
+      const htmlStage = htmlActive
+        ? h(ArtifactHtmlStage, {
+          bookId,
+          code,
+          name: litTab.name,
+          index: -1,
+          artifactRevision,
+          notebookOpen: chapterHasNotebook(chapter),
+          onHtmlAction: dispatchHtmlAction,
+          onOpenAddress: htmlOpenAddress,
+        })
+        : null
 
       const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })
 
@@ -1317,6 +1354,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // B1: the notebook stage takes the document's place while its tab is
           // lit; the reader keeps its own document behind it.
           notebook,
+          htmlStage,
           // B2: the 100% bar's 生成本章笔记 uses the same opener, so the entry
           // opens/focuses the notebook beside the document instead of mounting
           // the N2c panel; the other half keeps the PDF being read.

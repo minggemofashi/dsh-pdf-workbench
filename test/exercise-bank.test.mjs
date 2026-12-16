@@ -123,6 +123,15 @@ ok('the script wires hover preview, click-only selection and investigate separat
   && BANK_SCRIPT.includes("target.closest('[data-bank-shortcut]')")
   && BANK_SCRIPT.includes("goQuestion(Number(shortcut.getAttribute('data-bank-shortcut')), { focus: true })")
   && !/function selectPlanet\(index\) \{[\s\S]{0,500}showQuestion\(/.test(BANK_SCRIPT.split('function selectPlanet(index)')[1].split('function ')[0]))
+ok('the bounty and planet frame ease in slowly, and a click replays the entrance after hover',
+  BANK_CSS.includes('@keyframes bank-bounty-in')
+  && /animation: bank-bounty-in \.46s cubic-bezier\(\.22, \.61, \.36, 1\) both/u.test(BANK_CSS)
+  && /transition: transform \.32s cubic-bezier\(\.22, \.61, \.36, 1\)/u.test(BANK_CSS)
+  && /transition: transform \.36s cubic-bezier\(\.22, \.61, \.36, 1\)/u.test(BANK_CSS)
+  && BANK_SCRIPT.includes("bounty.style.animation = 'none'")
+  && BANK_SCRIPT.includes('void bounty.offsetWidth')
+  && BANK_CSS.includes('animation-duration: .01ms !important')
+  && BANK_CSS.includes('transition-duration: .01ms !important'))
 ok('the arrival overlay is about 1.3s, bounded below 2s and skipped for reduced motion',
   BANK_SCRIPT.includes('prefers-reduced-motion: reduce')
   && BANK_SCRIPT.includes('duration: 1280') && BANK_SCRIPT.includes('setTimeout(finish, 1850)')

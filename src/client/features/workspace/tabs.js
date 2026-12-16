@@ -88,11 +88,11 @@ import { createPortal } from 'react-dom'
      * leaves the reader.
      *
      * Only tabs this column can draw are shown: `blank` and `chat` describe
-     * split-pane content (P1.5b/P2), `html` is a produced page the split frames
-     * (S2b), and the single layout has no place for them. A `notebook` (B1) is
-     * the exception: it is the chapter's saved notes page, and the column draws
-     * it in place of the document. The hidden kinds stay in the stored record,
-     * so entering the split brings them back.
+     * split-pane content (P1.5b/P2), so the single layout has no place for
+     * them. A `notebook` (B1) is the chapter's saved notes page and an `html`
+     * (S2b, 2026-12-16) is a produced screen page; the column draws both in
+     * place of the document. The hidden kinds stay in the stored record, so
+     * entering the split brings them back.
      * @param {{
      *   bookId: string, code: string, title: string, bookTitle: string,
      *   name: string, variant: string, page: number,
@@ -132,11 +132,13 @@ import { createPortal } from 'react-dom'
         const changed = before.documentId !== documentId
         followed.current = { key, documentId }
         if (!first && !changed) return
-        if (first) {
-          const live = chapterLayout(getWorkspace(), key).panes[paneIndex]
-          const lit = live.tabs[live.active]
-          if (lit !== undefined && lit.kind === 'notebook') return
-        }
+        const live = chapterLayout(getWorkspace(), key).panes[paneIndex]
+        const lit = live.tabs[live.active]
+        if (first && lit !== undefined && lit.kind === 'notebook') return
+        // The 100% column draws an HTML tab itself now. Opening an HTML page
+        // also re-states the reader's PDF behind it, so a later documentId
+        // change must not steal the lit tab back to the PDF.
+        if (lit !== undefined && lit.kind === 'html') return
         dispatchWorkspace({ type: 'openTab', chapter: key, pane: paneIndex, tab: documentTab })
       }, [key, paneIndex, documentTab.kind, documentTab.name])
       const base = {
@@ -145,10 +147,10 @@ import { createPortal } from 'react-dom'
         title: props.title,
         bookTitle: props.bookTitle,
       }
-      // A blank/chat/html tab has no reader target, so the single layout cannot
-      // show it; it stays stored for the split (P1.5b/S2b). The notebook is the
-      // one exception: the reader draws it where the document would be.
-      const showable = tab => tab.kind === 'notebook' || layoutTabTarget(tab, base) !== null
+      // A blank/chat tab has no reader target, so the single layout cannot
+      // show it; it stays stored for the split (P1.5b). The notebook and a
+      // produced HTML page are drawn by the reader where the document would be.
+      const showable = tab => tab.kind === 'notebook' || tab.kind === 'html' || layoutTabTarget(tab, base) !== null
       const shown = pane.tabs
         .map((tab, index) => ({ tab, index }))
         .filter(entry => showable(entry.tab))
@@ -176,6 +178,12 @@ import { createPortal } from 'react-dom'
           // document being read, its page and its ink stay where they were.
           dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index })
           if (typeof props.onOpenNotebook === 'function') props.onOpenNotebook()
+          return
+        }
+        if (tab.kind === 'html') {
+          // The column derives the HTML iframe stage from the lit tab, like
+          // the notebook; the PDF behind it keeps its page and ink.
+          dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index })
           return
         }
         const target = layoutTabTarget(tab, base)
@@ -208,6 +216,12 @@ import { createPortal } from 'react-dom'
           // The notebook took the light (B1): the page shows it, so the reader
           // keeps its document instead of opening a stale one.
           if (typeof props.onOpenNotebook === 'function') props.onOpenNotebook()
+          return
+        }
+        if (nextTab.kind === 'html') {
+          if (nextIndex !== nextPane.active) {
+            dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index: nextIndex })
+          }
           return
         }
         const target = layoutTabTarget(nextTab, base)

@@ -132,14 +132,24 @@ const activateBlock = (() => {
   const end = tabsText.indexOf('}, [identity, key, paneIndex, documentId, pane, props.page])', start)
   return start < 0 || end < start ? '' : tabsText.slice(start, end)
 })()
-const notebookBranch = (() => {
-  const start = activateBlock.indexOf("if (tab.kind === 'notebook') {")
-  const end = activateBlock.indexOf('const target = layoutTabTarget(tab, base)', start)
-  return start < 0 || end < start ? '' : activateBlock.slice(start, end)
-})()
-const documentBranch = notebookBranch === '' ? '' : activateBlock.replace(notebookBranch, '')
+const branchOf = kind => {
+  const start = activateBlock.indexOf(`if (tab.kind === '${kind}') {`)
+  if (start < 0) return ''
+  const ends = [
+    activateBlock.indexOf("if (tab.kind === 'html') {", start),
+    activateBlock.indexOf("if (tab.kind === 'notebook') {", start),
+    activateBlock.indexOf('const target = layoutTabTarget(tab, base)', start),
+  ].filter(end => end > start)
+  return ends.length === 0 ? '' : activateBlock.slice(start, Math.min(...ends))
+}
+const notebookBranch = branchOf('notebook')
+const htmlBranchTab = branchOf('html')
+const documentBranch = activateBlock.replace(notebookBranch, '').replace(htmlBranchTab, '')
+// 2026-12-16: an html tab joins the notebook as a tab the 100% column draws;
+// its activation branch and the neighbour fallback after closing add the two
+// new lights. None of them is part of the drag path.
 ok('the drag does not re-add activateTab',
-  (tabsText.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 2
+  (tabsText.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 4
   && (splitText.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 1, true)
 ok('the notebook branch is the one extra activateTab and it opens the tab',
   notebookBranch !== ''
@@ -148,6 +158,12 @@ ok('the notebook branch is the one extra activateTab and it opens the tab',
   && !/props\.onOpen\(/u.test(notebookBranch)
   && (notebookBranch.match(/type: 'moveTab'/gu) ?? []).length === 0,
   [activateBlock.length, notebookBranch.length])
+ok('the html branch lights the page without opening a document or dragging it',
+  htmlBranchTab !== ''
+  && (htmlBranchTab.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 1
+  && !/props\.onOpen\(/u.test(htmlBranchTab)
+  && (htmlBranchTab.match(/type: 'moveTab'/gu) ?? []).length === 0,
+  htmlBranchTab)
 ok('the document branch keeps exactly one activateTab and no notebook call',
   documentBranch !== ''
   && (documentBranch.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 1

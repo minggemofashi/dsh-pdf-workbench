@@ -32,7 +32,7 @@ import {
   validTab,
 } from '../src/client/features/workspace/layout.js'
 import { WorkspaceTabs, tabLabel } from '../src/client/features/workspace/tabs.js'
-import { SplitPane } from '../src/client/features/workspace/split.js'
+import { ArtifactHtmlStage, SplitPane } from '../src/client/features/workspace/split.js'
 import { artifactHtmlUrl } from '../src/client/shared/api.js'
 
 let checks = 0
@@ -53,6 +53,8 @@ const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta
 const splitText = source('features/workspace/split.js')
 const artifactsText = source('features/artifacts/artifacts.js')
 const panelText = source('features/artifacts/panel.js')
+const paneText = source('app/panes/reader.js')
+const readerText = source('features/reader/reader.js')
 
 /* ------------------------------------------------------------- the URL -- */
 ok('the html route keeps the Host contract',
@@ -229,8 +231,11 @@ const htmlBranchText = htmlBranchStart < 0 || officeBranchStart < htmlBranchStar
   ? ''
   : panelText.slice(htmlBranchStart, officeBranchStart)
 ok('the open verb has an html branch', htmlBranchStart >= 0, htmlBranchStart)
-ok('the html branch places an html tab', htmlBranchText.includes("const tab = { kind: 'html', name: item.name }")
-  && htmlBranchText.includes('documentOpenActions('), htmlBranchText.slice(0, 200))
+ok('the html branch opens the html tab directly in the 100% column',
+  htmlBranchText.includes("const tab = { kind: 'html', name: item.name }")
+  && htmlBranchText.includes("dispatchWorkspace({ type: 'openTab'")
+  && htmlBranchText.includes('layout: LAYOUT_SINGLE')
+  && !htmlBranchText.includes('documentOpenActions('), htmlBranchText.slice(0, 300))
 ok('the html branch never reaches the text preview',
   htmlBranchText.includes('return') && !htmlBranchText.includes('previewToken')
   && !htmlBranchText.includes('setPreview('), htmlBranchText.slice(0, 200))
@@ -256,6 +261,16 @@ ok('the iframe fills the pane with inline style', splitText.includes("width: '10
 ok('the iframe titles itself with the file name', splitText.includes('title: tab.name'), true)
 ok('only the active tab is drawn (closing or switching unmounts the frame)',
   splitText.includes('const tab = pane.tabs[pane.active]'), true)
+ok('the 100% column mounts the same HTML stage when an html tab is lit',
+  /const htmlActive = litTab !== undefined && litTab !== null && litTab\.kind === 'html'/u.test(paneText)
+  && /const htmlStage = htmlActive\s*\n\s*\? h\(ArtifactHtmlStage, \{/u.test(paneText)
+  && /\n\s*htmlStage,/u.test(paneText), true)
+ok('ReaderView renders the html stage instead of the PDF stage while it is lit',
+  /const htmlStage = props\.htmlStage === null \|\| props\.htmlStage === undefined/u.test(readerText)
+  && /noteStage === null && htmlStage === null/u.test(readerText)
+  && /: noteStage \?\? htmlStage,/u.test(readerText), true)
+ok('the tab strip effect does not let the PDF behind an html tab steal its light',
+  /if \(lit !== undefined && lit\.kind === 'html'\) return/u.test(source('features/workspace/tabs.js')), true)
 
 /* ------------------------------------------------------------- deletion -- */
 const canDeleteLine = artifactsText.split('\n').find(line => line.includes('const canDelete = file =>')) ?? ''
@@ -334,6 +349,12 @@ if (renderToStaticMarkup !== null) {
   const htmlName = '4.1 笔记.html'
   const activeHtml = renderToStaticMarkup(createElement(SplitPane, paneProps([{ kind: 'reader' }, { kind: 'html', name: htmlName }], 1)))
   ok('an active html tab renders an iframe', activeHtml.includes('<iframe'), activeHtml.slice(0, 300))
+  const stageHtml = renderToStaticMarkup(createElement(ArtifactHtmlStage, {
+    bookId: 'b 1', code: 'c04', name: htmlName, index: -1,
+  }))
+  ok('the shared HTML stage renders the same sandboxed frame for the 100% column',
+    stageHtml.includes('<iframe') && stageHtml.includes('sandbox="allow-scripts allow-modals"')
+    && stageHtml.includes(`title="${htmlName}"`), stageHtml.slice(0, 300))
   const expectedSrc = artifactHtmlUrl('b 1', 'c04', htmlName, 'light').replaceAll('&', '&amp;')
   ok('the iframe loads the artifact-html route for this chapter',
     activeHtml.includes(`src="${expectedSrc}"`), expectedSrc)
@@ -378,7 +399,8 @@ if (renderToStaticMarkup !== null) {
     onCloseReader: noop,
   }))
   ok('the single-column strip shows the chapter tab', strip.includes('第四章'), strip.slice(0, 400))
-  ok('the single-column strip hides an html tab', !strip.includes('screen-only'), strip.slice(0, 400))
+  ok('the single-column strip shows the html tab and lights it', strip.includes('screen-only')
+    && strip.includes('data-on="true"'), strip.slice(0, 500))
 }
 
 console.log(`\n${checks} checks`)
