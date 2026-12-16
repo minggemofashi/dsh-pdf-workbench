@@ -1183,7 +1183,7 @@ ok('a refused ensure is a line plus a log, and the panel stays open',
 ok('the panel is rendered by the reader and closes through its own verb',
   /h\(ExercisePicker, \{[\s\S]{0,240}onClose: \(\) => setExercisePicker\(null\)/u.test(paneText)
   && /onSubmit: submitExercisePicker/u.test(paneText)
-  && /^\s+return h\('div', \{ className: 'md-reader-area', ref: areaRef \}, content, picker, scaffoldPanel\)$/mu.test(paneText))
+  && /^\s+return h\('div', \{ className: 'md-reader-area', ref: areaRef \}, content, picker, scaffoldPanel, scaffoldReopen\)$/mu.test(paneText))
 ok('the picker module is the notes feature\'s own, imported by the pane',
   /import \{ ExercisePicker, pickerActBody, pickerSubmitBody \} from '\.\.\/\.\.\/features\/notes\/exercise-picker\.js'/u.test(paneText))
 

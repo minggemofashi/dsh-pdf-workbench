@@ -810,6 +810,9 @@ import {
       if (act.kind === 'scaffold') {
         return `${HTML_ACT_MARK}【来自笔记 · 拆解】\n地址：${address}\n拆法：${HTML_ACT_MODE_NAME[act.mode]}\n原题：${text}\n`
           + `需求：${HTML_ACT_MODE_ASK[act.mode]}${HTML_ACT_SCAFFOLD_LADDER}${HTML_ACT_MODE_DECLARE[act.mode]}`
+          + `\n请在回复末尾只放一个 pdfdesk-card 围栏；围栏里是一个 JSON 对象，且 address 字段必须原样写 "${address}"，形状：`
+          + `{"address":"${address}","scaffold":{"mode":"same","steps":[{"title":"…","statement":"…","proof":"…"}]}}`
+          + `（mode 按实际拆法写 same 或 steps，自动模式也一样）。不要调用任何工具，不需要查 schema，直接按这个形状作答。`
       }
       return `${HTML_ACT_MARK}【来自笔记 · 检验】\n地址：${address}\n定理/定义：${text}\n`
         + '需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。'

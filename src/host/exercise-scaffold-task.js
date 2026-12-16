@@ -91,7 +91,12 @@ export function scaffoldFromAnswer(text, address) {
   } catch {
     return null
   }
-  if (!isRecord(card) || textOf(card.address).trim() !== address) return null
+  if (!isRecord(card)) return null
+  // The Host already knows which page asked. A model may omit the address
+  // (2026-12-16 real c18 reply did); accept that, but never accept a card that
+  // explicitly names another problem.
+  const cardAddress = textOf(card.address).trim()
+  if (cardAddress !== '' && cardAddress !== address) return null
   const scaffold = card.scaffold
   if (!isRecord(scaffold) || !Array.isArray(scaffold.steps)) return null
   let mode = textOf(scaffold.mode).trim()
@@ -136,6 +141,9 @@ export function createExerciseScaffoldService(options) {
     return {
       ok: true,
       taskId: task.taskId,
+      book: task.book,
+      code: task.code,
+      createdAt: task.createdAt,
       state: task.state,
       phase: task.phase,
       thinking: task.thinking,
@@ -155,6 +163,22 @@ export function createExerciseScaffoldService(options) {
   function status(taskId) {
     const task = tasks.get(String(taskId ?? ''))
     return task === undefined ? null : publicTask(task)
+  }
+
+  /**
+   * The newest task of one chapter, for a reader that closed its panel or
+   * remounted while the Host kept working. It never exposes the prompt.
+   * @param {string} book - canonical book id.
+   * @param {string} code - chapter code.
+   * @returns {object | null} the public task, or null.
+   */
+  function latestFor(book, code) {
+    let latest = null
+    for (const task of tasks.values()) {
+      if (task.book !== book || task.code !== code) continue
+      if (latest === null || task.createdAt > latest.createdAt) latest = task
+    }
+    return latest === null ? null : publicTask(latest)
   }
 
   function remember(task) {
@@ -273,6 +297,9 @@ export function createExerciseScaffoldService(options) {
     const taskId = `exscaffold-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
     const task = {
       taskId,
+      book: textOf(input.book),
+      code: textOf(input.code),
+      createdAt: Date.now(),
       state: 'starting',
       phase: 'prepare',
       thinking: '',
@@ -338,5 +365,5 @@ export function createExerciseScaffoldService(options) {
     return Promise.resolve({ ok: true })
   }
 
-  return { start, status, feedback }
+  return { start, status, latestFor, feedback }
 }

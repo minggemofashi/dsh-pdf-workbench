@@ -29,6 +29,7 @@ const answer = `拆法：同逻辑\n已收到你的指令，我来把这道题�
 const parsed = scaffoldFromAnswer(answer, 'thm-exr-1')
 ok('a scaffold-only card with no blocks is a valid scaffold', parsed !== null && parsed.mode === 'same' && parsed.steps.length === 2, String(parsed))
 ok('a card addressed to another problem is rejected', scaffoldFromAnswer(answer, 'thm-exr-2') === null, true)
+ok('a scaffold card without an address is accepted for the known target', scaffoldFromAnswer(`\`\`\`pdfdesk-card\n${JSON.stringify({ scaffold: { mode: 'same', steps } })}\n\`\`\``, 'thm-exr-1') !== null, true)
 ok('a note-shaped card without scaffold is rejected', scaffoldFromAnswer(`\`\`\`pdfdesk-card\n${JSON.stringify({ address: 'thm-exr-1', blocks: [{ type: 'qa' }] })}\n\`\`\``, 'thm-exr-1') === null, true)
 
 const synthetic = [
@@ -109,6 +110,11 @@ ok('the silent task reaches done', settled.state === 'done' && settled.phase ===
 ok('the task session is not archived before its turn runs', archives.length === 0, archives)
 ok('the host writes the parsed scaffold exactly once', writes.length === 1 && writes[0].scaffold.mode === 'same' && writes[0].scaffold.steps.length === 2, writes)
 ok('the task has a fresh hidden session id', typeof service.status(taskId).taskId === 'string' && events.length === 2, events.length)
+ok('the chapter lookup finds the newest task for a returning panel', service.latestFor('书', 'c01')?.taskId === taskId && service.latestFor('书', 'c02') === null, service.latestFor('书', 'c01'))
+
+const readerText = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
+ok('a returning reader asks the Host for its chapter task', readerText.includes('exercise-scaffold-task?book=') && readerText.includes('payload.task'))
+ok('closing the process dialog hides it but keeps a reopen chip', readerText.includes('hidden: true') && readerText.includes('md-scaffold-reopen'))
 
 reply = '反馈：第一步利用了更弱的命题，然后把它推广回原题。'
 const feedbackStarted = await service.feedback({ taskId, question: '第一步为什么这样构造？' })

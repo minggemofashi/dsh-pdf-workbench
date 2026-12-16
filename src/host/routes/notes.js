@@ -735,7 +735,18 @@ export function createNoteRoutes(context) {
         async handler(request, response, url) {
           if (request.method === 'GET') {
             if (!allows(request, response, 'GET')) return
-            const state = scaffoldTasks().status(url.searchParams.get('taskId') ?? '')
+            const taskId = url.searchParams.get('taskId') ?? ''
+            if (taskId === '') {
+              const book = url.searchParams.get('book') ?? ''
+              const code = url.searchParams.get('code') ?? ''
+              if (book === '' || code === '') {
+                fail(response, 400, 'bad-lookup', '缺少 taskId，或要恢复的章节 book / code')
+                return
+              }
+              sendJson(response, 200, { ok: true, task: scaffoldTasks().latestFor(book, code) })
+              return
+            }
+            const state = scaffoldTasks().status(taskId)
             if (state === null) {
               fail(response, 404, 'unknown-task', '这个拆解任务已不在（可能重启过 DSH）')
               return

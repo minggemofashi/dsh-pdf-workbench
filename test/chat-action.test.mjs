@@ -81,8 +81,11 @@ const ladder = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简
   + 'scaffold.steps 的 title / statement / proof 里，公式只能用 $…$（行内）或独占一行的 $$…$$，'
   + '不要用 ∑、∫、≤、≃、ₙ、ⁿ 这类 Unicode 裸数学或上下标，也不要写没包在 $…$ 里的 LaTeX 命令；'
   + 'JSON 字符串里的 LaTeX 反斜杠要双写，例如 "$\\\\sum_{n=0}^{\\\\infty}a_nw^n$"。'
+const cardShape = address => `请在回复末尾只放一个 pdfdesk-card 围栏；围栏里是一个 JSON 对象，且 address 字段必须原样写 "${address}"，形状：`
+  + `{"address":"${address}","scaffold":{"mode":"same","steps":[{"title":"…","statement":"…","proof":"…"}]}}`
+  + '（mode 按实际拆法写 same 或 steps，自动模式也一样）。不要调用任何工具，不需要查 schema，直接按这个形状作答。'
 const modeRequest = mode => `【来自笔记 · 拆解】\n地址：thm-exr-2\n拆法：${modeName[mode]}\n`
-  + `原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：${modeAsk[mode]}${ladder}${modeDeclare[mode]}`
+  + `原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：${modeAsk[mode]}${ladder}${modeDeclare[mode]}\n${cardShape('thm-exr-2')}`
 const scaffoldExpected = modeRequest('auto')
 const checkExpected = `【来自笔记 · 检验】\n地址：thm-thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，则 f 有界。\n需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。`
 ok('the auto 拆解 request is the frozen template behind the marker',

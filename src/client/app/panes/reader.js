@@ -457,7 +457,8 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         }
         setScaffoldTask({
           taskId: '', state: 'starting', phase: 'prepare', thinking: '', reply: '', error: '',
-          mode: kind.mode || 'auto', address, name, feedbackState: 'idle', feedbackText: '',
+          mode: kind.mode || 'auto', address, name, book: payload.bookId, code: payload.code, hidden: false,
+          feedbackState: 'idle', feedbackText: '',
         })
         void request('POST', 'exercise-scaffold-task', {
           action: 'start', book: payload.bookId, code: payload.code, name, address,
@@ -498,7 +499,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
               markArtifactWritten()
               if (typeof loadArtifacts === 'function') void loadArtifacts(bookId, code, true)
             }
-            setScaffoldTask(previous => previous !== null && previous.taskId === task.taskId ? next : previous)
+            setScaffoldTask(previous => previous !== null && previous.taskId === task.taskId
+              ? { ...next, hidden: previous.hidden === true }
+              : previous)
             if (next.state === 'starting' || next.state === 'running' || next.feedbackState === 'running') {
               timer = setTimeout(tick, 700)
             }
@@ -517,6 +520,28 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           if (timer !== null) clearTimeout(timer)
         }
       }, [scaffoldTask, bookId, code, markArtifactWritten, loadArtifacts])
+      // The task lives in the Host, not in this component. Closing the dialog
+      // or leaving/re-entering the chapter must therefore not lose it: ask the
+      // Host for the chapter's newest task on mount and resume polling. A
+      // still-running task reopens its process dialog; a task that settled while
+      // the reader was away leaves a small reopen chip instead of interrupting.
+      useEffect(() => {
+        if (bookId === '' || code === '') return undefined
+        let alive = true
+        void request('GET', `exercise-scaffold-task?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}`).then(payload => {
+          if (!alive) return
+          const latest = payload !== null && typeof payload === 'object'
+            && payload.task !== null && payload.task !== undefined && typeof payload.task === 'object'
+            ? payload.task : null
+          setScaffoldTask(previous => {
+            if (previous !== null && previous.book === bookId && previous.code === code) return previous
+            if (latest === null) return null
+            const active = latest.state === 'starting' || latest.state === 'running' || latest.feedbackState === 'running'
+            return { ...latest, hidden: !active }
+          })
+        }).catch(() => {})
+        return () => { alive = false }
+      }, [bookId, code])
 
       /**
        * Hand one page action to the app (N6b-3 follow-up, 给简单题).
@@ -1525,14 +1550,29 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           onSubmit: submitExercisePicker,
         })
 
-      const scaffoldPanel = scaffoldTask === null
+      const scaffoldOpen = scaffoldTask !== null && scaffoldTask.hidden !== true
+      const scaffoldPanel = !scaffoldOpen
         ? null
         : h(ScaffoldProcessDialog, {
           key: `scaffold-process|${scaffoldTask.taskId || 'starting'}`,
           task: scaffoldTask,
-          onClose: () => setScaffoldTask(null),
+          onClose: () => setScaffoldTask(previous => previous === null ? previous : { ...previous, hidden: true }),
           onFeedback: sendScaffoldFeedback,
         })
+      const scaffoldRunning = scaffoldTask !== null
+        && (scaffoldTask.state === 'starting' || scaffoldTask.state === 'running' || scaffoldTask.feedbackState === 'running')
+      const scaffoldReopen = scaffoldTask === null || scaffoldTask.hidden !== true
+        ? null
+        : h('button', {
+          type: 'button',
+          className: 'md-btn md-btn-small md-scaffold-reopen',
+          title: format('scaffoldProcessTitle'),
+          'aria-label': format('scaffoldProcessTitle'),
+          style: { position: 'absolute', right: '16px', bottom: '16px', zIndex: 55 },
+          onClick: () => setScaffoldTask(previous => previous === null ? previous : { ...previous, hidden: false }),
+        }, scaffoldRunning
+          ? `${format('scaffoldProcessTitle')} · ${format('scaffoldProcessPhaseGenerate')}`
+          : format('scaffoldProcessTitle'))
 
-      return h('div', { className: 'md-reader-area', ref: areaRef }, content, picker, scaffoldPanel)
+      return h('div', { className: 'md-reader-area', ref: areaRef }, content, picker, scaffoldPanel, scaffoldReopen)
     }
