@@ -1694,48 +1694,50 @@ ok('a quote never adds a bubble or opens a session by itself',
   !/addQuoteToChat|QUESTION_INJECT_EVENT/u.test(quotePickBlock)
   && !/sendDraft|setSlot\(|createChatSession/u.test(quotePickBlock + addQuoteBlock))
 
-/* --------------------------------- answer-card locate form (2026-12-14) -- */
-// A no-address failure used to end in one red line the reader could not act
-// on. The row now asks 「放到哪个条目」 in place and hands the words to one
-// `note-task { kind: 'locate' }` job: 「放在五个例子后面」 is a judgement call,
-// so the Host turns it into an address, never the client. A second miss keeps
-// the text so it can be said another way.
+/* ------------------------------ answer-card manual target picker (2026-12-16) -- */
+// A `no-address` failure opens a target select fed by the chapter's actual
+// notebook cards. The reader chooses one; the script posts add-block directly.
+// There is no free-text input and no second model locate turn.
 const locateAt = paneText.indexOf('function ChatAnswerCard(props) {')
 const locateEnd = locateAt < 0 ? -1 : paneText.indexOf('function ChatAnswerExercise(props) {', locateAt)
 const locateBlock = locateAt < 0 || locateEnd < locateAt ? '' : paneText.slice(locateAt, locateEnd)
-ok('a no-address failure opens a locate form in the row',
-  locateBlock.includes("className: 'md-chat-answer-card-locate'")
-  && locateBlock.includes("if (failure === 'no-address') setLocate({ failure: '' })")
-  && locateBlock.includes('没找到落点，告诉我放到哪个条目：')
-  && locateBlock.includes("placeholder: '例 1 / 定理 4.1.1 / 习题二'")
-  && locateBlock.includes('maxLength: 200'), locateBlock.slice(0, 400))
-ok('the form is the row’s own input and 放到这里 button, not a new surface',
-  locateBlock.includes("className: 'md-settings-input'")
-  && locateBlock.includes("locateBusy ? '放到中…' : '放到这里'")
-  && locateBlock.includes('md-btn md-btn-small md-btn-ghost')
-  && !/KitModal|createPortal/u.test(locateBlock))
-ok('an empty box disables 放到这里 and a typing box does not',
-  /disabled: locateBusy \|\| position\.trim\(\) === ''/u.test(locateBlock), locateBlock.slice(0, 400))
-ok('放到这里 and Enter both start one locate task with the typed item',
-  /const place = \(\) => \{[\s\S]{0,420}startLocateTask\(bookId, code, text, hint\)/u.test(locateBlock)
-  && /event\.key !== 'Enter'/u.test(locateBlock)
-  && /isComposing === true/u.test(locateBlock)
-  && !/fetchAnswerCard\(bookId, code, address, text, hint\)/u.test(locateBlock))
-ok('the locate job is polled through the notes feature’s own readers',
-  /listNoteTask\(locateTaskId\)/u.test(locateBlock)
-  && /noteTaskStatus\(task\)/u.test(locateBlock)
-  && /nextLocateDelay\(task, Date\.now\(\) - startedAt\)/u.test(locateBlock))
-ok('a landed locate settles on the item and refreshes the notes',
-  locateBlock.includes('已收入 · 放到「${placed.label}」下面')
-  && /if \(state === 'done'\) \{[\s\S]{0,1200}props\.onRefresh\(\)/u.test(locateBlock),
-  locateBlock.slice(0, 400))
-ok('a miss keeps the reader’s text in the box (only a landed locate clears it)',
-  (locateBlock.match(/setPosition\(''\)/gu) ?? []).length === 1
-  && locateBlock.indexOf("setPosition('')") > locateBlock.indexOf("if (state === 'done')"),
-  locateBlock.slice(0, 400))
-ok('a locate never opens a session or appends to the chat',
+ok('a no-address failure opens the manual picker state instead of a locate job',
+  locateBlock.includes("if (failure === 'no-address')")
+  && /if \(failure === 'no-address'\) \{[\s\S]{0,180}setPicking\(true\)/u.test(locateBlock)
+  && !locateBlock.includes('startLocateTask'), locateBlock.slice(0, 400))
+ok('the picker uses the notebook cards as its only target options',
+  locateBlock.includes('const targets = answerCardTargets(notebookReady ? props.notebook : null)')
+  && locateBlock.includes("targets.map(target => h('option', { key: target.address, value: target.address }, target.label))")
+  && locateBlock.includes("className: 'md-chat-answer-card-target'")
+  && locateBlock.includes("'aria-label': '目标条目'")
+  && locateBlock.includes("h('select'")
+  && !locateBlock.includes("h('input'")
+  && !/KitModal|createPortal/u.test(locateBlock), locateBlock.slice(0, 500))
+ok('unselected and empty-notebook states keep 放到这里 disabled',
+  locateBlock.includes('disabled: placing || chosenTarget === null')
+  && locateBlock.includes('disabled: placing || !notebookReady || targets.length === 0')
+  && locateBlock.includes('本章笔记还没有可插入的条目')
+  && locateBlock.includes("placing ? '放到中…' : '放到这里'"), locateBlock.slice(0, 400))
+ok('放到这里 confirms the selected notebook address and writes the block directly',
+  /const place = async \(\) => \{[\s\S]{0,320}const block = answerCardBlockOf\(stateCard\)[\s\S]{0,420}addNotebookBlock\(bookId, code, chosenTarget\.address, block\)/u.test(locateBlock)
+  && locateBlock.includes('onClick: () => { void place() }')
+  && !/startLocateTask|locateTaskBody|nextLocateDelay|listNoteTask|noteTaskStatus|fetchAnswerCard\(bookId, code, address, text, hint\)/u.test(locateBlock),
+  locateBlock.slice(locateBlock.indexOf('const place'), locateBlock.indexOf('const place') + 700))
+ok('a successful pick refreshes the chat probe and the open note page',
+  /const stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,500}refresh\(stored\)[\s\S]{0,180}props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
+  locateBlock.slice(locateBlock.indexOf('const place'), locateBlock.indexOf('const place') + 900))
+ok('a failed write keeps the picker open with the selection for retry',
+  (() => {
+    const at = locateBlock.indexOf('const place = async () => {')
+    const finish = locateBlock.indexOf('const jumpToCard', at)
+    const body = at < 0 || finish < at ? '' : locateBlock.slice(at, finish)
+    return /catch \(reason\) \{\s*if \(!alive\.current\) return\s*setError\(errorTextOf\(reason\)\)\s*\} finally \{[\s\S]{0,120}setPlacing\(false\)/u.test(body)
+  })(), locateBlock.slice(locateBlock.indexOf('const place'), locateBlock.indexOf('const place') + 1000))
+ok('the picker never opens a session or appends to the chat',
   !/sendDraft|createChatSession|openHostSession|QUESTION_INJECT_EVENT|setSlot\(/u.test(locateBlock),
   locateBlock.slice(0, 400))
+ok('a stored answer card block links the row without a remembered address',
+  locateBlock.includes('linkedAnswerCardBlock(props.notebook, sourceCard)'), locateBlock.slice(0, 500))
 
 /* -------------------- the note page after a notebook write (2026-12-14) -- */
 // T-104: a row could say 已加载 while the note tab still showed the page it had
@@ -1755,8 +1757,8 @@ ok('both income writes (direct insert and finished absorb) report to the note pa
   /refresh\(stored\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock)
   && /setPhase\(incomePhaseAfter\('working', 'ok', true\)\)\s*refresh\(\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock),
   incomeBlock.slice(0, 900))
-ok('a landed locate reports to the note page with its chapter',
-  /if \(state === 'done'\) \{[\s\S]{0,1200}props\.onRefresh\(\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
+ok('a manual pick reports to the note page with its chapter',
+  /const stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,500}refresh\(stored\)[\s\S]{0,180}if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
   locateBlock.slice(0, 500))
 ok('a write to another chapter never remounts this pane\'s note page',
   /String\(writtenBook \?\? ''\) !== String\(props\.bookId \?\? ''\)/u.test(paneText)
@@ -1775,7 +1777,7 @@ ok('a stored qa match replaces 识别条目并生成 with enabled 跳转到该�
   && linkedRowBlock.includes('onClick: jumpToCard')
   && !linkedRowBlock.includes('识别条目并生成'), linkedRowBlock.slice(0, 600))
 ok('重新插入 physically deletes the exact matched qa block, clears the settled row state and re-runs identify',
-  /const reinsert = async \(\) => \{[\s\S]{0,2400}deleteNotebookBlock\(bookId, code, target\.address, target\.blockId\)[\s\S]{0,500}forgetAnswerCard\(memoryKey\)[\s\S]{0,900}setResolvedAddress\(''\)[\s\S]{0,500}setCard\(null\)[\s\S]{0,500}setLoaded\(false\)[\s\S]{0,500}setPlaced\(null\)[\s\S]{0,500}setLocate\(null\)[\s\S]{0,900}setPosition\(previousHint\)[\s\S]{0,800}refresh\(stored\)[\s\S]{0,300}props\.onNoteWritten\(bookId, code\)[\s\S]{0,700}generateAddress\.current = ''[\s\S]{0,200}await generate\(\)/u.test(paneText),
+  /const reinsert = async \(\) => \{[\s\S]{0,2400}deleteNotebookBlock\(bookId, code, target\.address, target\.blockId\)[\s\S]{0,500}forgetAnswerCard\(memoryKey\)[\s\S]{0,900}setResolvedAddress\(''\)[\s\S]{0,500}setCard\(null\)[\s\S]{0,500}setLoaded\(false\)[\s\S]{0,500}setPlaced\(null\)[\s\S]{0,500}setPicking\(false\)[\s\S]{0,500}setTargetAddress\(''\)[\s\S]{0,800}refresh\(stored\)[\s\S]{0,300}props\.onNoteWritten\(bookId, code\)[\s\S]{0,700}generateAddress\.current = ''[\s\S]{0,200}await generate\(\)/u.test(paneText),
   paneText.slice(paneText.indexOf('const reinsert = async () => {'), paneText.indexOf('const reinsert = async () => {') + 2400))
 ok('a failed delete keeps the row and shows the existing error style, never a fake removal',
   /const reinsert = async[\s\S]{0,2800}catch \(reason\) \{[\s\S]{0,300}setError\(errorTextOf\(reason\)\)[\s\S]{0,200}setPhase\(answerCardPhaseAfter\('loading', 'fail'\)\)/u.test(paneText))

@@ -23,7 +23,6 @@ import { addressIdOf } from '../reader/address.js'
 import { setChapterPage } from '../reader/state.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { ConceptAction } from '../concepts/concepts.js'
-import { listNoteTask, noteTaskStatus } from '../notes/task.js'
 import { OcrProgressLine } from '../ocr/progress.js'
 import { FallbackMenu } from '../reader/chrome.js'
 import { annotIcon } from '../reader/icons.js'
@@ -78,11 +77,13 @@ import {
   absorbErrorText,
   absorbTaskState,
   addNotebookBlock,
+  answerCardBlockOf,
   answerCardButton,
   answerCardFailureCode,
   answerCardKey,
   answerCardPhaseAfter,
   answerCardRetryAction,
+  answerCardTargets,
   artifactScaffoldBody,
   artifactScaffoldName,
   cardAddressOf,
@@ -99,12 +100,10 @@ import {
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
-  locateTaskError,
-  locateTaskTitle,
   linkedAnswerBlock,
+  linkedAnswerCardBlock,
   markAnswerCardLoaded,
   nextAbsorbDelay,
-  nextLocateDelay,
   notebookHasExerciseLink,
   postArtifactScaffold,
   qaBlockOf,
@@ -115,7 +114,6 @@ import {
   scaffoldMathIssue,
   scaffoldOf,
   startAbsorbTask,
-  startLocateTask,
   stepsOf,
   stripCardFence,
   turnAddressKey,
@@ -2125,12 +2123,11 @@ import {
     const ANSWER_CARD_ICON = 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5'
     const ANSWER_CARD_WRAP_STYLE = { display: 'inline-flex', alignItems: 'center' }
     const ANSWER_CARD_BUTTON_STYLE = { display: 'inline-flex', alignItems: 'center', gap: '4px' }
-    // The 「放到哪个条目」 form a no-address failure opens in place (2026-12-14).
-    // The input is the composer's own `.md-settings-input`, so it keeps the 1px
-    // hairline and the 6px radius of every other input in this pane; this only
-    // caps how much of the row it may take, so the prompt and the button always
-    // fit and a narrow pane wraps instead of overflowing.
-    const LOCATE_ROW_STYLE = {
+    // The manual target picker a no-address failure opens in place. The select
+    // is the composer's own `.md-settings-input`, so it keeps the hairline and
+    // 6px radius of every other form control; this only caps how much of the
+    // row it may take, so the prompt and the button wrap on a narrow pane.
+    const TARGET_ROW_STYLE = {
       display: 'flex',
       flexWrap: 'wrap',
       alignItems: 'center',
@@ -2138,10 +2135,18 @@ import {
       maxWidth: '100%',
       boxSizing: 'border-box',
     }
-    const LOCATE_INPUT_STYLE = {
-      flex: '0 1 200px',
-      width: '200px',
+    const TARGET_SELECT_STYLE = {
+      flex: '0 1 240px',
+      width: '240px',
       minWidth: '0',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
+    }
+    const TARGET_ACTIONS_STYLE = {
+      display: 'inline-flex',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: '8px',
       maxWidth: '100%',
       boxSizing: 'border-box',
     }
@@ -2332,12 +2337,13 @@ import {
      * item from the card's own position, and the address it returns is kept in
      * `resolvedAddress` so load/loaded work from then on.
      *
-     * When that call still finds no item (`no-address`), the row no longer
-     * stops at the Host's red line: it asks in place 「没找到落点，告诉我放到
-     * 哪个条目」 and hands the reader's words to one `note-task` locate job —
-     * 「放在五个例子后面」 is a judgement call, so the Host, not this client,
-     * turns it into an address. A second miss keeps the box and its text and
-     * says so; nothing here opens a session or appends to the conversation.
+     * When that call still finds no item (`no-address`), the row asks the
+     * reader to pick an existing chapter notebook card from a select — the
+     * same "target, then confirm" shape the illustration workbench uses. The
+     * chosen address and this answer's writable block go straight to the
+     * existing `add-block` route; there is no second model turn and no
+     * free-text guessing. A failed insert keeps the choice and shows the
+     * Host's sentence in place.
      * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function, onNoteWritten?: Function, onOpenCard?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook, the two refreshes (this chat's probe, and the chapter's open note page), and the note card jump.
      * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
@@ -2353,10 +2359,13 @@ import {
       const text = typeof props.text === 'string' ? props.text : ''
       const bookId = typeof props.bookId === 'string' ? props.bookId : ''
       const code = typeof props.code === 'string' ? props.code : ''
-      // A locate-inserted answer had an empty fence address. Its durable link is
-      // the one stored qa block whose answer is exactly this message's visible
-      // text; with a non-empty fence/turn address the original loaded path stays.
-      const linked = propsAddress === '' ? linkedAnswerBlock(props.notebook, text) : null
+      // An address-less answer can already be stored either as a whole-answer
+      // qa (an old locate write) or as the card's own qa block (a manual
+      // insert). Both are durable content matches; an addressed card keeps the
+      // original loaded path.
+      const linked = propsAddress === ''
+        ? (linkedAnswerBlock(props.notebook, text) ?? linkedAnswerCardBlock(props.notebook, sourceCard))
+        : null
       const memoryKey = answerCardKey(props.conversationId, props.messageKey)
       const remembered = readAnswerCardMemory(memoryKey)
       const rememberedCard = remembered !== null && remembered.card !== null
@@ -2368,22 +2377,19 @@ import {
       const [loaded, setLoaded] = useState(remembered !== null && remembered.loaded === true)
       const [phase, setPhase] = useState('idle')
       const [error, setError] = useState('')
-      // The locate form: opened by a failure that named no printed item. Its
-      // `failure` is the line above the input; '' is the plain question.
-      const [locate, setLocate] = useState(null)
-      const [position, setPosition] = useState('')
+      // The manual target picker: opened only by a Host `no-address` failure.
+      // `targetAddress` is the reader's explicit pick, never a default.
+      const [picking, setPicking] = useState(false)
+      const [targetAddress, setTargetAddress] = useState('')
       const [placing, setPlacing] = useState(false)
-      // The Host's locate job, while this row is waiting for it.
-      const [locateTaskId, setLocateTaskId] = useState('')
-      // Where the task put the answer, for the row's settled line.
+      // Where the manual insert put the answer (shown until the notebook probe
+      // answers with the stored block).
       const [placed, setPlaced] = useState(null)
       const alive = useRef(true)
       const busy = useRef(false)
       // Reinsert deletes the old block and then runs the same identify call with
       // an empty address, even before React has committed the cleared state.
       const generateAddress = useRef(null)
-      const locateStarted = useRef(0)
-      const locateHint = useRef('')
       const address = resolvedAddress !== '' ? resolvedAddress : propsAddress
 
       useEffect(() => {
@@ -2391,69 +2397,18 @@ import {
         return () => { alive.current = false }
       }, [])
 
-      // One locate job, polled on the note-task cadence the notes page already
-      // uses (`listNoteTask` + `nextLocateDelay` are that feature's, not this
-      // row's). The row owns only the timer: the Host does the writing.
-      useEffect(() => {
-        if (locateTaskId === '') return undefined
-        let stopped = false
-        let timer = null
-        const startedAt = locateStarted.current
-        const stop = failure => {
-          stopped = true
-          if (!alive.current) return
-          setLocateTaskId('')
-          setLocate({ failure })
-        }
-        const tick = () => {
-          listNoteTask(locateTaskId).then(task => {
-            if (stopped || !alive.current) return
-            const state = noteTaskStatus(task)
-            if (state === 'done') {
-              // The reader's words win over the address: 「放到「例 1」下面」 reads
-              // better than a P4 id, and the Host's own title wins over both.
-              const label = locateTaskTitle(task) || locateHint.current
-              const target = typeof task.address === 'string' ? task.address.trim() : ''
-              stopped = true
-              setPlaced({ label, address: target })
-              if (target !== '') setResolvedAddress(target)
-              setError('')
-              setPhase('idle')
-              setLocate(null)
-              setPosition('')
-              setLocateTaskId('')
-              // The note is written on the Host: the chapter's existing refresh
-              // re-reads its notebook, exactly the path 「加载卡片」 uses.
-              if (typeof props.onRefresh === 'function') props.onRefresh()
-              if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
-              return
-            }
-            if (state === 'failed' || state === 'cancelled') {
-              const reason = locateTaskError(task)
-              stop(reason === '' ? '没找到落点，换个说法试试' : `没找到落点：${reason}`)
-              return
-            }
-            const delay = nextLocateDelay(task, Date.now() - startedAt)
-            if (delay <= 0) {
-              stop('没找到落点：等待超时，稍后再试')
-              return
-            }
-            timer = setTimeout(tick, delay)
-          }, reason => {
-            if (stopped || !alive.current) return
-            stop(`没找到落点：${errorTextOf(reason)}`)
-          })
-        }
-        timer = setTimeout(tick, nextLocateDelay(null, 0))
-        return () => {
-          stopped = true
-          if (timer !== null) clearTimeout(timer)
-        }
-      }, [locateTaskId, props.onRefresh])
-
       const notebookReady = props.notebook !== null && props.notebook !== undefined
         && typeof props.notebook === 'object'
+      const targets = answerCardTargets(notebookReady ? props.notebook : null)
+      const chosenTarget = targets.find(target => target.address === targetAddress) ?? null
       const notebookHasAddress = cardHasAddress(props.notebook, address)
+      // A refresh may remove the selected card while the picker is still open.
+      // Drop the stale choice instead of letting the button insert into it.
+      useEffect(() => {
+        if (targetAddress === '' || !notebookReady) return
+        if (targets.some(target => target.address === targetAddress)) return
+        setTargetAddress('')
+      }, [notebookReady, props.notebook, targetAddress])
       // The generated card owns the row once it exists. Before that, an
       // address-less row's only card is the fence itself: it is what proves a
       // qa block is there (the state machine never loads it, only offers the
@@ -2507,14 +2462,14 @@ import {
        * the Host's one short model turn.
        */
       const generate = async () => {
-        const targetAddress = generateAddress.current === null ? address : generateAddress.current
+        const requested = generateAddress.current === null ? address : generateAddress.current
         generateAddress.current = null
         if (busy.current || bookId === '' || code === '') return
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'generate'))
         try {
-          const result = await fetchAnswerCard(bookId, code, targetAddress, text)
+          const result = await fetchAnswerCard(bookId, code, requested, text)
           rememberAnswerCard(memoryKey, result.card, result.source)
           if (!alive.current) return
           if (typeof result.address === 'string' && result.address !== '') {
@@ -2522,48 +2477,57 @@ import {
           }
           setCard(result.card)
           setPhase(answerCardPhaseAfter('working', 'ok'))
-          setLocate(null)
+          setPicking(false)
+          setTargetAddress('')
         } catch (reason) {
           // A short card call is never the chat's problem: log it, keep the row
           // in its retryable error state and let the next question go through.
           if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-            console.warn(`[pdfdesk:answer-card] no card for ${targetAddress}: ${errorTextOf(reason)}`)
+            console.warn(`[pdfdesk:answer-card] no card for ${requested}: ${errorTextOf(reason)}`)
           }
           if (!alive.current) return
           const failure = answerCardFailureCode(reason)
           setError(errorTextOf(reason))
           setPhase(answerCardPhaseAfter('working', 'fail'))
-          // A no-address failure is the row's own question, not a dead end:
-          // the form asks which printed item the reader meant and one note task
-          // turns their words into an address (`place` below).
-          if (failure === 'no-address') setLocate({ failure: '' })
+          // A no-address failure opens the manual picker: every target value
+          // comes from the notebook itself, so no second model judgement runs.
+          if (failure === 'no-address') {
+            setError('')
+            setTargetAddress('')
+            setPicking(true)
+          }
         } finally {
           busy.current = false
         }
       }
 
       /**
-       * One click in the locate form: one note task for the Host to judge the
-       * reader's words (「放在五个例子后面」 is not a string this client can map
-       * to a P4 address by itself). The form stays up — disabled — until the
-       * task settles, so the typed text is never lost on a second miss.
+       * One confirm in the manual target picker: the chosen notebook address
+       * and this answer's own writable block go straight to the existing
+       * `add-block` route. No model turn and no inferred address.
        */
-      const place = () => {
-        const hint = position.trim()
-        if (placing || locateTaskId !== '' || hint === '' || bookId === '' || code === '') return
+      const place = async () => {
+        const block = answerCardBlockOf(stateCard)
+        if (busy.current || placing || block === null || chosenTarget === null || bookId === '' || code === '') return
+        busy.current = true
         setPlacing(true)
-        setLocate({ failure: '' })
-        locateHint.current = hint
-        locateStarted.current = Date.now()
-        void startLocateTask(bookId, code, text, hint).then(answer => {
+        setError('')
+        try {
+          const stored = await addNotebookBlock(bookId, code, chosenTarget.address, block)
           if (!alive.current) return
-          setLocateTaskId(answer.taskId)
-        }, reason => {
+          setPlaced({ label: chosenTarget.label, address: chosenTarget.address })
+          setPicking(false)
+          setTargetAddress('')
+          setPhase('idle')
+          refresh(stored)
+          if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
+        } catch (reason) {
           if (!alive.current) return
-          setLocate({ failure: `没找到落点：${errorTextOf(reason)}` })
-        }).finally(() => {
+          setError(errorTextOf(reason))
+        } finally {
+          busy.current = false
           if (alive.current) setPlacing(false)
-        })
+        }
       }
 
       /** Go to the note tab and scroll its existing `addr-<address>` anchor. */
@@ -2577,13 +2541,11 @@ import {
        * the identify call again. The row's linked state comes from the notebook,
        * so the fresh notebook from the Host is what removes it; a delete that
        * fails keeps the block and shows the Host message in the row's existing
-       * error line. The previous locate hint rides along so the form it may
-       * open again already has the reader's words.
+       * error line.
        */
       const reinsert = async () => {
         if (busy.current || linked === null || bookId === '' || code === '') return
         const target = linked
-        const previousHint = locateHint.current !== '' ? locateHint.current : target.question
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'load'))
@@ -2595,9 +2557,8 @@ import {
           setCard(null)
           setLoaded(false)
           setPlaced(null)
-          setLocate(null)
-          setLocateTaskId('')
-          setPosition(previousHint)
+          setPicking(false)
+          setTargetAddress('')
           setPhase('idle')
           refresh(stored)
           if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
@@ -2633,58 +2594,56 @@ import {
         ? h('span', { style: ERROR_STYLE, role: 'status' }, error)
         : null
 
-      // The form replaces the row's button while it asks: a 重试 click without a
-      // place would fail the same way.
-      const locateBusy = placing || locateTaskId !== ''
-      if (locate !== null) {
+      // The picker replaces the row's button after a no-address failure. Every
+      // option is a real notebook address; the reader chooses one explicitly and
+      // the write below goes straight to `add-block`.
+      if (picking) {
+        const noTargets = notebookReady && targets.length === 0
+        const hint = !notebookReady
+          ? '正在读取本章笔记…'
+          : noTargets
+            ? '本章笔记还没有可插入的条目；请先在笔记里生成卡片。'
+            : chosenTarget === null
+              ? '没识别到落点，请选择要放到哪个条目：'
+              : '将把这张卡放到所选条目下面。'
         return h('div', {
           className: 'md-chat-answer-card',
-          'data-card': button.state,
-          'data-locate': locate.failure === '' ? 'ask' : 'failed',
+          'data-card': 'choose-target',
           style: INCOME_ROW_STYLE,
         },
-          h('div', { className: 'md-chat-answer-card-locate', style: LOCATE_ROW_STYLE },
-            h('span', {
-              style: locate.failure === '' ? INCOME_ASK_STYLE : ERROR_STYLE,
-              role: locate.failure === '' ? undefined : 'status',
-            }, locate.failure === '' ? '没找到落点，告诉我放到哪个条目：' : locate.failure),
-            h('input', {
-              className: 'md-settings-input',
-              type: 'text',
-              value: position,
-              maxLength: 200,
-              placeholder: '例 1 / 定理 4.1.1 / 习题二',
-              title: '例 1 / 定理 4.1.1 / 习题二',
-              'aria-label': '放到哪个条目',
-              style: LOCATE_INPUT_STYLE,
-              disabled: locateBusy,
-              onChange: event => setPosition(event.target.value),
-              onKeyDown: event => {
-                if (event.key !== 'Enter') return
-                const native = event.nativeEvent
-                if (native !== null && native !== undefined && native.isComposing === true) return
-                event.preventDefault()
-                place()
+          h('div', { className: 'md-chat-answer-card-target', style: TARGET_ROW_STYLE },
+            h('span', { style: INCOME_ASK_STYLE }, hint),
+            h('div', { className: 'md-chat-answer-card-target-actions', style: TARGET_ACTIONS_STYLE },
+              h('select', {
+                className: 'md-settings-input',
+                value: targetAddress,
+                'aria-label': '目标条目',
+                title: chosenTarget === null ? '选择要放入的笔记条目' : chosenTarget.label,
+                style: TARGET_SELECT_STYLE,
+                disabled: placing || !notebookReady || targets.length === 0,
+                onChange: event => setTargetAddress(event.target.value),
               },
-            }),
-            h(KitButton, {
-              type: 'button',
-              className: 'md-btn md-btn-small md-btn-ghost',
-              style: ANSWER_CARD_BUTTON_STYLE,
-              title: '把这个回答的卡片放到这个条目下面',
-              'aria-label': '放到这里',
-              disabled: locateBusy || position.trim() === '',
-              onClick: place,
-            },
-              annotIcon(ANSWER_CARD_ICON, 13),
-              h('span', null, locateBusy ? '放到中…' : '放到这里'))))
+                h('option', { value: '' },
+                  targets.length === 0 ? '没有可选的目标条目' : '选择目标条目…'),
+                targets.map(target => h('option', { key: target.address, value: target.address }, target.label))),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-btn-ghost',
+                style: ANSWER_CARD_BUTTON_STYLE,
+                title: '把这个回答的卡片放到所选条目下面',
+                'aria-label': '放到这里',
+                disabled: placing || chosenTarget === null,
+                onClick: () => { void place() },
+              },
+                annotIcon(ANSWER_CARD_ICON, 13),
+                h('span', null, placing ? '放到中…' : '放到这里')))),
+          problem)
       }
 
-      // A locate-inserted answer with no fence address now has its stored qa
-      // block: it offers the note-card jump and a destructive reinsert instead
-      // of the address-less identify button. This is derived from the notebook
-      // on every render, so a reload keeps it and a successful reinsert (whose
-      // fresh notebook has no block) removes it without any persisted state.
+      // An address-less answer already stored (a whole-answer locate write or
+      // the card's own block written to a manually picked target) offers the
+      // note-card jump and a destructive reinsert. This is derived from the
+      // notebook on every render, so a reload keeps it without persisted state.
       if (linked !== null) {
         const linking = phase === 'loading'
         return h('div', { className: 'md-chat-answer-card', 'data-card': 'linked', style: INCOME_ROW_STYLE },
@@ -2712,8 +2671,8 @@ import {
             problem))
       }
 
-      // A finished locate whose notebook probe has not answered yet: the Host
-      // wrote the note, so there is no button left to press — only where it went.
+      // A finished manual insert whose notebook probe has not answered yet: the
+      // write already succeeded, so only the chosen item is shown.
       if (placed !== null) {
         return h('div', { className: 'md-chat-answer-card', 'data-card': 'placed', style: INCOME_ROW_STYLE },
           h('span', { style: INCOME_ASK_STYLE, role: 'status' }, `已收入 · 放到「${placed.label}」下面`))

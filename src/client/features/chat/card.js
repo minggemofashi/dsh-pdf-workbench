@@ -445,12 +445,9 @@ import { noteTaskNextDelay } from '../notes/task.js'
       if (!isRecord(card)) return null
       const record = /** @type {{ address?: unknown, blocks?: unknown }} */ (card)
       const address = textOf(record.address)
-      if (address === '' || !Array.isArray(record.blocks)) return null
-      for (const block of record.blocks) {
-        if (!isRecord(block) || !CARD_WRITE_TYPES.includes(block.type)) continue
-        return { address, block, fields: isRecord(block.fields) ? block.fields : {} }
-      }
-      return null
+      const block = answerCardBlockOf(card)
+      if (address === '' || block === null) return null
+      return { address, block, fields: isRecord(block.fields) ? block.fields : {} }
     }
 
     /** JSON length of a value, 0 when it cannot be serialised. */
@@ -491,6 +488,60 @@ import { noteTaskNextDelay } from '../notes/task.js'
     }
 
     /**
+     * The existing notebook cards an unresolved answer can be filed under, in
+     * notebook order. Source addresses are never choices: `add-block` only
+     * appends to a card the notebook already has. Titles and pages are display
+     * labels; the address is the value the scripted insert uses. Deleted cards
+     * are tombstones and stay out; a card whose title and page collide with
+     * another choice gets its address appended so the reader can tell them
+     * apart.
+     * @param {unknown} notebook - the chapter's notebook.
+     * @returns {Array<{ address: string, title: string, page: number, label: string }>} the choices.
+     */
+    function answerCardTargets(notebook) {
+      const targets = []
+      const seen = new Set()
+      for (const card of cardsOf(notebook)) {
+        if (!isRecord(card) || (card.deletedAt !== null && card.deletedAt !== undefined)) continue
+        const address = textOf(card.address)
+        if (address === '' || seen.has(address)) continue
+        seen.add(address)
+        const page = Number(card.page)
+        targets.push({
+          address,
+          title: textOf(card.title),
+          page: Number.isFinite(page) && page > 0 ? Math.round(page) : 0,
+        })
+      }
+      const labels = targets.map(target => {
+        const name = target.title !== '' ? target.title : target.address
+        return target.page > 0 ? `${name} · 第 ${target.page} 页` : name
+      })
+      const counts = new Map()
+      for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
+      return targets.map((target, index) => ({
+        ...target,
+        label: counts.get(labels[index]) > 1 ? `${labels[index]}（${target.address}）` : labels[index],
+      }))
+    }
+
+    /**
+     * The first writable block of one card, regardless of its address. A
+     * manual target chosen in the chat row supplies the address, so an
+     * address-less fence still has its `qa` or `guide-derivation` block to
+     * write.
+     * @param {unknown} card - the parsed card.
+     * @returns {object | null} the writable block, or null.
+     */
+    function answerCardBlockOf(card) {
+      if (!isRecord(card) || !Array.isArray(card.blocks)) return null
+      for (const block of card.blocks) {
+        if (isRecord(block) && CARD_WRITE_TYPES.includes(block.type)) return block
+      }
+      return null
+    }
+
+    /**
      * A string exactly as stored, or '' for anything else.
      *
      * Deliberately not {@link textOf}: the Host's block signature compares the
@@ -524,7 +575,11 @@ import { noteTaskNextDelay } from '../notes/task.js'
         type: rawTextOf(record.type),
         text: rawTextOf(record.text),
         link: rawTextOf(record.link),
-        fields: Object.keys(fields).sort().map(key => [key, rawTextOf(fields[key])]),
+        // The Host drops named fields whose value is blank, so a model's
+        // `check: ""` cannot make the same stored block look different.
+        fields: Object.keys(fields).sort()
+          .map(key => [key, rawTextOf(fields[key])])
+          .filter(pair => pair[1].trim() !== ''),
       })
     }
 
@@ -594,6 +649,50 @@ import { noteTaskNextDelay } from '../notes/task.js'
           if (blockId === '' || lastAction.get(blockId) === 'hide') continue
           const fields = isRecord(block.fields) ? block.fields : {}
           if (rawTextOf(fields.answer) !== visible) continue
+          hits.push({ address, blockId, question: textOf(fields.question) })
+        }
+      }
+      return hits.length === 1 ? hits[0] : null
+    }
+
+    /**
+     * The one stored block matching an address-less card's writable block.
+     *
+     * A manual target writes the answer card's own qa block (a short summary),
+     * not the whole answer `linkedAnswerBlock` matches. The block content is
+     * the durable link then: exactly one stored, non-hidden block with the same
+     * signature proves this answer is already filed. Zero, several or an
+     * unusable block returns null instead of guessing.
+     * @param {unknown} notebook - the chapter's notebook.
+     * @param {unknown} card - the address-less answer card.
+     * @returns {{ address: string, blockId: string, question: string } | null} the unique stored block, or null.
+     */
+    function linkedAnswerCardBlock(notebook, card) {
+      const wanted = answerBlockSignature(answerCardBlockOf(card))
+      if (wanted === '') return null
+      const prune = isRecord(notebook) && Array.isArray(notebook.prune) ? notebook.prune : []
+      const hits = []
+      for (const target of cardsOf(notebook)) {
+        if (!isRecord(target)) continue
+        if (target.deletedAt !== null && target.deletedAt !== undefined) continue
+        const address = textOf(target.address)
+        if (address === '') continue
+        const cardId = rawTextOf(target.id)
+        /** @type {Map<string, string>} */
+        const lastAction = new Map()
+        for (const entry of prune) {
+          if (!isRecord(entry) || rawTextOf(entry.cardId) !== cardId) continue
+          const prunedId = textOf(entry.blockId)
+          if (prunedId === '') continue
+          lastAction.set(prunedId, textOf(entry.action))
+        }
+        const blocks = Array.isArray(target.blocks) ? target.blocks : []
+        for (const block of blocks) {
+          if (!isRecord(block)) continue
+          const blockId = textOf(block.id)
+          if (blockId === '' || lastAction.get(blockId) === 'hide') continue
+          if (answerBlockSignature(block) !== wanted) continue
+          const fields = isRecord(block.fields) ? block.fields : {}
           hits.push({ address, blockId, question: textOf(fields.question) })
         }
       }
@@ -1375,6 +1474,7 @@ export {
   addBlockBody,
   addNotebookBlock,
   ANSWER_MATCH_ANSWER_CHARS,
+  answerCardBlockOf,
   answerCardBody,
   answerCardButton,
   answerCardFailureCode,
@@ -1382,6 +1482,7 @@ export {
   answerCardPhaseAfter,
   answerCardRetryAction,
   answerCardState,
+  answerCardTargets,
   artifactScaffoldBody,
   artifactScaffoldName,
   cardAddressOf,
@@ -1403,6 +1504,7 @@ export {
   locateTaskError,
   locateTaskTitle,
   linkedAnswerBlock,
+  linkedAnswerCardBlock,
   markAnswerCardLoaded,
   nextAbsorbDelay,
   nextLocateDelay,

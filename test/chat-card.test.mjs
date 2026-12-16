@@ -33,6 +33,7 @@ import {
   absorbTaskState,
   addBlockBody,
   addNotebookBlock,
+  answerCardBlockOf,
   answerCardBody,
   answerCardButton,
   answerCardFailureCode,
@@ -40,6 +41,7 @@ import {
   answerCardPhaseAfter,
   answerCardRetryAction,
   answerCardState,
+  answerCardTargets,
   artifactScaffoldBody,
   artifactScaffoldName,
   cardAddressOf,
@@ -62,6 +64,7 @@ import {
   locateTaskError,
   locateTaskTitle,
   linkedAnswerBlock,
+  linkedAnswerCardBlock,
   markAnswerCardLoaded,
   nextAbsorbDelay,
   nextLocateDelay,
@@ -250,6 +253,40 @@ ok('a bad card yields null',
   && cardWriteBlockOf({ address: 's-1.1', blocks: [] }) === null)
 ok('qaCardOf keeps its qa-only rule (a guide-derivation card is not a qa card)',
   qaCardOf(DERIVATION_CARD) === null)
+
+/* ----------------------------------- manual target list and block extraction -- */
+const emptyWrite = answerCardBlockOf(EMPTY_ADDRESS_CARD)
+ok('answerCardBlockOf reads a writable block without requiring an address',
+  emptyWrite !== null && emptyWrite.type === 'qa'
+  && emptyWrite.fields.answer === '因为定义', emptyWrite)
+ok('answerCardBlockOf takes a guide-derivation block too',
+  answerCardBlockOf(DERIVATION_CARD)?.type === 'guide-derivation'
+  && answerCardBlockOf(null) === null && answerCardBlockOf({ blocks: 'x' }) === null
+  && answerCardBlockOf({ blocks: [{ type: 'guide-card', fields: {} }] }) === null)
+
+const targetChoices = answerCardTargets({
+  cards: [
+    { address: 'thm-1', title: '定理 1', page: 12 },
+    { address: 'thm-2', title: '定理 1', page: 12 },
+    { address: 'cor-2', title: ' 推论 2.2.2 商域的存在唯一性 ', page: 8 },
+    { address: 'def-3', title: '定义 3', page: 0 },
+    { address: 'thm-1', title: '重复地址', page: 3 },
+    { address: '', title: '无地址', page: 1 },
+    { address: 'thm-gone', title: '已删除', page: 2, deletedAt: 5 },
+  ],
+})
+ok('answerCardTargets lists existing notebook cards in order and drops tombstones/duplicates',
+  targetChoices.length === 4 && targetChoices.map(choice => choice.address).join('|') === 'thm-1|thm-2|cor-2|def-3',
+  targetChoices)
+ok('a target label carries its title and printed page',
+  targetChoices[2]?.label === '推论 2.2.2 商域的存在唯一性 · 第 8 页'
+  && targetChoices[3]?.label === '定义 3', targetChoices)
+ok('duplicate title+page targets get their address appended',
+  targetChoices[0]?.label === '定理 1 · 第 12 页（thm-1）'
+  && targetChoices[1]?.label === '定理 1 · 第 12 页（thm-2）', targetChoices.slice(0, 2))
+ok('a title-less target falls back to its address, and garbage yields no choices',
+  answerCardTargets({ cards: [{ address: 'thm-x', page: 4 }] })[0]?.label === 'thm-x · 第 4 页'
+  && answerCardTargets(null).length === 0 && answerCardTargets('x').length === 0)
 
 /* ------------------------------------------------- 拆解 scaffold (S4) -- */
 const SCAFFOLD_CARD = {
@@ -563,6 +600,54 @@ ok('the match uses the Host locate cap: the first 8000 visible characters',
     ] }],
     prune: [],
   }, longMatchAnswer)?.blockId === 'blk-7')
+
+const linkedCardHit = linkedAnswerCardBlock(BLOCK_NOTEBOOK, CARD)
+ok('linkedAnswerCardBlock matches an address-less card by its writable block signature',
+  linkedCardHit !== null && linkedCardHit.address === 's-1.1' && linkedCardHit.blockId === 'blk-9',
+  linkedCardHit)
+ok('the stored block match ignores field order and Host-owned id/createdAt',
+  linkedAnswerCardBlock(BLOCK_NOTEBOOK, CARD)?.address === 's-1.1')
+ok('a blank field the Host drops does not defeat the stored block match',
+  linkedAnswerCardBlock(BLOCK_NOTEBOOK, {
+    address: '',
+    blocks: [{ type: 'qa', fields: { ...CARD.blocks[0].fields, why: '' } }],
+  })?.address === 's-1.1')
+ok('a different block or an unusable card never links',
+  linkedAnswerCardBlock(BLOCK_NOTEBOOK, {
+    address: '',
+    blocks: [{ type: 'qa', fields: { answer: '另一张卡' } }],
+  }) === null
+  && linkedAnswerCardBlock(BLOCK_NOTEBOOK, { address: '', blocks: [{ type: 'guide-card' }] }) === null
+  && linkedAnswerCardBlock(null, EMPTY_ADDRESS_CARD) === null)
+ok('a block hidden by a block-level prune is not a linked card block',
+  linkedAnswerCardBlock({
+    ...BLOCK_NOTEBOOK,
+    prune: [{ cardId: 'card-s-1.1', blockId: 'blk-9', at: 10, action: 'hide' }],
+  }, EMPTY_ADDRESS_CARD) === null)
+ok('a later restore or a deleted card follows the same link rules',
+  linkedAnswerCardBlock({
+    ...BLOCK_NOTEBOOK,
+    prune: [
+      { cardId: 'card-s-1.1', blockId: 'blk-9', at: 10, action: 'hide' },
+      { cardId: 'card-s-1.1', blockId: 'blk-9', at: 11, action: 'restore' },
+    ],
+  }, CARD)?.blockId === 'blk-9'
+  && linkedAnswerCardBlock({
+    ...BLOCK_NOTEBOOK,
+    cards: BLOCK_NOTEBOOK.cards.map(card => ({ ...card, deletedAt: 12 })),
+  }, CARD) === null)
+ok('the same card block stored in two cards is ambiguous and returns no link',
+  linkedAnswerCardBlock({
+    ...BLOCK_NOTEBOOK,
+    cards: [
+      BLOCK_NOTEBOOK.cards[0],
+      {
+        id: 'card-thm-2',
+        address: 'thm-2',
+        blocks: [{ id: 'blk-12', type: 'qa', fields: { ...CARD.blocks[0].fields } }],
+      },
+    ],
+  }, CARD) === null)
 
 ok('a generated card already carrying its block is loaded',
   answerCardState({ address: 's-1.1', card: CARD, notebook: BLOCK_NOTEBOOK, notebookReady: true, notebookHasAddress: true }) === 'loaded')
@@ -1306,6 +1391,32 @@ if (renderToStaticMarkup !== null) {
     && linkedRow.includes('重新插入') && !linkedRow.includes('识别条目并生成')
     && !/<button[^>]*disabled=""[^>]*跳转到该卡片/u.test(linkedRow)
     && !/<button[^>]*disabled=""[^>]*重新插入/u.test(linkedRow), linkedRow)
+  const manualLinkedRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:linked-card-block',
+    text: LINK_MESSAGE,
+    card: EMPTY_ADDRESS_CARD,
+    notebook: {
+      ...NOTEBOOK,
+      cards: [{
+        id: 'card-thm-manual',
+        address: 'thm-manual',
+        kind: 'theorem',
+        deletedAt: null,
+        blocks: [{
+          id: 'blk-8',
+          type: 'qa',
+          fields: { ...EMPTY_ADDRESS_CARD.blocks[0].fields },
+        }],
+      }],
+      prune: [],
+    },
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('an address-less card whose own qa block is stored also offers 跳转到该卡片 and 重新插入',
+    manualLinkedRow.includes('data-card="linked"') && manualLinkedRow.includes('跳转到该卡片')
+    && manualLinkedRow.includes('重新插入') && !manualLinkedRow.includes('识别条目并生成'), manualLinkedRow)
   const identifyNoQaRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
     conversationId: 'ssr',
     messageKey: 'msg:identify-noqa',
