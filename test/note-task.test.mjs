@@ -24,8 +24,9 @@ import { applyDefinitionDiscovery } from '../src/host/definition-discovery.js'
 import { resolveChapter } from '../src/host/artifacts.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
-  answerTaskPrompt, cancelNoteTask, locateTaskPrompt, noteTaskFromLog, noteTaskPrompt, noteUsageFacts, noteUsagePrompt,
-  noteUsageSummary, parseLocateAnswer, resetNoteTasks, resetUsageSummaryBreaker, scanSectionBlock, sectionPageText,
+  answerTaskPrompt, cancelNoteTask, locateTaskPrompt, noteTaskAcceptsCards, noteTaskFromLog, noteTaskPrompt,
+  noteUsageFacts, noteUsagePrompt, noteUsageSummary, parseLocateAnswer, resetNoteTasks, resetUsageSummaryBreaker,
+  scanSectionBlock, sectionPageText, submitNoteCards,
   NOTE_SECTION_TEXT_CHARS,
   startNoteTask, summaryTextOf,
 } from '../src/host/note-task.js'
@@ -339,7 +340,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24', 'c25', 'c26', 'c27', 'c28', 'c29']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24', 'c25', 'c26', 'c27', 'c28', 'c29', 'c30', 'c31', 'c32']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -405,6 +406,10 @@ const chapterTexts = {
   c28: PROSE_DEFINITION_TEXT,
   // c29: a section-scoped run discovers and writes only its own new definition.
   c29: PROSE_SECTION_TEXT,
+  // c30/c31: the Host-owned card workbench, draft resume and live process trace.
+  c30: GOOD_TEXT,
+  c31: GOOD_TEXT,
+  c32: PROSE_DEFINITION_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -1879,7 +1884,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     && built.prompt.includes('不要写 ASCII 双引号'), built.prompt.slice(0, 2000))
   ok('the math-writing rule covers name/text and the example card\'s name, and a paragraph break is a \\n escape',
     built.prompt.includes('段间写 \\n')
-    && built.prompt.includes('JSONL 一行一卡不能真换行')
+    && built.prompt.includes('工具参数里的 text 仍是单个字符串，不能真换行')
     // 2026-12-14: 例子卡不再有 fields，写法口径改成「name/example（例）」。
     && built.prompt.includes('guide-card 的 name/text（定理/定义）与 name/example（例）'),
     built.prompt.slice(0, 1600))
@@ -2508,7 +2513,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     && task.progress.lines === 2 && task.progress.cards === 2, task.progress)
   ok('progress adds no other field to the public task',
     Object.keys(task).sort().join(',')
-      === 'book,cards,code,coverage,endedAt,id,kind,progress,startedAt,state,usage'.split(',').sort().join(','),
+      === 'book,cards,code,coverage,endedAt,id,kind,process,progress,startedAt,state,usage'.split(',').sort().join(','),
     Object.keys(task).sort())
   ok('progress never leaks the raw prompt or output',
     task.prompt === undefined && task.output === undefined && task.source === undefined, Object.keys(task))
@@ -3421,8 +3426,8 @@ ok('a rerun fills missing classes without duplicating the first block',
   const secondStarted = await startTask(harness, 'book1', 'c28')
   await waitTask(harness, secondStarted.json.taskId, 'done')
   const secondSource = await readSource(library, 'book1', 'c28')
-  ok('a later generation rediscovers harmlessly and never duplicates the stable definition address',
-    calls.length === 2 && firstSource.theorems.filter(row => row.id === PROSE_DEFINITION_ID).length === 1
+  ok('a later generation reuses the completed discovery scan and never duplicates the stable definition address',
+    calls.length === 1 && firstSource.theorems.filter(row => row.id === PROSE_DEFINITION_ID).length === 1
     && secondSource.theorems.filter(row => row.id === PROSE_DEFINITION_ID).length === 1
     && secondSource.theorems.map(row => row.id).join('|') === firstSource.theorems.map(row => row.id).join('|'),
     secondSource.theorems.map(row => row.id))
@@ -3458,6 +3463,189 @@ ok('a rerun fills missing classes without duplicating the first block',
     task.state === 'done' && task.coverage?.expected === 2 && task.coverage?.written === 1
     && notebook.cards.some(card => card.address === PROSE_SECTION_DEF1)
     && !notebook.cards.some(card => card.address === PROSE_SECTION_DEF2), task.coverage)
+}
+
+/* ------------------------------------- Host card workbench + draft process -- */
+{
+  let releaseC30 = null
+  const gateC30 = new Promise(resolve => { releaseC30 = resolve })
+  const harness = makeHarness({ output: '' })
+  harness.state.whenIdle = () => gateC30
+  const started = await startTask(harness, 'book1', 'c30')
+  const running = await waitForTask(harness, started.json.taskId, task => task.state === 'running')
+  const sessionId = harness.state.sessionId
+  const valid = {
+    address: 'thm-thm-1.1',
+    blocks: [{ type: 'guide-card', fields: { name: '集合自含' }, text: '对任意集合 $A$，$A$ 包含于 $A$ 自身。' }],
+  }
+  const bad = {
+    address: 'thm-no-such',
+    blocks: [{ type: 'guide-gap', text: '不存在的地址。' }],
+  }
+  ok('the structured card tool replaces the old final-JSONL-only contract in the prompt',
+    running.state === 'running' && noteTaskAcceptsCards(sessionId)
+    && harness.state.messages[0].content[0].text.includes('note_cards_put')
+    && !harness.state.messages[0].content[0].text.includes('只输出 JSONL'))
+  const malformed = submitNoteCards(sessionId, { cards: [] })
+  ok('the tool refuses an empty batch without changing the draft',
+    malformed.ok === false && malformed.accepted === 0 && malformed.draftCount === 0, malformed)
+  const mixed = submitNoteCards(sessionId, { cards: [bad, valid] })
+  ok('a mixed batch keeps the valid card and names the rejected one precisely',
+    mixed.ok === false && mixed.accepted === 1 && mixed.rejected.length === 1
+    && mixed.rejected[0].code === 'unknown-address' && mixed.draftCount === 1, mixed)
+  const liveDraft = await waitForTask(harness, started.json.taskId,
+    task => task.cards?.length === 1 && task.process?.draftCount === 1)
+  ok('accepted cards appear in the live preview and process counters before the turn ends',
+    liveDraft.cards[0].address === 'thm-thm-1.1' && liveDraft.process.total >= 1
+    && liveDraft.process.stages.prepare?.status === 'done'
+    && liveDraft.process.stages.generate?.status === 'running', liveDraft.process)
+  const revised = submitNoteCards(sessionId, { cards: [{
+    ...valid,
+    blocks: [{ type: 'guide-card', fields: { name: '自含集合' }, text: '对任意集合 $A$，$A$ 包含于 $A$ 自身。' }],
+  }] })
+  ok('a re-submitted address revises its draft instead of duplicating it',
+    revised.ok === true && revised.accepted === 1 && revised.updated === 1 && revised.draftCount === 1, revised)
+  harness.watch.emit(streamStartFrame('tool-attempt'))
+  harness.watch.emit(streamChunkFrame({ type: 'reasoning-delta', index: 0, text: '先交一张，核对剩余地址。' }, 'tool-attempt', 2, 0))
+  harness.watch.emit(streamChunkFrame({
+    type: 'tool-call-delta', index: 1, id: 'call-cards', name: 'note_cards_put',
+    argumentsDelta: '{"cards":[{"address":"thm-thm-1.1"',
+  }, 'tool-attempt', 2, 1))
+  const traced = await waitForTask(harness, started.json.taskId,
+    task => task.process?.thinking?.generate.includes('先交一张')
+      && task.process.tools.some(item => item.name === 'note_cards_put'))
+  ok('the live process exposes streamed reasoning and a compact tool-call preview',
+    traced.process.thinking.generate.includes('先交一张')
+    && traced.process.tools.at(-1).args.includes('thm-thm-1.1'), traced.process)
+  releaseC30()
+  const done = await waitTask(harness, started.json.taskId, 'done')
+  const notebook = await readNotebook(library, 'book1', 'c30')
+  const savedCard = notebook.cards.find(card => card.address === 'thm-thm-1.1')
+  ok('a run may finish with staged cards and no final JSONL text', done.state === 'done'
+    && savedCard !== undefined && savedCard.blocks.some(block => block.type === 'guide-card')
+    && done.process.phase === 'done' && done.process.stages.write?.status === 'done', done.process)
+  ok('the tool is no longer offered once the generation task settles', !noteTaskAcceptsCards(sessionId))
+  const log = await waitTaskLog(harness, started.json.taskId)
+  ok('the support log keeps the bounded process snapshot and draft cards for diagnosis',
+    log.process?.draftCount === 1 && log.draftCards?.length === 1 && log.draftCards[0].address === 'thm-thm-1.1')
+}
+
+/* ------------------------------------------ failed draft -> resume the same work -- */
+{
+  let releaseC31 = null
+  const gateC31 = new Promise(resolve => { releaseC31 = resolve })
+  const first = makeHarness({ output: '' })
+  first.state.whenIdle = () => gateC31
+  const started = await startTask(first, 'book1', 'c31')
+  await waitForTask(first, started.json.taskId, task => task.state === 'running')
+  const staged = submitNoteCards(first.state.sessionId, {
+    cards: [{
+      address: 'thm-thm-1.1',
+      blocks: [{ type: 'guide-gap', text: '第一轮已经收下的缺口。' }],
+    }],
+  })
+  first.state.turnFailure = '上游在整理剩余卡片时中断'
+  releaseC31()
+  const failed = await waitTask(first, started.json.taskId, 'failed')
+  const failedLog = await waitTaskLog(first, started.json.taskId)
+  const untouched = await readNotebook(library, 'book1', 'c31')
+  ok('a failed run keeps its accepted draft visible but does not write the notebook',
+    staged.draftCount === 1 && failed.draft?.count === 1 && failed.draft?.resumable === true
+    && failed.process.draftCount === 1 && !untouched.cards.some(card => card.address === 'thm-thm-1.1'), failed)
+  ok('the failed run log carries the draft for a later resume',
+    failedLog.state === 'failed' && failedLog.draftCards?.length === 1
+    && failedLog.draftCards[0].address === 'thm-thm-1.1', failedLog.draftCards)
+  const rebuilt = noteTaskFromLog(started.json.taskId, failedLog)
+  ok('a log-rebuilt failed task still exposes the resumable draft count',
+    rebuilt?.draft?.resumable === true && rebuilt.draft.count === 1, rebuilt?.draft)
+
+  let releaseResume = null
+  const gateResume = new Promise(resolve => { releaseResume = resolve })
+  const second = makeHarness({ output: '' })
+  second.state.whenIdle = () => gateResume
+  const resumedStart = await startTask(second, 'book1', 'c31', { resumeFrom: started.json.taskId })
+  const resumed = await waitForTask(second, resumedStart.json.taskId, task => task.state === 'running')
+  const resumePrompt = second.state.messages[0].content[0].text
+  ok('resuming restores the accepted draft and asks the model only for the rest',
+    resumedStart.statusCode === 202 && resumed.process?.draftCount === 1
+    && resumed.cards?.length === 1 && resumePrompt.includes('这些地址的卡片已经收下')
+    && resumePrompt.includes('thm-thm-1.1')
+    && !resumePrompt.split('\n').some(line => line.startsWith('thm-thm-1.1 |')),
+    resumePrompt.split('\n').filter(line => line.startsWith('thm-thm-1.1 |')).slice(0, 3))
+  const rest = submitNoteCards(second.state.sessionId, {
+    cards: [{
+      address: 's-1.1',
+      blocks: [{ type: 'guide-gap', text: '第二轮补齐的缺口。' }],
+    }],
+  })
+  ok('the resumed task accepts a different address into the same draft', rest.draftCount === 2, rest)
+  releaseResume()
+  const done = await waitTask(second, resumedStart.json.taskId, 'done')
+  const merged = await readNotebook(library, 'book1', 'c31')
+  ok('finishing the resumed run writes both the restored and newly accepted cards',
+    done.state === 'done' && merged.cards.some(card => card.address === 'thm-thm-1.1')
+    && merged.cards.some(card => card.address === 's-1.1'), merged.cards.map(card => card.address))
+}
+
+/* ------------------------------------------ discovery thinking + cache stamp -- */
+{
+  const harness = makeHarness({
+    output: PROSE_DEFINITION_CARD,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream() {
+        yield { type: 'reasoning-delta', text: '先通读段落，再判断哪些是定义。' }
+        yield { type: 'text-delta', text: PROSE_DEFINITION_REPLY }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c32')
+  const done = await waitTask(harness, started.json.taskId, 'done')
+  const stored = await readSource(library, 'book1', 'c32')
+  ok('discovery reasoning is visible in the process window and the scan is stamped once',
+    done.process.thinking.discover.includes('先通读段落')
+    && done.process.stages.discover.status === 'done'
+    && done.process.stages.generate.status === 'done'
+    && Array.isArray(stored?.definitionScans) && stored.definitionScans.length === 1
+    && stored.definitionScans[0].added === 1, { process: done.process, scans: stored?.definitionScans })
+}
+
+/* --------------------------------------------------- done-report -- */
+{
+  const requests = []
+  const harness = makeHarness({
+    output: CARD_OUTPUT,
+    llm: {
+      async resolveModelInfo() {
+        return { reasoning: { efforts: [{ id: 'high' }] } }
+      },
+      async *stream(request) {
+        requests.push(request)
+        const prompt = String(request.messages?.[0]?.content?.[0]?.text ?? '')
+        // Discovery is not the subject of this case: return an unusable reply
+        // so the main generation runs normally. The review turn gets prose.
+        yield { type: 'text-delta', text: prompt.includes('【真实章节文本') ? '不是 JSON' : '复盘反馈：时间主要花在主生成。' }
+        yield { type: 'finish', reason: { kind: 'completed' } }
+      },
+    },
+  })
+  const started = await startTask(harness, 'book1', 'c32')
+  const done = await waitTask(harness, started.json.taskId, 'done')
+  const before = requests.length
+  harness.state.body = { action: 'review', taskId: done.id, question: '为什么慢？' }
+  const reviewed = await call(harness, harness.noteRoute, 'POST', '/pdfdesk/note-task')
+  ok('POST action:review answers with the model retrospective for a finished task',
+    reviewed.statusCode === 200 && reviewed.json?.ok === true
+    && String(reviewed.json?.text).includes('复盘反馈')
+    && requests.length === before + 1, reviewed.json)
+  const reviewRequest = requests.at(-1)
+  ok('the retrospective request carries the question and the recorded high-effort model',
+    JSON.stringify(reviewRequest.messages).includes('为什么慢？')
+    && JSON.stringify(reviewRequest.messages).includes('复盘反馈') === false
+    && reviewRequest.reasoningEffort === 'high', reviewRequest.reasoningEffort)
 }
 
 /* --------------------------------------------------- done-report -- */

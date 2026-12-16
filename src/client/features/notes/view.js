@@ -25,6 +25,7 @@ import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import { readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, restoreScrollPosition, scrollMemoryKey, addQuoteToChat } from '../workspace/address-bridge.js'
 import { QuotePickButton } from '../chat/attachments.js'
 import { NoteCoverageLine, NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteCoverageFill, noteTaskFailureText, noteUsageOf } from './panel.js'
+import { NoteProcessPanel } from './process.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
   cancelNoteTask,
@@ -1134,6 +1135,14 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             // saved page plus an enabled 「生成本章笔记」) and forgets the job so
             // the footer starts a new POST instead of joining the dead one.
             if (noteTaskStatus(next) === 'cancelled') {
+              // A stopped run with accepted cards is a resumable draft, not a
+              // dead job: keep the record so the process window can offer
+              // 「继续已有草稿」. Only an empty stop returns to idle at once.
+              if (next.draft?.resumable === true && Number(next.draft.count) > 0) {
+                setTask(next)
+                setPollFailure(null)
+                return
+              }
               forgetNoteTask(bookId, code)
               clearNoteTask(bookId, code)
               setTask(null)
@@ -1337,7 +1346,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const printable = page.state === 'ready' && (mode === 'saved' || done)
       // Regeneration is a new POST: only after the current job settled (or when
       // no task exists), never beside a running one.
-      const canRestart = mode === 'saved' || status === 'done' || status === 'failed'
+      const canRestart = mode === 'saved' || status === 'done' || status === 'failed' || status === 'cancelled'
       // The stop entry exists exactly while a job can still be stopped. The
       // shared button owns 「正在停止…」; the tab owns what a failure means, and
       // reads `not-running` as "already over" instead of a stop failure.
@@ -1358,6 +1367,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       if (mode === 'task') {
         if (failure !== null || status === 'failed') statusText = format('noteFailed')
         else if (status === 'done') statusText = format('noteDone')
+        else if (status === 'cancelled') statusText = format('noteStopped')
         else if (status === 'running') statusText = format('noteRunning')
         else if (status === 'waiting') statusText = format('noteWaiting')
         else statusText = format('noteStarting')
@@ -1497,6 +1507,35 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           .then(() => { setFilling(false) }, () => { setFilling(false) })
       }
 
+      // A failed/cancelled Host task keeps its accepted cards as a resumable
+      // draft. Continue is a new start carrying the same range plus the prior
+      // task id; the Host revalidates every draft card before asking the model
+      // for what is still missing. A failed start keeps the failure line above.
+      const resumeDraft = failedTask => {
+        const priorId = failedTask !== null && failedTask !== undefined && typeof failedTask.id === 'string'
+          ? failedTask.id : ''
+        if (priorId === '') return Promise.resolve()
+        const options = { resumeFrom: priorId }
+        if (failedTask.scope === 'section' && failedTask.section !== null && typeof failedTask.section === 'object'
+          && typeof failedTask.section.id === 'string' && failedTask.section.id !== '') {
+          options.section = failedTask.section.id
+        }
+        if (Array.isArray(failedTask.only) && failedTask.only.length > 0) options.only = failedTask.only
+        clearNoteTask(bookId, code)
+        forgetNoteTask(bookId, code)
+        setTask(null)
+        setPollFailure(null)
+        setInterrupted(null)
+        setFilling(false)
+        setPreview({ html: '', loading: false, paused: false, reason: '' })
+        previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
+        setSummary({ text: '', state: 'idle', cards: 0, code: '' })
+        return startNoteTaskFor(bookId, code, options).catch(reason => {
+          if (mounted.current) setPollFailure(noteTaskError(reason))
+          throw reason
+        })
+      }
+
       return h('div', {
         className: 'md-note-stage',
         'data-note-view': view,
@@ -1540,6 +1579,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
                   cardCount > 0 ? h('span', { style: STAGE_META_STYLE }, format('noteCards', { n: cardCount })) : null
                 )
                 : null)
+            : null,
+          mode === 'task' && task !== null
+            ? h(NoteProcessPanel, { task, onResume: resumeDraft })
             : null,
           skipped.length > 0 ? h(NoteStageWarnings, { warnings: task.warnings }) : null,
           failure !== null

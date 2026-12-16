@@ -665,13 +665,15 @@ const ctx = () => ({
   const outcome = {}
   const setup = branchSetup({ agentPreset: 'standard', setup: async () => {} }, '本章规则', outcome)
   await setup(agentCtx)
-  ok('a branch restricts the tool catalog once', restrictions.length === 1, restrictions)
+  ok('a branch restricts the tool catalog once when the allow mask is accepted', restrictions.length === 1, restrictions)
   ok('the restriction carries the exported allow list', restrictions[0]?.allow === BRANCH_TOOL_ALLOW, restrictions[0])
   const allow = Array.isArray(restrictions[0]?.allow) ? restrictions[0].allow : []
   ok('the allow list keeps the chapter tools',
     ['pdf_page', 'pdf_text', 'pdf_find', 'article_pdf', 'concept_mark'].every(name => allow.includes(name)), allow)
   ok('the allow list keeps the figure renderer and the file tools',
     ['figure_render', 'read', 'write', 'edit'].every(name => allow.includes(name)), allow)
+  ok('the allow list carries the structured card workbench',
+    allow.includes('note_cards_put'), allow)
   ok('the allow list drops the deployment tools',
     !allow.some(name => ['pwsh', 'workflow', 'subagent', 'subagent_fork', 'schedule_create', 'plugin_manager', 'music_control', 'web_search', 'skill', 'cordis_inspect'].includes(name)),
     allow)
@@ -681,6 +683,21 @@ const ctx = () => ({
   const bareCtx = { get: name => name === 'tools' ? { restrict: filter => { bare.push(filter) } } : undefined }
   await branchSetup(null, '本章规则', {})(bareCtx)
   ok('a preset-free branch does not restrict tools', bare.length === 0, bare)
+  const fallback = []
+  const fallbackCtx = {
+    get: name => name === 'tools'
+      ? {
+        restrict: filter => {
+          if (filter.allow !== undefined) throw new Error('one optional allow name is not inherited')
+          fallback.push(filter)
+        },
+      }
+      : undefined,
+  }
+  await branchSetup({ agentPreset: 'standard', setup: async () => {} }, '本章规则', {})(fallbackCtx)
+  ok('when the allow mask is rejected, a deny fallback still removes the code tool',
+    fallback.length === 1 && Array.isArray(fallback[0].deny)
+    && fallback[0].deny.includes('cua_run_code'), fallback)
 
   // The section is the only thing that keeps the composer empty, so a branch
   // that cannot register it must say why (the route logs it).

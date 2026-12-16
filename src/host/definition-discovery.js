@@ -24,8 +24,38 @@ import { buildNoteIndex } from './note-cards.js'
 /** Most definitions one discovery call may add. */
 export const DEFINITION_DISCOVERY_MAX = 60
 
+/**
+ * Version of the discovery task whose result may be cached in the source.
+ * Bump it when the prompt or the accepted reply shape changes.
+ */
+export const DEFINITION_DISCOVERY_VERSION = 1
+
 /** Longest model-chosen short name kept for a discovered definition. */
 export const DEFINITION_NAME_LIMIT = 40
+
+/**
+ * Cache identity for one completed discovery scan.
+ *
+ * The chapter/section text, the model route (including its reasoning effort)
+ * and this prompt version all change what the scan can find. The existing
+ * source index is deliberately not part of the key: the first scan writes its
+ * discovered rows into that index, so including them would make the very next
+ * run look like a different scan and never hit the cache.
+ * @param {{ text?: unknown, model?: unknown }} input - scan input.
+ * @returns {string} a stable hex key.
+ */
+export function definitionDiscoveryCacheKey(input) {
+  const value = isRecord(input) ? input : {}
+  const model = isRecord(value.model) ? value.model : {}
+  const text = textOf(value.text)
+  return createHash('sha256').update([
+    `pdfdesk-definition-discovery-v${String(DEFINITION_DISCOVERY_VERSION)}`,
+    textOf(model.provider),
+    textOf(model.model),
+    textOf(model.reasoningEffort),
+    text,
+  ].join('\n')).digest('hex')
+}
 
 /** Most existing indexed rows listed to the discovery model. */
 const DISCOVERY_INDEX_LINES = 1200

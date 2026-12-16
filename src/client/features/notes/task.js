@@ -242,10 +242,12 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
      *
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {{ request?: Function, section?: string, only?: string[] }} [options] - a
+     * @param {{ request?: Function, section?: string, only?: string[], resumeFrom?: string }} [options] - a
      *   transport for tests, the section a per-section run is scoped to (`s-4.1`),
-     *   and the addresses a 「补齐缺的」 run may write. An absent or blank section,
-     *   and an absent/empty `only`, keep the whole-chapter body unchanged.
+     *   the addresses a 「补齐缺的」 run may write, and the failed/cancelled
+     *   task whose accepted drafts a continuation reuses. An absent or blank
+     *   section, `resumeFrom`, and an absent/empty `only`, keep the body
+     *   unchanged.
      * @returns {Promise<string>} the Host task id.
      */
     function startNoteTask(bookId, code, options) {
@@ -278,6 +280,13 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
       const only = Array.isArray(wantedOnly)
         ? [...new Set(wantedOnly.map(item => (typeof item === 'string' ? item.trim() : '')).filter(item => item !== ''))]
         : []
+      // A continuation reuses the accepted drafts of one failed/cancelled run.
+      // Only a non-empty trimmed task id is sent, so the ordinary whole-chapter
+      // and section/only bodies keep their exact existing shape.
+      const wantedResumeFrom = options !== null && options !== undefined && typeof options === 'object'
+        ? options.resumeFrom
+        : undefined
+      const resumeFrom = typeof wantedResumeFrom === 'string' ? wantedResumeFrom.trim() : ''
       const transport = noteTaskTransport(options)
       /**
        * The fresh start: one POST, remembered under the chapter key until it
@@ -296,13 +305,14 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
             // drive this silent note job instead of always following the global
             // default (2026-12-15). `follow` is a valid choice; the Host ignores
             // an absent one from an older client.
-            /** @type {{ kind: string, book: string, code: string, replace: boolean, choice?: object, scope?: string, section?: string, only?: string[] }} */
+            /** @type {{ kind: string, book: string, code: string, replace: boolean, choice?: object, scope?: string, section?: string, only?: string[], resumeFrom?: string }} */
             const body = { kind: 'generate', book, code: chapter, replace: true, choice: readAiChoice('session') }
             if (section !== '') {
               body.scope = 'section'
               body.section = section
             }
             if (only.length > 0) body.only = only
+            if (resumeFrom !== '') body.resumeFrom = resumeFrom
             return transport('POST', 'note-task', body, NOTE_TASK_TIMEOUT_MS)
           })
           .then(result => {

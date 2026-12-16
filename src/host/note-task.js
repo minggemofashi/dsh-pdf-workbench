@@ -64,7 +64,7 @@
  *
  * @module dsh-pdf-workbench/note-task
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 
 import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } from './base-session.js'
@@ -72,18 +72,21 @@ import { buildSourceRecord, PARSER_VERSION } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
 import { chapterTextPath, readChapterText, textQualityOf } from './chapter-text.js'
 import {
-  applyDefinitionDiscovery, definitionDiscoveryPrompt, parseDefinitionDiscovery,
+  applyDefinitionDiscovery, definitionDiscoveryCacheKey, definitionDiscoveryPrompt, parseDefinitionDiscovery,
 } from './definition-discovery.js'
 import {
   buildNoteIndex, isNoteAddress, NOTE_FIELD_LIMIT, NOTE_TEXT_LIMIT, parseNoteJsonl, toNotebookCards,
   validateNoteCards, validateNotePatch,
 } from './note-cards.js'
-import { writeNoteLog } from './note-log.js'
+import { readNoteLog, writeNoteLog } from './note-log.js'
 import { projectNoteMarkdown } from './note-projection.js'
 import { ocrAllowFor, ocrPaths, readOcrAllow } from './ocr.js'
 import { maskIncompletePages } from './reading-units.js'
 import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
+import { NOTE_CARD_BATCH_MAX, NOTE_CARD_TOOL_NAME } from './note-card-tool.js'
+
+export { NOTE_CARD_BATCH_MAX, NOTE_CARD_TOOL_NAME }
 
 /** One generation may run this long before it is failed and cancelled. */
 export const NOTE_TASK_TIMEOUT_MS = 15 * 60 * 1000
@@ -108,6 +111,15 @@ export const NOTE_TASK_SETUP_TIMEOUT_MS = 3 * 60 * 1000
 
 /** How often the runner polls the session log for partial cards (the client polls at 1 s). */
 export const NOTE_TASK_POLL_MS = 1000
+
+/** Longest reasoning trace kept on the live task (the full log is not kept). */
+const NOTE_PROCESS_THINKING_CHARS = 160_000
+
+/** Most tool-call previews kept on the live process. */
+const NOTE_PROCESS_TOOLS = 80
+
+/** Which task owns each live hidden generation session. */
+const noteSessionTasks = new Map()
 
 /** How long a finished task stays readable from memory. */
 export const NOTE_TASK_TTL_MS = 30 * 60 * 1000
@@ -917,6 +929,8 @@ export function noteTaskPrompt(input) {
   // lists only those and the prompt says so at the top. An empty list means
   // "no restriction", exactly like an absent one.
   const only = Array.isArray(input.only) && input.only.length > 0 ? new Set(input.only) : null
+  const done = new Set((Array.isArray(input.done) ? input.done : [])
+    .filter(address => typeof address === 'string' && address !== ''))
   const allowed = section === null
     ? null
     : noteSectionAddresses(input.source, section, {
@@ -928,6 +942,7 @@ export function noteTaskPrompt(input) {
   for (const [address, entry] of index.byAddress) {
     if (allowed !== null && !allowed.has(address)) continue
     if (only !== null && !only.has(address)) continue
+    if (done.has(address)) continue
     // 2026-12-14: an exercise address gets no card at all. 习题 live on their
     // 「习题一」 product page, which the exercise session generates; the note task
     // used to list them and ask for a 解题思路 derivation, which the reader saw
@@ -960,9 +975,10 @@ export function noteTaskPrompt(input) {
     : Math.max(missingFrom, Math.round(Number(input.sectionMissing.to)) || missingFrom)
   const head = [
     ...(only === null ? [] : [`本次只补这些地址：${[...only].join('、')}；其它地址一个都不要写。`]),
-    '你在为一章数学书生成笔记卡片。只输出 JSONL：一行一张卡片，不要解释，不要 Markdown 围栏，不要写文件。',
-    '每行格式：{"address":"...","blocks":[...]}',
-    'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会让整批作废）。',
+    ...(done.size === 0 ? [] : [`这些地址的卡片已经收下，不要重写：${[...done].join('、')}。只处理下面索引里剩余的地址。`]),
+    '你在为一章数学书生成笔记卡片。使用 note_cards_put 工具分批提交：每次 1–8 张，参数形状是 {"cards":[{"address":"...","blocks":[...]}]}。不要等最后再输出整批 JSONL，也不要在最终正文重复已提交的卡片，不要写文件或 Markdown 围栏。',
+    'Host 会立即校验并保留通过的部分，然后告诉你还剩哪些地址。被退回的只修那一张；已收下的不要重交。把所有要写的卡片提交完，再用一两句话说明结束。',
+    'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会被退回）。',
     '地址必须逐字复制；proof/step 地址本身已包含 thm-/lem-/cor- 段（例：`proof-thm-thm-2.3.2`），不要删掉任何一段；不确定就少写。',
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
@@ -972,14 +988,14 @@ export function noteTaskPrompt(input) {
     ]),
     ...(pointAddresses.length === 0 ? [] : ['']),
     'blocks 类型（只用下面两种：guide-card 与 guide-gap；不要输出 qa、guide-derivation、exercise）：',
-'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行；a) b) c) 等并列条件/步骤也逐项单独成行，每项之间同样写 \\n），把关键处（条件、结论、定义中的术语）用 **…** 加粗。尤其：若一个定义/定理正文的后续自然段继续给出命名、约定或定义说明（无论用什么措辞，例如「如果…就称…为…」「称…为…」「…叫作…」），它们都属于同一地址的原文，必须完整抄入本卡的 text，不能只抄第一句或编号后的第一段，也不能截断——这是定义说明最常见的一类漏抄。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（一句话，≤200 字，中文按字计、$…$ 或 $$…$$ 里的公式不计；只写这条定理的哪一条/哪个条件、用在哪一步、于是得到什么，可以带 1–2 个关键式子，不要复述题面、不要写计算过程、不要写「于是这个例子说明了…」这类空话）。例子的 guide-card 不要写 text、不要抄原文——原文在页面上本来就有；不写 condition/conclusion/trigger。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。笔记只收定义、定理、例子；书上的背景、历史、前言式叙述（这门学科为什么要研究它、本章如何安排之类）一律不要写进任何卡片——这类内容由答疑去讲，用户要求时才由「收入笔记」落成问答卡，且不超过 300 字、讲故事式、形象简明。',
+'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，工具参数里的 text 仍是单个字符串，不能真换行；a) b) c) 等并列条件/步骤也逐项单独成行，每项之间同样写 \\n），把关键处（条件、结论、定义中的术语）用 **…** 加粗。尤其：若一个定义/定理正文的后续自然段继续给出命名、约定或定义说明（无论用什么措辞，例如「如果…就称…为…」「称…为…」「…叫作…」），它们都属于同一地址的原文，必须完整抄入本卡的 text，不能只抄第一句或编号后的第一段，也不能截断——这是定义说明最常见的一类漏抄。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（一句话，≤200 字，中文按字计、$…$ 或 $$…$$ 里的公式不计；只写这条定理的哪一条/哪个条件、用在哪一步、于是得到什么，可以带 1–2 个关键式子，不要复述题面、不要写计算过程、不要写「于是这个例子说明了…」这类空话）。例子的 guide-card 不要写 text、不要抄原文——原文在页面上本来就有；不写 condition/conclusion/trigger。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。笔记只收定义、定理、例子；书上的背景、历史、前言式叙述（这门学科为什么要研究它、本章如何安排之类）一律不要写进任何卡片——这类内容由答疑去讲，用户要求时才由「收入笔记」落成问答卡，且不超过 300 字、讲故事式、形象简明。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
     '',
     '数学写法（所有块都要遵守）：',
     '公式一律用 `$…$`（行内）或独占一行的 `$$…$$`（独立式子）；禁止 `\\(...\\)` / `\\[...\\]`，也禁止裸写 Ind_H^G、t^{-1}st、H ≤ G、C[G] ⊗_{C[H]} W 这类式子（那样只会当普通文字，渲染不出公式）。',
     '同一句/同一段里的公式只能用单个 `$…$`，不要把 `$$…$$` 夹在句子中间；`$$…$$` 前后必须是换行、独占一行，才是独立式子；不得输出裸 `$` 或未配对的 `$$`。',
     '反例（不接受）：`用 $T_{t_0}$ 表示平移算子：$$(T_{t_0} f)(t) := f(t - t_0).$$ 如果等式 $$A(T_{t_0} f) = T_{t_0}(Af)$$ 对于定义域中的任何 $f$ 都成立`——`$$…$$` 夹在中文句子中间只会渲染成残留的 `$…$`。正例：句内写 `平移算子 $T_{t_0}$ 满足…`，或让 `$$…$$` 独占一行：`$$A(T_{t_0} f) = T_{t_0}(Af)$$`。',
-    '正例：`$\\operatorname{Ind}_H^G f(s)=\\frac1h\\sum_{t\\in G}f(t^{-1}st)$`；独立式子单独一行：`$$H \\le G$$`。输出 JSONL 时 LaTeX 的反斜杠按 JSON 规则转义，如 \\frac 写成 \\\\frac。正文里要引号时用「」或『』，不要写 ASCII 双引号（它必须转义成 \\" 才不会把这一行 JSON 弄坏）。',
+    '正例：`$\\operatorname{Ind}_H^G f(s)=\\frac1h\\sum_{t\\in G}f(t^{-1}st)$`；独立式子单独一行：`$$H \\le G$$`。提交工具参数时 LaTeX 的反斜杠按 JSON 规则转义，如 \\frac 写成 \\\\frac。正文里要引号时用「」或『』，不要写 ASCII 双引号（它必须转义成 \\" 才不会把这一行 JSON 弄坏）。',
     '中文说明与公式混排时，只把公式放进 $…$，不要把整句包进公式；guide-card 的 name/text（定理/定义）与 name/example（例）、guide-gap 的 text 都按这个写法。',
     '并列条件/步骤的分段：原文的 `a)` `b)` `c)`、`(i)(ii)(iii)`、`1)` `2)` `3)`、`（a）` `（b）` 每一项必须单独起一行（JSON 字符串里用 \\n 分隔），禁止把 a) b) 挤在同一句/同一行里；`**如果**`、`**则**` 等引导词也各自独立成行（如 `**如果**` 一行、`a) …` 一行、`b) …` 一行、`**则** …` 一行），不要和条件或结论挤在一行/同一句。',
     '',
@@ -1029,6 +1045,7 @@ export function absorbTaskPrompt(input) {
     '你在把一张答疑卡收入本章的笔记：像做笔记一样，短、抓重点，不是转述全文。只输出一张卡的 JSON（一行），不要解释，不要 Markdown 围栏，不要写文件。',
     '格式：{"address":"…","blocks":[…]}; address 必须原样使用下面给定的地址。',
     '只输出一个 qa 块，fields 只用 question（把这条答疑的问题写成一句疑问句，≤20 字，以「？」结尾，不写「问题：」前缀）、stuck（一句话说明问题在哪，≤30 字）、answer（一句话提炼最关键的东西，≤80 字；保留回答里的具体对象/公式/结论，不写步骤、不写检验题、不写空话）。不要 position / check。整卡不超过 130 字。',
+    'fields 也是 Markdown：公式一律用 $…$ 包住，单个字母或希腊字母也算（例如 $f=O(g)$、$x\\in X$），不能裸写；LaTeX 反斜杠按 JSON 规则双写。',
     '正例：{"question":"例子有什么用？","stuck":"不明确这些例子的作用","answer":"例子是渐近展开的简单示范，是为后文做准备，本身没有额外结论。"}',
     '内容只来自下面的答疑卡：只做整理，不要新增事实、不要抄整章、不要重复已有的同地址 qa 块。',
     '',
@@ -1536,7 +1553,7 @@ function scopedCards(task, cards) {
 }
 
 /**
- * What one generation run was supposed to write, and what it actually did.
+ * The addresses one generation run is supposed to write, in index order.
  *
  * The expectation is the run's own address space — a section's page window, a
  * whole chapter, and the `only` list when the caller asked for one — minus
@@ -1554,18 +1571,13 @@ function scopedCards(task, cards) {
  * addresses the model is right not to write. They are no longer expected, and
  * 「补齐缺的」 therefore never asks for them.
  * @param {object} task - the running task.
- * @param {string[]} writtenAddresses - addresses whose cards were written.
- * @returns {{ expected: number, written: number, missing: string[] }} the coverage; `missing` lists at most {@link NOTE_COVERAGE_MISSING} addresses in index order.
+ * @returns {string[]} expected addresses.
  */
-function coverageOf(task, writtenAddresses) {
+function expectedNoteAddressesOf(task) {
   const record = isRecord(task) ? task : {}
   const index = buildNoteIndex(isRecord(record.source) ? record.source : null)
   const scope = record.sectionAddresses instanceof Set ? record.sectionAddresses : null
   const only = Array.isArray(record.only) && record.only.length > 0 ? new Set(record.only) : null
-  const written = new Set()
-  for (const address of Array.isArray(writtenAddresses) ? writtenAddresses : []) {
-    if (typeof address === 'string' && address !== '') written.add(address)
-  }
   const expected = []
   for (const [address, entry] of index.byAddress) {
     if (entry.kind === 'exercise') continue
@@ -1574,6 +1586,21 @@ function coverageOf(task, writtenAddresses) {
     if (only !== null && !only.has(address)) continue
     expected.push(address)
   }
+  return expected
+}
+
+/**
+ * What one generation run was supposed to write, and what it actually did.
+ * @param {object} task - the running task.
+ * @param {string[]} writtenAddresses - addresses whose cards were written.
+ * @returns {{ expected: number, written: number, missing: string[] }} the coverage.
+ */
+function coverageOf(task, writtenAddresses) {
+  const written = new Set()
+  for (const address of Array.isArray(writtenAddresses) ? writtenAddresses : []) {
+    if (typeof address === 'string' && address !== '') written.add(address)
+  }
+  const expected = expectedNoteAddressesOf(task)
   return {
     expected: expected.length,
     written: expected.filter(address => written.has(address)).length,
@@ -1624,6 +1651,229 @@ function noteProgress(liveText, cards) {
     lines: countLines(liveText),
     cards: Number.isFinite(cards) && cards > 0 ? Math.round(cards) : 0,
     updatedAt: Date.now(),
+  }
+}
+
+/**
+ * The live, pollable shape of one generation's workbench. Kept deliberately
+ * small: the reasoning trace is capped, tool previews are short, and no book
+ * text or source object enters it.
+ * @param {object} task - the registered generation task.
+ * @returns {object} the initial process record.
+ */
+function createNoteProcess(task) {
+  return {
+    phase: 'prepare',
+    stages: {},
+    thinking: { discover: '', generate: '' },
+    tools: [],
+    draftCount: 0,
+    total: expectedNoteAddressesOf(task).length,
+    notes: [],
+  }
+}
+
+/** Mark the start of one visible phase. */
+function beginNoteStage(task, id) {
+  if (!isRecord(task.process)) return
+  task.process.phase = id
+  task.process.stages[id] = { startedAt: Date.now(), status: 'running' }
+}
+
+/** Mark one visible phase settled. */
+function endNoteStage(task, id, status = 'done', detail = '') {
+  if (!isRecord(task.process)) return
+  const stage = isRecord(task.process.stages[id]) ? task.process.stages[id] : {}
+  task.process.stages[id] = {
+    ...stage,
+    endedAt: Date.now(),
+    status,
+    ...(detail === '' ? {} : { detail }),
+  }
+}
+
+/** Append one short human-readable event to the process journal. */
+function noteProcessEvent(task, text) {
+  if (!isRecord(task.process) || typeof text !== 'string' || text === '') return
+  task.process.notes.push({ at: Date.now(), text: text.slice(0, 500) })
+  if (task.process.notes.length > 30) task.process.notes.splice(0, task.process.notes.length - 30)
+}
+
+/** Append streamed model reasoning to its phase, keeping the newest tail. */
+function appendNoteThinking(task, phase, text) {
+  if (!isRecord(task.process) || typeof text !== 'string' || text === '') return
+  const key = phase === 'discover' ? 'discover' : 'generate'
+  const previous = typeof task.process.thinking[key] === 'string' ? task.process.thinking[key] : ''
+  const next = previous + text
+  task.process.thinking[key] = next.length > NOTE_PROCESS_THINKING_CHARS
+    ? `…${next.slice(next.length - NOTE_PROCESS_THINKING_CHARS + 1)}`
+    : next
+}
+
+/** Keep / update one live tool-call preview; a growing argument preview updates in place. */
+function noteProcessTool(task, key, name, argumentText) {
+  if (!isRecord(task.process)) return null
+  let entry = task.process.tools.find(item => item.key === key)
+  if (entry === undefined) {
+    entry = { key, name: typeof name === 'string' ? name : '', args: '', at: Date.now() }
+    task.process.tools.push(entry)
+    if (task.process.tools.length > NOTE_PROCESS_TOOLS) {
+      task.process.tools.splice(0, task.process.tools.length - NOTE_PROCESS_TOOLS)
+    }
+  }
+  if (typeof name === 'string' && name !== '') entry.name = name
+  if (typeof argumentText === 'string' && argumentText !== '') {
+    entry.args = argumentText.replace(/\s+/gu, ' ').slice(0, 280) + (argumentText.length > 280 ? '…' : '')
+  }
+  return entry
+}
+
+/**
+ * Whether this session is the live hidden branch of one generation task.
+ * The registry's `when` hook calls this for every agent step; a non-note
+ * session must pay only a Map lookup.
+ * @param {string} sessionId - the calling agent's session.
+ * @returns {boolean} true while this session may submit note cards.
+ */
+export function noteTaskAcceptsCards(sessionId) {
+  const taskId = noteSessionTasks.get(typeof sessionId === 'string' ? sessionId : '')
+  if (taskId === undefined) return false
+  const task = tasks.get(taskId)
+  return task !== undefined && task.kind === 'generate' && task.state === 'running'
+    && task.cancelRequested !== true
+}
+
+/** The public, serializable snapshot of the live process window. */
+function publicNoteProcess(task) {
+  const process = isRecord(task.process) ? task.process : null
+  if (process === null) return undefined
+  const stages = {}
+  for (const [id, stage] of Object.entries(isRecord(process.stages) ? process.stages : {})) {
+    if (!isRecord(stage)) continue
+    stages[id] = {
+      ...(Number.isFinite(stage.startedAt) ? { startedAt: stage.startedAt } : {}),
+      ...(Number.isFinite(stage.endedAt) ? { endedAt: stage.endedAt } : {}),
+      ...(typeof stage.status === 'string' ? { status: stage.status } : {}),
+      ...(typeof stage.detail === 'string' && stage.detail !== '' ? { detail: stage.detail } : {}),
+    }
+  }
+  const thinking = isRecord(process.thinking) ? process.thinking : {}
+  return {
+    phase: typeof process.phase === 'string' ? process.phase : '',
+    stages,
+    thinking: {
+      discover: typeof thinking.discover === 'string' ? thinking.discover : '',
+      generate: typeof thinking.generate === 'string' ? thinking.generate : '',
+    },
+    tools: (Array.isArray(process.tools) ? process.tools : []).map(item => ({
+      name: isRecord(item) && typeof item.name === 'string' ? item.name : '',
+      args: isRecord(item) && typeof item.args === 'string' ? item.args : '',
+      at: isRecord(item) && Number.isFinite(item.at) ? item.at : 0,
+    })),
+    draftCount: Number.isFinite(process.draftCount) && process.draftCount > 0 ? Math.round(process.draftCount) : 0,
+    total: Number.isFinite(process.total) && process.total > 0 ? Math.round(process.total) : 0,
+    notes: (Array.isArray(process.notes) ? process.notes : []).map(item => ({
+      at: isRecord(item) && Number.isFinite(item.at) ? item.at : 0,
+      text: isRecord(item) && typeof item.text === 'string' ? item.text : '',
+    })),
+  }
+}
+
+/**
+ * Submit a small batch of cards to the live generation's Host-owned draft.
+ *
+ * Validation and ownership stay here: the model chooses addresses, names and
+ * text, while the Host answers only accepted/rejected counts, the exact errors
+ * and a short list of addresses still missing. An accepted address already in
+ * the draft is replaced (a cheap revision) rather than duplicated.
+ * @param {string} sessionId - the hidden note branch's session id.
+ * @param {unknown} args - the tool call arguments.
+ * @returns {object} the compact tool result.
+ */
+export function submitNoteCards(sessionId, args) {
+  const taskId = noteSessionTasks.get(typeof sessionId === 'string' ? sessionId : '')
+  const task = taskId === undefined ? undefined : tasks.get(taskId)
+  if (task === undefined || !noteTaskAcceptsCards(sessionId)) {
+    return { ok: false, error: '当前没有可提交卡片的笔记生成任务。', accepted: 0, rejected: [], draftCount: 0, total: 0 }
+  }
+  const record = isRecord(args) ? args : {}
+  const input = Array.isArray(record.cards) ? record.cards : null
+  const expected = expectedNoteAddressesOf(task)
+  task.process.total = expected.length
+  const remainingBefore = expected.filter(address => !task.stagedCards.some(card => card.address === address))
+  if (input === null || input.length === 0) {
+    return {
+      ok: false,
+      error: 'cards 必须是非空数组，每项为 {"address":"…","blocks":[…]}。',
+      accepted: 0, rejected: [], draftCount: task.stagedCards.length, total: expected.length,
+      remainingCount: remainingBefore.length, remainingSample: remainingBefore.slice(0, 12),
+    }
+  }
+  if (input.length > NOTE_CARD_BATCH_MAX) {
+    return {
+      ok: false,
+      error: `一次最多提交 ${NOTE_CARD_BATCH_MAX} 张；请把这一批拆小。`,
+      accepted: 0, rejected: [], draftCount: task.stagedCards.length, total: expected.length,
+      remainingCount: remainingBefore.length, remainingSample: remainingBefore.slice(0, 12),
+    }
+  }
+  const accepted = []
+  const rejected = []
+  let updated = 0
+  for (let index = 0; index < input.length; index += 1) {
+    const raw = input[index]
+    const claimed = isRecord(raw) && typeof raw.address === 'string' ? raw.address.trim() : ''
+    const verdict = validateNoteCards([raw], task.source, { tolerateUnknown: false })
+    if (verdict.ok !== true || verdict.cards.length !== 1) {
+      const first = verdict.errors[0]
+      rejected.push({
+        index: index + 1,
+        ...(claimed === '' ? {} : { address: claimed }),
+        code: first !== undefined && typeof first.code === 'string' ? first.code : 'bad-card',
+        message: first !== undefined && typeof first.message === 'string' ? first.message : '卡片格式不合法',
+      })
+      continue
+    }
+    const card = verdict.cards[0]
+    if (task.sectionAddresses instanceof Set && !task.sectionAddresses.has(card.address)) {
+      rejected.push({
+        index: index + 1, address: card.address, code: 'out-of-scope',
+        message: '这个地址不在本次生成的范围内，请改为剩余地址里的地址。',
+      })
+      continue
+    }
+    const at = task.stagedCards.findIndex(item => item.address === card.address)
+    let stored = card
+    if (at >= 0) {
+      // A revised card replaces this run's draft entry; other addresses stay.
+      task.stagedCards[at] = stored
+      updated += 1
+    } else {
+      task.stagedCards.push(stored)
+    }
+    accepted.push(card.address)
+  }
+  task.process.draftCount = task.stagedCards.length
+  task.cards = publicCards(task.stagedCards)
+  task.progress = noteProgress(typeof task.output === 'string' ? task.output : '', task.stagedCards.length)
+  if (accepted.length > 0) {
+    noteProcessEvent(task, `收下 ${accepted.length} 张草稿（当前 ${task.stagedCards.length}/${expected.length}）`)
+  }
+  if (rejected.length > 0) noteProcessEvent(task, `退回 ${rejected.length} 张卡片，等待模型修正`)
+  const have = new Set(task.stagedCards.map(card => card.address))
+  const remaining = expected.filter(address => !have.has(address))
+  return {
+    ok: rejected.length === 0,
+    accepted: accepted.length,
+    updated,
+    rejected,
+    draftCount: task.stagedCards.length,
+    total: expected.length,
+    remainingCount: remaining.length,
+    remainingSample: remaining.slice(0, 12),
+    message: rejected.length === 0
+      ? `已收下 ${accepted.length} 张；草稿 ${task.stagedCards.length}/${expected.length}。`
+      : `收下 ${accepted.length} 张，退回 ${rejected.length} 张；只修正退回的卡片后继续。`,
   }
 }
 
@@ -2346,7 +2596,16 @@ export function noteLogRecord(task, facts, usage = null) {
     },
     // A generation log keeps the run's coverage so a Host restart still says
     // how many of the run's addresses never got a card.
-    ...(kind === 'generate' ? { coverage: isRecord(task.coverage) ? task.coverage : null } : {}),
+    ...(kind === 'generate'
+      ? {
+        coverage: isRecord(task.coverage) ? task.coverage : null,
+        ...(Array.isArray(task.only) && task.only.length > 0 ? { only: task.only } : {}),
+        ...(Array.isArray(task.stagedCards) && task.stagedCards.length > 0
+          ? { draftCards: task.stagedCards }
+          : {}),
+        ...(isRecord(task.process) ? { process: publicNoteProcess(task) } : {}),
+      }
+      : {}),
     ...(summary === '' ? {} : { summary }),
     ...(warning === null ? {} : { summaryError: warning }),
   }
@@ -2435,12 +2694,20 @@ async function runTask(task) {
     // Its result is an additive source record, so a failure here must never
     // block the ordinary generation; cancellation still stops the run before
     // any branch or notebook write.
+    beginNoteStage(task, 'discover')
     try {
       await discoverProseDefinitions(task)
     } catch {
       // Discovery is best-effort; the main generation below is the product.
+    } finally {
+      endNoteStage(task, 'discover', isRecord(task.process.stages.discover)
+        && task.process.stages.discover.endedAt === undefined ? 'done' : task.process.stages.discover.status)
     }
+    // Discovery may add definition addresses inside this run's scope; the
+    // progress denominator must follow the source the prompt is about to send.
+    if (isRecord(task.process)) task.process.total = expectedNoteAddressesOf(task).length
     throwIfCancelled(task)
+    beginNoteStage(task, 'prepare')
     // A chat click between the preflight and the run may have forked a branch;
     // re-reading keeps this run from writing back an older branch map.
     const currentManifest = await readChapterSessions(library.libraryDir, book, code)
@@ -2519,12 +2786,16 @@ async function runTask(task) {
     // task is running, not waiting for its session. Zero progress is published
     // before the first token so the tab already says 「已接收 0 字 / 0 行」.
     task.state = 'running'
-    task.progress = noteProgress('', 0)
+    task.progress = noteProgress('', task.stagedCards.length)
+    // `note_cards_put` is inherited by every branch, but its `when` hook only
+    // admits this live generation session. Bind before the turn so an immediate
+    // first tool call cannot race the registration.
+    noteSessionTasks.set(sessionId, task.id)
     // DSH publishes live text only as process-local frames: a step's text is
     // not in the session log until the step settles. Accumulate the current
     // attempt here, so the one-second poll never re-reads a growing log per
     // token (that would be O(n²) on a long answer).
-    const liveStream = { attemptId: '', text: '' }
+    const liveStream = { attemptId: '', text: '', tools: new Map() }
     if (typeof services.watchAssistantStream === 'function') {
       try {
         const unsubscribe = services.watchAssistantStream(sessionId, frame => {
@@ -2532,12 +2803,30 @@ async function runTask(task) {
           if (frame.type === 'start') {
             liveStream.attemptId = typeof frame.attemptId === 'string' ? frame.attemptId : ''
             liveStream.text = ''
+            liveStream.tools = new Map()
             return
           }
           if (frame.type !== 'chunk') return
           const chunk = isRecord(frame.chunk) ? frame.chunk : null
-          if (chunk === null || chunk.type !== 'text-delta' || typeof chunk.text !== 'string') return
-          liveStream.text += chunk.text
+          if (chunk === null) return
+          if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
+            liveStream.text += chunk.text
+            return
+          }
+          if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') {
+            appendNoteThinking(task, 'generate', chunk.text)
+            return
+          }
+          if (chunk.type === 'tool-call-delta') {
+            const key = `${liveStream.attemptId}:${typeof chunk.id === 'string' && chunk.id !== '' ? chunk.id : String(chunk.index)}`
+            const previous = liveStream.tools.get(key) ?? { name: '', args: '' }
+            const next = {
+              name: typeof chunk.name === 'string' && chunk.name !== '' ? chunk.name : previous.name,
+              args: (previous.args + (typeof chunk.argumentsDelta === 'string' ? chunk.argumentsDelta : '')).slice(0, 4096),
+            }
+            liveStream.tools.set(key, next)
+            noteProcessTool(task, key, next.name, next.args)
+          }
         })
         if (typeof unsubscribe === 'function') unwatchStream = unsubscribe
       } catch {
@@ -2558,6 +2847,7 @@ async function runTask(task) {
         ? { from: scanSection.omittedFrom, to: scanSection.omittedTo }
         : null,
       only: task.only,
+      done: task.stagedCards.map(card => card.address),
     })
     task.prompt = built.prompt
     task.section = {
@@ -2568,6 +2858,8 @@ async function runTask(task) {
         slice: typeof task.slice === 'string' ? task.slice : 'pages',
       }),
     }
+    endNoteStage(task, 'prepare', 'done')
+    beginNoteStage(task, 'generate')
     agent.followup({
       role: 'user',
       id: `pdfdesk-${randomUUID()}`,
@@ -2589,12 +2881,19 @@ async function runTask(task) {
         }
         if (liveText === '') return
         task.output = liveText
+        if (task.stagedCards.length > 0) {
+          // Tool submissions are the authoritative live cards; stray prose in
+          // the final turn must not clear or replace the staged preview.
+          task.progress = noteProgress(liveText, task.stagedCards.length)
+          return
+        }
         const liveParsed = parseNoteJsonl(liveText)
         const cards = scopedCards(task, publicCards(liveParsed.cards))
         // The tab must be able to say 「已接收 N 字 / L 行」 before the first
         // complete card exists: a long JSONL answer spends a while in a
         // half-written line, and an empty preview would look like a dead job.
         task.progress = noteProgress(liveText, cards.length)
+        if (isRecord(task.process)) task.process.draftCount = cards.length
         if (cards.length === 0) return
         const key = JSON.stringify(cards)
         if (key !== task.cardsKey) {
@@ -2608,15 +2907,22 @@ async function runTask(task) {
     void refreshProgress()
     poller = setInterval(() => { void refreshProgress() }, NOTE_TASK_POLL_MS)
     if (typeof poller.unref === 'function') poller.unref()
-    await withTimeout(Promise.race([agent.whenIdle(), cancelSignal.promise]), NOTE_TASK_TIMEOUT_MS, () => {
-      if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
-    })
+    await withTimeout(
+      Promise.race([agent.whenIdle(), cancelSignal.promise]),
+      NOTE_TASK_TIMEOUT_MS,
+      () => {
+        if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
+      },
+      `笔记生成超时（15 分钟）：本次已收下 ${task.stagedCards.length}/${isRecord(task.process) ? task.process.total : 0} 张草稿，可继续生成或重试`,
+    )
     // A user cancel ends the turn like a finished one: stop before the partial
     // answer is read, parsed or written.
     throwIfCancelled(task)
+    endNoteStage(task, 'generate', 'done')
     if (poller !== null) clearInterval(poller)
     poller = null
     await refreshProgress()
+    beginNoteStage(task, 'validate')
     try {
       events = await readSessionEvents(services.query, sessionId)
     } catch (error) {
@@ -2627,18 +2933,25 @@ async function runTask(task) {
     task.usage = sumSessionUsage(events)
     const turnFailure = turnFailureOf(events)
     if (turnFailure !== '') throw taskFailure('turn-failed', turnFailure)
-    if (output === '') throw taskFailure('empty-output', '模型没有输出任何笔记卡片')
-    parsed = parseNoteJsonl(output)
-    task.truncated = parsed.truncated === true
-    if (parsed.truncated) throw taskFailure('truncated', '模型输出被截断，最后一行 JSON 不完整')
-    if (parsed.errors.length > 0) throw taskFailure('bad-jsonl', describeNoteCardErrors(parsed.errors))
-    if (parsed.cards.length === 0) throw taskFailure('no-cards', '模型没有输出任何笔记卡片')
-    task.cards = scopedCards(task, publicCards(parsed.cards))
+    const usingDraft = task.stagedCards.length > 0
+    if (usingDraft) {
+      parsed = { cards: task.stagedCards, errors: [], truncated: false }
+    } else {
+      if (output === '') throw taskFailure('empty-output', '模型没有输出任何笔记卡片')
+      parsed = parseNoteJsonl(output)
+      task.truncated = parsed.truncated === true
+      if (parsed.truncated) throw taskFailure('truncated', '模型输出被截断，最后一行 JSON 不完整')
+      if (parsed.errors.length > 0) throw taskFailure('bad-jsonl', describeNoteCardErrors(parsed.errors))
+      if (parsed.cards.length === 0) throw taskFailure('no-cards', '模型没有输出任何笔记卡片')
+    }
+    const candidates = usingDraft ? task.stagedCards : parsed.cards
+    task.cards = scopedCards(task, publicCards(candidates))
     // Keep the progress line readable after the turn: the tab shows it beside
     // 「笔记已生成」, and a poll that never saw the text still reports the final
     // amount instead of dropping back to "unknown".
     task.progress = noteProgress(output, task.cards.length)
-    const verdict = validateNoteCards(parsed.cards, task.source, { tolerateUnknown: true })
+    if (isRecord(task.process)) task.process.draftCount = task.cards.length
+    const verdict = validateNoteCards(candidates, task.source, { tolerateUnknown: true })
     // An address the source cannot explain is skipped, not fatal: the cards
     // that do resolve are still written, and the tab names how many were left
     // out. A batch where every card is unknown still fails below.
@@ -2667,6 +2980,8 @@ async function runTask(task) {
         : '模型只写了本次范围外的地址，没有写入任何内容')
     }
     accepted = owned.length
+    endNoteStage(task, 'validate', 'done')
+    beginNoteStage(task, 'write')
     const now = Date.now()
     const inputs = toNotebookCards(owned, task.source, { sessionId, createdAt: now })
     const replaceGuides = task.replace === true
@@ -2701,6 +3016,8 @@ async function runTask(task) {
     task.endedAt = Date.now()
     task.coverage = coverageOf(task, [...writtenAddresses])
     task.state = 'done'
+    endNoteStage(task, 'write', 'done')
+    task.process.phase = 'done'
   } catch (error) {
     // A user cancel is the task's own ending, not a failure: no error object,
     // no failure copy on the client and no failure log entry below.
@@ -2715,6 +3032,13 @@ async function runTask(task) {
       }
     }
     task.endedAt = Date.now()
+    if (isRecord(task.process)) {
+      const current = task.process.phase
+      if (typeof current === 'string' && current !== '' && current !== 'done') {
+        endNoteStage(task, current, task.cancelRequested === true ? 'cancelled' : 'failed',
+          task.cancelRequested === true ? '' : messageOf(error))
+      }
+    }
     // Nothing reached the notebook on a failed/cancelled run: the expected set
     // is still known, so the coverage names every address the run owed.
     task.coverage = coverageOf(task, [])
@@ -2725,6 +3049,7 @@ async function runTask(task) {
     // cancel could reach.
     task.agent = null
     task.cancelSignal = null
+    if (sessionId !== '' && noteSessionTasks.get(sessionId) === task.id) noteSessionTasks.delete(sessionId)
     if (typeof unwatchStream === 'function') {
       try {
         unwatchStream()
@@ -3519,6 +3844,19 @@ function publicTask(task) {
       pageEnd: task.target.pageEnd,
     }
   }
+  if (value.kind === 'generate') {
+    const process = publicNoteProcess(task)
+    if (process !== undefined) value.process = process
+    const draftCount = Array.isArray(task.stagedCards) ? task.stagedCards.length : 0
+    if (draftCount > 0) {
+      value.draft = {
+        count: draftCount,
+        total: isRecord(task.process) && Number.isFinite(task.process.total) ? task.process.total : 0,
+        resumable: (task.state === 'failed' || task.state === 'cancelled') && task.kind === 'generate',
+      }
+    }
+    if (Array.isArray(task.only) && task.only.length > 0) value.only = [...task.only]
+  }
   return value
 }
 
@@ -3531,6 +3869,25 @@ export function readNoteTask(taskId) {
   if (typeof taskId !== 'string' || taskId === '') return null
   const task = tasks.get(taskId)
   return task === undefined ? null : publicTask(task)
+}
+
+/**
+ * Internal read for the optional user-triggered retrospective. Unlike the
+ * HTTP status shape this carries the model route and the live process record;
+ * the route must not expose it directly.
+ * @param {string} taskId - the finished task.
+ * @returns {{ state: string, process: object | null, error: object | null, model: object | null } | null} the review source.
+ */
+export function readNoteTaskForReview(taskId) {
+  if (typeof taskId !== 'string' || taskId === '') return null
+  const task = tasks.get(taskId)
+  if (task === undefined) return null
+  return {
+    state: typeof task.state === 'string' ? task.state : '',
+    process: isRecord(task.process) ? task.process : null,
+    error: isRecord(task.error) ? task.error : null,
+    model: isRecord(task.model) ? task.model : null,
+  }
 }
 
 /**
@@ -3626,6 +3983,18 @@ export function noteTaskFromLog(taskId, log) {
   // Same coverage `publicTask` reports: a tab that outlived a Host restart must
   // still read how many of the run's addresses never got a card.
   if (value.kind === 'generate' && isRecord(log.coverage)) value.coverage = log.coverage
+  if (value.kind === 'generate' && isRecord(log.process)) value.process = log.process
+  if (value.kind === 'generate' && Array.isArray(log.only) && log.only.length > 0) value.only = log.only
+  if (value.kind === 'generate') {
+    const draftCount = Array.isArray(log.draftCards) ? log.draftCards.length : 0
+    if (draftCount > 0) {
+      value.draft = {
+        count: draftCount,
+        total: isRecord(log.process) && Number.isFinite(log.process.total) ? log.process.total : 0,
+        resumable: state === 'failed' || state === 'cancelled',
+      }
+    }
+  }
   if (log.scope === 'section' && isRecord(log.target)) {
     value.scope = 'section'
     value.section = {
@@ -3721,6 +4090,7 @@ export function resetNoteTasks() {
   activeAnswers.clear()
   answerWriteChains.clear()
   startingTasks.clear()
+  noteSessionTasks.clear()
 }
 
 /**
@@ -4010,6 +4380,15 @@ async function discoverProseDefinitions(task) {
   const model = isRecord(task.model) ? task.model : null
   if (llm === null || typeof llm.stream !== 'function' || model === null
     || typeof model.provider !== 'string' || typeof model.model !== 'string') return
+  const cacheKey = definitionDiscoveryCacheKey({ text: task.chapterText, model })
+  const cached = Array.isArray(task.source.definitionScans)
+    ? task.source.definitionScans.find(item => isRecord(item) && item.key === cacheKey)
+    : undefined
+  if (cached !== undefined) {
+    noteProcessEvent(task, '段落定义发现：原文与模型都没变，复用上次扫描，不再调用模型')
+    endNoteStage(task, 'discover', 'skipped', '复用已完成的扫描')
+    return
+  }
   const prompt = definitionDiscoveryPrompt({
     source: task.source,
     text: task.chapterText,
@@ -4037,6 +4416,10 @@ async function discoverProseDefinitions(task) {
       if (!isRecord(chunk)) continue
       if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
         output += chunk.text
+        continue
+      }
+      if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') {
+        appendNoteThinking(task, 'discover', chunk.text)
         continue
       }
       if (chunk.type !== 'finish') continue
@@ -4082,18 +4465,28 @@ async function discoverProseDefinitions(task) {
   }
   if (task.cancelRequested === true) return
   const applied = applyDefinitionDiscovery(base, task.chapterText, output)
-  if (applied.ok !== true || applied.added.length === 0) return
+  if (applied.ok !== true) return
   if (task.cancelRequested === true) return
+  const scans = [
+    ...(Array.isArray(base.definitionScans) ? base.definitionScans : []).filter(item => !isRecord(item) || item.key !== cacheKey),
+    { key: cacheKey, at: Date.now(), added: applied.added.length },
+  ].slice(-12)
   let saved
   try {
     saved = await writeSource(task.library, task.book, task.code, {
       ...applied.source,
+      definitionScans: scans,
       updatedAt: Date.now(),
     })
   } catch {
     return
   }
   includeDiscoveredInTaskScope(task, saved, applied.addedAddresses)
+  task.source = saved
+  noteProcessEvent(task, applied.added.length > 0
+    ? `段落定义发现：新增 ${applied.added.length} 条，已并入本次范围`
+    : '段落定义发现：没有新增定义，结果已记入缓存')
+  endNoteStage(task, 'discover', 'done', applied.added.length > 0 ? `新增 ${applied.added.length} 条` : '未发现新增')
 }
 
 /**
@@ -4276,6 +4669,8 @@ async function beginNoteTask(input) {
     startedAt: Date.now(),
     endedAt: undefined,
     cards: [],
+    stagedCards: [],
+    process: null,
     cardsKey: '',
     truncated: false,
     usage: undefined,
@@ -4298,6 +4693,43 @@ async function beginNoteTask(input) {
     services,
     config,
     pending: input.pending ?? null,
+  }
+  task.process = createNoteProcess(task)
+  // A failed/cancelled run leaves its accepted cards in the Host draft. A new
+  // run can name that task and continue from those cards: revalidate every one
+  // against the freshly read source and the new run's scope, then only ask the
+  // model for what is still missing. Invalid or foreign drafts are ignored.
+  const resumeFrom = typeof input.resumeFrom === 'string' ? input.resumeFrom.trim() : ''
+  if (resumeFrom !== '') {
+    let rawDraft = []
+    const previous = tasks.get(resumeFrom)
+    if (previous !== undefined && previous.book === book && previous.code === code
+      && Array.isArray(previous.stagedCards)) {
+      rawDraft = previous.stagedCards
+    } else {
+      const log = await readNoteLog(config.dataDir, resumeFrom)
+      if (log !== null && log.book === book && log.code === code && Array.isArray(log.draftCards)) {
+        rawDraft = log.draftCards
+      }
+    }
+    const restored = []
+    const seen = new Set()
+    for (const raw of rawDraft) {
+      const verdict = validateNoteCards([raw], task.source, { tolerateUnknown: false })
+      if (verdict.ok !== true || verdict.cards.length !== 1) continue
+      const card = verdict.cards[0]
+      if (seen.has(card.address)) continue
+      if (task.sectionAddresses instanceof Set && !task.sectionAddresses.has(card.address)) continue
+      seen.add(card.address)
+      restored.push(card)
+    }
+    if (restored.length > 0) {
+      task.stagedCards = restored
+      task.cards = publicCards(restored)
+      task.resumedFrom = resumeFrom
+      task.process.draftCount = restored.length
+      noteProcessEvent(task, `续跑：沿用上一轮 ${restored.length} 张已收下的草稿`)
+    }
   }
   // A preflight yields to the event loop (file reads, source build), so a
   // concurrent start of the other kind may have registered meanwhile. Re-check

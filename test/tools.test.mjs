@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
 
 import { ARTICLE_TOOL_NAME } from '../src/host/article-tool.js'
 import { CONCEPT_TOOL_NAME } from '../src/host/concept-tool.js'
+import { NOTE_CARD_TOOL_NAME } from '../src/host/note-card-tool.js'
 import { PAGE_TOOL_NAME } from '../src/host/page-tool.js'
 import { createTextTools, FIND_TOOL_NAME, INDEX_TOOL_NAME, TEXT_TOOL_NAME } from '../src/host/text-tool.js'
 import { TOOLS, TOOL_NAMES } from '../src/host/tools.js'
@@ -32,7 +33,7 @@ function ok(name, condition, detail) {
 }
 
 /** The names and order `host-test` prints, frozen as the model-facing contract. */
-const EXPECTED = ['pdf_page', 'pdf_text', 'pdf_find', 'chapter_index', 'article_pdf', 'concept_mark']
+const EXPECTED = ['pdf_page', 'pdf_text', 'pdf_find', 'chapter_index', 'article_pdf', 'concept_mark', 'note_cards_put']
 
 ok('the registry is a frozen, non-empty list',
   Array.isArray(TOOLS) && TOOLS.length > 0 && Object.isFrozen(TOOLS) && TOOLS.every(Object.isFrozen))
@@ -47,7 +48,8 @@ ok('the table uses each module\'s own name constant',
   && TOOL_NAMES[2] === FIND_TOOL_NAME
   && TOOL_NAMES[3] === INDEX_TOOL_NAME
   && TOOL_NAMES[4] === ARTICLE_TOOL_NAME
-  && TOOL_NAMES[5] === CONCEPT_TOOL_NAME)
+  && TOOL_NAMES[5] === CONCEPT_TOOL_NAME
+  && TOOL_NAMES[6] === NOTE_CARD_TOOL_NAME)
 
 // DSH resolves every registration's `when` once per step (`dsh-tools` resolve()).
 // `index.js` passes `when: async context => tool.applies(context.agent.id)`, so a

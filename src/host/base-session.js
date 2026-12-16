@@ -594,8 +594,21 @@ function restrictAgentTools(agentCtx, allow) {
     return
   }
   if (tools === null || tools === undefined || typeof tools.restrict !== 'function') return
+  let masked = false
   try {
     tools.restrict({ allow })
+    masked = true
+  } catch {
+    // A host without scoped restrictions — or one where one optional allow
+    // name is not inherited — keeps the prompt-only guard. The deny fallback
+    // below still removes the code-execution escape hatch from this branch.
+  }
+  if (!masked) try {
+    // DSH's restrict accepts unknown deny names as forward declarations. This
+    // second, intersecting mask matters when the allow call above threw: the
+    // hidden note branch must not be able to reach the general code tool and
+    // build its own ad-hoc card store (seen in a real timed-out generation).
+    tools.restrict({ deny: ['cua_run_code', 'pwsh', 'workflow', 'subagent', 'subagent_fork'] })
   } catch {
     // A host without scoped restrictions keeps the prompt-only guard.
   }
@@ -637,6 +650,7 @@ export const BRANCH_TOOL_ALLOW = Object.freeze([
   'pdf_find',
   'pdf_page',
   'pdf_text',
+  'note_cards_put',
   'read',
   'write',
 ])

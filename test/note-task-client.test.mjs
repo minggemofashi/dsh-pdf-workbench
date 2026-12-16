@@ -31,6 +31,7 @@ import {
   noteCoverageFill,
   noteCoverageOf,
   noteTaskSection,
+  noteTaskFailureText,
   noteUsageErrorText,
   noteUsageOf,
 } from '../src/client/features/notes/panel.js'
@@ -61,6 +62,7 @@ import {
   NOTE_SOURCE_BUSY_MS,
   NOTE_SOURCE_POLL_MS,
 } from '../src/client/features/notes/task.js'
+import { NoteProcessPanel, phaseLabel, stageSeconds } from '../src/client/features/notes/process.js'
 import { getNoteTask, startNoteTaskFor, startNoteTaskIfWritten } from '../src/client/features/notes/task-store.js'
 import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
@@ -342,6 +344,65 @@ ok('a section fill keeps both the section scope and the address list',
   onlySectionBody.calls[0].body.scope === 'section'
   && onlySectionBody.calls[0].body.section === 's-2.1'
   && JSON.stringify(onlySectionBody.calls[0].body.only) === '["a"]', onlySectionBody.calls[0].body)
+// A resumed failed/cancelled run carries its prior task id on the same body;
+// blank ids leave every older request shape untouched.
+const resumeBody = recorder(() => response(202, { ok: true, taskId: 'task-resume' }))
+await startNoteTask('book-resume-a', 'c-resume-a', {
+  request: resumeBody.request, resumeFrom: ' note-prior ', section: ' s-2.1 ', only: ['a'],
+})
+ok('resumeFrom is trimmed and travels with the same section/only body',
+  resumeBody.calls[0].body.resumeFrom === 'note-prior'
+  && resumeBody.calls[0].body.section === 's-2.1'
+  && JSON.stringify(resumeBody.calls[0].body.only) === '["a"]', resumeBody.calls[0].body)
+const blankResume = recorder(() => response(202, { ok: true, taskId: 'task-resume-blank' }))
+await startNoteTask('book-resume-b', 'c-resume-b', { request: blankResume.request, resumeFrom: '   ' })
+ok('a blank resumeFrom adds no key to the ordinary start body',
+  !Object.prototype.hasOwnProperty.call(blankResume.calls[0].body, 'resumeFrom'), blankResume.calls[0].body)
+// Process window: compact phase/thinking/tools/progress, reasoning as escaped
+// plain text, and an explicit resume control for a failed Host draft.
+useDictionary(zh)
+const procTask = {
+  id: 'task-process', kind: 'generate', state: 'running',
+  process: {
+    phase: 'generate',
+    stages: {
+      discover: { startedAt: 1000, endedAt: 4000, status: 'done', detail: '新增 1 条' },
+      generate: { startedAt: 4000, status: 'running' },
+    },
+    thinking: { discover: '先读段落', generate: '<script>alert(1)</script> 再整理卡片' },
+    tools: [{ name: 'note_cards_put', args: '{"cards":[]}', at: 5000 }],
+    draftCount: 2, total: 5,
+    notes: [{ at: 5000, text: '收下 2 张草稿' }],
+  },
+  draft: { count: 2, total: 5, resumable: false },
+}
+const procHtml = renderToStaticMarkup(createElement(NoteProcessPanel, { task: procTask, now: 11000 }))
+ok('the process window opens while running and names every visible section',
+  procHtml.includes('生成过程') && procHtml.includes('模型思考') && procHtml.includes('工具调用')
+  && procHtml.includes('收下 2 张草稿') && procHtml.includes('note_cards_put')
+  && procHtml.includes('草稿 2/5') && procHtml.includes('生成卡片'), procHtml.slice(0, 400))
+ok('phase timing and labels are readable', phaseLabel('discover') === '定义发现'
+  && stageSeconds({ startedAt: 1000, endedAt: 4000 }, 11000) === 3
+  && stageSeconds({ startedAt: 1000 }, 4000) === 3)
+ok('streamed reasoning is plain escaped text, never injected HTML',
+  procHtml.includes('先读段落') && procHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;')
+  && !procHtml.includes('<script>alert(1)</script>'))
+const failedTask = {
+  ...procTask, id: 'task-process-failed', state: 'failed',
+  error: { code: 'timeout', message: '笔记生成超时（15 分钟）：本次已收下 2/5 张草稿' },
+  draft: { count: 2, total: 5, resumable: true },
+}
+const failedHtml = renderToStaticMarkup(createElement(NoteProcessPanel, { task: failedTask, onResume: () => {}, now: 11000 }))
+ok('a failed task with a draft opens the window with a continue action and review form',
+  failedHtml.includes('继续已有草稿（2 张）') && failedHtml.includes('问这次的模型')
+  && failedHtml.includes('你这次的生成为什么这么慢？') && failedHtml.includes('生成卡片'), failedHtml.slice(0, 350))
+ok('the real timeout sentence is shown instead of a generic retry hint',
+  noteTaskFailureText(noteTaskError(failedTask.error)).includes('2/5 张草稿'))
+ok('the process window labels have English counterparts too',
+  typeof en.noteProcessTitle === 'string' && typeof en.noteProcessThinking === 'string'
+  && typeof en.noteProcessResume === 'string' && typeof zh.noteProcessPhaseDone === 'string')
+ok('the old task shape without process renders nothing extra',
+  renderToStaticMarkup(createElement(NoteProcessPanel, { task: { id: 'old', state: 'done' } })) === '')
 // The store keeps the section for 重试这一节 (it re-issues the same request), and
 // the POST it drives now also says scope:section — the record and the wire agree.
 const storeSection = recorder(() => response(202, { ok: true, taskId: 'task-store-sec' }))

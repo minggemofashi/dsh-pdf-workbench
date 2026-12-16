@@ -383,6 +383,57 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
+     * The target to save when the split is left without its own buttons
+     * (unmount, chapter switch, hidden page). `exitTargetOf` already skips a
+     * focused chat tab for the other pane's document; a focused notebook
+     * returns null because it is not a document, so the fallback takes the
+     * other pane's chapter PDF exactly like the explicit 返回书架 / 返回章节 /
+     * 整页 exits.
+     * @param {object} chapter - the chapter layout.
+     * @param {{ bookId: string, code: string, title?: string }} base - the chapter around the tabs.
+     * @param {Function} [pageOf] - `(paneIndex, tab) => page`.
+     * @returns {object|null} an `openReader` target, or null.
+     */
+    function leaveTargetOf(chapter, base, pageOf) {
+      if (chapter === null || typeof chapter !== 'object') return null
+      const target = exitTargetOf(chapter, base, pageOf)
+      if (target === null) {
+        const otherFocus = chapter.focus === 1 ? 0 : 1
+        return exitTargetOf({ ...chapter, focus: otherFocus }, base, pageOf)
+      }
+      return target
+    }
+
+    /**
+     * Whether a pane's page report may write the chapter's stored position
+     * right away. Only the focused pane showing this chapter's own PDF or its
+     * translated file counts: an unfocused pane mounting, or its translated
+     * file finishing a backfill, must not overwrite the page being read in the
+     * other pane; a produced PDF or another chapter's PDF has its own
+     * pagination and never writes `pdfdesk:page:<book>:<code>`.
+     * @param {object} chapter - the chapter layout.
+     * @param {number} index - the pane that reported.
+     * @param {object} tab - the tab the pane reported for.
+     * @param {{ bookId: string, code: string }} base - the chapter around the tabs.
+     * @returns {boolean} true when this report is this chapter's reading page.
+     */
+    function writeThroughPageOf(chapter, index, tab, base) {
+      if (chapter === null || typeof chapter !== 'object') return false
+      if (base === null || typeof base !== 'object') return false
+      if (base.bookId === '' || base.code === '') return false
+      if (chapter.focus !== index) return false
+      if (tab === null || typeof tab !== 'object') return false
+      if (tab.kind !== 'reader' && tab.kind !== 'translated') return false
+      if (tabChapterOf(tab) !== null) return false
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const pane = panes[index]
+      if (pane === null || pane === undefined || !Array.isArray(pane.tabs)) return false
+      const active = pane.tabs[pane.active]
+      if (active === undefined || active === null) return false
+      return layoutTabId(active) === layoutTabId(tab)
+    }
+
+    /**
      * The chapter a chat started from one pane belongs to (P3 W2,
      * 2026-12-10): the chapter PDF that pane is actually showing. A pane
      * reading another chapter's PDF starts the conversation on that chapter;
@@ -1254,6 +1305,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         }
       }, [addPane])
 
+      // The latest state the automatic leave-save needs: the current chapter,
+      // its tabs/focus and the page each tab last reported. The record is
+      // mutated in place for one chapter, so an effect cleanup registered for
+      // that chapter reads the newest values (and the `pages` ref is current)
+      // without touching component state after unmount. A chapter switch gives
+      // the next chapter its own record; the outgoing cleanup keeps the old one.
+      const exitNow = useRef(null)
       const pageOf = useCallback((index, tab) => {
         const remembered = pages.current.get(`${index}|${layoutTabId(tab)}`)
         return paneStartPage(tab, {
@@ -1264,11 +1322,23 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           remembered: remembered === undefined ? NaN : Number(remembered),
         })
       }, [props.bookId, props.code, props.reader])
+      if (exitNow.current === null || exitNow.current.key !== key) exitNow.current = { key }
+      exitNow.current.chapter = chapter
+      exitNow.current.base = base
+      exitNow.current.pageOf = pageOf
 
       const rememberPage = useCallback((index, tab, page) => {
         const value = Math.round(Number(page))
         if (!Number.isFinite(value) || value < 1) return
         pages.current.set(`${index}|${layoutTabId(tab)}`, value)
+        // One layer of the page memory: the focused pane of this chapter's
+        // original/translated PDF writes the existing chapter key as the page
+        // turns. An unfocused pane (an initial mount or a translated backfill)
+        // and a produced or foreign PDF do not write it.
+        const current = exitNow.current
+        if (current === null || current === undefined) return
+        if (!writeThroughPageOf(current.chapter, index, tab, current.base)) return
+        saveReaderPage(current.base.bookId, current.base.code, value)
       }, [])
 
       /**
@@ -1673,14 +1743,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       }, [props.bookId, props.code])
 
       const leave = useCallback(after => {
-        let target = exitTargetOf(chapter, base, (index, tab) => pageOf(index, tab))
-        // `exitTargetOf` returns null when the notebook is focused so the
-        // reader's own document is kept. Closing the reader still saves the
-        // chapter PDF beside that notebook when the other pane has one.
-        if (target === null) {
-          const otherFocus = chapter.focus === 1 ? 0 : 1
-          target = exitTargetOf({ ...chapter, focus: otherFocus }, base, (index, tab) => pageOf(index, tab))
-        }
+        const target = leaveTargetOf(chapter, base, pageOf)
         saveExitPage(target)
         if (typeof after === 'function') after()
       }, [chapter, base, pageOf, saveExitPage])
@@ -1690,6 +1753,39 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         saveExitPage(target)
         props.onExit(target)
       }, [chapter, base, pageOf, props.onExit, saveExitPage])
+
+      // The save that does not depend on one of the split bar's own exit
+      // buttons. It uses the record for its chapter and reads only refs (the
+      // record's fields are refreshed by every render and `pages` lives in a
+      // ref), so a cleanup after unmount still sees the newest focus, tab and
+      // page without touching component state.
+      const saveLeavingPage = useCallback(record => {
+        if (record === null || record === undefined) return
+        const target = leaveTargetOf(record.chapter, record.base, record.pageOf)
+        const page = savedExitPageOf(target, record.base)
+        if (page > 0) saveReaderPage(record.base.bookId, record.base.code, page)
+      }, [])
+
+      // Opening a Host session unmounts the split, a chapter switch replaces
+      // its record, and a hidden browser page may never reach React's unmount.
+      // The cleanup closes over the record created for its own chapter; its
+      // fields stay current because every render updates them in place.
+      useEffect(() => {
+        const leaving = exitNow.current
+        return () => saveLeavingPage(leaving)
+      }, [key, saveLeavingPage])
+
+      // A hidden browser tab can stop normal work before React cleans anything
+      // up; save from the same latest record there too.
+      useEffect(() => {
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+        const onVisibility = () => {
+          if (document.visibilityState === 'visible') return
+          saveLeavingPage(exitNow.current)
+        }
+        document.addEventListener('visibilitychange', onVisibility)
+        return () => document.removeEventListener('visibilitychange', onVisibility)
+      }, [saveLeavingPage])
 
       // The divider is dragged with window listeners and writes the CSS
       // variable straight onto the grid: a re-render per pointermove would
@@ -1915,6 +2011,8 @@ export {
   paneStartPage,
   exitTargetOf,
   savedExitPageOf,
+  leaveTargetOf,
+  writeThroughPageOf,
   chatChapterOf,
   bilingualActions,
   bilingualPaneActions,

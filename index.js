@@ -34,6 +34,8 @@ import { createChapterLocator, createPageTool } from './src/host/page-tool.js'
 import { createTextTools } from './src/host/text-tool.js'
 import { createArticleTool } from './src/host/article-tool.js'
 import { createConceptTool } from './src/host/concept-tool.js'
+import { createNoteCardTool } from './src/host/note-card-tool.js'
+import { noteTaskAcceptsCards, submitNoteCards } from './src/host/note-task.js'
 import { TOOLS } from './src/host/tools.js'
 import { renderMarkdown } from './src/host/render.js'
 import { installToolkit } from './src/host/toolkit.js'
@@ -923,6 +925,12 @@ export function apply(ctx, rawConfig) {
   // `concept_mark` writes the per-book concept ledger: only what an answer says
   // it covered, so the next answer can start at the reader's real level.
   const conceptTool = createConceptTool({ libraries, pending, titleOf, chapters })
+  // The hidden generation branch's structured card workbench. It is inherited
+  // by every branch but `applies` admits only a live generate-task session.
+  const noteCardTool = createNoteCardTool({
+    submit: (sessionId, args) => submitNoteCards(sessionId, args),
+    applies: sessionId => noteTaskAcceptsCards(sessionId),
+  })
   /**
    * The host tool registry. `register` returns the Cordis disposer this plugin
    * hands to `ctx.effect`; the offline shim types it as `void`, so the contract
@@ -943,6 +951,7 @@ export function apply(ctx, rawConfig) {
       [textTools.index.name, textTools.index],
       [articleTool.name, articleTool],
       [conceptTool.name, conceptTool],
+      [noteCardTool.name, noteCardTool],
     ])
     for (const entry of TOOLS) {
       const tool = created.get(entry.name)

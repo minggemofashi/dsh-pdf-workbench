@@ -30,7 +30,8 @@ import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { NOTE_RELOAD_BODY_MAX_BYTES, reloadNoteCard } from '../note-card-reload.js'
-import { cancelNoteTask, describeNoteCardErrors, NOTE_LOCATE_HINT_CHARS, NOTE_LOCATE_TEXT_CHARS, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
+import { cancelNoteTask, describeNoteCardErrors, NOTE_LOCATE_HINT_CHARS, NOTE_LOCATE_TEXT_CHARS, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, readNoteTaskForReview, startNoteTask } from '../note-task.js'
+import { NOTE_REVIEW_QUESTION_CHARS, reviewNoteTask } from '../note-review.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -1073,6 +1074,72 @@ export function createNoteRoutes(context) {
           sendJson(response, 200, { ok: true, task: cancelled.task })
           return
         }
+        // User-triggered retrospective of a finished run. This is not another
+        // generation: it never touches the notebook, task state or scorecard.
+        // Stop a live run first, so the review always sees a settled snapshot.
+        if (String(record.action ?? '') === 'review') {
+          const reviewId = typeof record.taskId === 'string' ? record.taskId.trim() : ''
+          if (reviewId === '') {
+            fail(response, 400, 'invalid-task', '复盘需要一个已结束的任务 id')
+            return
+          }
+          const questionInput = record.question
+          if (questionInput !== undefined && questionInput !== null && typeof questionInput !== 'string') {
+            fail(response, 400, 'bad-question', '复盘问题必须是文本')
+            return
+          }
+          const question = typeof questionInput === 'string' ? questionInput.trim() : ''
+          if ([...question].length > NOTE_REVIEW_QUESTION_CHARS) {
+            fail(response, 400, 'bad-question', `复盘问题最多 ${NOTE_REVIEW_QUESTION_CHARS} 字`)
+            return
+          }
+          const status = readNoteTask(reviewId)
+          if (status !== null && (status.state === 'waiting' || status.state === 'running')) {
+            fail(response, 409, 'task-running', '生成还在进行；先停止或等它结束，再让模型复盘')
+            return
+          }
+          let source = readNoteTaskForReview(reviewId)
+          if (source === null || source.process === null) {
+            const log = await readNoteLog(config.dataDir, reviewId)
+            if (log !== null) {
+              source = {
+                state: typeof log.state === 'string' ? log.state : '',
+                process: log.process !== null && typeof log.process === 'object' ? log.process : null,
+                error: log.error !== null && typeof log.error === 'object' ? log.error : null,
+                model: log.model !== null && typeof log.model === 'object' ? log.model : null,
+              }
+            }
+          }
+          if (source === null) {
+            fail(response, 404, 'unknown-task', '找不到这次生成的记录，无法复盘')
+            return
+          }
+          if (source.process === null) {
+            fail(response, 409, 'no-process', '这次生成没有留下过程记录，无法复盘')
+            return
+          }
+          const services = sessionServices()
+          if (services === null || services === undefined || services.llm === null || services.llm === undefined) {
+            fail(response, 503, 'session-unavailable', '模型服务尚未就绪，不能复盘这次任务')
+            return
+          }
+          try {
+            const text = await reviewNoteTask({
+              process: source.process,
+              error: source.error,
+              model: source.model,
+              question,
+              llm: services.llm,
+            })
+            sendJson(response, 200, { ok: true, text })
+          } catch (error) {
+            const code = error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'review-failed'
+            fail(response, code === 'review-timeout' ? 504 : code === 'no-llm' ? 503 : 502,
+              code === 'no-llm' ? 'session-unavailable' : code,
+              String(error !== null && error !== undefined && error.message ? error.message : '复盘失败'))
+          }
+          return
+        }
         const kind = record.kind === 'absorb'
           ? 'absorb'
           : record.kind === 'answer' ? 'answer' : record.kind === 'locate' ? 'locate' : record.kind === 'generate' ? 'generate' : ''
@@ -1191,6 +1258,12 @@ export function createNoteRoutes(context) {
             // 片 G: only a non-empty address list crosses this line; an absent or
             // emptied one leaves the start object exactly as it was.
             ...(only === undefined ? {} : { only }),
+            // A failed/cancelled generation may leave Host-owned draft cards.
+            // `resumeFrom` names that earlier task; the runner revalidates the
+            // cards against the fresh source and current scope before using them.
+            ...(kind === 'generate' && typeof record.resumeFrom === 'string' && record.resumeFrom.trim() !== ''
+              ? { resumeFrom: record.resumeFrom.trim() }
+              : {}),
             chapterPdf,
             pending,
             services,

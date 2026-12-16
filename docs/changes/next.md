@@ -291,3 +291,42 @@
 - 关键回归：`chat-card` 338、`chat-pane` 409、`chat-longform` 67、`workspace-split` 336、`note-task` 334、`note-card-reload` 100、`definition-discovery` 30、`client-build` 16、`client-modules` 9、`hook-bindings` 33。
 - 守门：`arch-snapshot` → routes=127 / source=modules / prefix=2 / zh=en=1499 / localStorage=51 / endpoints=107；`check-routes` → 32 files / 36 context names；`shelf-tree` 68、`shelf-actions` 26、`settings-tabs` 25、`events` 23、`figure-types` 29、`tools` 13；`node --check` client/index/全部 host 与 `git diff --check`、外层 `check-keys`、`check-deps`、`release-guard-test` 全 0。
 - 环境/未覆盖：未在真实 DSH 重启手测，未调用真实模型；本轮方向键/页码/问答均为纯 Node 逻辑与源码接线验证（前轮答疑卡选择器的无头 Chrome 截图仍见 T-03）。`build-host-ui` 环境已知受限（esbuild JS API spawn EPERM），本轮未改 vendor/host-ui 源，`vendor/` 无 diff。
+
+## T-20261216-07 · 笔记生成：可见过程窗口、专用卡片工作台、可续跑草稿与发现缓存
+
+- 用户确认的方案：保留 high 推理、不靠压思考提速；给模型专用卡片工具，把一次性整批 JSONL 输出改成小批提交、即时校验、已收即存的过程；窗口展示模型真实过程，允许结束/停止后让同一模型复盘。
+- 直接证据：用户 2026-12-16 的 `note-241c52fc…`（代数学基础 c04，only 补 53 个地址）1015 秒后 `timeout`、0 张卡；主生成前约 115 秒（发现 + 建分支），主回合 900 秒/30 步/0 最终正文，其中 17 次 `cua_run_code`、6 次 `pdf_page`、4 次 `pdf_text`。模型在隐藏分支里用 `globalThis.cards=[]` 自己当草稿本，13.9 万字符推理后仍未走到最终 JSONL；旧 `watchAssistantStream` 只接 `text-delta`，reasoning 全不可见，超时也只显示通用「请求超时」。
+- 入口：新增 `src/host/note-card-tool.js`（`NOTE_CARD_TOOL_NAME='note_cards_put'`、`createNoteCardTool`）并登记进 `src/host/tools.js`/`index.js`；`src/host/note-task.js` 新增任务级 `process`（阶段/思考/工具/事件/草稿）、`stagedCards`、`submitNoteCards`、`noteTaskAcceptsCards`、`readNoteTaskForReview`、发现缓存与续跑；`src/host/base-session.js` 的 `BRANCH_TOOL_ALLOW` 加 `note_cards_put` 并在 allow mask 被拒时 deny `cua_run_code/pwsh/workflow/subagent/subagent_fork`；`src/host/definition-discovery.js` 新增 `definitionDiscoveryCacheKey`/`DEFINITION_DISCOVERY_VERSION`；`src/host/stores/source.js` 的 source 记录新增有界的可选 `definitionScans` 缓存戳；新增 `src/host/note-review.js`（`noteReviewPrompt`/`reviewNoteTask`）；`src/host/routes/notes.js` 同路径转发 generate 的 `resumeFrom`，并新增 `POST /pdfdesk/note-task {action:'review', taskId, question}`。客户端新增 `src/client/features/notes/process.js` 的 `NoteProcessPanel`，接入 `view.js`（笔记 tab）与 `panel.js`（浮动面板）；`task.js` 的 start 请求支持可选 `resumeFrom`。`theme.js` 仅加 `.md-note-process-*` token 样式，`locale.js` zh/en 各增 27 个 `noteProcess*` 键和 1 个 `noteStopped` 键并改中英 `qaContract`。
+- 行为：
+  - 主生成提示改为用 `note_cards_put` 每次提交 1–8 张卡（结构化参数，不再要求整批最终 JSONL）；Host 逐张校验地址/块/字数，成功的进任务级草稿并立即出现在 live preview，失败只返回该张的 `{index,address,code,message}` 与剩余地址样例；同一地址重交替换草稿；工具只在运行中的 generate 隐藏分支可用（`when`/`applies` 限定），不向普通会话暴露。旧 JSONL 解析仍保留为兜底，老日志/测试不破。
+  - `task.process` 只在 generate 上：`phase`、`stages{startedAt,endedAt,status,detail}`、`thinking.discover/generate`（流式 `reasoning-delta` 的纯文本，上限 16 万字符）、最近工具调用预览、`draftCount/total`、`notes` 事件。`task.draft={count,total,resumable}` 在 failed/cancelled 且有草稿时出现；`task.only` 在有地址范围时暴露。生成结束/失败/超时的 `task.error.message` 明确写 15 分钟上限与已收草稿数，界面优先显示这句。
+  - 过程窗口在运行中默认展开（还有可续草稿的失败 task 也展开），可收起；展示阶段耗时、双段思考原文（`<pre>` 纯文本，不渲染 HTML/Markdown）、工具名与短参数、notes、草稿 N/M；失败/取消且草稿可续时显示「继续已有草稿（N 张）」；停止但已有草稿时不再立刻清空任务页（空停止仍回到空闲），状态显示「已停止生成（草稿保留）」。续跑是新 start，携带 `resumeFrom`（以及 section/only），Host 从内存或 log 的 `draftCards` 恢复、按最新 source 与当前范围重校验草稿，prompt 把这些地址列为已收下并从地址索引移除，只让模型补剩余；最终写入仍走既有 replace/upsert，超时本身不自动改 notebook。`resumeFrom` 空白不进入 body。
+  - 复盘：结束后同一模型（复用该任务的 provider/model/reasoningEffort，通常 high）收到阶段、工具、notes、思考节选与用户问题（默认就是「为什么这么慢、哪里让插件改进」），输出短复盘文本；绝不写笔记/改任务状态，只在用户点击「提问」时发生；运行中端点 409，旧任务无 process 409。不保存复盘结果（组件本地 state）。
+  - 定义发现缓存：对同一 `chapterText + provider/model/reasoningEffort + discovery prompt version` 的已完成扫描记录 `definitionScans` 戳，命中就跳过第二次 LLM 调用（不再每次 generate 都烧一遍发现）；失败/超时/取消/坏 JSON 不写戳，原文/模型/范围变化或 source 重建会重扫。high 档位不变，无结果时也记一个 `added:0` 的戳。
+  - 工具目录：allow mask 成功时行为与旧版一致；只有 `tools.restrict({allow})` 被拒时才回退只 deny 代码/委派类工具，避免隐藏笔记分支继承 `cua_run_code` 又自造草稿本。
+- 契约（均已在源码与测试中落地）：`/pdfdesk/*` 路由形状不变（仍 127 条），note-task 同路径新增 POST `action:'review'` 与 generate 的可选 `resumeFrom`；新工具 `note_cards_put` 进入 `TOOLS`（7 条）；source 可选 `definitionScans`（`format` 仍 1，不迁移旧文件）；generate 公共 task 新增可选 `process/draft/only`，log 新增可选 `process/draftCards/only`；locale zh/en 均 1499→1527（27 个 `noteProcess*` 键 + 1 个 `noteStopped` 键；`test/arch/snapshot.json` 已按惯例 `--write`）；`client.js` 重建为 2557.0 KB。无版本号/package 配置/新存储键/新 note 块类型。
+- 验证：`node test/note-task.test.mjs` → 352/352（新增卡片工具混合批次收/退、更新不重复、live 草稿/思考/工具流、空正文但有草稿可完成、失败草稿与 log 恢复、续跑只补剩余、发现思考/缓存戳、review 路由）；`test/note-task-client.test.mjs` → 231 checks（resumeFrom body、过程窗口 SSR/转义/续跑/复盘表单、英语键、旧 task 无 process 不崩）；新增 `test/note-review.test.mjs` → 11/11；全仓 `test/*.test.mjs` → **173/173 文件通过**；`test/client-build.test.mjs` → 16；`node scripts/arch-snapshot.mjs` → `routes=127 … zh=1527 en=1527 localStorage=51 endpoints=107`；`node scripts/check-routes.mjs`、全部 host/client `node --check`、外层 `check-keys`/`check-deps`/`release-guard-test` 均 exit 0。
+- 风险/未覆盖：没有真实模型调用、没有真实 DSH 浏览器重启手测；模型是否稳定遵从新工具、high 下实际能快多少、`cua_run_code` 在真实 `tools.restrict` 下是否确实被 deny 都待用户重启生成一次验证。过程数据的 reasoning 上限 16 万字符/会话记为 log 会增大本地任务日志（属支持材料、不进备份）；review 文本只保存在当前组件的本地 state，刷新丢失；续跑依赖前一轮 source 与范围的草稿校验，旧日志无 `process` 不能复盘，旧日志无 `draftCards` 不能续跑；面板的新增样式未做浏览器截图/明暗实测。T-05 中「每次 generate 都重扫发现」的时延项由本项缓存覆盖，后续如改发现 prompt 必须递增 `DEFINITION_DISCOVERY_VERSION`。
+- 用户可见（CHANGELOG 草稿）：生成笔记时会弹出一个「生成过程」窗口，能看到现在在定义发现、思考什么、调用过哪些工具、已经收下多少张草稿；哪一步慢了不再只有一个计时。生成失败或停止不会清零——已整理好的卡片可以接着补。生成结束后还能点「问这次的模型」，让它自己说为什么慢、插件哪里该改。原文、模型和提示词都没变时，定义发现不再每次重复调用。
+
+## T-20261216-08 · 分栏页码：离开工作台不再只认显式按钮
+
+- 入口：`src/client/features/workspace/split.js` 新增纯函数 `writeThroughPageOf`、`leaveTargetOf`；`rememberPage` 写穿、卸载/切章 cleanup、`visibilitychange` 保存；复用既有 `saveReaderPage`。新增 `test/split-page-memory.test.mjs`，`test/workspace-split.test.mjs` 加断言。
+- 原因：T-20261216-04 只在分栏顶栏的返回/整页按钮调用 `saveExitPage`；点左侧会话走 `openHostSession`→`uiWorkspace.openSession`，组件直接卸载，不经过任何 `leave`；翻页仅在 `pages` ref，浏览器隐藏/切章同理。本轮改为翻页即写既有 `pdfdesk:page:<book>:<code>`（只限当前聚焦且显示本章原 PDF/译文的 pane），并在组件卸载/切章 cleanup 用最新 ref 经 `leaveTargetOf` 兜底保存，`document.visibilitychange` 隐藏时也保存；未聚焦 pane、译文回填、外章/产物 PDF、过期 tab 报告不写。
+- 契约：无新存储键、无第三份页码状态、无外章/产物误写规则变化；显式「返回章节/返回书架/整页」复用同一 `leaveTargetOf`。
+- 验证：`workspace-split` 343、`split-page-memory` 10（真实 `SplitWorkspace` + 最小 fake hooks/DOM：聚焦写穿、未聚焦不覆盖、无 leave 直接卸载、隐藏页保存、notebook 焦点 fallback、切章不写新章）、`split-shortcuts` 22、`workspace-pane-chapters`/`notebook-tab`/`client-modules` 全 0；全仓 173/173。
+- 风险：真实 React/浏览器卸载仍待重启手测；测试是 fake hooks/DOM 的源码级回归，未验证真实 `uiWorkspace.openSession` 的异步顺序；本轮未扩大 Home/End/缩放等其他分栏快捷键缺口。
+
+## T-20261216-09 · 答疑卡的字段公式按 LaTeX 渲染（提示词 + 旧卡显示兜底）
+
+- 根因证据：真实 `卓里奇数分二 c19` 的 `thm-def-1/blk-130` `qa` 字段 `answer` 是裸 `f=O(g)（x∈X）`、`stuck` 含裸 `X/B`；同轮正文写的是 `$f=O(g)$`、`$x\in X$`。投影只把 `$…$` 交 KaTeX，浏览器渲染器没有错；错在生成围栏 JSON 的 fields 时模型丢了定界符，原 `qaContract` 只约束正文没约束 fields。
+- 入口：`src/host/note-projection.js` 新增 `wrapBareQaMath`（只作用于 qa 的 question/stuck/answer，字段已有 `$`/反引号/LaTeX 定界符则整段不动；保守包明确裸变量、带运算符/Unicode 符号/TeX 命令的片段；不写回 notebook、幂等、HTML 仍 `html:false` 转义）；`src/host/answer-card.js` 的 answer prompt 与 `src/host/note-task.js` 的 `absorbTaskPrompt` 加一条 fields 公式必须 `$…$` 的约束；`src/client/shared/locale.js` 的 zh/en `qaContract` 同步改示例并加围栏后说明（新 key 不加，计入 T-07 的 locale 变更）。
+- 验证：新增 `test/qa-card-math.test.mjs` 31/31（c19 真卡的四个 fields、11 个 KaTeX、0 `katex-error`、旧明文不再可见、存储字段不变；标题/幂等/已有公式/代码/英文/URL/日期/XSS/下划线强调等边界）；`note-projection` 343、`answer-card` 97、`html-render` 569、`note-html` 121、`note-preview` 44、`routes-notes` 151、`note-absorb` 56、`chat-card` 338、`chat-pane` 409、`notes-review` 75 全 0；全仓 173/173。
+- 风险：显示兜底是启发式——字段只要已出现 `$`/反引号/LaTeX 定界符就整段跳过，部分有 `$` 部分裸写的旧混合字段仍可能残留裸公式；单个 Latin 字母（如选项 `A`）会被当变量斜体；`sin x` 这类无运算符的函数式不补；不改存储，也不会修已经导出/打印的静态 HTML（重新打开投影才生效）；未用真实模型重测新提示词遵从率、未做浏览器截图手测。
+
+## 集成验证（2026-12-16 最后一条）
+
+- 全仓 `test/*.test.mjs`：**173 个文件，173 通过，0 失败**（新增 `note-review.test.mjs`、`qa-card-math.test.mjs`、`split-page-memory.test.mjs`）。
+- `client-build` 16、`note-task` 352、`note-task-client` 231、`branch-brief` 90、`tools` 13、`workspace-split` 343、`split-shortcuts` 22、`chat-card` 338、`chat-pane` 409、`note-projection` 343 全 0；`arch-snapshot` → routes=127 / source=modules / prefix=2 / zh=en=1527 / localStorage=51 / endpoints=107；`check-routes` 0；外层 `check-keys`、`check-deps`、`release-guard-test` 全 0；`node --check client.js/index.js/全部 host` 与 `git diff --check` 通过。
+- 客户端构建：`npm.cmd run build:client` → 2557.0 KB，`test/client-build.test.mjs` 16 通过。**未发版、未升版本号。**
+- 未覆盖：没有重启运行中的 DSH、没有真实模型调用、没有浏览器/截图手测；新增过程窗口/续跑/复盘与真实 `tools.restrict` 对 `cua_run_code` 的拦截都需用户重启后手测。

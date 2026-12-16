@@ -764,6 +764,180 @@ function isPruned(card) {
  */
 const PARAGRAPH_BREAK = ''
 
+/* ------------------------------------ bare math in a qa field (2026-12-16) -- */
+// A qa block is written by the 答疑 prompt's `pdfdesk-card` fence and loaded
+// verbatim into the notebook. The answer prose is Markdown with `$…$` math, but
+// the short summary in the fence's `fields` is JSON and the model has been seen
+// to drop the delimiters there (the visible answer has `$f=O(g)$（$x\in X$）`,
+// the card's `answer` has `f=O(g)（x∈X）`). The renderer is not at fault: it only
+// turns `$…$` into KaTeX, so undelimited fields print as plain text. The prompt
+// now asks for `$…$` in every field; this display-layer repair also fixes cards
+// already stored that way and any future slip, without rewriting the notebook.
+//
+// The repair is deliberately conservative. It only runs on a field with no
+// `$`, backtick or LaTeX-style delimiters (an already-authored field is never
+// touched), and wraps only unambiguous runs: a single Latin/Greek variable, a
+// run with a math operator/Unicode symbol/TeX command, or a short function-like
+// group. Plain prose, dates, addresses, URLs and HTML-like strings stay text;
+// `<`/`>` are still escaped by the Markdown renderer (`html: false`).
+
+/** Greek letters that may appear bare inside a qa field. */
+const QA_GREEK = '\\p{Script=Greek}'
+
+/** Unicode math symbols that make a run unmistakably a formula. */
+const QA_MATH_SYMBOLS = '∈∉∋⊂⊆⊃⊇∪∩∀∃⇒⇔→←↔↦±×÷∂∇∝∴∵∠⊥∥⊙⊗⊕∑∏∐∫∮√∞≤≥≠≈≃≅∼≡≪≫≺≻−'
+
+/** Superscript/subscript characters (an `x²` or `aₙ` is math, not prose). */
+const QA_SCRIPT_CHARS = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎'
+
+/**
+ * Characters a candidate math run may contain. CJK text and full-width
+ * punctuation are deliberately absent, so a run stops at the prose around it.
+ */
+const QA_MATH_RUN = new RegExp(
+  `^[A-Za-z0-9${QA_GREEK}${QA_MATH_SYMBOLS}${QA_SCRIPT_CHARS}\\s()\\[\\]{},.;:+\\-/=<>|!?'^_%\\\\]+$`,
+  'u',
+)
+
+/** Words that may sit inside a formula without making the run English prose. */
+const QA_MATH_FUNCTIONS = new Set([
+  'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan',
+  'sinh', 'cosh', 'tanh', 'log', 'ln', 'lg', 'exp', 'lim', 'max', 'min',
+  'sup', 'inf', 'det', 'dim', 'ker', 'deg', 'gcd', 'lcm', 'mod', 'arg',
+  'rank', 'trace', 'sgn', 'sign', 'abs', 'const', 'forall', 'exists',
+])
+
+/**
+ * Whether one trimmed run is unambiguous enough to wrap as inline math.
+ * @param {string} core - the candidate run, without surrounding prose punctuation.
+ * @returns {boolean} true when it looks like a formula.
+ */
+function looksLikeBareQaMath(core) {
+  if (core === '') return false
+  if (/<\/?[A-Za-z][^<>]*>/u.test(core) || core.includes('://')) return false
+  // Any multi-letter word that is not a familiar math function marks English
+  // prose (`PDF`, `well-known`, `https`), which must never be wrapped.
+  const plain = core.replace(/\\[A-Za-z]+/gu, ' ')
+  for (const word of plain.match(/[A-Za-z]{3,}/gu) ?? []) {
+    if (!QA_MATH_FUNCTIONS.has(word.toLowerCase())) return false
+  }
+  const hasLetter = new RegExp(`[A-Za-z${QA_GREEK}]`, 'u').test(core)
+  const hasGreek = new RegExp(QA_GREEK, 'u').test(core)
+  const hasCommand = /\\[A-Za-z]+/u.test(core)
+  const hasScript = new RegExp(`[${QA_SCRIPT_CHARS}]`, 'u').test(core)
+  const hasOperator = /[=<>^_∈∉∋⊂⊆⊃⊇∪∩∀∃⇒⇔→←↔↦±×÷∂∇∝∴∵∠⊥∥⊙⊗⊕∑∏∐∫∮√∞≤≥≠≈≃≅∼≡≪≫≺≻−+]/u.test(core)
+  const hasGroup = /\([^()]*\)|\[[^\[\]]*\]/u.test(core)
+  const hasSlash = /[A-Za-z0-9)\]}]\s*\/\s*[A-Za-z0-9(\[{]/u.test(core)
+  // `X`, `f`, `α`: an isolated variable is the most common bare formula in a
+  // Chinese summary. Multi-letter all-caps words (`PDF`) have already failed
+  // the word check above and never reach this branch.
+  const isVariable = /^[A-Za-z'′]+$/u.test(core)
+    && core.replace(/['′]+$/u, '').length === 1
+  const isGreek = new RegExp(`^${QA_GREEK}+['′]*$`, 'u').test(core)
+    && [...core.replace(/['′]+$/u, '')].length === 1
+  if (isVariable || isGreek) return true
+  if (hasCommand || hasGreek || hasScript) return true
+  if (hasLetter && (hasOperator || hasGroup || hasSlash)) return true
+  // A digit-only run still needs a real relation/script/command; plain numbers,
+  // dates (`2026-12-16`) and section addresses (`s-1.1`) stay untouched.
+  if (!hasLetter) return /[=<>≤≥≠≈∈^_]|\\[A-Za-z]+/u.test(core)
+  return false
+}
+
+/**
+ * One line of a qa field with its unambiguous bare math runs wrapped in `$…$`.
+ *
+ * Whitespace and sentence punctuation stay outside the span; an unmatched
+ * outer bracket stays outside too, while `f(x)` keeps its balanced pair.
+ * @param {string} line - one line of a field.
+ * @returns {string} the line with inline math delimiters where needed.
+ */
+function wrapBareQaMathLine(line) {
+  let out = ''
+  let candidate = ''
+  const flush = () => {
+    if (candidate === '') return
+    let lead = /^\s*/u.exec(candidate)[0]
+    let tail = /\s*$/u.exec(candidate)[0]
+    let core = candidate.slice(lead.length, candidate.length - tail.length)
+    if (core === '') {
+      out += candidate
+      candidate = ''
+      return
+    }
+    const sentence = /[.,;:!?]+$/u.exec(core)
+    if (sentence !== null) {
+      tail = sentence[0] + tail
+      core = core.slice(0, -sentence[0].length).trimEnd()
+    }
+    while (core.startsWith('(') && (core.match(/\(/gu) ?? []).length > (core.match(/\)/gu) ?? []).length) {
+      lead += '('
+      core = core.slice(1).trimStart()
+    }
+    while (core.endsWith(')') && (core.match(/\)/gu) ?? []).length > (core.match(/\(/gu) ?? []).length) {
+      tail = ')' + tail
+      core = core.slice(0, -1).trimEnd()
+    }
+    while (core.startsWith('[') && (core.match(/\[/gu) ?? []).length > (core.match(/\]/gu) ?? []).length) {
+      lead += '['
+      core = core.slice(1).trimStart()
+    }
+    while (core.endsWith(']') && (core.match(/\]/gu) ?? []).length > (core.match(/\[/gu) ?? []).length) {
+      tail = ']' + tail
+      core = core.slice(0, -1).trimEnd()
+    }
+    if (core.startsWith("'") && !core.endsWith("'")) {
+      lead += "'"
+      core = core.slice(1)
+    }
+    // `_x_` / `__f(x)__` are Markdown emphasis, not subscripts. Keep the
+    // underscore markers outside the span so the inner formula is not read as
+    // a TeX double subscript (which would paint a KaTeX error).
+    const emphasis = /^(_+)([^_]+)\1$/u.exec(core)
+    if (emphasis !== null && emphasis[2].trim() !== '') {
+      lead += emphasis[1]
+      tail = `${emphasis[1]}${tail}`
+      core = emphasis[2].trim()
+    }
+    out += looksLikeBareQaMath(core) ? `${lead}$${core}$${tail}` : candidate
+    candidate = ''
+  }
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (!QA_MATH_RUN.test(char)) {
+      flush()
+      out += char
+      continue
+    }
+    // A period followed by a space ends an abbreviation/sentence (`e.g. x`);
+    // it must not glue two prose fragments into one candidate formula.
+    if (char === '.' && /\s/u.test(line[index + 1] ?? '')) {
+      flush()
+      out += char
+      continue
+    }
+    candidate += char
+  }
+  flush()
+  return out
+}
+
+/**
+ * Wrap unambiguous bare math in one qa field as inline `$…$` Markdown.
+ *
+ * Called only on the text the note page prints from a `qa` block (`question`
+ * title, `stuck` / `answer` lines). A field already using `$…$`, backticks or
+ * `\(…\)` / `\[…\]` is returned untouched; the stored notebook is never
+ * modified. The result is idempotent: a second pass sees `$` and stops.
+ * @param {unknown} value - one qa field value.
+ * @returns {unknown} the value with delimiters added where safe (non-strings pass through).
+ */
+export function wrapBareQaMath(value) {
+  if (typeof value !== 'string' || value === '') return value
+  if (value.includes('$') || value.includes('\x60') || value.includes('\\(') || value.includes('\\[')) return value
+  return value.split('\n').map(wrapBareQaMathLine).join('\n')
+}
+
 /**
  * Append one labelled field to a callout body as its own paragraph.
  *
@@ -816,7 +990,13 @@ function blockLines(block) {
   // 定理/定义只抄原文). The model's old field rows must not print under the quote,
   // and a card with no text keeps them, so every card written before still reads.
   if (mapping !== undefined && !(type === 'guide-card' && hasBlockText(block))) {
-    for (const [key, label] of mapping) pushField(lines, label, fields[key])
+    for (const [key, label] of mapping) {
+      // A qa field arrives from the model's JSON fence and is printed as
+      // Markdown; repair bare math there (2026-12-16) without touching the
+      // stored notebook. Guide-card fields already follow their own prompt.
+      const value = type === 'qa' ? wrapBareQaMath(fields[key]) : fields[key]
+      pushField(lines, label, value)
+    }
   }
   // 2026-12-14 (片 E): a `check` block's text is one quiz fence, and the fence
   // is what the page's renderer parses; it is printed verbatim. A block without
@@ -1839,7 +2019,10 @@ function qaTitleOf(block) {
   const chars = [...question]
   if (chars.length > QA_QUESTION_LIMIT) question = chars.slice(0, QA_QUESTION_LIMIT).join('').trim()
   if (!/[?？]$/u.test(question)) question = `${question}？`
-  return `${QA_TITLE_PREFIX}${question}`
+  // The title is inline Markdown too: a question such as 「为什么 f=O(g) 成立？」
+  // reaches the same KaTeX pipeline as the body once its bare formula gets
+  // delimiters. Cut to the limit first so a span is never sliced in half.
+  return `${QA_TITLE_PREFIX}${wrapBareQaMath(question)}`
 }
 
 /**

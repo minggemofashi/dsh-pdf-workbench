@@ -187,6 +187,7 @@ const CODE = /^c\d{2,3}$/u
  * @property {unknown} [proofs] - proof rows.
  * @property {unknown} [figures] - figure placeholders.
  * @property {unknown} [tables] - table placeholders.
+ * @property {unknown} [definitionScans] - completed model discovery scan stamps.
  * @property {unknown} [updatedAt] - epoch ms.
  */
 
@@ -206,6 +207,7 @@ const CODE = /^c\d{2,3}$/u
  * @property {Proof[]} proofs - proof rows.
  * @property {Placeholder[]} figures - figure placeholders.
  * @property {Placeholder[]} tables - table placeholders.
+ * @property {{ key: string, at: number, added: number }[]} [definitionScans] - bounded scan cache stamps.
  * @property {number} updatedAt - epoch ms.
  */
 
@@ -416,6 +418,27 @@ function sanitizeQuality(value) {
 }
 
 /**
+ * Keep bounded, well-formed completion stamps of paragraph-definition scans.
+ * These are only a cache hint; a damaged or oversized list is simply ignored.
+ * @param {unknown} value - stored scan stamps.
+ * @returns {{ key: string, at: number, added: number }[]} usable stamps.
+ */
+function sanitizeDefinitionScans(value) {
+  const rows = []
+  const seen = new Set()
+  for (const item of Array.isArray(value) ? value : []) {
+    if (item === null || typeof item !== 'object') continue
+    const key = typeof item.key === 'string' && /^[0-9a-f]{64}$/u.test(item.key) ? item.key : ''
+    const at = stampOf(item.at)
+    const added = Number.isFinite(Number(item.added)) ? Math.max(0, Math.round(Number(item.added))) : 0
+    if (key === '' || at === 0 || seen.has(key)) continue
+    seen.add(key)
+    rows.push({ key, at, added })
+  }
+  return rows.slice(-12)
+}
+
+/**
  * Keep the agreed fields of one record, dropping anything else. The book and
  * code are the ones the file was addressed by, never the ones it claims.
  * @param {StoredSourceRecord} record - parsed JSON.
@@ -431,6 +454,7 @@ function sanitizeRecord(record, book, code) {
     const value = record[key]
     return Array.isArray(value) ? value : []
   }
+  const scans = sanitizeDefinitionScans(record.definitionScans)
   return {
     format: SOURCE_FORMAT,
     version: SOURCE_VERSION,
@@ -445,6 +469,7 @@ function sanitizeRecord(record, book, code) {
     proofs: list('proofs').map(sanitizeProof).filter(proof => proof !== null),
     figures: list('figures').map(sanitizePlaceholder).filter(placeholder => placeholder !== null),
     tables: list('tables').map(sanitizePlaceholder).filter(placeholder => placeholder !== null),
+    ...(scans.length === 0 ? {} : { definitionScans: scans }),
     updatedAt: stampOf(record.updatedAt),
   }
 }

@@ -38,6 +38,7 @@ import {
   useNoteSourceGate,
 } from './task.js'
 import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
+import { NoteProcessPanel } from './process.js'
 
     /**
      * The floating layer's chrome: tokens only, no new stylesheet rules. This is
@@ -350,6 +351,12 @@ import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
       if (failure.key === 'noteErrorGeneric') {
         const detail = failure.detail === '' ? format('noteErrorUnknown') : failure.detail
         return format('noteErrorGeneric', { message: detail })
+      }
+      // The real Host error names the elapsed cap and how many draft cards were
+      // already secured; do not replace it with a generic “timed out” when we
+      // have that sentence.
+      if (failure.key === 'noteErrorTimeout' && typeof failure.detail === 'string' && failure.detail !== '') {
+        return failure.detail
       }
       return format(failure.key)
     }
@@ -726,6 +733,9 @@ import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
       const generation = useRef(0)
       const mounted = useRef(true)
       const root = useRef(null)
+      // A resume is a new attempt at the same scope; only this ref carries the
+      // prior task id into the existing start effect.
+      const resumeOptions = useRef(null)
       const dark = useThemeDark()
 
       // Elapsed time and the throttled preview both need a repaint even while
@@ -770,6 +780,11 @@ import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
             // freed the chapter, so the panel's reason to exist is gone. The
             // adapter forgets the job too, or the next open would rejoin it.
             if (noteTaskStatus(next) === 'cancelled') {
+              if (next.draft?.resumable === true && Number(next.draft.count) > 0) {
+                setStarting(false)
+                setTask(next)
+                return
+              }
               forgetNoteTask(bookId, code)
               close()
               return
@@ -787,7 +802,9 @@ import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
 
         const run = async () => {
           try {
-            id = await startNoteTask(bookId, code)
+            const options = resumeOptions.current
+            resumeOptions.current = null
+            id = await startNoteTask(bookId, code, options ?? undefined)
             if (cancelled) return
             setTaskId(id)
             setStarting(false)
@@ -924,12 +941,14 @@ import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
       if (!starting) {
         if (failure !== null || state === 'failed') statusText = format('noteFailed')
         else if (state === 'done') statusText = format('noteDone')
+        else if (state === 'cancelled') statusText = format('noteStopped')
         else if (state === 'running') statusText = format('noteRunning')
         else statusText = format('noteWaiting')
       }
       const showMeta = !starting && failure === null && (state === 'waiting' || state === 'running')
 
       const retry = () => {
+        resumeOptions.current = null
         forgetNoteTask(bookId, code)
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
         setTask(null)
@@ -939,6 +958,19 @@ import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         setSummary({ text: '', state: 'idle', code: '' })
         setAttempt(value => value + 1)
+      }
+      const resume = failedTask => {
+        const priorId = failedTask !== null && failedTask !== undefined && typeof failedTask.id === 'string'
+          ? failedTask.id : ''
+        if (priorId === '') return
+        const options = { resumeFrom: priorId }
+        if (failedTask.scope === 'section' && failedTask.section !== null && typeof failedTask.section === 'object'
+          && typeof failedTask.section.id === 'string' && failedTask.section.id !== '') {
+          options.section = failedTask.section.id
+        }
+        if (Array.isArray(failedTask.only) && failedTask.only.length > 0) options.only = failedTask.only
+        retry()
+        resumeOptions.current = options
       }
 
       // 「补齐缺的」: one new start for exactly the addresses this run left
@@ -990,6 +1022,7 @@ import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
             )
             : null,
           state === 'done' ? h('p', { style: META_STYLE }, format('noteDoneHint')) : null,
+          task !== null ? h(NoteProcessPanel, { task, onResume: resume }) : null,
           state === 'done' ? h(NoteCoverageLine, { task, onFill: fill, filling }) : null,
           failure !== null
             ? h('div', { style: FAILURE_STYLE },

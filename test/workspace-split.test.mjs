@@ -30,6 +30,8 @@ import {
   productFiles,
   ratioFromDrag,
   savedExitPageOf,
+  leaveTargetOf,
+  writeThroughPageOf,
 } from '../src/client/features/workspace/split.js'
 import { closeDocumentTabActions, documentOpenActions, emptyPaneActions } from '../src/client/features/workspace/layout.js'
 import { counterpartHtmlTab } from '../src/client/features/workspace/address-bridge.js'
@@ -255,6 +257,48 @@ ok('a missing or non-positive exit page saves nothing',
   savedExitPageOf(null, base) === 0
   && savedExitPageOf({ ...base, name: '', page: 0 }, base) === 0
   && savedExitPageOf({ ...base, name: '', page: 'x' }, base) === 0, true)
+// T-20261216-04 follow-up: the same fallback the explicit leave uses is the
+// one an automatic save (unmount / chapter switch / hidden page) must use.
+const notePageTab = { kind: 'notebook' }
+const translatedPageTab = { kind: 'translated' }
+ok('the leave fallback saves the other pane\'s chapter PDF when the notebook is focused',
+  savedExitPageOf(leaveTargetOf(chapterOf(1, [readerTab], [notePageTab]), base, () => 33), base) === 33,
+  leaveTargetOf(chapterOf(1, [readerTab], [notePageTab]), base, () => 33))
+ok('the leave fallback saves the other pane\'s chapter PDF when the chat is focused',
+  savedExitPageOf(leaveTargetOf(chapterOf(1, [{ kind: 'chat', name: 'chat' }], [readerTab]), base, (index, tab) => (
+    tab.kind === 'reader' ? 27 : 1
+  )), base) === 27,
+  leaveTargetOf(chapterOf(1, [{ kind: 'chat', name: 'chat' }], [readerTab]), base, (index, tab) => (
+    tab.kind === 'reader' ? 27 : 1
+  )))
+ok('the leave fallback keeps an empty split at null',
+  leaveTargetOf(chapterOf(0, [], []), base, pageOf) === null, leaveTargetOf(chapterOf(0, [], []), base, pageOf))
+ok('the leave fallback never turns a produced PDF into a chapter page',
+  savedExitPageOf(leaveTargetOf(chapterOf(1, [readerTab], [noteTab]), base, () => 33), base) === 0,
+  leaveTargetOf(chapterOf(1, [readerTab], [noteTab]), base, () => 33))
+// A page report may write-through only when the reporting pane is the focused
+// one and shows this chapter's own PDF or its translation.
+const focusedReader = chapterOf(0, [readerTab], [translatedPageTab])
+const foreignReaderTab = { kind: 'reader', bookId: 'other-book', code: 'c09' }
+ok('only the focused pane\'s own chapter PDF or translation writes through',
+  writeThroughPageOf(focusedReader, 0, readerTab, base)
+  && writeThroughPageOf(chapterOf(1, [readerTab], [translatedPageTab]), 1, translatedPageTab, base)
+  && !writeThroughPageOf(focusedReader, 1, translatedPageTab, base),
+  [writeThroughPageOf(focusedReader, 0, readerTab, base), writeThroughPageOf(focusedReader, 1, translatedPageTab, base)])
+ok('a produced PDF, foreign PDF, non-document tab or replaced report never writes through',
+  !writeThroughPageOf(chapterOf(0, [noteTab], []), 0, noteTab, base)
+  && !writeThroughPageOf(chapterOf(0, [foreignReaderTab], []), 0, foreignReaderTab, base)
+  && !writeThroughPageOf(chapterOf(0, [notePageTab], []), 0, notePageTab, base)
+  && !writeThroughPageOf(chapterOf(0, [noteTab, readerTab], []), 0, readerTab, base)
+  && !writeThroughPageOf(focusedReader, 0, readerTab, { bookId: '', code: 'c04' }), true)
+const rememberAt = splitText.indexOf('const rememberPage = useCallback(')
+const rememberEnd = rememberAt < 0 ? -1 : splitText.indexOf('}, [])', rememberAt)
+const rememberBody = rememberAt < 0 || rememberEnd < 0 ? '' : splitText.slice(rememberAt, rememberEnd)
+ok('a focused page report writes through the one existing chapter key',
+  rememberBody.includes('writeThroughPageOf(current.chapter, index, tab, current.base)')
+  && rememberBody.includes('saveReaderPage(current.base.bookId, current.base.code, value)')
+  && rememberBody.indexOf('pages.current.set(') < rememberBody.indexOf('writeThroughPageOf('),
+  rememberBody)
 ok('the split bar\'s shelf and chapter buttons save before they leave',
   /title: format\('readerShelfHint'\)[\s\S]*?onClick: \(\) => leave\(props\.onShelf\)/u.test(splitText)
   && /title: format\('readerBackHint'\)[\s\S]*?onClick: \(\) => leave\(props\.onBack\)/u.test(splitText)

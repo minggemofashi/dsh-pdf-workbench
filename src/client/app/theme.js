@@ -3254,6 +3254,38 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
   .md-blade,
   .md-deck-bar { transition: none; }
 }
+
+/* Note generation: live process window used inside the notes stage and the
+   floating task panel. Tokens only; no state or layout of the surrounding
+   notes page is changed when the window is folded. */
+.md-note-process { margin: 0 0 12px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 13px; line-height: 1.6; overflow: hidden; }
+.md-note-process-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.md-note-process-toggle { margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.md-note-process-toggle:focus-visible, .md-note-process-question:focus-visible, .md-note-process-ask:focus-visible, .md-note-process-resume:focus-visible { outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); outline-offset: 2px; }
+.md-note-process-summary { margin-left: auto; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-note-process-chevron { width: 12px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: right; }
+.md-note-process-body { display: flex; flex-direction: column; gap: 12px; padding: 0 12px 12px; min-width: 0; }
+.md-note-process-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.md-note-process-stages { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.md-note-process-stage { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; padding: 4px 8px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-note-process-stage.is-active { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-note-process-stage-name { font-size: 13px; font-weight: 600; }
+.md-note-process-stage-time, .md-note-process-stage-detail { font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-note-process-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.md-note-process-heading { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.6; }
+.md-note-process-thinking-box { max-height: 240px; overflow: auto; padding: 8px 12px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-note-process-label { margin: 8px 0 4px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-note-process-thinking-group:first-child .md-note-process-label { margin-top: 0; }
+.md-note-process-thinking { margin: 0; padding: 0; color: inherit; font-family: inherit; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-note-process-empty, .md-note-process-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-note-process-tools, .md-note-process-events { display: flex; flex-direction: column; gap: 4px; max-height: 120px; margin: 0; padding: 0 0 0 20px; overflow: auto; font-size: 12px; }
+.md-note-process-tools li, .md-note-process-events li { overflow-wrap: anywhere; }
+.md-note-process-tools code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; font-weight: 600; }
+.md-note-process-tool-args { margin-left: 8px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-note-process-question { box-sizing: border-box; width: 100%; min-height: 48px; padding: 8px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: inherit; font: inherit; font-size: 13px; line-height: 1.6; resize: vertical; }
+.md-note-process-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.md-note-process-review-answer { padding: 8px 12px; border-left: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-note-process-review-error { margin: 0; color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); font-size: 12px; line-height: 1.6; }
 `
 
 export {
