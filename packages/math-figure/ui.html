@@ -6,6 +6,7 @@
   <title>数学插图</title>
   <style>
     :root {
+      color-scheme: light;
       --bg: #f4f5f7;
       --surface: #ffffff;
       --surface-subtle: #f8f9fa;
@@ -13,6 +14,7 @@
       --surface-active: #eceef1;
       --border: #e1e4e8;
       --border-strong: #ccd2d9;
+      --border-hover: #b9c0c8;
       --text: #1f2328;
       --text-sub: #525c68;
       --text-muted: #68727e;
@@ -21,12 +23,96 @@
       --accent-hover: #353d47;
       --on-accent: #ffffff;
       --focus: #1f2328;
+      --selection-bg: #d9dde3;
+      --disabled-bg: #f4f5f7;
+      --banner-close-hover-bg: #e8e9eb;
+      --pill-bg: #f0f2f4;
+      --pill-confirmed-bg: #e4e7ea;
+      --pill-generating-bg: #eef1f5;
+      --pill-failed-bg: #e9eaec;
+      --spinner-track: #dfe3e8;
+      --feedback-bg: #f1f3f5;
       --error-bg: #f4f4f5;
       --error-border: #aeb5bd;
       --backdrop: rgba(17, 20, 24, 0.34);
       --shadow: 0 1px 2px rgba(17, 20, 24, 0.04), 0 8px 24px rgba(17, 20, 24, 0.045);
+      --paper-bg: #ffffff;
       --font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
       --font-mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+    }
+
+    /*
+     * Paired dark chrome tokens. The parent-driven theme stamps
+     * html[data-theme]; the media block is only the standalone pre-script /
+     * no-parent fallback and must stay in sync with this block.
+     */
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0f141b;
+      --surface: #171e28;
+      --surface-subtle: #1b2330;
+      --surface-hover: #222c3b;
+      --surface-active: #2a3648;
+      --border: #2b3544;
+      --border-strong: #3e4c60;
+      --border-hover: #56677f;
+      --text: #e6eaf0;
+      --text-sub: #b6c0cd;
+      --text-muted: #8e9cad;
+      --text-faint: #6e7d90;
+      --accent: #e6eaf0;
+      --accent-hover: #ffffff;
+      --on-accent: #10151c;
+      --focus: #e6eaf0;
+      --selection-bg: #334155;
+      --disabled-bg: #1a222e;
+      --banner-close-hover-bg: #2b3544;
+      --pill-bg: #1e2836;
+      --pill-confirmed-bg: #2c3a4d;
+      --pill-generating-bg: #24344b;
+      --pill-failed-bg: #3a2b2e;
+      --spinner-track: #344255;
+      --feedback-bg: #1e2836;
+      --error-bg: #261b1e;
+      --error-border: #7c5a62;
+      --backdrop: rgba(2, 6, 12, 0.62);
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.38);
+      --paper-bg: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme]) {
+        color-scheme: dark;
+        --bg: #0f141b;
+        --surface: #171e28;
+        --surface-subtle: #1b2330;
+        --surface-hover: #222c3b;
+        --surface-active: #2a3648;
+        --border: #2b3544;
+        --border-strong: #3e4c60;
+        --border-hover: #56677f;
+        --text: #e6eaf0;
+        --text-sub: #b6c0cd;
+        --text-muted: #8e9cad;
+        --text-faint: #6e7d90;
+        --accent: #e6eaf0;
+        --accent-hover: #ffffff;
+        --on-accent: #10151c;
+        --focus: #e6eaf0;
+        --selection-bg: #334155;
+        --disabled-bg: #1a222e;
+        --banner-close-hover-bg: #2b3544;
+        --pill-bg: #1e2836;
+        --pill-confirmed-bg: #2c3a4d;
+        --pill-generating-bg: #24344b;
+        --pill-failed-bg: #3a2b2e;
+        --spinner-track: #344255;
+        --feedback-bg: #1e2836;
+        --error-bg: #261b1e;
+        --error-border: #7c5a62;
+        --backdrop: rgba(2, 6, 12, 0.62);
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.38);
+        --paper-bg: #ffffff;
+      }
     }
 
     * { box-sizing: border-box; }
@@ -45,7 +131,7 @@
     }
     button, input, select, textarea { font: inherit; color: inherit; }
     button { appearance: none; }
-    ::selection { background: #d9dde3; }
+    ::selection { background: var(--selection-bg); }
 
     .workbench {
       display: flex;
@@ -77,12 +163,16 @@
       width: 36px;
       height: 36px;
       border-radius: 10px;
-      background: var(--accent);
-      color: var(--on-accent);
-      font-size: 20px;
-      font-weight: 600;
-      line-height: 1;
+      overflow: hidden;
       user-select: none;
+    }
+    .brand-logo { display: block; width: 36px; height: 36px; }
+    .brand-logo-dark { display: none; }
+    :root[data-theme="dark"] .brand-logo-light { display: none; }
+    :root[data-theme="dark"] .brand-logo-dark { display: block; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme]) .brand-logo-light { display: none; }
+      :root:not([data-theme]) .brand-logo-dark { display: block; }
     }
     .brand-text { min-width: 0; }
     .brand-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: 0.01em; }
@@ -125,7 +215,7 @@
       font-size: 13px;
       line-height: 1.4;
     }
-    .target-select:disabled { background: #f4f5f7; color: var(--text-muted); cursor: not-allowed; }
+    .target-select:disabled { background: var(--disabled-bg); color: var(--text-muted); cursor: not-allowed; }
     .target-hint { flex: 1 1 220px; min-width: 0; }
 
     .icon-btn {
@@ -166,7 +256,7 @@
     .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
     .btn-secondary { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
-    .btn-secondary:hover:not(:disabled) { background: var(--surface-hover); border-color: #b9c0c8; }
+    .btn-secondary:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-hover); }
     .btn:disabled { opacity: 0.52; cursor: not-allowed; }
     .btn-block { width: 100%; }
     .link-btn {
@@ -209,7 +299,7 @@
       tab-size: 2;
     }
     input[type="text"]::placeholder, textarea::placeholder { color: var(--text-faint); opacity: 1; }
-    input[type="text"]:disabled, textarea:disabled { background: #f4f5f7; color: var(--text-muted); cursor: not-allowed; }
+    input[type="text"]:disabled, textarea:disabled { background: var(--disabled-bg); color: var(--text-muted); cursor: not-allowed; }
 
     /* Shared panels */
     .workspace {
@@ -270,7 +360,7 @@
       line-height: 1;
       cursor: pointer;
     }
-    .banner-close:hover { background: #e8e9eb; }
+    .banner-close:hover { background: var(--banner-close-hover-bg); }
 
     /* Gallery */
     .gallery { display: flex; flex-direction: column; overflow: hidden; }
@@ -298,9 +388,42 @@
       overflow-y: auto;
     }
     .gallery-head-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-    .trash-toggle { align-self: center; flex: 0 0 auto; padding: 4px 8px; border-radius: 6px; text-decoration: none; }
-    .trash-toggle:hover:not(:disabled) { background: var(--surface-hover); }
-    .trash-toggle[aria-pressed="true"] { background: var(--surface-active); }
+    .trash-toggle {
+      position: relative;
+      align-self: center;
+      flex: 0 0 auto;
+      display: inline-grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-sub);
+      cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+    .trash-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+    .trash-toggle[aria-pressed="true"] { background: var(--surface-active); border-color: var(--border-strong); color: var(--text); }
+    .trash-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+    .trash-icon { display: block; width: 20px; height: 20px; }
+    .trash-count {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 16px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
     .gallery-empty {
       margin: 0;
       padding: 16px 16px 8px;
@@ -356,15 +479,15 @@
       min-height: 20px;
       padding: 1px 8px;
       border-radius: 999px;
-      background: #f0f2f4;
+      background: var(--pill-bg);
       color: var(--text-sub);
       font-size: 12px;
       line-height: 1.5;
       white-space: nowrap;
     }
-    .pill.is-confirmed { background: #e4e7ea; color: var(--text); font-weight: 600; }
-    .pill.is-generating { background: #eef1f5; color: var(--text); }
-    .pill.is-failed { background: #e9eaec; color: var(--text); font-weight: 600; }
+    .pill.is-confirmed { background: var(--pill-confirmed-bg); color: var(--text); font-weight: 600; }
+    .pill.is-generating { background: var(--pill-generating-bg); color: var(--text); }
+    .pill.is-failed { background: var(--pill-failed-bg); color: var(--text); font-weight: 600; }
 
     /* Trash list */
     .trash-item {
@@ -435,7 +558,7 @@
       width: 36px;
       height: 36px;
       margin-bottom: 8px;
-      border: 3px solid #dfe3e8;
+      border: 3px solid var(--spinner-track);
       border-top-color: var(--accent);
       border-radius: 50%;
       animation: spin 900ms linear infinite;
@@ -477,7 +600,7 @@
       overflow: auto;
       border: 1px solid var(--border);
       border-radius: 10px;
-      background: #ffffff;
+      background: var(--paper-bg);
       color: var(--text-muted);
     }
     .preview svg { display: block; flex: 0 0 auto; width: 100%; max-width: 100%; height: auto; margin: auto; }
@@ -531,7 +654,7 @@
       padding: 8px 10px;
       border: 1px solid var(--border-strong);
       border-radius: 8px;
-      background: #f1f3f5;
+      background: var(--feedback-bg);
       color: var(--text-sub);
       font-size: 12px;
       line-height: 1.65;
@@ -582,7 +705,7 @@
       padding: 8px 10px;
       border: 1px solid var(--border-strong);
       border-radius: 8px;
-      background: #f1f3f5;
+      background: var(--feedback-bg);
       color: var(--text-sub);
       font-size: 12px;
       line-height: 1.65;
@@ -631,7 +754,10 @@
   <div class="workbench" id="workbench">
     <header class="topbar" aria-label="数学插图工具栏">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">∑</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="brand-logo brand-logo-light" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="A-node-sigma-light-title"><title id="A-node-sigma-light-title">数学插图 · 星图 Σ · light</title><defs><linearGradient id="A-node-sigma-light-bg" x1="0" y1="0" x2=".95" y2="1"><stop offset="0" stop-color="#FFFBF2"/><stop offset="1" stop-color="#EFE3CF"/></linearGradient></defs><rect width="1024" height="1024" rx="236" fill="url(#A-node-sigma-light-bg)"/><rect x="4" y="4" width="1016" height="1016" rx="232" fill="none" stroke="rgba(29,40,60,.10)" stroke-width="8"/><g transform="translate(512 512) scale(1.12) translate(-540.5 -522.5)" fill="#15233B"><path d="M736 296 H316 L540 512 L316 728 H640" fill="none" stroke="#15233B" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/><circle cx="316" cy="296" r="66"/><circle cx="316" cy="728" r="66"/><circle cx="736" cy="296" r="72"/><path d="M644 648 L818 728 L644 808 Z" stroke="#15233B" stroke-width="26" stroke-linejoin="round"/><circle cx="540" cy="512" r="104" fill="#D94A2A"/></g></svg>
+          <svg class="brand-logo brand-logo-dark" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="A-node-sigma-dark-title"><title id="A-node-sigma-dark-title">数学插图 · 星图 Σ · dark</title><defs><linearGradient id="A-node-sigma-dark-bg" x1="0" y1="0" x2=".95" y2="1"><stop offset="0" stop-color="#0C1323"/><stop offset="1" stop-color="#1B2B47"/></linearGradient></defs><rect width="1024" height="1024" rx="236" fill="url(#A-node-sigma-dark-bg)"/><rect x="4" y="4" width="1016" height="1016" rx="232" fill="none" stroke="rgba(255,255,255,.10)" stroke-width="8"/><g transform="translate(512 512) scale(1.12) translate(-540.5 -522.5)" fill="#F5ECDC"><path d="M736 296 H316 L540 512 L316 728 H640" fill="none" stroke="#F5ECDC" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/><circle cx="316" cy="296" r="66"/><circle cx="316" cy="728" r="66"/><circle cx="736" cy="296" r="72"/><path d="M644 648 L818 728 L644 808 Z" stroke="#F5ECDC" stroke-width="26" stroke-linejoin="round"/><circle cx="540" cy="512" r="104" fill="#FFB454"/></g></svg>
+        </div>
         <div class="brand-text">
           <h1 class="brand-title">数学插图</h1>
           <p class="context" id="contextText" title="">请从笔记页的按钮打开</p>
@@ -664,7 +790,11 @@
             <h2 id="galleryTitle">本章图库</h2>
             <span class="count" id="galleryCount"></span>
           </div>
-          <button type="button" class="link-btn trash-toggle" id="btnTrashToggle" aria-pressed="false" title="查看回收站（5 分钟内可恢复）">回收站 (0)</button>
+          <button type="button" class="trash-toggle" id="btnTrashToggle" aria-pressed="false" aria-label="查看回收站，共 0 项" title="查看回收站（5 分钟内可恢复）">
+            <svg id="trashIcon" class="trash-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>
+            <svg id="trashBackIcon" class="trash-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden><path d="M15 18l-6-6 6-6"/><path d="M9 12h11"/></svg>
+            <span class="trash-count" id="trashCount" aria-hidden="true" hidden>0</span>
+          </button>
         </div>
         <div class="gallery-notice" id="galleryNotice" hidden>
           <span id="galleryNoticeText"></span>
@@ -830,6 +960,31 @@
       var ZOOM_STEPS = [100, 125, 150, 175, 200, 250, 300, 400];
       var PREVIEW_PAN_STEP = 72;
 
+      var systemThemeMedia = typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+      var parentThemeDark = null;
+
+      /** Paint the current scheme on <html>; both CSS token blocks key off it. */
+      function applyThemeDark(dark) {
+        if (document.documentElement && typeof document.documentElement.setAttribute === 'function') {
+          document.documentElement.setAttribute('data-theme', dark === true ? 'dark' : 'light');
+        }
+      }
+
+      /** Standalone fallback: follow the OS preference until the parent speaks. */
+      function applySystemTheme() {
+        if (parentThemeDark !== null) return;
+        applyThemeDark(systemThemeMedia !== null && systemThemeMedia.matches === true);
+      }
+      applySystemTheme();
+      if (systemThemeMedia !== null && typeof systemThemeMedia.addEventListener === 'function') {
+        systemThemeMedia.addEventListener('change', function (event) {
+          if (parentThemeDark !== null) return;
+          applyThemeDark(event !== null && event !== undefined && event.matches === true);
+        });
+      }
+
       /** Resolve one element once; the markup above is part of this same file. */
       function byId(id) { return document.getElementById(id); }
       var els = {
@@ -850,6 +1005,9 @@
         galleryTitle: byId('galleryTitle'),
         galleryCount: byId('galleryCount'),
         btnTrashToggle: byId('btnTrashToggle'),
+        trashIcon: byId('trashIcon'),
+        trashBackIcon: byId('trashBackIcon'),
+        trashCount: byId('trashCount'),
         galleryNotice: byId('galleryNotice'),
         galleryNoticeText: byId('galleryNoticeText'),
         btnGalleryRetry: byId('btnGalleryRetry'),
@@ -1498,11 +1656,16 @@
         } else {
           els.galleryCount.textContent = state.galleryLoaded ? state.gallery.length + ' 张' : '';
         }
-        els.btnTrashToggle.textContent = trashView ? '返回图库' : '回收站 (' + state.trashCount + ')';
         els.btnTrashToggle.setAttribute('aria-pressed', trashView ? 'true' : 'false');
         els.btnTrashToggle.setAttribute('aria-label', trashView ? '返回本章图库' : '查看回收站，共 ' + state.trashCount + ' 项');
         els.btnTrashToggle.title = trashView ? '返回本章图库' : '查看回收站（' + trashTtlMinutes() + ' 分钟内可恢复）';
         els.btnTrashToggle.disabled = !ready;
+        // The two states are separate SVG nodes; never write textContent to the
+        // button or the icons disappear. The count lives in its own badge.
+        els.trashIcon.hidden = trashView;
+        els.trashBackIcon.hidden = !trashView;
+        els.trashCount.textContent = String(state.trashCount);
+        els.trashCount.hidden = trashView || state.trashCount === 0;
 
         var activeError = trashView ? state.trashError : state.galleryError;
         var showNotice = ready && activeError !== '';
@@ -3449,6 +3612,11 @@
           handleOpen(data.payload);
         } else if (data.type === 'pdfdesk-ext:close') {
           handleParentClose();
+        } else if (data.type === 'pdfdesk-ext:theme') {
+          if (data.payload !== null && typeof data.payload === 'object' && typeof data.payload.dark === 'boolean') {
+            parentThemeDark = data.payload.dark;
+            applyThemeDark(parentThemeDark);
+          }
         }
       });
       window.addEventListener('keydown', function (event) {

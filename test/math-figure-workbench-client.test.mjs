@@ -15,6 +15,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import vm from 'node:vm'
+import { renderIllustrationSvg } from '../packages/math-figure/src/illustration/index.js'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const uiHtml = await readFile(join(REPO, 'packages', 'math-figure', 'ui.html'), 'utf8')
@@ -211,6 +212,7 @@ function createFakeDocument(html) {
   }
   const document = {
     body: new FakeElement('body'),
+    documentElement: new FakeElement('html'),
     getElementById(id) { return elements.get(id) || null },
     createElement(tag) { return new FakeElement(tag) },
     createDocumentFragment() {
@@ -337,6 +339,9 @@ function bootWorkbench(router, options = {}) {
     clearInterval: clock.clearInterval,
     localStorage: storage,
   }
+  if (options.matchMedia !== undefined && options.matchMedia !== null) {
+    window.matchMedia = () => options.matchMedia
+  }
   const sandbox = {
     window,
     document,
@@ -409,15 +414,24 @@ function bootWorkbench(router, options = {}) {
     await settle()
   }
   const rowText = row => row.textContent
+  const trashState = () => ({
+    pressed: el('btnTrashToggle').getAttribute('aria-pressed'),
+    label: el('btnTrashToggle').getAttribute('aria-label') || '',
+    title: el('btnTrashToggle').title || '',
+    count: el('trashCount').textContent,
+    countHidden: el('trashCount').hidden === true,
+    trashIconHidden: el('trashIcon').hidden === true,
+    backIconHidden: el('trashBackIcon').hidden === true,
+  })
   const signalsAborted = () => fetch.requests.filter(request => request.signal && request.signal.aborted).length
   const calls = (method, pathname) => fetch.requests.filter(request => {
     const url = new URL(request.path, 'http://localhost')
     return request.method === method && url.pathname === pathname
   })
   return {
-    elements, el, window, clock, fetch, requests: fetch.requests, parentMessages, sendMessage,
+    elements, el, window, clock, fetch, requests: fetch.requests, parentMessages, sendMessage, document,
     open, parentClose, click, submit, advance, keydown, wheel, settle, galleryRows, galleryRowButton, galleryDeleteButton,
-    trashRows, trashRestoreButton, trashRemaining, clickEl, setTarget, rowText, signalsAborted, calls,
+    trashRows, trashRestoreButton, trashRemaining, clickEl, setTarget, rowText, trashState, signalsAborted, calls,
     storage,
   }
 }
@@ -1193,10 +1207,12 @@ function acceptedJob(overrides = {}) {
     wb.el('banner').hidden === false
     && wb.el('bannerText').textContent.includes('已移到回收站')
     && wb.el('bannerText').textContent.includes('5 分钟内可恢复')
-    && wb.el('btnTrashToggle').textContent === '回收站 (1)'
+    && wb.trashState().count === '1' && wb.trashState().label === '查看回收站，共 1 项'
+    && wb.trashState().countHidden === false && wb.trashState().trashIconHidden === false
+    && wb.trashState().backIconHidden === true
     && wb.galleryRows().length === 1
     && wb.rowText(wb.galleryRows()[0]).includes('草稿乙'),
-    { banner: wb.el('bannerText').textContent, toggle: wb.el('btnTrashToggle').textContent })
+    { banner: wb.el('bannerText').textContent, toggle: wb.trashState() })
 }
 {
   let items = [placeholderMeta('fig-failed-1', 'failed', { title: '', error: { code: 'invalid-document', message: '生成失败示例' } })]
@@ -1442,9 +1458,10 @@ function acceptedJob(overrides = {}) {
       && message.data.payload.address === 'thm-1.2')
     && wb.el('bannerText').textContent.includes('已移除笔记图块并移到回收站')
     && wb.el('bannerText').textContent.includes('5 分钟内可恢复')
-    && wb.el('btnTrashToggle').textContent === '回收站 (1)'
+    && wb.trashState().count === '1' && wb.trashState().label === '查看回收站，共 1 项'
+    && wb.trashState().trashIconHidden === false && wb.trashState().backIconHidden === true
     && wb.galleryRows().length === 0,
-    { banner: wb.el('bannerText').textContent, toggle: wb.el('btnTrashToggle').textContent })
+    { banner: wb.el('bannerText').textContent, toggle: wb.trashState() })
   ok('the workbench never falls back to the legacy /delete endpoint',
     wb.calls('POST', '/math-figure/delete').length === 0 && wb.calls('DELETE', '/math-figure/delete').length === 0)
 
@@ -1457,7 +1474,10 @@ function acceptedJob(overrides = {}) {
     && wb.trashRemaining(wb.trashRows()[0]).textContent === '剩余 5:00'
     && wb.el('galleryTitle').textContent === '回收站'
     && wb.el('galleryCount').textContent === '1 项'
-    && wb.el('btnTrashToggle').textContent === '返回图库'
+    && wb.trashState().pressed === 'true' && wb.trashState().label === '返回本章图库'
+    && wb.trashState().title === '返回本章图库'
+    && wb.trashState().backIconHidden === false && wb.trashState().trashIconHidden === true
+    && wb.trashState().count === '1' && wb.trashState().countHidden === true
     && wb.el('trashHint').hidden === false
     && wb.el('trashHint').textContent.includes('恢复只回图库，不自动放回笔记')
     && wb.el('trashList').hidden === false
@@ -1496,7 +1516,9 @@ function acceptedJob(overrides = {}) {
     wb.el('galleryTitle').textContent === '本章图库'
     && wb.galleryRows().length === 1
     && wb.rowText(wb.galleryRows()[0]).includes('待插入的图')
-    && wb.el('btnTrashToggle').textContent === '回收站 (0)'
+    && wb.trashState().pressed === 'false' && wb.trashState().count === '0'
+    && wb.trashState().countHidden === true && wb.trashState().trashIconHidden === false
+    && wb.trashState().backIconHidden === true && wb.trashState().label === '查看回收站，共 0 项'
     && wb.el('trashList').hidden === true)
   await wb.clickEl(wb.galleryRowButton(wb.galleryRows()[0]))
   ok('a restored figure whose usedIn is empty can be inserted again even though its status is still confirmed',
@@ -1724,7 +1746,8 @@ function acceptedJob(overrides = {}) {
   })
   await wb.open(CARD_PAYLOAD)
   ok('an unexpired trash count from /figures shows on the gallery toggle',
-    wb.el('btnTrashToggle').textContent === '回收站 (1)')
+    wb.trashState().count === '1' && wb.trashState().label === '查看回收站，共 1 项'
+    && wb.trashState().countHidden === false && wb.trashState().pressed === 'false')
   await wb.click('btnTrashToggle')
   ok('the trash row starts from the server remainingMs (2.5s shows as 0:03)',
     wb.trashRows().length === 1
@@ -1746,8 +1769,11 @@ function acceptedJob(overrides = {}) {
     { rows: wb.trashRows().length, trashGets: wb.calls('GET', '/math-figure/trash').length, figureGets: wb.calls('GET', '/math-figure/figures').length })
   ok('the trash ticker stops once the trash is empty', wb.clock.pending() === 0, { timers: wb.clock.pending() })
   await wb.click('btnTrashToggle')
-  ok('after expiry the gallery toggle reads 回收站 (0)',
-    wb.el('btnTrashToggle').textContent === '回收站 (0)' && wb.el('galleryTitle').textContent === '本章图库')
+  ok('after expiry the gallery toggle reads an empty trash count and hides the badge',
+    wb.trashState().count === '0' && wb.trashState().countHidden === true
+    && wb.trashState().label === '查看回收站，共 0 项'
+    && wb.trashState().pressed === 'false' && wb.trashState().trashIconHidden === false
+    && wb.trashState().backIconHidden === true && wb.el('galleryTitle').textContent === '本章图库')
 }
 
 /* --------------------------------- AI choice: pinned / follow / malformed ---- */
@@ -2739,18 +2765,248 @@ function acceptedJob(overrides = {}) {
     })
 }
 
+/* ------------------------------------ theme tokens, brand logo, trash SVG -- */
+
+{
+  const style = /<style>([\s\S]*?)<\/style>/u.exec(uiHtml)[1]
+  const lightSource = /:root \{([\s\S]*?)\n    \}/u.exec(style)
+  const darkSource = /:root\[data-theme="dark"\] \{([\s\S]*?)\n    \}/u.exec(style)
+  const mediaSource = /:root:not\(\[data-theme\]\) \{([\s\S]*?)\n      \}/u.exec(style)
+  const varsOf = block => new Map([...block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/gu)]
+    .map(match => [match[1], match[2].trim()]))
+  const lightVars = lightSource ? varsOf(lightSource[1]) : new Map()
+  const darkVars = darkSource ? varsOf(darkSource[1]) : new Map()
+  const mediaVars = mediaSource ? varsOf(mediaSource[1]) : new Map()
+  const pairedTokens = [
+    '--bg', '--surface', '--surface-subtle', '--surface-hover', '--surface-active',
+    '--border', '--border-strong', '--border-hover', '--text', '--text-sub',
+    '--text-muted', '--text-faint', '--accent', '--accent-hover', '--on-accent',
+    '--focus', '--selection-bg', '--disabled-bg', '--banner-close-hover-bg',
+    '--pill-bg', '--pill-confirmed-bg', '--pill-generating-bg', '--pill-failed-bg',
+    '--spinner-track', '--feedback-bg', '--error-bg', '--error-border', '--backdrop',
+    '--shadow', '--paper-bg',
+  ]
+  ok('the light and explicit dark token blocks define every chrome token as a pair with different values',
+    lightSource !== null && darkSource !== null
+    && pairedTokens.every(name => lightVars.has(name) && darkVars.has(name))
+    && pairedTokens.filter(name => name !== '--paper-bg')
+      .every(name => lightVars.get(name) !== darkVars.get(name)),
+    pairedTokens.filter(name => !lightVars.has(name) || !darkVars.has(name)
+      || (name !== '--paper-bg' && lightVars.get(name) === darkVars.get(name))))
+  ok('the generated preview keeps a fixed white paper token in both themes',
+    lightVars.get('--paper-bg') === '#ffffff' && darkVars.get('--paper-bg') === '#ffffff'
+    && mediaVars.get('--paper-bg') === '#ffffff'
+    && /\.preview \{[^}]*background: var\(--paper-bg\);/u.test(style)
+    && !/\.preview \{[^}]*filter\s*:/u.test(style))
+  ok('the prefers-color-scheme fallback mirrors the explicit dark tokens and never beats a parent-set theme',
+    mediaSource !== null && mediaVars.size === darkVars.size
+    && [...darkVars].every(([name, value]) => mediaVars.get(name) === value)
+    && /@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme\]\) \{/u.test(style))
+  const withoutTokenBlocks = style
+    .replace(/:root \{[\s\S]*?\n    \}/u, '')
+    .replace(/:root\[data-theme="dark"\] \{[\s\S]*?\n    \}/u, '')
+    .replace(/:root:not\(\[data-theme\]\) \{[\s\S]*?\n      \}/u, '')
+  ok('components spend theme tokens instead of hardcoded colors outside the paired token blocks',
+    !/#[0-9a-f]{3,8}\b|rgba?\(/iu.test(withoutTokenBlocks),
+    withoutTokenBlocks.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/giu))
+
+  const brand = /<div class="brand-mark" aria-hidden="true">([\s\S]*?)<\/div>/u.exec(uiHtml)
+  const brandMarkup = brand ? brand[1] : ''
+  ok('the top-left brand mark inlines both A-star-sigma logos and keeps the 数学插图 heading accessible',
+    brand !== null
+    && (brandMarkup.match(/<svg\b/gu) || []).length === 2
+    && brandMarkup.includes('brand-logo-light') && brandMarkup.includes('brand-logo-dark')
+    && brandMarkup.includes('A-node-sigma-light-bg') && brandMarkup.includes('A-node-sigma-dark-bg')
+    && brandMarkup.includes('fill="#D94A2A"') && brandMarkup.includes('fill="#FFB454"')
+    && (brandMarkup.match(/viewBox="0 0 1024 1024"/gu) || []).length === 2
+    && !brandMarkup.includes('∑')
+    && uiHtml.includes('<h1 class="brand-title">数学插图</h1>'))
+  ok('the dark theme swaps the brand logo pair by rule, and the pair is fixed to 36px without distorting the square art',
+    /:root\[data-theme="dark"\] \.brand-logo-light \{ display: none; \}/u.test(style)
+    && /:root\[data-theme="dark"\] \.brand-logo-dark \{ display: block; \}/u.test(style)
+    && /\.brand-logo \{ display: block; width: 36px; height: 36px; \}/u.test(style)
+    && /\.brand-logo-dark \{ display: none; \}/u.test(style))
+
+  const trashButton = /<button[^>]*id="btnTrashToggle"[^>]*>([\s\S]*?)<\/button>/u.exec(uiHtml)
+  const trashMarkup = trashButton ? trashButton[0] : ''
+  const inlineScriptSource = /<script>([\s\S]*?)<\/script>/u.exec(uiHtml)[1]
+  ok('the trash toggle markup holds two SVG icon nodes and an independent count badge with accessible labels',
+    trashButton !== null
+    && trashMarkup.includes('id="trashIcon"') && trashMarkup.includes('id="trashBackIcon"')
+    && (trashMarkup.match(/<svg\b/gu) || []).length === 2
+    && (trashMarkup.match(/aria-hidden="true"/gu) || []).length >= 2
+    && trashMarkup.includes('id="trashCount"') && trashMarkup.includes('aria-label="查看回收站，共 0 项"')
+    && trashMarkup.includes('aria-pressed="false"')
+    && !trashMarkup.includes('回收站 ('))
+  ok('the renderer updates the icon nodes and count span without replacing the button text (which would delete SVG)',
+    !/btnTrashToggle\.textContent/u.test(inlineScriptSource)
+    && inlineScriptSource.includes('els.trashIcon.hidden = trashView')
+    && inlineScriptSource.includes('els.trashBackIcon.hidden = !trashView')
+    && inlineScriptSource.includes('els.trashCount.textContent = String(state.trashCount)'))
+}
+
+{
+  // Theme message in the iframe: the parent value wins and survives later opens.
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: 0 } }
+    }
+    return undefined
+  })
+  const root = wb.document.documentElement
+  ok('a standalone workbench starts from the system light preference when the parent says nothing',
+    root.getAttribute('data-theme') === 'light')
+  await wb.sendMessage({ type: 'pdfdesk-ext:theme', payload: { dark: true } })
+  ok('a pdfdesk-ext:theme message from the parent flips html[data-theme] to dark in real time',
+    root.getAttribute('data-theme') === 'dark')
+  await wb.open(CARD_PAYLOAD)
+  ok('opening the workbench does not reset the theme sent by the parent', root.getAttribute('data-theme') === 'dark')
+  await wb.sendMessage({ type: 'pdfdesk-ext:theme', payload: { dark: false } })
+  ok('a later light theme message flips the workbench back in real time', root.getAttribute('data-theme') === 'light')
+  await wb.sendMessage({ type: 'pdfdesk-ext:theme', payload: { dark: 'true' } })
+  await wb.sendMessage({ type: 'pdfdesk-ext:theme' })
+  ok('malformed theme payloads are ignored instead of repainting the workbench',
+    root.getAttribute('data-theme') === 'light')
+}
+
+{
+  // Standalone fallback follows matchMedia until a parent message pins it.
+  const makeMedia = matches => {
+    const listeners = []
+    return {
+      matches,
+      addEventListener(type, fn) { if (type === 'change') listeners.push(fn) },
+      removeEventListener(type, fn) { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1) },
+      emit(next) { this.matches = next; for (const fn of [...listeners]) fn({ matches: next }) },
+    }
+  }
+  const media = makeMedia(true)
+  const wb = bootWorkbench(() => undefined, { matchMedia: media })
+  const root = wb.document.documentElement
+  ok('a standalone dark OS preference selects the dark token block before any message',
+    root.getAttribute('data-theme') === 'dark')
+  media.emit(false)
+  ok('a standalone OS scheme change repaints the workbench live', root.getAttribute('data-theme') === 'light')
+  await wb.sendMessage({ type: 'pdfdesk-ext:theme', payload: { dark: true } })
+  media.emit(false)
+  ok('once the parent has sent a theme, an OS preference change no longer overrides it',
+    root.getAttribute('data-theme') === 'dark')
+  await wb.sendMessage({ type: 'pdfdesk-ext:theme', payload: { dark: false } })
+  ok('the parent can still switch back to light after the OS fallback was pinned',
+    root.getAttribute('data-theme') === 'light')
+}
+
+{
+  // The SVG toggle nodes survive every renderGallery call; the count is a separate span.
+  const figure = draftFigure('fig-trash-svg-1', '删除后仍保留图标')
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(figure)], targets: TARGETS, trashCount: 1 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/trash') {
+      return { status: 200, body: { ok: true, items: [], ttlMs: 300000 } }
+    }
+    return undefined
+  })
+  await wb.open(CARD_PAYLOAD)
+  const toggle = wb.el('btnTrashToggle')
+  toggle.appendChild(wb.el('trashIcon'))
+  await wb.click('btnTrashToggle')
+  const inTrash = wb.trashState()
+  ok('switching to the trash turns the toggle into an active back-arrow state and keeps its SVG child',
+    inTrash.pressed === 'true' && inTrash.label === '返回本章图库' && inTrash.title === '返回本章图库'
+    && inTrash.trashIconHidden === true && inTrash.backIconHidden === false
+    && inTrash.count === '0' && inTrash.countHidden === true
+    && toggle.children.includes(wb.el('trashIcon')), { state: inTrash, children: toggle.children.length })
+  await wb.click('btnTrashToggle')
+  const back = wb.trashState()
+  ok('switching back shows the trash SVG again with the refreshed count and the same SVG node alive',
+    back.pressed === 'false' && back.label === '查看回收站，共 0 项'
+    && back.trashIconHidden === false && back.backIconHidden === true
+    && back.count === '0' && back.countHidden === true
+    && toggle.children.includes(wb.el('trashIcon'))
+    && toggle.textContent === '', { state: back })
+}
+
+{
+  // Theme is chrome-only: the same figure comes back byte-for-byte under both themes.
+  const figure = draftFigure('fig-theme-bytes-1', '主题不影响出图')
+  const makeRouter = () => request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [figureMeta(figure)], targets: TARGETS, trashCount: 0 } }
+    }
+    if (request.method === 'GET' && url.pathname === '/math-figure/figure') {
+      return { status: 200, body: { ok: true, figure } }
+    }
+    if (request.method === 'POST' && url.pathname === '/math-figure/save') {
+      return { status: 200, body: { ok: true, figure } }
+    }
+    return undefined
+  }
+  const light = bootWorkbench(makeRouter())
+  const dark = bootWorkbench(makeRouter())
+  await light.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: figure.id })
+  await dark.open({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: figure.id })
+  await dark.sendMessage({ type: 'pdfdesk-ext:theme', payload: { dark: true } })
+  ok('light and dark paint the exact same generated SVG bytes in the fixed-paper preview',
+    light.document.documentElement.getAttribute('data-theme') === 'light'
+    && dark.document.documentElement.getAttribute('data-theme') === 'dark'
+    && light.el('preview').innerHTML === figure.svg && dark.el('preview').innerHTML === figure.svg
+    && light.el('preview').innerHTML === dark.el('preview').innerHTML
+    && light.el('docInput').value === dark.el('docInput').value)
+  await light.click('btnApply')
+  await dark.click('btnApply')
+  const lightSave = light.calls('POST', '/math-figure/save')[0]
+  const darkSave = dark.calls('POST', '/math-figure/save')[0]
+  ok('saving/exporting the same figure sends byte-identical payloads in light and dark, with no theme tokens in the SVG',
+    lightSave !== undefined && darkSave !== undefined
+    && JSON.stringify(lightSave.body) === JSON.stringify(darkSave.body)
+    && !light.el('preview').innerHTML.includes('--paper-bg')
+    && !light.el('preview').innerHTML.includes('prefers-color-scheme'),
+    { light: lightSave && lightSave.body, dark: darkSave && darkSave.body })
+  const rendered = renderIllustrationSvg(argumentDoc({ id: 'arg-theme-bytes', title: '固定 SVG 字节' }))
+  const again = renderIllustrationSvg(argumentDoc({ id: 'arg-theme-bytes', title: '固定 SVG 字节' }))
+  ok('the illustration renderer emits deterministic fixed-color SVG with no theme variables or currentColor',
+    rendered.svg === again.svg && rendered.svg.includes('#')
+    && !rendered.svg.includes('var(--') && !rendered.svg.includes('currentColor')
+    && !rendered.svg.includes('prefers-color-scheme'))
+}
+
 /* ---------------------------------------- overlay bridge: hide, never reset -- */
 
 {
   const elements = []
-  const listeners = new Map()
   const windowListeners = new Map()
+  const ctxListeners = new Map()
+  const observers = []
+  class FakeMutationObserver {
+    constructor(callback) { this.callback = callback; this.targets = []; this.disconnected = false; observers.push(this) }
+    observe(target, options) { this.targets.push({ target, options }) }
+    disconnect() { this.disconnected = true }
+  }
+  const notifyMutations = () => {
+    for (const observer of observers) if (!observer.disconnected) observer.callback([], observer)
+  }
+  const bodyAttributes = new Map()
+  const rootAttributes = new Map()
+  const attributeNode = map => ({
+    setAttribute(name, value) { map.set(String(name), String(value)) },
+    removeAttribute(name) { map.delete(String(name)) },
+    hasAttribute(name) { return map.has(String(name)) },
+    getAttribute(name) { return map.has(String(name)) ? map.get(String(name)) : null },
+  })
+  const rootNode = attributeNode(rootAttributes)
   const fakeDocument = {
     body: {
       children: [],
-      appendChild(el) { this.children.push(el); return el },
+      appendChild(el) { el.parentNode = this; this.children.push(el); return el },
       removeChild(el) { this.children = this.children.filter(item => item !== el) },
+      ...attributeNode(bodyAttributes),
     },
+    documentElement: rootNode,
     activeElement: null,
     createElement(tag) {
       const el = {
@@ -2810,9 +3066,11 @@ function acceptedJob(overrides = {}) {
     constructor(type, init = {}) { this.type = type; this.detail = init.detail }
   }
   let loaded = null
+  let serviceScheme = ''
   const sandbox = {
     window: fakeWindow,
     document: fakeDocument,
+    MutationObserver: FakeMutationObserver,
     CustomEvent: FakeCustomEvent,
     console,
   }
@@ -2821,7 +3079,22 @@ function acceptedJob(overrides = {}) {
   vm.runInContext(bridgeSource, sandbox, { filename: 'math-figure-client.js' })
   const factory = loaded.factory(() => ({}))
   const effects = []
-  factory.apply({ effect(fn) { effects.push(fn()) } })
+  factory.apply({
+    effect(fn) { effects.push(fn()) },
+    get(name) {
+      if (name !== 'theme' || serviceScheme === '') return null
+      return { getTheme() { return { active: { colorScheme: serviceScheme } } } }
+    },
+    on(event, fn) {
+      const list = ctxListeners.get(event) || []
+      list.push(fn)
+      ctxListeners.set(event, list)
+      return () => ctxListeners.set(event, (ctxListeners.get(event) || []).filter(item => item !== fn))
+    },
+  })
+  const emitContext = event => {
+    for (const fn of [...(ctxListeners.get(event) || [])]) fn()
+  }
   const fireAction = payload => fakeWindow.dispatchEvent(new FakeCustomEvent('pdfdesk:extension-action', { detail: payload }))
   fireAction(CARD_PAYLOAD)
   const overlay = fakeDocument.getElementById('dsh-math-figure-overlay')
@@ -2830,13 +3103,30 @@ function acceptedJob(overrides = {}) {
     overlay !== null && frame !== null && overlay.style.display === 'flex'
     && frame.src === '/math-figure/ui' && fakeDocument.body.children.length === 1,
     { overlay: overlay !== null, src: frame && frame.src })
-  frame.dataset.loaded = 'true'
+  const messageList = () => frame.contentWindow.messages
+  const messagesOfType = type => messageList().filter(message => message.data && message.data.type === type)
+  const openMessages = () => messagesOfType('pdfdesk-ext:open')
+  const themeMessages = () => messagesOfType('pdfdesk-ext:theme')
+  // Fire the real iframe load listener (what a browser does after src loads).
+  ok('theme observer is installed for the shell body attribute before any open',
+    observers.length === 1 && observers[0].targets.some(item => item.target === fakeDocument.body
+      && item.options.attributeFilter.includes('data-ds-dark-theme')),
+    observers.map(observer => observer.targets.map(item => item.options.attributeFilter)))
+  for (const fn of [...(frame.listeners.get('load') || [])]) fn({})
+  ok('on iframe load the bridge sends the current light theme before the queued open message',
+    frame.dataset.loaded === 'true' && messageList().length === 2
+    && messageList()[0].data.type === 'pdfdesk-ext:theme'
+    && messageList()[0].data.payload.dark === false
+    && messageList()[1].data.type === 'pdfdesk-ext:open'
+    && messageList()[1].data.payload.action === 'ext-math-figure-logic',
+    messageList().map(message => message.data))
   frame.contentWindow.messages.length = 0
   fireAction(CARD_PAYLOAD)
   ok('after the iframe is loaded a repeat open is forwarded via postMessage on the same frame',
-    frame.contentWindow.messages.length === 1
-    && frame.contentWindow.messages[0].data.type === 'pdfdesk-ext:open'
-    && frame.contentWindow.messages[0].data.payload.action === 'ext-math-figure-logic')
+    openMessages().length === 1
+    && openMessages()[0].data.payload.action === 'ext-math-figure-logic'
+    && themeMessages().length === 1 && messageList()[0].data.type === 'pdfdesk-ext:theme',
+    messageList().map(message => message.data))
 
   // iframe asks to close; parent hides only — never removes/reloads the frame or tells it to reset.
   frame.contentWindow.messages.length = 0
@@ -2854,28 +3144,28 @@ function acceptedJob(overrides = {}) {
 
   fireAction(CARD_PAYLOAD)
   ok('reopening shows the same iframe and forwards the context again (iframe state stays alive)',
-    overlay.style.display === 'flex' && frame.contentWindow.messages.length === 1
-    && frame.contentWindow.messages[0].data.type === 'pdfdesk-ext:open'
+    overlay.style.display === 'flex' && openMessages().length === 1
+    && openMessages()[0].data.payload.action === 'ext-math-figure-logic'
+    && themeMessages().length === 1 && messageList()[0].data.type === 'pdfdesk-ext:theme'
     && fakeDocument.body.children.length === 1
     && frame.src === '/math-figure/ui')
   fireAction({ ...CARD_PAYLOAD, action: 'ext-math-figure-mindmap', address: '' })
   ok('a different action while open forwards its payload to the same frame (the page handles replay/reset)',
-    frame.contentWindow.messages.length === 2
-    && frame.contentWindow.messages[1].data.payload.action === 'ext-math-figure-mindmap')
+    openMessages().length === 2
+    && openMessages()[1].data.payload.action === 'ext-math-figure-mindmap')
   fireAction({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: 'fig-bridge-1' })
   ok('a figure-card open forwards detail.figureId into the workbench postMessage payload',
-    frame.contentWindow.messages.length === 3
-    && frame.contentWindow.messages[2].data.type === 'pdfdesk-ext:open'
-    && frame.contentWindow.messages[2].data.payload.action === 'ext-math-figure-open'
-    && frame.contentWindow.messages[2].data.payload.figureId === 'fig-bridge-1'
-    && frame.contentWindow.messages[2].data.payload.address === 'thm-1.1',
-    frame.contentWindow.messages[2] && frame.contentWindow.messages[2].data.payload)
+    openMessages().length === 3
+    && openMessages()[2].data.payload.action === 'ext-math-figure-open'
+    && openMessages()[2].data.payload.figureId === 'fig-bridge-1'
+    && openMessages()[2].data.payload.address === 'thm-1.1',
+    openMessages()[2] && openMessages()[2].data.payload)
   fireAction({ ...CARD_PAYLOAD, action: 'ext-math-figure-open', figureId: 42 })
   ok('a missing or non-string figureId is forwarded as an empty string, keeping the payload shape stable',
-    frame.contentWindow.messages.length === 4
-    && frame.contentWindow.messages[3].data.payload.action === 'ext-math-figure-open'
-    && frame.contentWindow.messages[3].data.payload.figureId === '',
-    frame.contentWindow.messages[3] && frame.contentWindow.messages[3].data.payload)
+    openMessages().length === 4
+    && openMessages()[3].data.payload.action === 'ext-math-figure-open'
+    && openMessages()[3].data.payload.figureId === '',
+    openMessages()[3] && openMessages()[3].data.payload)
 
   // A companion that removed note blocks (deleting an inserted figure) announces
   // `changed`; it refreshes the open note just like the original `inserted` notice.
@@ -2896,6 +3186,56 @@ function acceptedJob(overrides = {}) {
     fn({ source: frame.contentWindow, data: { type: 'pdfdesk-ext:changed', payload: { bookId: 42 } } })
   }
   ok('a changed notice with a malformed payload is ignored', notebookEvents.length === 2, notebookEvents)
+
+  // DSH flips the shell palette on body[data-ds-dark-theme]; the mutation
+  // observer must push the new scheme to the live iframe immediately.
+  frame.contentWindow.messages.length = 0
+  fakeDocument.body.setAttribute('data-ds-dark-theme', '')
+  notifyMutations()
+  ok('a live body[data-ds-dark-theme] mutation posts the dark theme to the mounted iframe',
+    themeMessages().length === 1 && themeMessages()[0].data.payload.dark === true
+    && frame.style.background === '#10151c',
+    { messages: messageList().map(message => message.data), background: frame.style.background })
+  frame.contentWindow.messages.length = 0
+  fireAction(CARD_PAYLOAD)
+  ok('reopening after a theme change sends the current dark theme before the open payload',
+    messageList().length === 2 && messageList()[0].data.type === 'pdfdesk-ext:theme'
+    && messageList()[0].data.payload.dark === true
+    && messageList()[1].data.type === 'pdfdesk-ext:open',
+    messageList().map(message => message.data))
+  frame.contentWindow.messages.length = 0
+  fakeDocument.body.removeAttribute('data-ds-dark-theme')
+  emitContext('theme/change')
+  ok('the theme/change service event pushes light back to the iframe and restores its frame background',
+    themeMessages().length === 1 && themeMessages()[0].data.payload.dark === false
+    && frame.style.background === '#f4f5f7',
+    { messages: messageList().map(message => message.data), background: frame.style.background })
+  frame.contentWindow.messages.length = 0
+  serviceScheme = 'dark'
+  emitContext('theme/change')
+  frame.contentWindow.messages.length = 0
+  fakeDocument.body.setAttribute('data-ds-dark-theme', '')
+  serviceScheme = 'light'
+  emitContext('theme/change')
+  ok('the optional theme service wins over the body attribute, matching the reader theme module',
+    themeMessages().length === 1 && themeMessages()[0].data.payload.dark === false
+    && frame.style.background === '#f4f5f7',
+    messageList().map(message => message.data))
+  serviceScheme = ''
+  fakeDocument.body.removeAttribute('data-ds-dark-theme')
+  frame.contentWindow.messages.length = 0
+  const dispose = effects[effects.length - 1]
+  if (typeof dispose === 'function') dispose()
+  ok('disposing the bridge disconnects the theme observer and removes the overlay',
+    typeof dispose === 'function' && observers.length > 0 && observers.every(observer => observer.disconnected === true)
+    && fakeDocument.body.children.length === 0 && overlay.removed === true,
+    {
+      dispose: typeof dispose,
+      observers: observers.map(observer => ({ disconnected: observer.disconnected, targets: observer.targets.length })),
+      children: fakeDocument.body.children.length,
+      removed: overlay.removed,
+      effects: effects.length,
+    })
 }
 
 /* ------------------------------------------------------------------- done -- */
