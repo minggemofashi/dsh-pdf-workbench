@@ -235,9 +235,11 @@ export function createExerciseScaffoldService(options) {
     if (!isRecord(task.agent) || typeof task.agent.followup !== 'function' || typeof task.agent.whenIdle !== 'function') {
       throw new Error('任务会话缺少 followup/whenIdle')
     }
-    if (typeof services.workspace?.archiveSession === 'function') {
-      try { await services.workspace.archiveSession(sessionId, { stopActivity: false }) } catch { /* hidden is best effort */ }
-    }
+    // Do NOT archive here: DSH marks an archived session as blocked and ends
+    // its next turn with `turn/end { reason: { kind: 'blocked' } }` before any
+    // model call. That early archive made every silent task return an empty
+    // answer (2026-12-16 21:44–21:47 sessions). The fresh task session lives
+    // only for this in-memory task and is not added to the user's workspace.
     let unsubscribe = null
     if (typeof services.watchAssistantStream === 'function') {
       try {

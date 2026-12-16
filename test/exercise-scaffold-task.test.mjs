@@ -57,12 +57,21 @@ ok('a spaced 习 题 heading opens the exercise block', exr.length === 3 && exr[
 ok('an OCR markdown heading over an exercise item keeps exercise mode', exr.some(item => item.number === '2') && exr.some(item => item.number === '3'), exr.map(item => item.number))
 ok('the three exercise items form one group', groups.length === 1 && groups[0].addresses.length === 3, groups.map(group => group.addresses.length))
 
+const tableSource = buildSourceRecord({
+  book: '测试书', code: 'c01',
+  text: '## 第 1 页\n\n§ 1. 标题\n\n习题\n\n1. 下表：\n<table>\n<tr>\n<td>$x$</td><td>$y$</td>\n</tr>\n<tr>\n<td>1</td><td>2</td>\n</tr>\n</table>\n',
+  provider: 'ocr', quality: 'ok', pdf: null,
+})
+const tableStatement = tableSource.theorems.find(item => item.kind === 'exr')?.statement || ''
+ok('an OCR HTML table becomes a Markdown table', tableStatement.includes('| $x$ | $y$ |') && tableStatement.includes('| 1 | 2 |') && !tableStatement.includes('<table>'), tableStatement)
+
 const bankText = readFileSync(new URL('../src/host/exercise-bank-assets.js', import.meta.url), 'utf8')
 ok('the closed narrow TOC drawer casts no shadow', !/transform: translateX\(-104%\); transition: transform \.18s ease; box-shadow/u.test(bankText), bankText.match(/\.bank-toc \{[^}]*\}/u)?.[0])
 ok('the open narrow TOC drawer keeps its shadow', /\.bank-reader\[data-toc-open="true"\] \.bank-toc \{ transform: translateX\(0\); box-shadow: 30px 0 70px -36px rgba\(0, 0, 0, \.6\); \}/u.test(bankText), true)
 
 let reply = answer
 const events = []
+const archives = []
 let sequence = 0
 const writes = []
 let taskId = ''
@@ -79,7 +88,7 @@ const agent = {
 const services = {
   agents: { create: async () => ({ agent, dispose() {} }) },
   query: { readSession: async () => ({ events: events.map(event => ({ ...event })) }) },
-  workspace: { archiveSession: async () => {} },
+  workspace: { archiveSession: async sessionId => { archives.push(sessionId) } },
   agentOptions: () => ({}),
 }
 const service = createExerciseScaffoldService({
@@ -97,6 +106,7 @@ taskId = service.start({
 for (let i = 0; i < 30 && service.status(taskId).state !== 'done' && service.status(taskId).state !== 'failed'; i += 1) await tick()
 const settled = service.status(taskId)
 ok('the silent task reaches done', settled.state === 'done' && settled.phase === 'done', settled.error)
+ok('the task session is not archived before its turn runs', archives.length === 0, archives)
 ok('the host writes the parsed scaffold exactly once', writes.length === 1 && writes[0].scaffold.mode === 'same' && writes[0].scaffold.steps.length === 2, writes)
 ok('the task has a fresh hidden session id', typeof service.status(taskId).taskId === 'string' && events.length === 2, events.length)
 

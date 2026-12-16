@@ -43,7 +43,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 8
+export const PARSER_VERSION = 9
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -567,8 +567,37 @@ function warn(state, warning) {
  */
 function closeTheorem(state) {
   if (state.openTheorem === null) return
-  state.openTheorem.statement = state.openTheorem.statement.trim()
+  state.openTheorem.statement = htmlTableToMarkdown(state.openTheorem.statement).trim()
   state.openTheorem = null
+}
+
+/**
+ * Turn the HTML tables OCR prints inside a statement into GFM tables.
+ *
+ * The bank / note renderers use markdown-it with raw HTML disabled on purpose,
+ * so a `<table>…</table>` carried by OCR appeared as literal tags in c18 习题一
+ * (2026-12-16 screenshot). A table belongs to the source, not to one renderer:
+ * normalise its rows here once, leaving inline maths in the cells untouched.
+ * @param {string} text - the accumulated statement.
+ * @returns {string} the statement with safe Markdown tables.
+ */
+function htmlTableToMarkdown(text) {
+  return String(text).replace(/<table\b[^>]*>([\s\S]*?)<\/table>/giu, (whole, body) => {
+    const rows = [...String(body).matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)].map(row =>
+      [...row[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)].map(cell =>
+        cell[1].replace(/<br\s*\/?>/giu, ' ').replace(/<[^>]+>/gu, '')
+          .replace(/\s+/gu, ' ').trim().replace(/\|/gu, '&#124;')))
+      .filter(row => row.length > 0)
+    if (rows.length === 0) return whole
+    const width = Math.max(...rows.map(row => row.length))
+    const filled = rows.map(row => [...row, ...Array(Math.max(0, width - row.length)).fill('')])
+    const lines = [
+      `| ${filled[0].join(' | ')} |`,
+      `| ${filled[0].map(() => '---').join(' | ')} |`,
+      ...filled.slice(1).map(row => `| ${row.join(' | ')} |`),
+    ]
+    return `\n${lines.join('\n')}\n`
+  })
 }
 
 /**
