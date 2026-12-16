@@ -18,6 +18,7 @@
  * @module dsh-pdf-workbench/client/features/notes/task
  */
 import { readChapterPrefix } from '../chat/prefix.js'
+import { forgetChapterSource, readChapterSource } from '../reader/address.js'
 import { readAiChoice } from '../settings/prefs.js'
 import { requestRaw } from '../../shared/api.js'
 import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
@@ -195,6 +196,109 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
         })
     }
 
+    /**
+     * The addresses a whole-chapter fill is expected to cover. It mirrors the
+     * Host's expected set: theorem-like rows except exercises, plus proofs and
+     * their steps; sections, figures and tables never receive a note card.
+     * @param {unknown} source - one chapter-source record.
+     * @returns {string[]} eligible addresses in source order.
+     */
+    function noteFillableAddresses(source) {
+      const record = source !== null && source !== undefined && typeof source === 'object' ? source : {}
+      const addresses = []
+      const seen = new Set()
+      const add = value => {
+        if (typeof value !== 'string' || value === '' || seen.has(value)) return
+        seen.add(value)
+        addresses.push(value)
+      }
+      const theorems = Array.isArray(record.theorems) ? record.theorems : []
+      for (const theorem of theorems) {
+        if (theorem === null || typeof theorem !== 'object') continue
+        const address = textOf(theorem.id)
+        if (address === '') continue
+        const match = /^thm-([a-z]+)-/u.exec(address)
+        if (match !== null) {
+          if (match[1] === 'exr') continue
+          if (['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex', 'point'].includes(match[1])) add(address)
+          else if (textOf(theorem.kind) !== 'exr') add(address)
+          continue
+        }
+        if (textOf(theorem.kind) !== 'exr') add(address)
+      }
+      const proofs = Array.isArray(record.proofs) ? record.proofs : []
+      for (const proof of proofs) {
+        if (proof === null || typeof proof !== 'object') continue
+        add(textOf(proof.id))
+        const base = textOf(proof.theoremId) !== '' ? textOf(proof.theoremId) : textOf(proof.id)
+        if (base === '') continue
+        const steps = Array.isArray(proof.steps) ? proof.steps : []
+        for (const step of steps) {
+          if (step === null || typeof step !== 'object') continue
+          add(`step-${base}-${step.n}`)
+        }
+      }
+      return addresses
+    }
+
+    /**
+     * Whether one stored card already has a usable guide-card. A card whose
+     * only guide block is a gap (or a deleted card) still counts as empty.
+     * @param {unknown} card - one notebook card.
+     * @returns {boolean} true when there is a named guide-card with content.
+     */
+    function noteCardHasGuide(card) {
+      if (card === null || card === undefined || typeof card !== 'object') return false
+      if (card.deletedAt !== undefined && card.deletedAt !== null) return false
+      const blocks = Array.isArray(card.blocks) ? card.blocks : []
+      const guide = blocks.find(block => block !== null && typeof block === 'object' && block.type === 'guide-card')
+      if (guide === undefined) return false
+      if (typeof guide.text === 'string' && guide.text.trim() !== '') return true
+      const fields = guide.fields !== null && guide.fields !== undefined && typeof guide.fields === 'object'
+        ? guide.fields : {}
+      // A legacy four-field card (condition/conclusion/...) has no `name` or
+      // `text`; the new example card carries `example`. Only a name alone is
+      // not an answer, so ignore `name` when testing for content.
+      return Object.keys(fields).some(key => key !== 'name'
+        && typeof fields[key] === 'string' && fields[key].trim() !== '')
+    }
+
+    /**
+     * Whether one stored card was pruned out of the polished page. Fill-empty
+     * must leave such addresses alone: generated cards preserve pruning and
+     * writing them would stay invisible (the Host uses the same rule).
+     * @param {unknown} card - one notebook card.
+     * @returns {boolean} true when hidden or tombstoned.
+     */
+    function noteCardPruned(card) {
+      return card !== null && card !== undefined && typeof card === 'object'
+        && (card.hidden === true || (card.deletedAt !== undefined && card.deletedAt !== null))
+    }
+
+    /**
+     * Whether the whole-chapter 「填入全文的空卡片」 action has real work.
+     *
+     * The chapter must already hold at least one addressed card (an entirely
+     * empty chapter uses the normal generation entry), and at least one eligible
+     * address must not yet carry a usable guide-card. A failed/partial read is
+     * never proof of work: callers keep the button disabled until this says true.
+     * @param {unknown} source - one chapter-source record.
+     * @param {unknown} notebook - its notebook.
+     * @returns {boolean} true when a fill run would have at least one card to add.
+     */
+    function noteFillEmptyReady(source, notebook) {
+      if (!noteNotebookHasCards(notebook)) return false
+      const cards = Array.isArray(notebook.cards) ? notebook.cards : []
+      const covered = new Set()
+      for (const card of cards) {
+        if (noteCardHasGuide(card) || noteCardPruned(card)) {
+          const address = textOf(card.address)
+          if (address !== '') covered.add(address)
+        }
+      }
+      return noteFillableAddresses(source).some(address => !covered.has(address))
+    }
+
     /** One key per chapter, matching the reader's chapter identity. */
     function noteChapterKey(bookId, code) {
       return `${textOf(bookId)}|${textOf(code)}`
@@ -242,7 +346,7 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
      *
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {{ request?: Function, section?: string, only?: string[], resumeFrom?: string }} [options] - a
+     * @param {{ request?: Function, section?: string, only?: string[], resumeFrom?: string, fillEmpty?: boolean }} [options] - a
      *   transport for tests, the section a per-section run is scoped to (`s-4.1`),
      *   the addresses a 「补齐缺的」 run may write, and the failed/cancelled
      *   task whose accepted drafts a continuation reuses. An absent or blank
@@ -287,6 +391,8 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
         ? options.resumeFrom
         : undefined
       const resumeFrom = typeof wantedResumeFrom === 'string' ? wantedResumeFrom.trim() : ''
+      const fillEmpty = options !== null && options !== undefined && typeof options === 'object'
+        && options.fillEmpty === true
       const transport = noteTaskTransport(options)
       /**
        * The fresh start: one POST, remembered under the chapter key until it
@@ -305,7 +411,7 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
             // drive this silent note job instead of always following the global
             // default (2026-12-15). `follow` is a valid choice; the Host ignores
             // an absent one from an older client.
-            /** @type {{ kind: string, book: string, code: string, replace: boolean, choice?: object, scope?: string, section?: string, only?: string[], resumeFrom?: string }} */
+            /** @type {{ kind: string, book: string, code: string, replace: boolean, choice?: object, scope?: string, section?: string, only?: string[], resumeFrom?: string, fillEmpty?: boolean }} */
             const body = { kind: 'generate', book, code: chapter, replace: true, choice: readAiChoice('session') }
             if (section !== '') {
               body.scope = 'section'
@@ -313,6 +419,13 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
             }
             if (only.length > 0) body.only = only
             if (resumeFrom !== '') body.resumeFrom = resumeFrom
+            if (fillEmpty) {
+              // Additive work only: preserve every existing guide-card and never
+              // replace/reorder any part of the notebook; Host fills only the
+              // addresses which have no guide-card yet.
+              body.replace = false
+              body.fillEmpty = true
+            }
             return transport('POST', 'note-task', body, NOTE_TASK_TIMEOUT_MS)
           })
           .then(result => {
@@ -624,6 +737,42 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
       return gate
     }
 
+    /**
+     * Read the chapter source and notebook to decide whether the additive
+     * fill-empty action is available. `revision` is bumped by the surfaces
+     * after notebook changes / settled runs, and `enabled` keeps the read off
+     * while a generation still owns the chapter.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {unknown} revision - any value that changes to force a re-read.
+     * @param {boolean} enabled - whether the chapter is in a settled state.
+     * @returns {boolean} true only when both reads proved there is a gap.
+     */
+    function useNoteFillEmptyReady(bookId, code, revision, enabled) {
+      const [ready, setReady] = useState(false)
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      useEffect(() => {
+        let cancelled = false
+        if (enabled !== true || book === '' || chapter === '') {
+          setReady(false)
+          return undefined
+        }
+        // A discovery step may have written new prose definitions into the
+        // derived source; always bypass the reader's in-memory copy here.
+        forgetChapterSource(book, chapter)
+        void Promise.all([readNoteNotebook(book, chapter), readChapterSource(book, chapter)])
+          .then(([notebook, source]) => {
+            if (cancelled) return
+            setReady(noteFillEmptyReady(source, notebook))
+          }, () => {
+            if (!cancelled) setReady(false)
+          })
+        return () => { cancelled = true }
+      }, [book, chapter, revision, enabled])
+      return ready
+    }
+
     /* ---------------------------------------------------- pure status/text -- */
 
     /**
@@ -820,6 +969,10 @@ export {
   noteLogText,
   noteNotebookHasCards,
   noteNotebookPath,
+  noteCardHasGuide,
+  noteCardPruned,
+  noteFillEmptyReady,
+  noteFillableAddresses,
   notePreviewBytes,
   notePreviewDecision,
   notePreviewKey,
@@ -834,5 +987,6 @@ export {
   postNotePreview,
   readNoteNotebook,
   startNoteTask,
+  useNoteFillEmptyReady,
   useNoteSourceGate,
 }

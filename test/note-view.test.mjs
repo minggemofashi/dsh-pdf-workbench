@@ -283,27 +283,31 @@ ok('a stored task switches the stage to the live generation',
   noteStageMode({ taskId: 't1' }) === 'task' && noteStageStatus({ taskId: '' }, null) === 'starting')
 ok('a failed start falls back to the saved page',
   noteStageMode({ taskId: '', error: { key: 'noteErrorNoOcr' } }) === 'saved')
-// 2026-12-13: the three notebook actions are 30px circles (整理 / 重建 / 删除);
-// their copy moved into `title`/`aria-label`, and the wash is the sidebar's own
-// 6% text mix, so the footer is three shapes instead of three words.
+// 2026-12-13: the notebook actions are 30px circles; 2026-12-16 adds the
+// additive 「填入全文的空卡片」 circle between 整理 and 重建. Its enablement is
+// proved asynchronously from source+notebook, so an SSR first paint stays
+// disabled until a client effect has proved there is a gap.
 const stageButtons = [...stageHtml.matchAll(/<button[^>]*>/gu)].map(match => match[0])
 const notebookButtons = stageButtons.filter(tag => tag.includes('md-note-organize')
-  || tag.includes('md-note-rebuild') || tag.includes('md-note-delete'))
+  || tag.includes('md-note-fill-empty') || tag.includes('md-note-rebuild') || tag.includes('md-note-delete'))
 const rebuildButton = notebookButtons.find(tag => tag.includes(`aria-label="${zh.noteRebuild}"`)) ?? ''
-ok('the stage footer offers the three notebook actions as circles',
+const fillEmptyButton = notebookButtons.find(tag => tag.includes('md-note-fill-empty')) ?? ''
+ok('the stage footer offers the four notebook actions as circles',
   stageHtml.includes('md-note-stage-footer')
-  && notebookButtons.length === 3
+  && notebookButtons.length === 4
   && notebookButtons.every(tag => tag.includes('class="md-icon-btn ')
     && tag.includes('width:30px')
     && tag.includes('height:30px')
     && tag.includes('border-radius:50%')
     && tag.includes('color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 6%, transparent)'))
   && notebookButtons.some(tag => tag.includes(`aria-label="${zh.noteOrganize}"`))
+  && notebookButtons.some(tag => tag.includes(`aria-label="${zh.noteFillEmpty}"`))
   && notebookButtons.some(tag => tag.includes(zh.insightsDelete)),
   stageHtml.slice(-500))
-ok('the three icons are inline SVG strokes reading currentColor, not images',
-  (stageHtml.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"/gu) ?? []).length === 3
+ok('the four icons are inline SVG strokes reading currentColor, not images',
+  (stageHtml.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"/gu) ?? []).length === 4
   && !stageHtml.includes('<img'), stageHtml.slice(-500))
+ok('the SSR fill-empty button waits disabled until gaps are proved', fillEmptyButton.includes('disabled=""'), fillEmptyButton)
 ok('the old log toggle and generate button left the stage footer',
   !stageHtml.includes('查看日志') && !stageHtml.includes('生成本章笔记'), stageHtml.slice(-500))
 ok('the stage footer sits outside the scrolling body',

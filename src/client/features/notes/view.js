@@ -25,7 +25,7 @@ import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import { readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, restoreScrollPosition, scrollMemoryKey, addQuoteToChat } from '../workspace/address-bridge.js'
 import { QuotePickButton } from '../chat/attachments.js'
 import { NoteCoverageLine, NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteCoverageFill, noteTaskFailureText, noteUsageOf } from './panel.js'
-import { NoteProcessPanel } from './process.js'
+import { NoteProcessDialog } from './process.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
   cancelNoteTask,
@@ -41,6 +41,7 @@ import {
   noteTaskStatus,
   postNotePreview,
   readNoteNotebook,
+  useNoteFillEmptyReady,
 } from './task.js'
 import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTaskIfWritten, subscribeNoteTask } from './task-store.js'
 
@@ -912,6 +913,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       // 片 G (2026-12-14): 「补齐缺的」 in flight. The run itself is tracked by
       // the shared note-task adapter, so this flag only disables the button.
       const [filling, setFilling] = useState(false)
+      const [processOpen, setProcessOpen] = useState(false)
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
       // Whether this chapter's notebook already holds a card. 「重建」 is the
@@ -1088,6 +1090,13 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const mode = interrupted === null ? noteStageMode(record) : 'saved'
       const taskId = record !== null && record !== undefined && typeof record.taskId === 'string' ? record.taskId : ''
       const status = noteStageStatus(record, task)
+      const fillSettled = active
+        && (mode === 'saved' || status === 'done' || status === 'failed' || status === 'cancelled')
+      const fillEmptyReady = useNoteFillEmptyReady(bookId, code, notebookRevision, fillSettled)
+
+      useEffect(() => {
+        setProcessOpen(false)
+      }, [bookId, code])
 
       // Whether there is anything for 「重建」 to replace. Read once per chapter
       // (and again after any notebook change); a failed read leaves the button
@@ -1507,20 +1516,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           .then(() => { setFilling(false) }, () => { setFilling(false) })
       }
 
-      // A failed/cancelled Host task keeps its accepted cards as a resumable
-      // draft. Continue is a new start carrying the same range plus the prior
-      // task id; the Host revalidates every draft card before asking the model
-      // for what is still missing. A failed start keeps the failure line above.
-      const resumeDraft = failedTask => {
-        const priorId = failedTask !== null && failedTask !== undefined && typeof failedTask.id === 'string'
-          ? failedTask.id : ''
-        if (priorId === '') return Promise.resolve()
-        const options = { resumeFrom: priorId }
-        if (failedTask.scope === 'section' && failedTask.section !== null && typeof failedTask.section === 'object'
-          && typeof failedTask.section.id === 'string' && failedTask.section.id !== '') {
-          options.section = failedTask.section.id
-        }
-        if (Array.isArray(failedTask.only) && failedTask.only.length > 0) options.only = failedTask.only
+      // Clear this tab's old poll before starting another range from the same
+      // notebook footer (fill-empty or a draft continuation). The new start is
+      // tracked by the shared adapter; a start failure keeps the error line.
+      const startAnother = options => {
         clearNoteTask(bookId, code)
         forgetNoteTask(bookId, code)
         setTask(null)
@@ -1533,6 +1532,31 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         return startNoteTaskFor(bookId, code, options).catch(reason => {
           if (mounted.current) setPollFailure(noteTaskError(reason))
           throw reason
+        })
+      }
+      // A failed/cancelled Host task keeps its accepted cards as a resumable
+      // draft. Continue is a new start carrying the same range plus the prior
+      // task id; the Host revalidates every draft card before asking the model
+      // for what is still missing.
+      const resumeDraft = failedTask => {
+        const priorId = failedTask !== null && failedTask !== undefined && typeof failedTask.id === 'string'
+          ? failedTask.id : ''
+        if (priorId === '') return Promise.resolve()
+        const options = { resumeFrom: priorId }
+        if (failedTask.scope === 'section' && failedTask.section !== null && typeof failedTask.section === 'object'
+          && typeof failedTask.section.id === 'string' && failedTask.section.id !== '') {
+          options.section = failedTask.section.id
+        }
+        if (Array.isArray(failedTask.only) && failedTask.only.length > 0) options.only = failedTask.only
+        return startAnother(options)
+      }
+      // Fill only cards with no guide-card yet across the whole chapter
+      // (exercises excluded); existing cards, their content and order stay.
+      const fillEmpty = () => {
+        if (!fillEmptyReady) return Promise.resolve()
+        setProcessOpen(true)
+        return startAnother({ fillEmpty: true }).catch(() => {
+          if (mounted.current) setProcessOpen(false)
         })
       }
 
@@ -1559,7 +1583,15 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             }, noteViewLabel(item))),
             figureAddon
               ? h(FigureGalleryButton, { bookId, code })
-              : null),
+              : null,
+            h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-note-process-open',
+              'aria-haspopup': 'dialog',
+              'aria-expanded': processOpen ? 'true' : 'false',
+              disabled: !(task !== null && task.process !== null && typeof task.process === 'object'),
+              onClick: () => setProcessOpen(true),
+            }, format('noteProcessTitle'))),
           h('span', { style: { flex: '1 1 auto' } }),
           h(KitButton, {
             type: 'button',
@@ -1579,9 +1611,6 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
                   cardCount > 0 ? h('span', { style: STAGE_META_STYLE }, format('noteCards', { n: cardCount })) : null
                 )
                 : null)
-            : null,
-          mode === 'task' && task !== null
-            ? h(NoteProcessPanel, { task, onResume: resumeDraft })
             : null,
           skipped.length > 0 ? h(NoteStageWarnings, { warnings: task.warnings }) : null,
           failure !== null
@@ -1615,6 +1644,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             // nothing to rebuild, so the circle is not rendered at all (the
             // page's own 「生成本节」 buttons are how it gets written).
             hasCards,
+            fillEmptyReady,
+            onFillEmpty: fillEmpty,
             live: canStop || (mode === 'task' && status === 'starting'),
             canRebuild: canRestart,
             onRebuild: retry,
@@ -1624,7 +1655,14 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
               forgetNoteHtml(bookId, code)
               setNotebookRevision(value => value + 1)
             },
-          }))
+          })),
+        processOpen && task !== null
+          ? h(NoteProcessDialog, {
+            task,
+            onResume: resumeDraft,
+            onClose: () => setProcessOpen(false),
+          })
+          : null
       )
     }
 

@@ -35,10 +35,11 @@ import {
   noteTaskStatus,
   postNotePreview,
   startNoteTask,
+  useNoteFillEmptyReady,
   useNoteSourceGate,
 } from './task.js'
 import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
-import { NoteProcessPanel } from './process.js'
+import { NoteProcessDialog } from './process.js'
 
     /**
      * The floating layer's chrome: tokens only, no new stylesheet rules. This is
@@ -234,6 +235,7 @@ import { NoteProcessPanel } from './process.js'
      */
     const NOTE_ICONS = Object.freeze({
       organize: { paths: ['M4 6h16M4 12h10M4 18h13'] },
+      fillEmpty: { paths: ['M5 4h14v16H5z', 'M12 8v8M8 12h8'] },
       rebuild: { paths: ['M4 12a8 8 0 1 0 3-6.2', 'M4 4v5h5'] },
       delete: { paths: ['M5 7h14M10 7V5h4v2M8 7l1 12h6l1-12'] },
       remember: { paths: ['M4 12.5 9 17.5 20 6.5'] },
@@ -631,7 +633,7 @@ import { NoteProcessPanel } from './process.js'
      * to rebuild, and a disabled circle there only invited a press that did
      * nothing (2026-12-13). Callers that do not read the notebook — the floating
      * panel, whose 重建 posts a real run — keep the button.
-     * @param {{ bookId: string, code: string, live?: boolean, canRebuild?: boolean, hasCards?: boolean, onRebuild?: Function, onChanged?: Function }} props - the chapter, whether a job owns it, whether 重建 may run, whether the notebook has any card, and the two callbacks.
+     * @param {{ bookId: string, code: string, live?: boolean, canRebuild?: boolean, hasCards?: boolean, fillEmptyReady?: boolean, onFillEmpty?: Function, onRebuild?: Function, onChanged?: Function }} props - the chapter, whether a job owns it, whether 重建 may run, whether the notebook has any card, whether a fill run has a gap to fill, and the callbacks.
      * @returns {import('react').ReactElement[]} the buttons, plus one reason line on failure.
      */
     function NoteNotebookActions(props) {
@@ -640,6 +642,7 @@ import { NoteProcessPanel } from './process.js'
       const live = props.live === true
       const canRebuild = props.canRebuild === true && !live
       const hasCards = props.hasCards !== false
+      const canFillEmpty = props.fillEmptyReady === true
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
 
@@ -675,6 +678,20 @@ import { NoteProcessPanel } from './process.js'
           disabled: busy !== '' || live,
           onClick: () => run('organize'),
         }),
+        typeof props.onFillEmpty === 'function'
+          ? h(NoteIconButton, {
+            key: 'fillEmpty',
+            icon: 'fillEmpty',
+            className: 'md-note-fill-empty',
+            label: format('noteFillEmpty'),
+            disabled: busy !== '' || live || !canFillEmpty,
+            onClick: () => {
+              if (busy !== '' || live || !canFillEmpty) return
+              setError('')
+              props.onFillEmpty()
+            },
+          })
+          : null,
         hasCards
           ? h(NoteIconButton, {
             key: 'rebuild',
@@ -727,6 +744,8 @@ import { NoteProcessPanel } from './process.js'
       const [clock, setClock] = useState(0)
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
       const [summary, setSummary] = useState({ text: '', state: 'idle', code: '' })
+      const [processOpen, setProcessOpen] = useState(false)
+      const [fillRevision, setFillRevision] = useState(0)
       // The preview's own clock: first request, last request, last cards key,
       // measured bytes and the one-way pause flag.
       const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
@@ -874,6 +893,12 @@ import { NoteProcessPanel } from './process.js'
       }, [task, bookId, code, attempt, clock])
 
       const state = noteTaskStatus(task)
+      const fillEmptyReady = useNoteFillEmptyReady(
+        bookId, code, fillRevision, !starting && state !== 'waiting' && state !== 'running')
+
+      useEffect(() => {
+        setProcessOpen(false)
+      }, [bookId, code])
 
       // 「使用总结」: the log's additive `summary` field, read once the task has
       // ended. The Host writes the log after it asks the model for the summary
@@ -972,6 +997,12 @@ import { NoteProcessPanel } from './process.js'
         retry()
         resumeOptions.current = options
       }
+      const fillEmpty = () => {
+        if (!fillEmptyReady) return
+        setProcessOpen(true)
+        retry()
+        resumeOptions.current = { fillEmpty: true }
+      }
 
       // 「补齐缺的」: one new start for exactly the addresses this run left
       // unwritten, in the section it was scoped to. The press goes through the
@@ -1007,6 +1038,12 @@ import { NoteProcessPanel } from './process.js'
       },
         h('div', { className: 'md-modal-head' },
           h('h3', { className: 'md-env-title' }, format('notePanelTitle')),
+          task !== null && task.process !== null && typeof task.process === 'object'
+            ? h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-note-process-open',
+              'aria-haspopup': 'dialog', onClick: () => setProcessOpen(true),
+            }, format('noteProcessTitle'))
+            : null,
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
             title: format('close'), 'aria-label': format('close'),
@@ -1022,7 +1059,6 @@ import { NoteProcessPanel } from './process.js'
             )
             : null,
           state === 'done' ? h('p', { style: META_STYLE }, format('noteDoneHint')) : null,
-          task !== null ? h(NoteProcessPanel, { task, onResume: resume }) : null,
           state === 'done' ? h(NoteCoverageLine, { task, onFill: fill, filling }) : null,
           failure !== null
             ? h('div', { style: FAILURE_STYLE },
@@ -1059,9 +1095,19 @@ import { NoteProcessPanel } from './process.js'
             code,
             live: starting || canStop,
             canRebuild: !starting && !canStop,
+            fillEmptyReady,
+            onFillEmpty: fillEmpty,
             onRebuild: retry,
+            onChanged: () => setFillRevision(value => value + 1),
           })
-        )
+        ),
+        processOpen && task !== null
+          ? h(NoteProcessDialog, {
+            task,
+            onResume: resume,
+            onClose: () => setProcessOpen(false),
+          })
+          : null
       )
     }
 

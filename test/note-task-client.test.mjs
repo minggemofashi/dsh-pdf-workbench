@@ -40,6 +40,10 @@ import {
   clearNoteTaskFlights,
   forgetNoteTask,
   listNoteTask,
+  noteCardHasGuide,
+  noteCardPruned,
+  noteFillEmptyReady,
+  noteFillableAddresses,
   noteLogText,
   notePreviewBytes,
   notePreviewDecision,
@@ -62,7 +66,7 @@ import {
   NOTE_SOURCE_BUSY_MS,
   NOTE_SOURCE_POLL_MS,
 } from '../src/client/features/notes/task.js'
-import { NoteProcessPanel, phaseLabel, stageSeconds } from '../src/client/features/notes/process.js'
+import { NoteProcessDialog, NoteProcessPanel, phaseLabel, stageSeconds } from '../src/client/features/notes/process.js'
 import { getNoteTask, startNoteTaskFor, startNoteTaskIfWritten } from '../src/client/features/notes/task-store.js'
 import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
@@ -358,6 +362,94 @@ const blankResume = recorder(() => response(202, { ok: true, taskId: 'task-resum
 await startNoteTask('book-resume-b', 'c-resume-b', { request: blankResume.request, resumeFrom: '   ' })
 ok('a blank resumeFrom adds no key to the ordinary start body',
   !Object.prototype.hasOwnProperty.call(blankResume.calls[0].body, 'resumeFrom'), blankResume.calls[0].body)
+// 「填入全文的空卡片」 is additive: it explicitly disables replacement and asks
+// the Host for the whole-chapter fill mode. No section, no only list.
+const fillEmptyBody = recorder(() => response(202, { ok: true, taskId: 'task-fill-empty' }))
+await startNoteTask('book-fill-1', 'c-fill-1', { request: fillEmptyBody.request, fillEmpty: true })
+ok('fillEmpty posts replace:false and fillEmpty:true for the whole chapter',
+  JSON.stringify(fillEmptyBody.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-fill-1',
+    code: 'c-fill-1',
+    replace: false,
+    choice: { mode: 'follow' },
+    fillEmpty: true,
+  }), fillEmptyBody.calls[0].body)
+const ordinaryAfterFill = recorder(() => response(202, { ok: true, taskId: 'task-still-rebuild' }))
+await startNoteTask('book-fill-2', 'c-fill-2', { request: ordinaryAfterFill.request })
+ok('an ordinary start still rebuilds with replace:true and no fillEmpty',
+  ordinaryAfterFill.calls[0].body.replace === true
+  && ordinaryAfterFill.calls[0].body.fillEmpty === undefined, ordinaryAfterFill.calls[0].body)
+
+// 「填入全文的空卡片」 enablement is proved from the chapter source and notebook,
+// never guessed from the mere presence of a notebook. The eligible set mirrors
+// the Host (theorem-like rows except exercises, proofs and their steps; never
+// sections/figures/tables).
+const fillSource = {
+  theorems: [
+    { id: 'thm-def-1', kind: 'def', title: '定义一' },
+    { id: 'thm-ex-1', kind: 'ex', title: '例一' },
+    { id: 'thm-exr-1', kind: 'exr', title: '习题一' },
+    { id: 'def-prose-1', kind: 'def', title: '段落定义' },
+  ],
+  proofs: [{ id: 'proof-p-1', theoremId: 'thm-def-1', steps: [{ n: 1 }, { n: 2 }] }],
+}
+ok('the fillable address set excludes exercises and includes prose definitions, proofs and steps',
+  JSON.stringify(noteFillableAddresses(fillSource)) === JSON.stringify([
+    'thm-def-1', 'thm-ex-1', 'def-prose-1', 'proof-p-1', 'step-thm-def-1-1', 'step-thm-def-1-2',
+  ]), noteFillableAddresses(fillSource))
+const guideCard = (address, name, text, extra = {}) => ({
+  address,
+  blocks: [{ type: 'guide-card', fields: { name, ...(extra.fields ?? {}) }, ...(text === undefined ? {} : { text }) }],
+  ...extra.card,
+})
+const fillNotebook = cards => ({ cards })
+ok('an empty notebook has nothing to fill',
+  noteFillEmptyReady(fillSource, fillNotebook([])) === false)
+ok('a chapter with one guide-card and other missing eligible addresses is fillable',
+  noteFillEmptyReady(fillSource, fillNotebook([
+    guideCard('thm-def-1', '定义一', '原文正文'),
+    { address: 'thm-ex-1', blocks: [{ type: 'guide-gap', text: '待写' }] },
+  ])) === true)
+const completeCards = [
+  guideCard('thm-def-1', '定义一', '原文正文'),
+  guideCard('thm-ex-1', '例一', undefined, { fields: { example: '一句话例子' } }),
+  guideCard('def-prose-1', '段落定义', '正文'),
+  guideCard('proof-p-1', '证明', '证明正文'),
+  guideCard('step-thm-def-1-1', '步骤一', '步骤正文'),
+  guideCard('step-thm-def-1-2', '步骤二', '步骤正文'),
+  // An extra exercise card or prose row is not part of the expected set.
+  guideCard('thm-exr-1', '习题', '不应成为依赖'),
+]
+ok('a fully covered chapter has no empty card to fill',
+  noteFillEmptyReady(fillSource, fillNotebook(completeCards)) === false)
+ok('a guide-card without any content beyond its name does not count as covered',
+  noteCardHasGuide(guideCard('thm-def-1', '', undefined)) === false
+  && noteCardHasGuide(guideCard('thm-def-1', '定义一', '   ')) === false
+  && noteCardHasGuide({ address: 'thm-def-1', blocks: [{ type: 'guide-gap', text: '待写' }] }) === false
+  && noteCardHasGuide(guideCard('thm-def-1', '定义一', '正文')) === true
+  && noteCardHasGuide({ address: 'thm-def-1', blocks: [{ type: 'guide-card', fields: { condition: '旧条件', conclusion: '旧结论' } }] }) === true
+  && noteCardHasGuide(guideCard('thm-ex-1', '例一', undefined, { fields: { example: '一句话例子' } })) === true)
+ok('a live guide-card with deletedAt:null counts, while a tombstoned or hidden card is pruned for fill-empty',
+  noteCardHasGuide({ ...guideCard('thm-def-1', '定义一', '正文'), deletedAt: null }) === true
+  && noteCardHasGuide({ ...guideCard('thm-def-1', '定义一', '正文'), deletedAt: 123 }) === false
+  && noteCardHasGuide({ ...guideCard('thm-def-1', '定义一', '正文'), hidden: true }) === true
+  && noteCardPruned({ hidden: true }) === true && noteCardPruned({ deletedAt: 123 }) === true
+  && noteCardPruned({ hidden: false, deletedAt: null }) === false)
+ok('a deleted or hidden card is skipped as processed, not resurrected as an empty target',
+  noteFillEmptyReady(fillSource, fillNotebook([
+    { ...guideCard('thm-def-1', '定义一', '正文'), deletedAt: 123 },
+    ...completeCards.slice(1),
+  ])) === false
+  && noteFillEmptyReady(fillSource, fillNotebook([
+    { address: 'thm-def-1', hidden: true, blocks: [{ type: 'guide-gap', text: '被隐藏的待写' }] },
+    ...completeCards.slice(1),
+  ])) === false)
+ok('a live name-only guide-card still leaves that row as work to fill',
+  noteFillEmptyReady(fillSource, fillNotebook([
+    guideCard('thm-def-1', '只有名字', '   '),
+    ...completeCards.slice(1),
+  ])) === true)
 // Process window: compact phase/thinking/tools/progress, reasoning as escaped
 // plain text, and an explicit resume control for a failed Host draft.
 useDictionary(zh)
@@ -376,33 +468,67 @@ const procTask = {
   },
   draft: { count: 2, total: 5, resumable: false },
 }
-const procHtml = renderToStaticMarkup(createElement(NoteProcessPanel, { task: procTask, now: 11000 }))
-ok('the process window opens while running and names every visible section',
-  procHtml.includes('生成过程') && procHtml.includes('模型思考') && procHtml.includes('工具调用')
+const procBodyHtml = renderToStaticMarkup(createElement(NoteProcessPanel, { task: procTask, now: 11000 }))
+const procHtml = renderToStaticMarkup(createElement(NoteProcessDialog, {
+  task: procTask, onClose: () => {}, onResume: () => {}, now: 11000,
+}))
+ok('the process dialog opens while running and names every visible section',
+  procHtml.includes('role="dialog"') && procHtml.includes('aria-modal="true"')
+  && procHtml.includes('生成过程') && procHtml.includes('模型思考') && procHtml.includes('工具调用')
   && procHtml.includes('收下 2 张草稿') && procHtml.includes('note_cards_put')
-  && procHtml.includes('草稿 2/5') && procHtml.includes('生成卡片'), procHtml.slice(0, 400))
+  && procHtml.includes('草稿 2/5') && procHtml.includes('生成卡片')
+  && procHtml.includes('md-note-process-dialog-body') && procHtml.includes('md-note-process-foot'), procHtml.slice(0, 450))
+ok('the dialog title, summary and close button are its header, while the body is only the scrollable content',
+  procHtml.includes('md-note-process-dialog-head') && procHtml.includes('md-note-process-close')
+  && procBodyHtml.includes('md-note-process-content') && !procBodyHtml.includes('md-note-process-dialog')
+  && !procBodyHtml.includes('生成过程') && !procBodyHtml.includes('md-note-process-foot'), procBodyHtml.slice(0, 300))
+ok('a running task keeps the fixed footer with the review hint and no ask form yet',
+  procHtml.indexOf('md-note-process-dialog-body') < procHtml.indexOf('md-note-process-foot')
+  && procHtml.includes(zh.noteProcessReviewRunning) && !procHtml.includes('md-note-process-ask'), procHtml.slice(-500))
 ok('phase timing and labels are readable', phaseLabel('discover') === '定义发现'
   && stageSeconds({ startedAt: 1000, endedAt: 4000 }, 11000) === 3
   && stageSeconds({ startedAt: 1000 }, 4000) === 3)
 ok('streamed reasoning is plain escaped text, never injected HTML',
-  procHtml.includes('先读段落') && procHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;')
-  && !procHtml.includes('<script>alert(1)</script>'))
+  procBodyHtml.includes('先读段落') && procBodyHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;')
+  && !procBodyHtml.includes('<script>alert(1)</script>'))
 const failedTask = {
   ...procTask, id: 'task-process-failed', state: 'failed',
   error: { code: 'timeout', message: '笔记生成超时（15 分钟）：本次已收下 2/5 张草稿' },
   draft: { count: 2, total: 5, resumable: true },
 }
-const failedHtml = renderToStaticMarkup(createElement(NoteProcessPanel, { task: failedTask, onResume: () => {}, now: 11000 }))
-ok('a failed task with a draft opens the window with a continue action and review form',
+const failedHtml = renderToStaticMarkup(createElement(NoteProcessDialog, {
+  task: failedTask, onResume: () => {}, onClose: () => {}, now: 11000,
+}))
+ok('a failed task with a draft keeps a footer with continue and an ask form',
   failedHtml.includes('继续已有草稿（2 张）') && failedHtml.includes('问这次的模型')
-  && failedHtml.includes('你这次的生成为什么这么慢？') && failedHtml.includes('生成卡片'), failedHtml.slice(0, 350))
+  && failedHtml.includes('你这次的生成为什么这么慢？') && failedHtml.includes('生成卡片')
+  && failedHtml.includes('md-btn-primary md-note-process-ask'), failedHtml.slice(-900))
+ok('the continue button and the primary ask button are inside the fixed footer after the scroll body',
+  failedHtml.indexOf('md-note-process-dialog-body') < failedHtml.indexOf('md-note-process-foot')
+  && failedHtml.indexOf('md-note-process-foot') < failedHtml.indexOf('md-note-process-resume')
+  && failedHtml.indexOf('md-note-process-foot') < failedHtml.indexOf('md-note-process-ask'), failedHtml.slice(-900))
 ok('the real timeout sentence is shown instead of a generic retry hint',
   noteTaskFailureText(noteTaskError(failedTask.error)).includes('2/5 张草稿'))
 ok('the process window labels have English counterparts too',
   typeof en.noteProcessTitle === 'string' && typeof en.noteProcessThinking === 'string'
   && typeof en.noteProcessResume === 'string' && typeof zh.noteProcessPhaseDone === 'string')
 ok('the old task shape without process renders nothing extra',
-  renderToStaticMarkup(createElement(NoteProcessPanel, { task: { id: 'old', state: 'done' } })) === '')
+  renderToStaticMarkup(createElement(NoteProcessPanel, { task: { id: 'old', state: 'done' } })) === ''
+  && renderToStaticMarkup(createElement(NoteProcessDialog, {
+    task: { id: 'old', state: 'done' }, onClose: () => {},
+  })) === '')
+// The dialog cannot own an uncontrolled open flag any more: view/panel own it
+// and pass a handler. Escape is bound once per open using a ref, and backdrop
+// clicks only close when they target the backdrop itself.
+const processText = readFileSync(new URL('../src/client/features/notes/process.js', import.meta.url), 'utf8')
+ok('the dialog binds its Escape listener once per open via a stable close ref',
+  processText.includes('const closeRef = useRef(close)') && processText.includes('closeRef.current = close')
+  && processText.includes('document.addEventListener(\'keydown\', handleNoteProcessKey, true)')
+  && processText.includes('removeEventListener(\'keydown\', handleNoteProcessKey, true)')
+  && processText.includes('}, [opened])') && !processText.includes('}, [process, close])'), true)
+ok('a backdrop press closes only when its target is the backdrop; the header close button calls close',
+  processText.includes('if (event.target === event.currentTarget) close()')
+  && /className: 'md-btn md-btn-small md-btn-ghost md-note-process-close'[\s\S]{0,160}onClick: close/u.test(processText), true)
 // The store keeps the section for 重试这一节 (it re-issues the same request), and
 // the POST it drives now also says scope:section — the record and the wire agree.
 const storeSection = recorder(() => response(202, { ok: true, taskId: 'task-store-sec' }))
@@ -666,6 +792,7 @@ ok('forgetNoteTask allows a fresh start', forgetful.calls.length === 2, forgetfu
 const readerText = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
 const panelText = readFileSync(new URL('../src/client/features/notes/panel.js', import.meta.url), 'utf8')
 const taskText = readFileSync(new URL('../src/client/features/notes/task.js', import.meta.url), 'utf8')
+const viewText = readFileSync(new URL('../src/client/features/notes/view.js', import.meta.url), 'utf8')
 
 const barStart = readerText.indexOf("className: 'md-reader-bar'")
 const subbarStart = readerText.indexOf("className: 'md-reader-subbar'")
@@ -695,6 +822,39 @@ ok('the notes feature reads the notebook but never writes it',
   taskText.includes("transport('GET', noteNotebookPath(")
   && !/['"]POST['"],\s*['"]notebook['"]/u.test(taskText)
   && !panelCode.includes('notebook') && !panelCode.includes('note-cards'), taskText.slice(0, 400))
+ok('the fill-empty availability hook re-reads both source and notebook and clears the reader source cache first',
+  taskText.includes('function useNoteFillEmptyReady(bookId, code, revision, enabled)')
+  && taskText.includes('forgetChapterSource(book, chapter)')
+  && taskText.includes('Promise.all([readNoteNotebook(book, chapter), readChapterSource(book, chapter)])')
+  && taskText.includes('setReady(noteFillEmptyReady(source, notebook))')
+  && taskText.includes('if (!cancelled) setReady(false)'), true)
+ok('the notebook tab opens the process dialog from its top bar, next to 本章图库',
+  (() => {
+    const start = viewText.indexOf("className: 'md-note-stage-bar'")
+    const end = start < 0 ? -1 : viewText.indexOf("className: 'md-note-stage-body'", start)
+    const bar = start < 0 || end < 0 ? '' : viewText.slice(start, end)
+    return bar.includes('h(FigureGalleryButton') && bar.includes("className: 'md-btn md-btn-small md-note-process-open'")
+      && bar.indexOf('h(FigureGalleryButton') < bar.indexOf("className: 'md-btn md-btn-small md-note-process-open'")
+      && bar.includes("'aria-haspopup': 'dialog'") && bar.includes('onClick: () => setProcessOpen(true)')
+  })(), viewText.slice(viewText.indexOf("className: 'md-note-stage-bar'"), viewText.indexOf("className: 'md-note-stage-body'") + 80))
+ok('the process viewer is no longer inline note content in NoteViewStage',
+  !viewText.includes('h(NoteProcessPanel') && viewText.includes('h(NoteProcessDialog,')
+  && viewText.includes('processOpen && task !== null'), true)
+ok('fillEmpty is gated by proved gaps and opens the process dialog when started',
+  viewText.includes('useNoteFillEmptyReady(bookId, code, notebookRevision, fillSettled)')
+  && /const fillEmpty = \(\) => \{[\s\S]{0,240}if \(!fillEmptyReady\) return Promise\.resolve\(\)[\s\S]{0,160}setProcessOpen\(true\)[\s\S]{0,180}startAnother\(\{ fillEmpty: true \}\)/u.test(viewText)
+  && viewText.includes('fillEmptyReady,')
+  && viewText.includes('onFillEmpty: fillEmpty'), true)
+ok('the floating panel gates the same fill action and opens the same dialog',
+  panelText.includes('const canFillEmpty = props.fillEmptyReady === true')
+  && panelText.includes("disabled: busy !== '' || live || !canFillEmpty")
+  && /const fillEmpty = \(\) => \{[\s\S]{0,120}if \(!fillEmptyReady\) return[\s\S]{0,140}setProcessOpen\(true\)[\s\S]{0,150}resumeOptions\.current = \{ fillEmpty: true \}/u.test(panelText)
+  && panelText.includes('const fillEmptyReady = useNoteFillEmptyReady(')
+  && panelText.includes('onChanged: () => setFillRevision(value => value + 1)'), true)
+ok('the panel also offers a dialog trigger beside its title instead of an inline process window',
+  panelText.includes("className: 'md-btn md-btn-small md-btn-ghost md-note-process-open'")
+  && panelText.includes('onClick: () => setProcessOpen(true)')
+  && !panelText.includes('h(NoteProcessPanel'), true)
 ok('the panel is a reader-pane absolute layer, not a new modal',
   panelText.includes("position: 'absolute'") && panelText.includes("role: 'dialog'"))
 ok('the panel styles with --pdf-* tokens',
@@ -905,6 +1065,38 @@ ok('an open task panel renders its actions outside the scrolling body',
     bookId: 'b', code: 'c', canRebuild: true, hasCards: true, onRebuild: () => {},
   }))
   ok('a known-written chapter keeps 重建 too', unreadable.includes('md-note-rebuild'), unreadable)
+}
+{
+  const readyFill = renderToStaticMarkup(createElement(NoteNotebookActions, {
+    bookId: 'b', code: 'c', canRebuild: true, hasCards: true, fillEmptyReady: true,
+    onFillEmpty: () => {}, onRebuild: () => {},
+  }))
+  const fillButton = (readyFill.match(/<button[^>]*md-note-fill-empty[^>]*>/u) ?? [''])[0]
+  ok('the notebook footer has one SVG fill-empty icon between organize and rebuild',
+    readyFill.includes('md-note-fill-empty') && readyFill.includes(`title="${zh.noteFillEmpty}"`)
+    && readyFill.includes(`aria-label="${zh.noteFillEmpty}"`) && readyFill.includes('<svg')
+    && readyFill.indexOf('md-note-organize') < readyFill.indexOf('md-note-fill-empty')
+    && readyFill.indexOf('md-note-fill-empty') < readyFill.indexOf('md-note-rebuild'),
+    readyFill)
+  ok('a fill-ready chapter leaves the fill-empty button pressable', fillButton !== '' && !fillButton.includes('disabled'), fillButton)
+  const blockedFill = renderToStaticMarkup(createElement(NoteNotebookActions, {
+    bookId: 'b', code: 'c', canRebuild: true, hasCards: true, fillEmptyReady: false,
+    onFillEmpty: () => {}, onRebuild: () => {},
+  }))
+  const blockedButton = (blockedFill.match(/<button[^>]*md-note-fill-empty[^>]*>/u) ?? [''])[0]
+  ok('the fill-empty button stays visible but disabled when no empty cards remain',
+    blockedButton.includes('disabled=""') && blockedButton.includes(`aria-label="${zh.noteFillEmpty}"`), blockedButton)
+  const noCallback = renderToStaticMarkup(createElement(NoteNotebookActions, {
+    bookId: 'b', code: 'c', canRebuild: true, hasCards: true, fillEmptyReady: true, onRebuild: () => {},
+  }))
+  ok('callers that do not offer the fill callback keep the old footer',
+    !noCallback.includes('md-note-fill-empty'), noCallback)
+  const liveFill = renderToStaticMarkup(createElement(NoteNotebookActions, {
+    bookId: 'b', code: 'c', canRebuild: true, hasCards: true, fillEmptyReady: true, live: true,
+    onFillEmpty: () => {}, onRebuild: () => {},
+  }))
+  const liveButton = (liveFill.match(/<button[^>]*md-note-fill-empty[^>]*>/u) ?? [''])[0]
+  ok('a live generation disables the fill-empty button', liveButton.includes('disabled=""'), liveButton)
 }
 
 /* ----------------------------------------- 13a. the usage summary fold -- */
@@ -1143,7 +1335,7 @@ const NOTE_KEYS = [
   'notePreviewTitle', 'notePreviewLoading', 'notePreviewPaused', 'notePreviewPausedSize',
   'notePreviewPausedTime', 'notePreviewPausedFailed', 'notePreviewPausedTask',
   'noteLog', 'noteLogHide', 'noteLogEmpty', 'noteLogLoading', 'noteLogFailed', 'noteLogTruncated',
-  'noteUsageSummary', 'noteUsageEmpty', 'noteOrganize', 'noteRebuild',
+  'noteUsageSummary', 'noteUsageEmpty', 'noteOrganize', 'noteFillEmpty', 'noteRebuild',
   'notesTaskStop', 'notesTaskStopping',
   'noteErrorNeedPrefix', 'noteErrorNoSource', 'noteErrorNoOcr', 'noteErrorNoText', 'noteErrorTimeout',
   'noteErrorMissing', 'noteErrorGeneric', 'noteErrorUnknown',
