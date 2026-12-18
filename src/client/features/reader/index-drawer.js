@@ -124,6 +124,35 @@ import { documentLang } from '../../shared/text-lang.js'
         return () => document.removeEventListener('keydown', onKeyDown, true)
       }, [open])
       useEffect(() => {
+        if (!enabled) return undefined
+        const onFind = event => {
+          if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+          if (String(event.key).toLowerCase() !== 'f') return
+          const node = triggerRef.current
+          const root = node !== null && node !== undefined && typeof node.closest === 'function'
+            ? node.closest('.md-reader, .md-side')
+            : null
+          if (root === null) return
+          const active = document.activeElement
+          if (active === null || active === document.body) {
+            // With no focused control, Ctrl/Cmd+F belongs to the main reader.
+            if (!root.classList.contains('md-reader')) return
+          } else if (!root.contains(active)) {
+            return
+          }
+          event.preventDefault()
+          event.stopPropagation()
+          setPortalNode(root)
+          setOpen(true)
+          window.setTimeout(() => {
+            searchRef.current?.focus?.()
+            searchRef.current?.select?.()
+          }, 0)
+        }
+        document.addEventListener('keydown', onFind, true)
+        return () => document.removeEventListener('keydown', onFind, true)
+      }, [enabled, open])
+      useEffect(() => {
         if (!open) return undefined
         let cancelled = false
         setBookmarkError('')

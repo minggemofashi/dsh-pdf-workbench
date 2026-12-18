@@ -204,7 +204,7 @@ export function createOcrVault(options) {
    * prefix anchor is kept, so the file stays bound to the same source bytes.
    * Returns the written package and anchor after the tool verified the write.
    */
-  async function embed(source, sidecar) {
+  async function embed(source, sidecar, options = {}) {
     const bytes = await readFile(source)
     let prior = null
     try {
@@ -222,7 +222,12 @@ export function createOcrVault(options) {
     const file = join(work, 'package.json')
     try {
       await writeFile(file, `${JSON.stringify(pkg)}\n`, 'utf8')
-      const result = await command(['write', source, file])
+      // Optional matched-peer paths let the Python writer detach hidden-layer
+      // streams that an external split physically copied without its package.
+      const stripFrom = Array.isArray(options?.stripFrom)
+        ? options.stripFrom.filter(value => typeof value === 'string' && value !== '')
+        : []
+      const result = await command(['write', source, file, ...stripFrom])
       if (result.ok !== true) {
         const error = result.error ?? {}
         throw new OcrVaultError(String(error.code ?? 'write-failed'), String(error.message ?? '写入 PDF 内的 OCR 存档失败'))

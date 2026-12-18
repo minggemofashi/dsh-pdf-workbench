@@ -246,3 +246,14 @@
 - 验证：`node test/ocr-translation-source.test.mjs` → exit 0，**13/13**（新增真实裸反斜杠 JSON 修复用例）；`node test/translate-ocr-reference.test.mjs` 旧 prompt 兼容仍通过；全仓最终复跑见下条/收尾。
 - 风险／未覆盖：① 真实质量对照仅 p38 单页中译英，无第二页/反向/不同模型人工评分，不宣称统计显著；② C 未接入生产路径，仍为候选；③ 公式修复与 JSON 修复仍需更多真实页验证；④ 首次 A 空正文是新发现但已用重试规避，实际产品翻译通道走 `aiTranslate` 的 fast reasoning/不同预算，结果不等同 DSH 内全链路；⑤ 未做真实 DSH 重启手测。
 - 给 CHANGELOG 的草稿：翻译模型偶尔把公式里的反斜杠原样写进 JSON 时，插件现在能自动修复并继续使用，不会丢掉整页分块结果；真实样页里，优先使用结构化 OCR 文本与页面图能去掉页眉页码干扰。
+
+## T-20261218-29 · 外部工具重拆但未带包时剥离复制隐藏层防重影；Ctrl/Cmd+F 打开阅读器搜索
+
+- 用户可感知：① 用别的工具重拆已 OCR 原书时，子 PDF 可能物理复制了原书的隐藏文字层但没有继承我们的 OCR 包；再次识别/按内容指纹复用这些页时，不再把新文字层直接叠在旧隐藏层上导致同一句话搜到两遍，最终新层只保留一份可搜索文字。② 阅读器里按 Ctrl+F（Mac Cmd+F）直接打开索引抽屉并聚焦/全选搜索框；焦点在其它区域时不会抢浏览器自己的 Ctrl+F。
+- 入口：`tools/pdf_ocr_embed.py` 新增 `strip_copied_layer(document, candidate_paths)`：从匹配 peer 的 OCR 包 `layer.streams` 读回其隐藏流字节，只剥离目标页活动 `/Contents` 中与这些字节**完全相等**的流（不按字体/渲染模式猜，不改普通内容流；若会删空某页全部内容则放弃）；`write_package(path, package_path, strip_from=None)` 在目标尚无内嵌层且提供匹配来源时先调用它，再生成新层；CLI `write <pdf> <pkg> [peer…]` 支持额外来源。`src/host/ocr-vault.js` `embed(source, sidecar, options?)` 把 `options.stripFrom` 作为额外 CLI 参数转发（不写入包数据）；`src/host/ocr.js` `embedOcrCopy(..., embedOptions?)` 透传，`createOcrService.start()` 从 `vault.match()` 的 `from` 去重建 `stripFrom`，在全页采用/部分采用/最终合并的 embed 均带上。
+- 原因：此前只修了 `split_pdf.py` 继承记录的来源；外部工具若只复制内容流不带 attachment，目标 `prior_layer=None`，writer 会再添加一层，旧复制层仍活动。peer 包记录了哪些流是隐藏层，按字节匹配可精确回收所有权且保守失败不误删。
+- 验证：新增仓库外 `.dsh-scratch/external-resplit-refresh-smoke.mjs`（真实 PyMuPDF：原书含两页 OCR 包，`insert_pdf` 只复制第 1 页到新 PDF——不带包、初始 `get_text` 旧短语 1 次；真实 vault/service 匹配采用，假 OCR 0 次调用）→ exit 0：任务 `done/reused`，最终 `layer.blocks=1`、`stale:false`，PyMuPDF 抽取旧短语仍**恰好 1 次**（若未剥离会是2），证明重建不重影。`node test/ocr-vault-index.test.mjs` 新增 `stripFrom` 以第4个 CLI 参数转发断言 → **11/11**。
+- 快捷键：`src/client/features/reader/index-drawer.js` `IndexDrawer` 新增 document `keydown` 监听：仅当焦点在该 `.md-reader`/`.md-side` 根内（无焦点时仅主阅读器）且 Ctrl/Cmd+F、无 Alt/Shift 时 preventDefault，打开该抽屉并聚焦/select `.md-index-search-input`；`test/index-drawer.test.mjs` 加静态断言，重打包静态画廊后新增探针 `Ctrl+F -> open:true, focused:md-index-input md-index-search-input`，旧单击/双击/Enter/书签/搜索探针继续全过（截图重拍同文件名）。
+- 契约：无新公开路由/存储/包字段；`write` CLI 增加可选来源参数，`embedOcrCopy`/vault.embed 新增可选 options（旧调用兼容）；`client.js` 重建（3063.9 KB）。
+- 风险／未覆盖：① 外部工具若重压缩/改写隐藏流字节则无法精确匹配，保守不剥离（可能仍重影，需后续内容模式识别）；② 仅剥离与 peer 包记录的隐藏流完全同字节的流，不处理旧坏缓存已写入的重复层；③ Ctrl/Cmd+F 在多个分栏中只作用于当前拥有焦点的那个；④ 块级命中高亮与真实 DSH 重启手测仍未做。
+- 给 CHANGELOG 的草稿：即使章节是用别的工具重新拆出来的，插件也能认出并替换旧的可搜索文字层，不会让同一段文字出现两遍；阅读时按 Ctrl+F（Mac 上 Cmd+F）即可从左侧索引抽屉直接搜索本章正文、目录和书签。

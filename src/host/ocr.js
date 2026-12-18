@@ -488,8 +488,8 @@ export async function hydrateOcrFromVault(vault, libraryDir, book, code, source,
  * @param {string} markdown - text view to keep in cache.
  * @returns {Promise<object>} the updated sidecar.
  */
-export async function embedOcrCopy(vault, libraryDir, book, code, source, sidecar, markdown) {
-  const written = await vault.embed(source, sidecar)
+export async function embedOcrCopy(vault, libraryDir, book, code, source, sidecar, markdown, embedOptions) {
+  const written = await vault.embed(source, sidecar, embedOptions)
   const info = await stat(source)
   const layer = written.package?.data?.layer
   const writtenPages = Array.isArray(written.package?.data?.pages) ? written.package.data.pages : sidecar.pages
@@ -1026,6 +1026,8 @@ export function createOcrService(deps) {
     let base = null
     /** @type {number[] | null} */
     let pending = only
+    /** @type {string[]} */
+    let stripFrom = []
     if (only !== null) {
       base = (await loadOcrDurable(vault, input.libraryDir, input.book, input.code, input.source, input.pdf)).existing
       if (base === null) {
@@ -1074,6 +1076,8 @@ export function createOcrService(deps) {
         }
         const adopted = matchedOcrSidecar({ pdf: input.pdf }, candidate?.matches, input.pages)
         if (adopted !== null) {
+          stripFrom = [...new Set((Array.isArray(candidate?.matches) ? candidate.matches : [])
+            .map(item => item?.from).filter(value => typeof value === 'string' && value !== ''))]
           const markdown = formatOcrMarkdown(adopted)
           const missing = missingOcrPages(adopted, input.pages)
           // Cache the matched pages before any network work; a failure below
@@ -1081,7 +1085,7 @@ export function createOcrService(deps) {
           await writeOcr(paths, adopted, markdown)
           if (missing.length === 0) {
             try {
-              const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, markdown)
+              const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, markdown, { stripFrom })
               const job = {
                 state: 'done', done: stored.pages.length, total: stored.pages.length, elapsedMs: 0, cny: 0,
                 error: '', embedError: '', linkedError: '', startedAt: Date.now(), controller: null, cancelled: false,
@@ -1104,7 +1108,7 @@ export function createOcrService(deps) {
           base = { sidecar: adopted, markdown }
           pending = missing
           try {
-            const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, markdown)
+            const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, markdown, { stripFrom })
             base = { sidecar: stored, markdown }
           } catch {
             // Keep the cached partial result. The final merged write reports
@@ -1286,7 +1290,7 @@ export function createOcrService(deps) {
         let finalSidecar = sidecar
         if (vault !== null) {
           try {
-            finalSidecar = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, sidecar, markdown)
+            finalSidecar = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, sidecar, markdown, { stripFrom })
           } catch (error) {
             job.embedError = String(error && error.message ? error.message : error)
             throw new OcrError('embed-failed', `OCR 结果已保存，但写入 PDF 内嵌存档失败：${job.embedError}`)

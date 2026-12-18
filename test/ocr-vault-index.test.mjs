@@ -109,6 +109,10 @@ try {
   const carried = await restarted.fingerprints(target)
   ok('embedding refreshes the indexed stat and carries unchanged page fingerprints forward',
     carried.join(',') === `${H('a')},${H('b')}` && totalFpCalls() === afterEmbed, { carried, before: afterEmbed, after: totalFpCalls() })
+  await restarted.embed(target, sidecar, { stripFrom: [peer] })
+  const writeArgs = calls.filter(args => args[0] === 'write').at(-1) ?? []
+  ok('matched-peer strip hints are forwarded to the package writer as extra arguments, never as package data',
+    writeArgs[3] === peer && writeArgs.length === 4, writeArgs)
 
   await appendFile(target, '\n% external edit')
   const refreshed = await restarted.fingerprints(target)

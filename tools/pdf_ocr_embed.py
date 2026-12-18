@@ -246,6 +246,74 @@ def strip_previous_layer(document, prior_layer):
     return True
 
 
+def strip_copied_layer(document, candidate_paths):
+    """Detach hidden-layer streams copied by an external tool from a peer PDF.
+
+    Such a copy has the exact hidden stream bytes in its active contents but no
+    embedded package of its own, so there is no target stream map to use. The
+    peer packages recorded which streams are ours; match only those exact
+    bytes against active target contents. Never modifies original streams that
+    are not byte-identical to a known hidden stream. Returns True when at
+    least one page was changed.
+    """
+    known = set()
+    for candidate_path in candidate_paths or []:
+        try:
+            status = read_package(candidate_path)
+        except Exception:
+            continue
+        if not status.get("ok"):
+            continue
+        package = status.get("package", {})
+        data = package.get("data", {}) if isinstance(package, dict) else {}
+        layer = data.get("layer") if isinstance(data, dict) else None
+        streams = layer.get("streams") if isinstance(layer, dict) else None
+        if not isinstance(streams, dict):
+            continue
+        candidate_doc = None
+        try:
+            for values in streams.values():
+                if not isinstance(values, list) or len(values) == 0:
+                    continue
+                if candidate_doc is None:
+                    candidate_doc = open_pdf(candidate_path)
+                for value in values:
+                    try:
+                        known.add(candidate_doc.xref_stream(int(value)))
+                    except Exception:
+                        continue
+        except Exception:
+            continue
+        finally:
+            if candidate_doc is not None:
+                candidate_doc.close()
+    if len(known) == 0:
+        return False
+    plans = []
+    for page in document:
+        current = page.get_contents()
+        old = []
+        for xref in current:
+            try:
+                if document.xref_stream(xref) in known:
+                    old.append(xref)
+            except Exception:
+                continue
+        if len(old) == 0:
+            continue
+        old_set = set(old)
+        keep = [xref for xref in current if xref not in old_set]
+        if len(keep) == 0:
+            return False
+        plans.append((page, keep))
+    if len(plans) == 0:
+        return False
+    for page, keep in plans:
+        value = "[%s]" % " ".join("%d 0 R" % xref for xref in keep) if len(keep) > 1 else "%d 0 R" % keep[0]
+        document.xref_set_key(page.xref, "Contents", value)
+    return True
+
+
 def add_invisible_text_layer(document, package):
     """Add invisible (render mode 3) Unicode text for every rich OCR block.
 
@@ -352,7 +420,7 @@ def add_invisible_text_layer(document, package):
     return package
 
 
-def write_package(path, package_path):
+def write_package(path, package_path, strip_from=None):
     source = os.path.abspath(path)
     try:
         original = open(source, "rb").read()
@@ -405,6 +473,11 @@ def write_package(path, package_path):
             # failures are recorded in `layer` and never discard paid OCR data.
             try:
                 package = ensure_fingerprints(document, package)
+                if prior_layer is None and strip_from:
+                    # An external split may have copied the parent's hidden
+                    # streams without carrying its package. Detach only exact
+                    # hidden-stream bytes recorded by the matched peer.
+                    strip_copied_layer(document, strip_from)
                 can_refresh = prior_layer is None or strip_previous_layer(document, prior_layer)
                 if can_refresh:
                     package = add_invisible_text_layer(document, package)
@@ -617,7 +690,7 @@ def main():
                 document.close()
             return
         if command == "write" and len(sys.argv) >= 4:
-            emit(write_package(sys.argv[2], sys.argv[3]))
+            emit(write_package(sys.argv[2], sys.argv[3], sys.argv[4:]))
             return
         failure("usage", "unknown command")
     except Exception as error:

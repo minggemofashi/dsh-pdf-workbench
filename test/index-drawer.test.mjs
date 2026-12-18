@@ -71,6 +71,12 @@ ok('search shows a combined result area with toc/bookmark/text tags and local-on
   drawer.includes('const tocHits = useMemo') && drawer.includes('const bookmarkHits = useMemo')
   && drawer.includes('searchChapterText(bookId, code, q)')
   && ['indexTocTag', 'indexBookmarkTag', 'indexTextTag'].every(key => drawer.includes(`format('${key}')`)))
+ok('Ctrl/Cmd+F opens the focused reading area drawer and selects the search input without stealing the browser shortcut outside it',
+  drawer.includes("String(event.key).toLowerCase() !== 'f'")
+  && drawer.includes('event.ctrlKey || event.metaKey')
+  && drawer.includes("node.closest('.md-reader, .md-side')")
+  && drawer.includes('root.contains(active)')
+  && drawer.includes('searchRef.current?.select?.()'))
 ok('the drawer portals inside its own reader/side root so it overlays without resizing the page',
   drawer.includes("node.closest('.md-reader, .md-side')") && drawer.includes('createPortal(')
   && drawer.includes("className: 'md-index-drawer', role: 'dialog'"))
