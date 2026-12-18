@@ -59,6 +59,7 @@ import {
   chatPendingBaseline,
   chatPendingReplaced,
   chatHasLiveAssistant,
+  chatTurnRowPlan,
   chatPendingSeconds,
   chatPromptText,
   FENCE_REMINDER,
@@ -894,6 +895,69 @@ ok('the pending row feeds seconds to the new locale key as plain children',
       && row.props.children.props.text === undefined
   })(), ChatPendingBubble({ seconds: 7, mode: 'qa' }).props.children.props.children)
 
+/* --------------------- T-20261218-33: one stable turn row -- */
+const turnPlanEmpty = chatTurnRowPlan(pendingUserOnly, pendingBaseNone)
+ok('before any live answer the turn plan leaves the one pending placeholder',
+  turnPlanEmpty.primaryKey === '' && turnPlanEmpty.finalReady === false
+  && turnPlanEmpty.hiddenKeys.size === 0 && turnPlanEmpty.pendingIndex === 1, turnPlanEmpty)
+const turnPlanEmptyLive = chatTurnRowPlan(pendingLive, pendingBaseNone)
+ok('an empty live attempt is folded under the pending row instead of becoming a second row',
+  turnPlanEmptyLive.primaryKey === '' && turnPlanEmptyLive.finalReady === false
+  && turnPlanEmptyLive.hiddenKeys.has('live:1') && turnPlanEmptyLive.pendingIndex === 1,
+  turnPlanEmptyLive)
+const turnPlanLiveText = chatTurnRowPlan({
+  messages: [
+    ...pendingUserOnly.messages,
+    { key: 'live:1', role: 'assistant', text: '部分正文', streaming: true },
+  ],
+  streaming: true,
+}, pendingBaseNone)
+ok('a live attempt with text becomes the primary row while keeping the pending row key',
+  turnPlanLiveText.primaryKey === 'live:1' && turnPlanLiveText.finalReady === false
+  && turnPlanLiveText.hiddenKeys.size === 0, turnPlanLiveText)
+const turnPlanTools = chatTurnRowPlan({
+  messages: [
+    ...pendingUserOnly.messages,
+    { key: 'live:attempt-a', role: 'assistant', text: '先写一段', streaming: true },
+    { key: 'live:attempt-b', role: 'assistant', text: '', streaming: true },
+  ],
+  streaming: true,
+}, pendingBaseNone)
+ok('several tool/attempt live rows collapse into one primary row, not one new bubble each',
+  turnPlanTools.primaryKey === 'live:attempt-a' && turnPlanTools.finalReady === false
+  && turnPlanTools.hiddenKeys.has('live:attempt-b') && !turnPlanTools.hiddenKeys.has('live:attempt-a'),
+  turnPlanTools)
+ok('an empty-only tool step falls back to the stable pending placeholder',
+  (() => {
+    const plan = chatTurnRowPlan({
+      messages: [
+        ...pendingUserOnly.messages,
+        { key: 'live:tool', role: 'assistant', text: '', streaming: true },
+      ],
+      streaming: true,
+    }, pendingBaseNone)
+    return plan.primaryKey === '' && plan.hiddenKeys.has('live:tool')
+  })())
+const turnPlanFinal = chatTurnRowPlan(pendingAssistant, pendingBaseNone)
+ok('the durable final message is the primary and completes the same turn row',
+  turnPlanFinal.primaryKey === 'msg:2' && turnPlanFinal.finalReady === true
+  && turnPlanFinal.hiddenKeys.size === 0, turnPlanFinal)
+const turnPlanOld = chatTurnRowPlan(pendingAssistant, pendingBaseOne)
+ok('older assistant rows are never folded into the next send',
+  turnPlanOld.primaryKey === '' && turnPlanOld.hiddenKeys.size === 0, turnPlanOld)
+ok('a pending row can carry the same assistant rail/code as live and final rows',
+  (() => {
+    const row = ChatPendingBubble({ seconds: 7, mode: 'qa', code: 'F / 02', rowKey: 'turn:book|c01|qa|s1|1000' })
+    const bubble = row.props.children
+    const rendered = ChatBubble(bubble.props)
+    return row.key === 'turn:book|c01|qa|s1|1000'
+      && bubble.props.code === 'F / 02'
+      && rendered.props.className === 'md-flux-msg is-assistant is-entering'
+      && rendered.props.children[0] !== null && rendered.props.children[0].props.className === 'md-flux-rail'
+  })())
+ok('a pending row without code keeps the old cue layout used by non-message prompts',
+  ChatBubble({ role: 'assistant', mode: 'qa' }).props.className.includes('is-cue'))
+
 /* --------------------------------------------------------------- static -- */
 const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
 const splitText = source('features/workspace/split.js')
@@ -954,7 +1018,7 @@ ok('the user row is mirrored and both bubbles cap at 78%',
   /MESSAGE_ROW_USER_STYLE = \{ \.\.\.MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' \}/u.test(paneText)
   && /maxWidth: '78%'/u.test(paneText))
 ok('the message list keeps one data-role li, its quote address and a ChatBubble inside',
-  /h\('li', \{\s*key: message\.key,\s*className: 'md-flux-entry',\s*'data-role': message\.role,\s*'data-address': messageAddress,\s*style: \{ '--flux-delay': messageDelay \},\s*\},[\s\S]{0,180}h\(ChatBubble,/u.test(paneText))
+  /h\('li', \{\s*key: renderKey,\s*className: 'md-flux-entry',\s*'data-role': message\.role,\s*'data-address': messageAddress,\s*style: \{ '--flux-delay': messageDelay \},\s*\},[\s\S]{0,180}h\(ChatBubble,/u.test(paneText))
 // T-20261211-14: this old assertion was tightened, not relaxed: the fixed
 // placeholder must now also hand the slot it is shown in to the bubble, so its
 // marker is the current mode's face (the previous form pinned `{ role:
@@ -967,6 +1031,14 @@ ok('the FLUX bubble renders its numbered rail itself and never renders an avatar
   /const rail = code === ''/u.test(paneText)
   && /h\('span', \{ className: 'md-flux-code' \}, code\)/u.test(paneText)
   && !/h\(ChatAvatar, \{[\s\S]{0,160}props\.userAvatarUrl/u.test(paneText))
+ok('T-33: pending/live/final source keys alias to one turn key and the final keeps that alias',
+  paneText.includes('pendingRowKeyRef.current = `turn:${writeKey}|${writeSlot}|${effectiveId}|${writingStarted}`')
+  && paneText.includes('pendingRowKeyRef.current = `turn:${scrollKey}|${started}`')
+  && paneText.includes('turnAliases.set(turnPlan.primaryKey, pendingTurnKey)')
+  && paneText.includes('const renderKey = turnAliases.get(sourceKey) ?? message.key')
+  && paneText.includes('if (hiddenTurnKeys !== null && hiddenTurnKeys.has(sourceKey)) return null')
+  && paneText.includes('clearPending(true)')
+  && paneText.includes('turnAwaitingFinalRef.current === true'))
 ok('the marker no longer renders a vendored picture by default',
   !/src: chatAvatarSrc\(props\.mode\)/u.test(paneText)
   && !/h\('img', \{[\s\S]{0,200}vendor\/chat/u.test(paneText))
@@ -1192,7 +1264,7 @@ ok('stopping a run clears the pending row before it cancels',
 // 2026-12-13: a switch now drops the local row with `hidePending`, which keeps
 // the module-level turn start for the adopt when the reader switches back.
 ok('a slot, chapter or session switch hides the pending row and keeps its start',
-  /useEffect\(\(\) => \{\s*hidePending\(\)\s*\}, \[chatKey, activeSlot, effectiveId\]\)/u.test(paneText)
+  /useEffect\(\(\) => \{\s*turnAliasesRef\.current = \{ key: '', byMessage: new Map\(\) \}\s*hidePending\(\)\s*\}, \[chatKey, activeSlot, effectiveId\]\)/u.test(paneText)
   && /const hidePending = \(\) => \{/u.test(paneText)
   && /const hidePending = \(\) => \{[\s\S]{0,400}?pendingKeyRef\.current = ''/u.test(paneText)
   && !/const hidePending = \(\) => \{[\s\S]{0,400}?chatTurnStarts\.delete/u.test(paneText),
@@ -1208,24 +1280,28 @@ ok('the first stream/message no longer clears the stopwatch; the turn end does',
   !/if \(chatPendingReplaced\(view, pendingBaseRef\.current\)\) clearPending\(\)/u.test(paneText)
   && /if \(running\) \{\s*writingSeenRunningRef\.current = true\s*return\s*\}/u.test(paneText)
   && /const settled = view\.streaming !== true && chatPendingReplaced\(view, pendingBaseRef\.current\)/u.test(paneText)
-  && /if \(writingSeenRunningRef\.current \|\| settled\) clearPending\(\)/u.test(paneText))
+  && /if \(settled\) \{\s*clearPending\(true\)\s*return\s*\}/u.test(paneText)
+  && /if \(writingSeenRunningRef\.current && view\.streaming !== true\) clearPending\(false\)/u.test(paneText))
 ok('the streaming bubble gets the turn stopwatch and the locale copy',
   /streaming: message\.streaming,\s*seconds: writingSeconds,/u.test(paneText)
   && /format\('chatGeneratingElapsed', \{ seconds \}\)/u.test(paneText)
   && !paneText.includes('STREAMING_TEXT'))
-ok('a pending row only shows in the conversation it was started in, until the answer starts',
-  paneText.includes('const pendingVisible = pendingSince !== null && !pendingStarted')
+ok('a pending turn only shows in the conversation it was started in, and lasts through its final message',
+  paneText.includes("const pendingTurnActive = pendingTurnKey !== ''")
   && paneText.includes('&& pendingKeyRef.current === pendingConversation')
-  && /const pendingStarted = pendingSince !== null\s*\n\s*&& \(chatPendingReplaced\(view, pendingBaseRef\.current\) \|\| chatHasLiveAssistant\(view\)\)/u.test(paneText)
-  && /const pendingMessage = pendingVisible\s*\? h\(ChatPendingBubble, \{ seconds: pendingElapsed, mode: activeSlot \}\)/u.test(paneText))
+  && paneText.includes('&& (pendingSince !== null || turnAwaitingFinalRef.current === true)')
+  && /const turnPlan = pendingTurnActive \? chatTurnRowPlan\(view, pendingBaseRef\.current\) : null/u.test(paneText)
+  && /pendingMessage = ChatPendingBubble\(\{\s*seconds: pendingElapsed,\s*mode: activeSlot,\s*code:/u.test(paneText))
 const pendingListBlock = paneText.slice(
   paneText.indexOf('const pendingConversation'),
-  paneText.indexOf('// boss 2026-12-11 08:2x: the messages are one bordered region'),
+  paneText.indexOf('// N3: the parsed card'),
 )
-ok('the pending row is the last list child, after the mapped messages',
-  pendingListBlock.indexOf('view.messages.map((message, messageIndex) =>') >= 0
-  && pendingListBlock.indexOf('view.messages.map((message, messageIndex) =>') < pendingListBlock.indexOf('pendingMessage)')
-  && /messages\.length === 0 && pendingMessage === null[\s\S]{0,120}sideSessionsEmpty/u.test(pendingListBlock))
+ok('the pending host li and the mapped real messages live in one keyed array',
+  paneText.includes('const renderedMessages = view.messages.map((message, messageIndex) => {')
+  && paneText.includes("const messageRows = []")
+  && paneText.indexOf('for (const row of renderedMessages) if (row !== null) messageRows.push(row)')
+    < paneText.indexOf('if (pendingMessage !== null) messageRows.push(pendingMessage)')
+  && paneText.includes('}, prefixMessage, prefixCta, messageRows, guardMessage, exercisePreset)'))
 ok('the pending row is plain text: a bubble child, not a Markdown text prop',
   /h\('span', \{ className: 'md-flux-typing-label' \}, format\('chatGeneratingElapsed', \{ seconds \}\)\)/u.test(paneText))
 ok('an empty live row uses the pending row\'s bubble type instead of the muted inline note',
@@ -1766,7 +1842,7 @@ const quotePickAt = paneText.indexOf('const pickQuoteFromMessage = event => {')
 const quotePickEnd = quotePickAt < 0 ? -1 : paneText.indexOf('const addQuoteFromPick = () => {', quotePickAt)
 const quotePickBlock = quotePickAt < 0 || quotePickEnd < quotePickAt ? '' : paneText.slice(quotePickAt, quotePickEnd)
 const addQuoteAt = paneText.indexOf('const addQuoteFromPick = () => {')
-const addQuoteEnd = addQuoteAt < 0 ? -1 : paneText.indexOf('const messageList = h(', addQuoteAt)
+const addQuoteEnd = addQuoteAt < 0 ? -1 : paneText.indexOf('const fluxBootRef = useRef(', addQuoteAt)
 const addQuoteBlock = addQuoteAt < 0 || addQuoteEnd < addQuoteAt ? '' : paneText.slice(addQuoteAt, addQuoteEnd)
 ok('a selection offers the quote float and writes nothing by itself',
   quotePickBlock.includes('window.getSelection()')

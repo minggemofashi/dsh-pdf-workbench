@@ -2219,6 +2219,59 @@ import {
     }
 
     /**
+     * Choose the one visible assistant row for the in-flight turn.
+     *
+     * A turn can pass through many transient shapes: the local pending row,
+     * an empty live attempt, a text live attempt, a tool-only attempt, and
+     * finally a durable `msg:<seq>` answer. They are one answer to the reader,
+     * so the component renders at most one fresh assistant row and lets it
+     * keep a single stable key across those shapes. The final durable message
+     * wins over live candidates; while no fresh row has text yet the caller
+     * keeps its pending placeholder on screen. `hiddenKeys` are the fresh live
+     * attempts folded into that one row, not historical messages.
+     * @param {{ messages?: Array<object> } | null} view - the current message window.
+     * @param {{ count?: unknown } | null} baseline - assistant count before the send.
+     * @returns {{ primaryKey: string, finalReady: boolean, hiddenKeys: Set<string>, pendingIndex: number }} the turn plan.
+     */
+    function chatTurnRowPlan(view, baseline) {
+      const messages = view !== null && typeof view === 'object' && Array.isArray(view.messages) ? view.messages : []
+      const base = baseline !== null && typeof baseline === 'object' ? baseline : {}
+      const count = typeof base.count === 'number' && Number.isFinite(base.count)
+        ? Math.max(0, Math.trunc(base.count))
+        : 0
+      const assistants = []
+      for (let index = 0; index < messages.length; index += 1) {
+        const message = messages[index]
+        if (message !== null && typeof message === 'object' && message.role === 'assistant') {
+          assistants.push({ index, message })
+        }
+      }
+      const fresh = assistants.slice(count)
+      let primary = null
+      for (const entry of fresh) {
+        if (entry.message.streaming === true) continue
+        if (typeof entry.message.text === 'string' && entry.message.text.trim() !== '') primary = entry
+      }
+      if (primary === null) {
+        for (const entry of fresh) {
+          if (entry.message.streaming !== true) continue
+          if (typeof entry.message.text === 'string' && entry.message.text.trim() !== '') primary = entry
+        }
+      }
+      const primaryKey = primary === null ? '' : String(primary.message.key)
+      const hiddenKeys = new Set()
+      for (const entry of fresh) {
+        if (primary === null || String(entry.message.key) !== primaryKey) hiddenKeys.add(String(entry.message.key))
+      }
+      return {
+        primaryKey,
+        finalReady: primary !== null && primary.message.streaming !== true,
+        hiddenKeys,
+        pendingIndex: primary !== null ? primary.index : (fresh.length > 0 ? fresh[0].index : messages.length),
+      }
+    }
+
+    /**
      * Whole seconds a send has been waiting for its first answer.
      * @param {number} since - `Date.now()` captured at the send.
      * @param {number} now - `Date.now()` to measure with.
@@ -2243,8 +2296,18 @@ import {
       const seconds = typeof props.seconds === 'number' && Number.isFinite(props.seconds)
         ? Math.max(0, Math.floor(props.seconds))
         : 0
-      return h('li', { className: 'md-flux-entry', 'data-pending': 'true', 'data-role': 'assistant' },
-        h(ChatBubble, { role: 'assistant', mode: props.mode },
+      return h('li', {
+        key: typeof props.rowKey === 'string' && props.rowKey !== '' ? props.rowKey : undefined,
+        className: 'md-flux-entry',
+        'data-pending': 'true',
+        'data-role': 'assistant',
+      },
+        h(ChatBubble, {
+          role: 'assistant',
+          mode: props.mode,
+          code: typeof props.code === 'string' ? props.code : '',
+          delay: '0ms',
+        },
           h('span', { className: 'md-flux-typing' },
             h('span', { className: 'md-flux-typing-dot', 'aria-hidden': 'true' }),
             h('span', { className: 'md-flux-typing-dot', 'aria-hidden': 'true' }),
@@ -3384,6 +3447,14 @@ import {
       // same render instead of waiting for the clearing effect below.
       const pendingBaseRef = useRef({ count: 0, key: '', streaming: false })
       const pendingKeyRef = useRef('')
+      // T-20261218-33: the one render key shared by the pending placeholder,
+      // live attempts and the durable final answer of a send. `turnAliasesRef`
+      // maps source message keys to it for this conversation only; the awaiting
+      // flag survives a turn-end flag that arrives a render before its final
+      // durable message.
+      const pendingRowKeyRef = useRef('')
+      const turnAwaitingFinalRef = useRef(false)
+      const turnAliasesRef = useRef({ key: '', byMessage: new Map() })
       // The chapter a create was started from. The hook calls `onCreate` with
       // that chapter, and `onCreated` must write the new session under the same
       // key even if the pane moved on while the create was in flight.
@@ -3497,15 +3568,28 @@ import {
         setWritingSeconds(null)
         pendingBaseRef.current = { count: 0, key: '', streaming: false }
         pendingKeyRef.current = ''
+        pendingRowKeyRef.current = ''
+        turnAwaitingFinalRef.current = false
       }
 
       /**
        * Drop the stopwatch and forget this conversation's turn start: the turn
        * ended, failed or was stopped, so there is nothing left to adopt.
        */
-      const clearPending = () => {
+      const clearPending = (keepTurn = false) => {
         if (pendingKeyRef.current !== '') chatTurnStarts.delete(pendingKeyRef.current)
-        hidePending()
+        if (!keepTurn) {
+          hidePending()
+          return
+        }
+        // The stopwatch is done, but leave the turn identity and baseline so
+        // a durable final message arriving in a later render can still reuse
+        // the pending row's key. A new send/switch replaces or clears them.
+        setPendingSince(null)
+        setPendingElapsed(0)
+        writingStartedRef.current = null
+        writingSeenRunningRef.current = false
+        setWritingSeconds(null)
       }
 
       // The chapter's shared prefix gates this pane (P3-2c): while it is
@@ -4136,6 +4220,7 @@ import {
       // started in. Switching slot, session or chapter (the inner chapter
       // switch keeps this body mounted) drops it and stops its timer.
       useEffect(() => {
+        turnAliasesRef.current = { key: '', byMessage: new Map() }
         hidePending()
       }, [chatKey, activeSlot, effectiveId])
 
@@ -4184,6 +4269,8 @@ import {
             streaming: false,
           }
           pendingKeyRef.current = scrollKey
+          pendingRowKeyRef.current = `turn:${scrollKey}|${started}`
+          turnAwaitingFinalRef.current = true
           writingStartedRef.current = started
           setPendingSince(started)
           setPendingElapsed(chatPendingSeconds(started, Date.now()))
@@ -4239,7 +4326,14 @@ import {
           return
         }
         const settled = view.streaming !== true && chatPendingReplaced(view, pendingBaseRef.current)
-        if (writingSeenRunningRef.current || settled) clearPending()
+        if (settled) {
+          clearPending(true)
+          return
+        }
+        // While a live row is still present after the face says "not running",
+        // keep the same row alive until its durable answer (or its end without
+        // one) arrives. Only a settled stream with no replacement ends it now.
+        if (writingSeenRunningRef.current && view.streaming !== true) clearPending(false)
       }, [pendingSince, running, view])
 
       // P3 W3: a draft belongs to the chapter it was made in, so a switch never
@@ -4914,6 +5008,8 @@ import {
         pendingBaseRef.current = chatPendingBaseline(view)
         const pendingBase = pendingBaseRef.current
         pendingKeyRef.current = `${writeKey}|${writeSlot}|${effectiveId}`
+        pendingRowKeyRef.current = `turn:${writeKey}|${writeSlot}|${effectiveId}|${writingStarted}`
+        turnAwaitingFinalRef.current = true
         // Arm the one-shot follow-up for a confirmed 长文 outline turn. It is
         // accepted only when `session.prompt` agrees (below); until then the
         // settle effect ignores it. A follow-up is only ever sent in the exact
@@ -5420,19 +5516,41 @@ import {
         : null
       const localCues = prefixCta !== null || guardMessage !== null || exercisePreset !== null
 
-      // boss 2026-12-11 11:5x: the pending row only exists in the conversation
-      // it was started in, and it yields in the same paint the first stream or
-      // message lands (the clearing effect below only retires its state and
-      // interval). The key compare keeps a switch from flashing it in the newly
-      // selected slot before that effect runs.
+      // T-20261218-33: waiting, empty live, tool-step and final answer states
+      // are one row for the reader. Alias every source key of this turn to the
+      // pending row key so React updates the same <li> and never replays the
+      // entrance animation when only the turn's state changes.
+      if (turnAliasesRef.current.key !== scrollKey) {
+        turnAliasesRef.current = { key: scrollKey, byMessage: new Map() }
+      }
+      const turnAliases = turnAliasesRef.current.byMessage
       const pendingConversation = `${chatKey}|${activeSlot}|${effectiveId}`
-      const pendingStarted = pendingSince !== null
-        && (chatPendingReplaced(view, pendingBaseRef.current) || chatHasLiveAssistant(view))
-      const pendingVisible = pendingSince !== null && !pendingStarted
+      const pendingTurnKey = pendingRowKeyRef.current
+      const pendingTurnActive = pendingTurnKey !== ''
         && pendingKeyRef.current === pendingConversation
-      const pendingMessage = pendingVisible
-        ? h(ChatPendingBubble, { seconds: pendingElapsed, mode: activeSlot })
-        : null
+        && (pendingSince !== null || turnAwaitingFinalRef.current === true)
+      const turnPlan = pendingTurnActive ? chatTurnRowPlan(view, pendingBaseRef.current) : null
+      let pendingMessage = null
+      if (turnPlan !== null) {
+        if (turnPlan.primaryKey !== '') turnAliases.set(turnPlan.primaryKey, pendingTurnKey)
+        if (turnPlan.primaryKey === '') {
+          // The synthetic placeholder is a plain host <li> with the same key
+          // as the real message that will replace it, never a wrapper
+          // component (which would remount the DOM node).
+          pendingMessage = ChatPendingBubble({
+            seconds: pendingElapsed,
+            mode: activeSlot,
+            code: `F / ${String(turnPlan.pendingIndex + 1).padStart(2, '0')}`,
+            rowKey: pendingTurnKey,
+          })
+        }
+      }
+      const hiddenTurnKeys = turnPlan === null ? null : turnPlan.hiddenKeys
+      useEffect(() => {
+        if (turnAwaitingFinalRef.current !== true || pendingRowKeyRef.current === '') return
+        if (pendingKeyRef.current !== `${chatKey}|${activeSlot}|${effectiveId}`) return
+        if (chatTurnRowPlan(view, pendingBaseRef.current).finalReady) turnAwaitingFinalRef.current = false
+      }, [view, chatKey, activeSlot, effectiveId])
 
       // N3: the parsed card of every settled assistant answer, by message key.
       // Memoised so typing a draft does not re-parse every answer's fence.
@@ -5537,25 +5655,10 @@ import {
         fluxBootRef.current.keys = new Set(view.messages.map(item => String(item.key)))
       }
       const fluxBootKeys = fluxBootRef.current.keys
-      const messageList = h('ul', {
-        className: 'md-flux-stream',
-        ref: listRef,
-        onScroll: event => {
-          const node = event.currentTarget
-          // A fixed float over a scrolled-away passage would point at nothing.
-          setQuotePick(null)
-          chatScrolls.set(scrollKey, {
-            top: node.scrollTop,
-            atBottom: chatAtBottom(node.scrollHeight, node.scrollTop, node.clientHeight),
-          })
-        },
-        onMouseUp: pickQuoteFromMessage,
-      },
-        prefixMessage,
-        prefixCta,
-        view.messages.length === 0 && pendingMessage === null && localCues !== true
-          ? h('li', { className: 'md-flux-entry md-flux-empty' }, format('sideSessionsEmpty'))
-          : view.messages.map((message, messageIndex) => {
+      const renderedMessages = view.messages.map((message, messageIndex) => {
+            const sourceKey = String(message.key)
+            if (hiddenTurnKeys !== null && hiddenTurnKeys.has(sourceKey)) return null
+            const renderKey = turnAliases.get(sourceKey) ?? message.key
             const card = answerCards.get(String(message.key)) ?? null
             // N7b/B5: the compact generate/load entry. It sits before the
             // existing income row. Two ways in, no page-number guessing: a
@@ -5681,7 +5784,7 @@ import {
             const hasExtras = exerciseRow !== null || solutionsRow !== null || cardRow !== null
               || incomeRow !== null || conceptRow !== null
             return h('li', {
-              key: message.key,
+              key: renderKey,
               className: 'md-flux-entry',
               'data-role': message.role,
               'data-address': messageAddress,
@@ -5712,10 +5815,28 @@ import {
                   incomeRow,
                   conceptRow)
                 : null)
-          }),
-        guardMessage,
-        exercisePreset,
-        pendingMessage)
+          })
+      const messageRows = []
+      if (view.messages.length === 0 && pendingMessage === null && localCues !== true) {
+        messageRows.push(h('li', { key: 'flux-empty', className: 'md-flux-entry md-flux-empty' }, format('sideSessionsEmpty')))
+      } else {
+        for (const row of renderedMessages) if (row !== null) messageRows.push(row)
+        if (pendingMessage !== null) messageRows.push(pendingMessage)
+      }
+      const messageList = h('ul', {
+        className: 'md-flux-stream',
+        ref: listRef,
+        onScroll: event => {
+          const node = event.currentTarget
+          // A fixed float over a scrolled-away passage would point at nothing.
+          setQuotePick(null)
+          chatScrolls.set(scrollKey, {
+            top: node.scrollTop,
+            atBottom: chatAtBottom(node.scrollHeight, node.scrollTop, node.clientHeight),
+          })
+        },
+        onMouseUp: pickQuoteFromMessage,
+      }, prefixMessage, prefixCta, messageRows, guardMessage, exercisePreset)
 
       // boss 2026-12-11 08:2x: the messages are one bordered region above the
       // composer. Its top hairline separates it from the header rows; the
@@ -6068,6 +6189,7 @@ export {
   chatPendingBaseline,
   chatPendingReplaced,
   chatHasLiveAssistant,
+  chatTurnRowPlan,
   chatPendingSeconds,
   ChatAvatar,
   ChatBubble,
