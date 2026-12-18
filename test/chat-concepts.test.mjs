@@ -159,15 +159,15 @@ ok('the pane marks exactly its newest settled answer',
   conceptBlock.includes('last: lastAnswerKey === String(message.key)'),
   conceptBlock.slice(-400))
 
-const liAt = paneText.indexOf("return h('li', {", conceptAt)
-const extrasAt = paneText.indexOf("className: 'md-flux-extras'", liAt)
+const extrasVarAt = paneText.indexOf('const extras = hasExtras', conceptAt)
+const extrasAt = paneText.indexOf("className: 'md-flux-extras'", conceptAt)
 const childCardAt = paneText.indexOf('cardRow,', extrasAt)
 const childIncomeAt = paneText.indexOf('incomeRow,', extrasAt)
 const childConceptAt = paneText.indexOf('conceptRow)', extrasAt)
 ok('the row closes the answer action strip, under the card and income actions',
-  liAt > conceptAt && extrasAt > liAt && childCardAt > extrasAt
+  extrasVarAt > conceptAt && extrasAt > extrasVarAt && childCardAt > extrasAt
   && childIncomeAt > childCardAt && childConceptAt > childIncomeAt,
-  { liAt, extrasAt, childCardAt, childIncomeAt, childConceptAt })
+  { conceptAt, extrasVarAt, extrasAt, childCardAt, childIncomeAt, childConceptAt })
 ok('the pane still renders one row per message, not one per block',
   (paneText.match(/h\(ConceptAction, \{/gu) ?? []).length === 1,
   (paneText.match(/h\(ConceptAction, \{/gu) ?? []).length)

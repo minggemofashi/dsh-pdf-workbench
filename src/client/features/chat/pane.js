@@ -74,6 +74,7 @@ import {
   longformOutlinePrompt,
   stripLongformOutline,
 } from './longform.js'
+import { splitQaLead } from './qa-lead.js'
 import {
   absorbErrorText,
   absorbTaskState,
@@ -1506,7 +1507,7 @@ import {
      * before that change needs these rules too; its seed is frozen and this
      * prompt is still the only channel.
      */
-    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，用「我们」，纯文字为主、式子用 $…$；第一句写清我们在问什么，紧接着直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；答题不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。写法不设模板：每轮换起手、衔接、句长、公式排布和可选加粗，答案、公式、结论、结构、字数上限和围栏都不变，正例只学语感不照抄句式。不确定时先自己查书；查不到或问题有歧义（哪一步、哪个定理、哪个符号、OCR 看不清），不猜、不答，直接在正文列 2–4 个具体编号选项（每项写清指哪一步、哪页、哪个式子或哪种理解），请读者选一个或补充；这一轮只确认问题：不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark、不写文件——确认轮是唯一允许编号列表的地方。读者选定后的下一轮再按完整写法作答并输出围栏。正式作答时末尾输出三行 pdfdesk-card 围栏（单行 JSON）。'
+    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，除开头固定句外用「我们」，纯文字为主（开头固定句用「你」）、式子用 $…$；第一段必须只写一句「你问的是……」，这一句单独成段，段后必须真正空一行，再直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；答题不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。写法不设模板：开头固定只写「你问的是……」，正文从第二段起再换起句、衔接、句长、公式排布和可选加粗，开头固定句、答案、公式、结论、结构、字数上限和围栏都不变，正例只学语感不照抄句式。不确定时先自己查书；查不到或问题有歧义（哪一步、哪个定理、哪个符号、OCR 看不清），不猜、不答，直接在正文列 2–4 个具体编号选项（每项写清指哪一步、哪页、哪个式子或哪种理解），请读者选一个或补充；这一轮只确认问题：不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark、不写文件——确认轮是唯一允许编号列表的地方，而且确认轮也必须先用一句「你问的是……」复述你目前的理解。读者选定后的下一轮再按完整写法作答并输出围栏。正式作答时末尾输出三行 pdfdesk-card 围栏（单行 JSON）。'
 
     /**
      * The per-turn surface-style whitelist. Every hint changes only how one
@@ -1516,7 +1517,7 @@ import {
      * @type {readonly string[]}
      */
     const QA_STYLE_HINTS = Object.freeze([
-      '本轮换个起句形式：不照搬正例的起手句，可以直接点明要问什么，也可以从要证的式子起句。',
+      '本轮正文换个起句形式（开头固定只写「你问的是……」）：不照搬正例的连接词，可以直接陈述结论，也可以从要证的式子起句。',
       '本轮换一套句子长短和衔接词的走法：理由仍只一条链，每句话仍要自足。',
       '本轮调整行内与独立成行的公式排布：独立式子仍单独一行；没有式子就略过这一条。',
       '本轮可以不加粗术语（要加也最多一个），把重音交给句子本身。',
@@ -5783,44 +5784,75 @@ import {
               : '0ms'
             const hasExtras = exerciseRow !== null || solutionsRow !== null || cardRow !== null
               || incomeRow !== null || conceptRow !== null
+            const extras = hasExtras
+              ? h('div', { className: 'md-flux-extras' },
+                exerciseRow,
+                solutionsRow,
+                cardRow,
+                incomeRow,
+                conceptRow)
+              : null
+            const bubbleProps = {
+              role: message.role,
+              mode: activeSlot,
+              streaming: message.streaming,
+              seconds: writingSeconds,
+              katex,
+              products,
+              onOpenFile: openChatProduct,
+              onOpenPage: openChatPage,
+              openLabel: format('artifactOpen'),
+              attachments: message.attachments,
+              onOpenAttachment: openAttachment,
+              code: messageCode,
+              delay: messageDelay,
+            }
+            const rowStyle = { '--flux-delay': messageDelay }
+            const qaPieces = message.role === 'assistant' && message.streaming !== true && activeSlot === QA_SLOT
+              ? splitQaLead(message.text)
+              : [message.text]
+            if (qaPieces.length === 2) {
+              // T-20261218-34: a settled QA lead becomes its own bubble. The
+              // stored message key continues to own cards/actions in the body
+              // row; only the two visible bubbles get derived keys.
+              return [
+                h('li', {
+                  key: `${renderKey}:lead`,
+                  className: 'md-flux-entry',
+                  'data-role': message.role,
+                  'data-address': messageAddress,
+                  'data-qa-segment': 'lead',
+                  style: rowStyle,
+                }, h(ChatBubble, { ...bubbleProps, text: qaPieces[0], streaming: false, answer: false })),
+                h('li', {
+                  key: `${renderKey}:body`,
+                  className: 'md-flux-entry',
+                  'data-role': message.role,
+                  'data-address': messageAddress,
+                  'data-qa-segment': 'body',
+                  style: rowStyle,
+                }, h(ChatBubble, { ...bubbleProps, text: qaPieces[1], answer }), extras),
+              ]
+            }
             return h('li', {
               key: renderKey,
               className: 'md-flux-entry',
               'data-role': message.role,
               'data-address': messageAddress,
-              style: { '--flux-delay': messageDelay },
+              style: rowStyle,
             },
-              h(ChatBubble, {
-                role: message.role,
-                mode: activeSlot,
-                text: message.text,
-                streaming: message.streaming,
-                seconds: writingSeconds,
-                katex,
-                products,
-                onOpenFile: openChatProduct,
-                onOpenPage: openChatPage,
-                openLabel: format('artifactOpen'),
-                attachments: message.attachments,
-                onOpenAttachment: openAttachment,
-                code: messageCode,
-                answer,
-                delay: messageDelay,
-              }),
-              hasExtras
-                ? h('div', { className: 'md-flux-extras' },
-                  exerciseRow,
-                  solutionsRow,
-                  cardRow,
-                  incomeRow,
-                  conceptRow)
-                : null)
+              h(ChatBubble, { ...bubbleProps, text: qaPieces[0], answer }),
+              extras)
           })
       const messageRows = []
       if (view.messages.length === 0 && pendingMessage === null && localCues !== true) {
         messageRows.push(h('li', { key: 'flux-empty', className: 'md-flux-entry md-flux-empty' }, format('sideSessionsEmpty')))
       } else {
-        for (const row of renderedMessages) if (row !== null) messageRows.push(row)
+        for (const row of renderedMessages) {
+          if (row === null) continue
+          if (Array.isArray(row)) messageRows.push(...row)
+          else messageRows.push(row)
+        }
         if (pendingMessage !== null) messageRows.push(pendingMessage)
       }
       const messageList = h('ul', {

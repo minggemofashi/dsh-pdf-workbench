@@ -79,6 +79,7 @@ import {
   sessionsForSlot,
 } from '../src/client/features/chat/pane.js'
 import { promptWithAttachments } from '../src/client/features/chat/attachment-model.js'
+import { LONGFORM_DETAIL_HINT, LONGFORM_OUTLINE_HINT } from '../src/client/features/chat/longform.js'
 import { chatSlotOf } from '../src/client/shared/session-modes.js'
 import { bindLocale, en, format, zh } from '../src/client/shared/locale.js'
 import { readView } from '../src/client/shared/viewer-bus.js'
@@ -576,7 +577,8 @@ ok('the reminder is on and names the fence the notes pipeline reads',
 ok('the reminder re-states the new voice and bans the old habits',
   FENCE_REMINDER_TEXT.includes('像给这本书的笔记续写一段')
   && FENCE_REMINDER_TEXT.includes('用「我们」')
-  && FENCE_REMINDER_TEXT.includes('第一句写清我们在问什么')
+  && FENCE_REMINDER_TEXT.includes('第一段必须只写一句「你问的是……」')
+  && FENCE_REMINDER_TEXT.includes('段后必须真正空一行')
   && FENCE_REMINDER_TEXT.includes('只写一条链')
   && FENCE_REMINDER_TEXT.includes('每句话自足')
   && FENCE_REMINDER_TEXT.includes('只答被问的点')
@@ -592,8 +594,9 @@ ok('the reminder re-states the new voice and bans the old habits',
 // carries the same two rules in the same voice.
 ok('the reminder re-states the variation rule and the option-confirmation rule',
   FENCE_REMINDER_TEXT.includes('写法不设模板')
-  && FENCE_REMINDER_TEXT.includes('每轮换起手、衔接、句长、公式排布和可选加粗')
-  && FENCE_REMINDER_TEXT.includes('答案、公式、结论、结构、字数上限和围栏都不变')
+  && FENCE_REMINDER_TEXT.includes('开头固定只写「你问的是……」')
+  && FENCE_REMINDER_TEXT.includes('正文从第二段起再换起句、衔接、句长、公式排布和可选加粗')
+  && FENCE_REMINDER_TEXT.includes('开头固定句、答案、公式、结论、结构、字数上限和围栏都不变')
   && FENCE_REMINDER_TEXT.includes('不确定时先自己查书')
   && FENCE_REMINDER_TEXT.includes('2–4 个具体编号选项')
   && FENCE_REMINDER_TEXT.includes('确认轮是唯一允许编号列表的地方')
@@ -619,6 +622,28 @@ ok('the qa contract opens as a continuation of the book notes',
   zh.qaContract.startsWith('答疑写法：像给这本书的笔记续写一段。用「我们」')
   && en.qaContract.startsWith("Answer style: write as if continuing this book's notes. Use 「we」"),
   zh.qaContract.slice(0, 60))
+ok('the qa contracts require one fixed standalone lead paragraph before the answer',
+  zh.qaContract.includes('第一段必须只写一句「你问的是……」')
+  && zh.qaContract.includes('这一句单独成段，段后必须真正空一行')
+  && en.qaContract.includes('The first paragraph must be exactly one sentence beginning 「你问的是……」')
+  && en.qaContract.includes('followed by a real blank line')
+  && !zh.qaContract.includes('第一句先写清「我们在问什么」')
+  && !en.qaContract.includes('Open by saying what we are asking'))
+ok('the qa contracts keep the lead sentence fixed while varying only the body wording',
+  zh.qaContract.includes('开头固定只写「你问的是……」')
+  && zh.qaContract.includes('开头固定句同样不能换')
+  && zh.qaContract.includes('你问的是：$E$ 里哪些元素是必然存在的？\n\n任何子域')
+  && en.qaContract.includes('The opening sentence is fixed: always 「你问的是……」')
+  && en.qaContract.includes('the fixed opening sentence never changes either')
+  && en.qaContract.includes('你问的是：which elements of E necessarily exist?\n\nEvery subfield'),
+  zh.qaContract.slice(0, 420))
+ok('every qa prompt channel (reminder, style hint, tier seeds, longform) carries the fixed lead',
+  FENCE_REMINDER_TEXT.includes('第一段必须只写一句「你问的是……」')
+  && QA_STYLE_HINTS[0].includes('开头固定只写「你问的是……」')
+  && ['tierSeed.quick', 'tierSeed.close', 'tierSeed.long'].every(key => zh[key].includes('「你问的是……」') && en[key].includes('「你问的是……」'))
+  && LONGFORM_OUTLINE_HINT.includes('开头固定只写一句「你问的是……」')
+  && LONGFORM_DETAIL_HINT.includes('开头仍固定只写一句「你问的是……」'),
+  { reminder: FENCE_REMINDER_TEXT.slice(0, 120), outline: LONGFORM_OUTLINE_HINT })
 ok('the qa contract sets a per-type budget instead of one global length',
   ['A ≤120 字', 'B ≤150 字', 'C ≤200 字', 'D ≤150 字', 'E 文字 ≤100 字', 'F ≤100 字', 'G 文字 ≤120 字', 'H ≤220 字']
     .every(token => zh.qaContract.includes(token))
@@ -1018,7 +1043,7 @@ ok('the user row is mirrored and both bubbles cap at 78%',
   /MESSAGE_ROW_USER_STYLE = \{ \.\.\.MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' \}/u.test(paneText)
   && /maxWidth: '78%'/u.test(paneText))
 ok('the message list keeps one data-role li, its quote address and a ChatBubble inside',
-  /h\('li', \{\s*key: renderKey,\s*className: 'md-flux-entry',\s*'data-role': message\.role,\s*'data-address': messageAddress,\s*style: \{ '--flux-delay': messageDelay \},\s*\},[\s\S]{0,180}h\(ChatBubble,/u.test(paneText))
+  /h\('li', \{\s*key: renderKey,\s*className: 'md-flux-entry',\s*'data-role': message\.role,\s*'data-address': messageAddress,\s*style: rowStyle,\s*\},[\s\S]{0,180}h\(ChatBubble,/u.test(paneText))
 // T-20261211-14: this old assertion was tightened, not relaxed: the fixed
 // placeholder must now also hand the slot it is shown in to the bubble, so its
 // marker is the current mode's face (the previous form pinned `{ role:
@@ -1026,7 +1051,8 @@ ok('the message list keeps one data-role li, its quote address and a ChatBubble 
 ok('the fixed prefix placeholder uses the assistant bubble and keeps its attributes',
   /h\('li', \{ 'data-prefix': prefixAction, 'data-role': 'assistant' \},[\s\S]{0,120}h\(ChatBubble, \{ role: 'assistant', mode: activeSlot \}/u.test(paneText))
 ok('the message list hands the active slot to every bubble',
-  /h\(ChatBubble, \{\s*role: message\.role,\s*mode: activeSlot,/u.test(paneText))
+  /const bubbleProps = \{\s*role: message\.role,\s*mode: activeSlot,/u.test(paneText)
+  && paneText.includes('h(ChatBubble, { ...bubbleProps, text: qaPieces[0], answer })'))
 ok('the FLUX bubble renders its numbered rail itself and never renders an avatar',
   /const rail = code === ''/u.test(paneText)
   && /h\('span', \{ className: 'md-flux-code' \}, code\)/u.test(paneText)
@@ -1039,6 +1065,15 @@ ok('T-33: pending/live/final source keys alias to one turn key and the final kee
   && paneText.includes('if (hiddenTurnKeys !== null && hiddenTurnKeys.has(sourceKey)) return null')
   && paneText.includes('clearPending(true)')
   && paneText.includes('turnAwaitingFinalRef.current === true'))
+ok('T-34: only settled QA answers split; the two bubbles get derived keys and extras only ride the body',
+  paneText.includes("const qaPieces = message.role === 'assistant' && message.streaming !== true && activeSlot === QA_SLOT")
+  && paneText.includes('? splitQaLead(message.text)')
+  && paneText.includes('key: `${renderKey}:lead`')
+  && paneText.includes('key: `${renderKey}:body`')
+  && paneText.includes("'data-qa-segment': 'lead'")
+  && paneText.includes("'data-qa-segment': 'body'")
+  && paneText.includes('h(ChatBubble, { ...bubbleProps, text: qaPieces[1], answer }), extras)')
+  && paneText.includes('h(ChatBubble, { ...bubbleProps, text: qaPieces[0], streaming: false, answer: false })'))
 ok('the marker no longer renders a vendored picture by default',
   !/src: chatAvatarSrc\(props\.mode\)/u.test(paneText)
   && !/h\('img', \{[\s\S]{0,200}vendor\/chat/u.test(paneText))

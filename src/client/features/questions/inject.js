@@ -152,9 +152,10 @@ import { format } from '../../shared/locale.js'
       const header = parts.join(' · ')
       const lines = [header]
       if (mode === 'qa') {
-        // Every Q&A session follows the same answer shape: first paragraph is
-        // the answer, then 2–4 steps, no headings and no magazine opener. A
-        // tier only changes the length, so an untiered Q&A still gets the shape.
+        // Every Q&A session follows the same answer shape: a fixed standalone
+        // lead paragraph 「你问的是……」, then the answer and its one chain of
+        // reasons, with no headings or magazine opener. A tier only changes
+        // the length, so an untiered Q&A still gets the shape.
         lines.push(format('qaContract'))
         if (typeof tier === 'string' && tier !== '') lines.push(format(`tierSeed.${tier}`))
       } else if (mode === 'exercise') {
