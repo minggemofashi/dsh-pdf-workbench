@@ -3655,6 +3655,15 @@ async function runAnswerTask(task) {
     if (turnFailure !== '') throw taskFailure('turn-failed', turnFailure)
     const text = answerTextOf(output)
     if (text === '') throw taskFailure('empty-output', '模型没有输出答案，请重试')
+    if (task.action === 'walk' && Array.isArray(task.examples) && task.examples.length > 0) {
+      let chosen = null
+      try { chosen = JSON.parse(text) } catch { chosen = null }
+      const exampleId = isRecord(chosen) && typeof chosen.exampleId === 'string' ? chosen.exampleId.trim() : ''
+      const newProof = isRecord(chosen) && typeof chosen.proof === 'string'
+      if (newProof && (exampleId === '' || !task.examples.some(item => isRecord(item) && item.id === exampleId))) {
+        throw taskFailure('bad-example', '按例子的证明必须从本章候选真实例子里选择一个例子（exampleId 不合法）')
+      }
+    }
 
     // One write at the end: the answer belongs under the 条目's card. Several
     // answers may be in flight for one chapter (walk + check), so serialize
