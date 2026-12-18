@@ -145,7 +145,7 @@ def strip_previous_layer(document, prior_layer):
     bytes are ours. Original content streams are never rewritten or removed.
     """
     streams = prior_layer.get("streams") if isinstance(prior_layer, dict) else None
-    if not isinstance(streams, dict):
+    if not isinstance(streams, dict) or len(streams) == 0:
         return False
     plans = []
     for page in document:
