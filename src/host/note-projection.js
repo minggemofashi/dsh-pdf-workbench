@@ -1173,6 +1173,80 @@ function pushText(lines, value) {
   for (const row of rows) lines.push(row)
 }
 
+/** End of a source sentence/paragraph in a definition statement. */
+const DEFINITION_PARAGRAPH_END = /[。．.！!？?；;：:][”’"'）)\]】]?\s*$/u
+
+/**
+ * How much definition prose one paragraph should gather before a source line
+ * boundary becomes a paragraph break. Source statements break at every text
+ * line (often one short sentence); turning every one of those into its own
+ * paragraph makes a long definition look chopped up. Gathering short adjacent
+ * sentences into one paragraph keeps the book's prose grouping readable while
+ * still splitting the long blocks that used to run as a single wall of text.
+ */
+const DEFINITION_PARAGRAPH_TARGET = 170
+
+/**
+ * Append a definition's authoritative text with its source paragraphs intact.
+ *
+ * Source statements separate paragraphs with one newline (and use further
+ * newlines inside `$$…$$` / `\\[…\\]` display math, or inside a sentence split
+ * around that math). A quoted callout needs an empty quoted line between
+ * paragraphs, otherwise Markdown renders every source line as one run-on
+ * paragraph (the T-30 repair regression the reader saw on `def-s1-n1`). A new
+ * paragraph starts only after a terminal punctuation line outside display math;
+ * lines inside display math, and the line that continues a sentence after it,
+ * stay in the same paragraph. Authored blank lines and list-like lines keep
+ * their own paragraph boundaries.
+ * @param {string[]} lines - body lines.
+ * @param {unknown} value - the definition's quoted text.
+ * @returns {void}
+ */
+function pushDefinitionText(lines, value) {
+  if (typeof value !== 'string' || value.trim() === '') return
+  const rows = value.replace(/\r\n?/gu, '\n').split('\n')
+  while (rows.length > 1 && rows[rows.length - 1].trim() === '') rows.pop()
+  if (lines.length > 0) lines.push(PARAGRAPH_BREAK)
+  let hasParagraph = false
+  let previousEnded = false
+  let afterDisplay = false
+  let display = false
+  let length = 0
+  for (const raw of rows) {
+    const row = raw.trimEnd()
+    const trimmed = row.trim()
+    if (trimmed === '') {
+      if (hasParagraph) lines.push(PARAGRAPH_BREAK)
+      hasParagraph = false
+      previousEnded = false
+      afterDisplay = false
+      display = false
+      length = 0
+      continue
+    }
+    const startsDisplay = /^\$\$/u.test(trimmed) || /^\\\[/u.test(trimmed) || /^\\begin\{/u.test(trimmed)
+    const endsDisplay = /\$\$$/u.test(trimmed) || /\\\]$/u.test(trimmed) || /\\end\{[^}]+\}$/u.test(trimmed)
+    const displayRow = display || startsDisplay
+    if (!displayRow && hasParagraph && previousEnded && !afterDisplay
+      && length >= DEFINITION_PARAGRAPH_TARGET) {
+      lines.push(PARAGRAPH_BREAK)
+      length = 0
+    }
+    lines.push(row)
+    hasParagraph = true
+    length += row.length
+    if (displayRow) {
+      if (startsDisplay && !endsDisplay) display = true
+      else if (display && endsDisplay) display = false
+      else if (startsDisplay && endsDisplay) display = false
+      afterDisplay = !display
+    } else {
+      afterDisplay = false
+      previousEnded = DEFINITION_PARAGRAPH_END.test(row)
+    }
+  }
+}
+
 /**
  * The body lines one block renders, or null when it has nothing to show.
  * Only the fixed mapping of §2.3 is rendered: a guide card shows its four
@@ -2857,7 +2931,12 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
     // own line.
     pushText(body, exampleBodyOf(guides))
   } else if (quoted.length > 0) {
-    for (const block of quoted) pushText(body, stripGuideTextLabel(/** @type {{ text?: unknown }} */ (block).text))
+    const definition = context.sourceKind === 'def' || context.kind === 'def' || context.kind === 'definition'
+    for (const block of quoted) {
+      const text = stripGuideTextLabel(/** @type {{ text?: unknown }} */ (block).text)
+      if (definition) pushDefinitionText(body, text)
+      else pushText(body, text)
+    }
   } else {
     if (usedConclusion) body.push(conclusion)
     else if (statement !== '') body.push(statement)

@@ -2639,7 +2639,8 @@ function reflectionSeamHtml(address, position) {
   const tip = position === 'after' ? '在这张卡片下方写一条我的感悟' : '在这张卡片上方写一条我的感悟'
   return `<div class="pdfdesk-reflection-seam pdfdesk-reflection-seam--${position}" data-pdfdesk-reflection-seam="${position}">`
     + `<button type="button" class="pdfdesk-reflection-add" data-pdfdesk-reflection-add="${position}"`
-    + ` data-pdfdesk-reflection-anchor="${escapeAttr(address)}" data-tip="${tip}">＋ 我的感悟</button></div>`
+    + ` data-pdfdesk-reflection-anchor="${escapeAttr(address)}" data-tip="${tip}" aria-label="${tip}">`
+    + '<span class="pdfdesk-reflection-plus" aria-hidden="true">+</span></button></div>'
 }
 
 /**
@@ -5560,29 +5561,32 @@ body { color: var(--note-text);
   --co-ink: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
   color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--reflection.pdfdesk-reflection--deleted { opacity: .62; }
-.pdfdesk-doc .pdfdesk-reflection-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin: 0 0 8px; }
+.pdfdesk-doc .pdfdesk-reflection-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; margin: 4px 0 0; }
 .pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act {
-  appearance: none; display: inline-flex; align-items: center; height: 26px; margin: 0;
-  padding: 0 9px; border: 1px solid color-mix(in srgb, var(--note-text) 16%, transparent);
-  border-radius: 7px; background: transparent; color: var(--note-text-sub);
-  font: inherit; font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap; cursor: pointer; }
+  appearance: none; display: inline-flex; align-items: center; height: 28px; margin: 0;
+  padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--note-text-sub);
+  font: inherit; font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap; cursor: pointer; opacity: .9; }
 .pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act:hover {
-  background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); }
+  background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); opacity: 1; }
 .pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
 .pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act--danger { color: color-mix(in srgb, #a24545 70%, var(--note-text)); }
 .pdfdesk-doc .pdfdesk-reflection-source { display: none !important; }
-.pdfdesk-doc .pdfdesk-reflection-seam { position: relative; display: flex; align-items: center; justify-content: center; min-height: 18px; margin: 2px 0; }
-.pdfdesk-doc .pdfdesk-reflection-seam::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 50%;
-  border-top: 1px dashed color-mix(in srgb, var(--note-text) 14%, transparent); opacity: .55; }
+.pdfdesk-doc .pdfdesk-reflection-seam { margin: 4px 0; }
 .pdfdesk-doc .pdfdesk-reflection-add {
-  position: relative; z-index: 1; appearance: none; height: 22px; margin: 0; padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--note-text) 16%, transparent); border-radius: 999px;
-  background: var(--note-bg, #fff); color: var(--note-text-sub); font: inherit; font-size: 11px;
-  line-height: 1; white-space: nowrap; cursor: pointer; opacity: .38; transition: opacity .15s ease; }
-.pdfdesk-doc .pdfdesk-reflection-seam:hover .pdfdesk-reflection-add,
-.pdfdesk-doc .pdfdesk-reflection-add:focus-visible { opacity: 1; }
-.pdfdesk-doc .pdfdesk-reflection-seam:hover::before { opacity: 1; }
+  position: relative; appearance: none; display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--note-text-sub); font: inherit; cursor: pointer;
+  opacity: .55; transition: opacity .15s ease, color .15s ease; }
+.pdfdesk-doc .pdfdesk-reflection-add::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%;
+  border-top: 1px dashed color-mix(in srgb, currentColor 45%, transparent); }
+.pdfdesk-doc .pdfdesk-reflection-plus {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 50%; background: var(--note-bg);
+  color: inherit; font-size: 16px; font-weight: 400; line-height: 1; }
+.pdfdesk-doc .pdfdesk-reflection-add:hover, .pdfdesk-doc .pdfdesk-reflection-add:focus-visible {
+  opacity: 1; color: var(--note-link); }
+.pdfdesk-doc .pdfdesk-reflection-add:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
 @media (hover: none) {
   .pdfdesk-doc .pdfdesk-reflection-add { opacity: .75; }
 }

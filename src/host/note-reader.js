@@ -90,7 +90,8 @@ function lastCardAddressOf(html) {
 function reflectionSeamAfterHtml(address) {
   return `<div class="pdfdesk-reflection-seam pdfdesk-reflection-seam--after" data-pdfdesk-reflection-seam="after">`
     + `<button type="button" class="pdfdesk-reflection-add" data-pdfdesk-reflection-add="after"`
-    + ` data-pdfdesk-reflection-anchor="${escapeReaderHtml(address)}" data-tip="在本节末尾写一条我的感悟">＋ 我的感悟</button></div>`
+    + ` data-pdfdesk-reflection-anchor="${escapeReaderHtml(address)}" data-tip="在本节末尾写一条我的感悟" aria-label="在本节末尾写一条我的感悟">`
+    + '<span class="pdfdesk-reflection-plus" aria-hidden="true">+</span></button></div>'
 }
 
 /**
@@ -274,14 +275,12 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
       ? `<a class="pdfdesk-reading-next pdfdesk-reading-next--end" href="#pdfdesk-cover" data-reader-action="home"><span class="pdfdesk-reading-next-label">本章读完</span><span class="pdfdesk-reading-next-go">回到卷首</span></a>`
       : `<a class="pdfdesk-reading-next" href="#${escapeReaderHtml(next.anchor)}" data-reader-goto="${escapeReaderHtml(next.anchor)}"><span class="pdfdesk-reading-next-label">下一节 <strong>${renderLabel(sectionTitleOf(next))}</strong></span><span class="pdfdesk-reading-next-go">继续阅读</span></a>`
     const lastAddress = lastCardAddressOf(inner)
-    const seamAfter = bridge && lastAddress !== '' ? reflectionSeamAfterHtml(lastAddress) : ''
-    // The section's own address rides a hidden marker rather than a new
-    // attribute on the `<section>`: the wrapper markup stays exactly as the
-    // reader shell's tests and rules expect it.
-    const addressMarker = entry.address === ''
-      ? ''
-      : `<span hidden data-pdfdesk-section-address="${escapeReaderHtml(entry.address)}"></span>\n`
-    pieces.push(`<section class="pdfdesk-reading-section${current ? ' is-current' : ' is-off'}" data-pdfdesk-section="${escapeReaderHtml(entry.anchor)}" data-reader-index="${indexVisible}">\n${addressMarker}${inner}\n${seamAfter}\n${nextHtml}\n</section>`)
+    // A section without a visible card still gets its own seam at the foot,
+    // anchored to the section address: the projection degrades that anchor to
+    // the end of the same section, so every section can hold a reflection.
+    const seamAnchor = lastAddress !== '' ? lastAddress : entry.address
+    const seamAfter = bridge && seamAnchor !== '' ? reflectionSeamAfterHtml(seamAnchor) : ''
+    pieces.push(`<section class="pdfdesk-reading-section${current ? ' is-current' : ' is-off'}" data-pdfdesk-section="${escapeReaderHtml(entry.anchor)}" data-reader-index="${indexVisible}">\n${inner}\n${seamAfter}\n${nextHtml}\n</section>`)
   }
 
   const items = visible.map((entry, index) => {
@@ -295,7 +294,7 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
     </li>`
   }).join('\n')
 
-  const reading = `<div class="pdfdesk-reader" data-pdfdesk-reader data-reader-mode="section" data-reader-nav="closed" data-note-view="${view}" data-note-host="compact">
+  const reading = `<div class="pdfdesk-reader" data-pdfdesk-reader data-reader-mode="section" data-reader-nav="closed" data-note-view="${view}" data-note-host="compact" data-reflection-add="off">
   <div class="pdfdesk-reader-bar" data-reader-bar>
     <div class="pdfdesk-reader-bar-left">
       <button type="button" data-tip="打开或收起本章目录" class="pdfdesk-reader-drawer-toggle" data-reader-action="nav" aria-controls="pdfdesk-reader-nav" aria-expanded="false">目录</button>
@@ -303,7 +302,7 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
     </div>
     <span class="pdfdesk-reader-position" data-reader-position aria-live="polite">第 1 / ${visible.length} 节</span>
     <div class="pdfdesk-reader-tools">
-      ${bridge ? '<button type="button" class="pdfdesk-reader-reflection" data-reader-action="reflection-new" data-tip="在本节末尾写一条我的感悟">我的感悟</button>' : ''}
+      ${bridge ? '<button type="button" class="pdfdesk-reader-reflection" data-reader-action="reflection-add-mode" aria-pressed="false" data-tip="添加我的感悟卡片：显示可点击的虚线接缝">我的感悟</button>' : ''}
       <div class="pdfdesk-reader-doc" data-reader-doc-controls role="group" aria-label="笔记范围" hidden>
         <button type="button" data-tip="显示整章笔记，包括被隐藏或删除的卡片" data-reader-view="full" aria-pressed="${view === 'full' ? 'true' : 'false'}">全部</button>
         <button type="button" data-tip="只显示保留下来的卡片，不显示被隐藏或删除的内容" data-reader-view="polished" aria-pressed="${view === 'polished' ? 'true' : 'false'}">节选</button>
@@ -456,30 +455,35 @@ const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-1
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection > .pdfdesk-co-title { --co-ink: color-mix(in srgb, var(--note-link) 62%, var(--note-text)); color: var(--co-ink); border-bottom-color: color-mix(in srgb, var(--co-ink) 24%, transparent); }
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection > .pdfdesk-co-title::before { background: var(--co-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--co-ink) 14%, transparent); }
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection.pdfdesk-reflection--deleted { opacity: .62; }
-.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-reflection-actions { display: flex; flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-top: 6px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-reflection-actions { display: flex; flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-end; gap: 2px; margin-top: 8px; }
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-reflection-source { display: none !important; }
-.pdfdesk-has-reader .pdfdesk-reflection-seam { position: relative; display: flex; align-items: center; justify-content: center; min-height: 18px; margin: 2px 0; }
-.pdfdesk-has-reader .pdfdesk-reflection-seam::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed color-mix(in srgb, var(--note-text) 14%, transparent); opacity: .55; }
-.pdfdesk-has-reader .pdfdesk-reflection-add { position: relative; z-index: 1; appearance: none; height: 22px; margin: 0; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--note-text) 16%, transparent); border-radius: 999px; background: var(--note-bg); color: var(--note-text-sub); font: inherit; font-size: 11px; line-height: 1; white-space: nowrap; cursor: pointer; opacity: .38; transition: opacity .15s ease; }
-.pdfdesk-has-reader .pdfdesk-reflection-seam:hover .pdfdesk-reflection-add, .pdfdesk-has-reader .pdfdesk-reflection-add:focus-visible { opacity: 1; }
-.pdfdesk-has-reader .pdfdesk-reflection-seam:hover::before { opacity: 1; }
+.pdfdesk-has-reader .pdfdesk-reflection-seam { margin: 4px 0; }
+.pdfdesk-has-reader .pdfdesk-reflection-add { position: relative; appearance: none; display: flex; align-items: center; justify-content: center; width: 100%; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--note-text-sub); font: inherit; cursor: pointer; opacity: .55; transition: opacity .15s ease, color .15s ease; }
+.pdfdesk-has-reader .pdfdesk-reflection-add::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed color-mix(in srgb, currentColor 45%, transparent); }
+.pdfdesk-has-reader .pdfdesk-reflection-plus { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--note-bg); color: inherit; font-size: 16px; font-weight: 400; line-height: 1; }
+.pdfdesk-has-reader .pdfdesk-reflection-add:hover, .pdfdesk-has-reader .pdfdesk-reflection-add:focus-visible { opacity: 1; color: var(--note-link); }
+.pdfdesk-has-reader .pdfdesk-reflection-add:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
 @media (hover: none) { .pdfdesk-has-reader .pdfdesk-reflection-add { opacity: .75; } }
+.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-reflection-seam { display: none; }
+.pdfdesk-has-reader .pdfdesk-reader[data-reflection-add="on"] .pdfdesk-reflection-seam { display: block; }
+.pdfdesk-has-reader .pdfdesk-reader-bar button.pdfdesk-reader-reflection[aria-pressed="true"] { background: color-mix(in srgb, var(--note-link) 13%, transparent); color: var(--note-link); font-weight: 650; }
 .pdfdesk-reflection-editor { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 24px; background: color-mix(in srgb, var(--note-heading) 36%, transparent); }
 .pdfdesk-reflection-editor[hidden] { display: none; }
-.pdfdesk-reflection-editor-card { box-sizing: border-box; width: min(640px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 18px 20px; border: 1px solid var(--note-border); border-radius: 14px; background: var(--note-bg); color: var(--note-text); box-shadow: 0 18px 60px color-mix(in srgb, var(--note-heading) 20%, transparent); }
+.pdfdesk-reflection-editor-card { box-sizing: border-box; width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 16px 20px; border: 1px solid var(--note-border); border-radius: 12px; background: var(--note-bg); color: var(--note-text); box-shadow: 0 10px 30px color-mix(in srgb, var(--note-heading) 16%, transparent); }
 .pdfdesk-reflection-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.pdfdesk-reflection-editor-head strong { font-size: 15px; font-weight: 650; }
-.pdfdesk-reflection-editor-head button { appearance: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--note-text-sub); font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+.pdfdesk-reflection-editor-head strong { font-size: 16px; font-weight: 650; }
+.pdfdesk-reflection-editor-head button { appearance: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--note-text-sub); font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
 .pdfdesk-reflection-editor-head button:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); }
-.pdfdesk-reflection-editor-hint { margin: 0 0 10px; color: var(--note-text-sub); font-size: 12px; line-height: 1.6; }
-.pdfdesk-has-reader .pdfdesk-reflection-input { display: block; box-sizing: border-box; width: 100%; min-height: 200px; padding: 12px 14px; border: 1px solid var(--note-border-strong); border-radius: 10px; background: var(--note-bg); color: var(--note-text); font: inherit; font-size: 14px; line-height: 1.7; resize: vertical; }
-.pdfdesk-has-reader .pdfdesk-reflection-input:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+.pdfdesk-reflection-editor-hint { margin: 0 0 12px; color: var(--note-text-sub); font-size: 12px; line-height: 1.6; }
+.pdfdesk-reflection-input { display: block; box-sizing: border-box; width: 100%; min-height: 200px; padding: 12px; border: 1px solid var(--note-border-strong); border-radius: 10px; background: var(--note-bg); color: var(--note-text); font: inherit; font-size: 14px; line-height: 1.7; resize: vertical; }
+.pdfdesk-reflection-input:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
 .pdfdesk-reflection-editor-error { margin: 8px 0 0; color: color-mix(in srgb, #a24545 75%, var(--note-text)); font-size: 12px; }
 .pdfdesk-reflection-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .pdfdesk-reflection-editor-actions button { appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 13px; border: 1px solid var(--note-border); border-radius: 8px; background: transparent; color: var(--note-text); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
 .pdfdesk-reflection-editor-actions button[data-reflection-save] { border-color: color-mix(in srgb, var(--note-link) 40%, transparent); background: color-mix(in srgb, var(--note-link) 12%, transparent); color: var(--note-link); font-weight: 650; }
 .pdfdesk-reflection-editor-actions button[data-reflection-delete] { margin-right: auto; color: color-mix(in srgb, #a24545 75%, var(--note-text)); }
 .pdfdesk-reflection-editor-actions button:disabled { opacity: .55; cursor: default; }
+.pdfdesk-reflection-editor [hidden] { display: none !important; }
 
 @media (max-width: 1080px) {
   .pdfdesk-has-reader .pdfdesk-reader { padding: 16px 16px 72px; }
@@ -1204,23 +1208,12 @@ const NOTE_READER_SCRIPT = `(function () {
     reflectionParts.hint.textContent = '正在保存…';
     postReflectionMessage(payload);
   }
-  function openNewReflectionAtSection() {
-    var section = sections[current] || null;
-    var anchor = '';
-    if (section !== null) {
-      var cards = section.querySelectorAll('.pdfdesk-co[data-pdfdesk-address]:not(.pdfdesk-co--anchor)');
-      for (var index = cards.length - 1; index >= 0; index -= 1) {
-        var candidate = cards[index].getAttribute('data-pdfdesk-address') || '';
-        if (CARD_ADDRESS.test(candidate)) { anchor = candidate; break; }
-      }
-      if (anchor === '') {
-        var addressMarker = section.querySelector('[data-pdfdesk-section-address]');
-        var sectionAddress = addressMarker === null ? '' : (addressMarker.getAttribute('data-pdfdesk-section-address') || '');
-        if (CARD_ADDRESS.test(sectionAddress)) anchor = sectionAddress;
-      }
+  function setReflectionAddMode(on) {
+    root.setAttribute('data-reflection-add', on === true ? 'on' : 'off');
+    var buttons = root.querySelectorAll('[data-reader-action="reflection-add-mode"]');
+    for (var index = 0; index < buttons.length; index += 1) {
+      buttons[index].setAttribute('aria-pressed', on === true ? 'true' : 'false');
     }
-    if (anchor === '') return;
-    openReflectionEditor({ anchor: anchor, position: 'after' });
   }
   document.addEventListener('click', function (event) {
     var target = event.target;
@@ -1465,7 +1458,11 @@ const NOTE_READER_SCRIPT = `(function () {
     var action = target.closest('[data-reader-action]');
     if (action === null) return;
     var name = action.getAttribute('data-reader-action');
-    if (name === 'reflection-new') { event.preventDefault(); openNewReflectionAtSection(); return; }
+    if (name === 'reflection-add-mode') {
+      event.preventDefault();
+      setReflectionAddMode(root.getAttribute('data-reflection-add') !== 'on');
+      return;
+    }
     if (name === 'nav') { event.preventDefault(); setNav(root.getAttribute('data-reader-nav') !== 'open'); return; }
     if (name === 'close-nav') { setNav(false); return; }
     if (name === 'home') { event.preventDefault(); showHome(); return; }

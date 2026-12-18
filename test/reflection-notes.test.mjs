@@ -266,8 +266,30 @@ ok('the source editor text is in the hidden textarea, escaped',
 ok('the page carries before seams for anchor cards and an after seam at the section foot',
   /class="pdfdesk-reflection-add" data-pdfdesk-reflection-add="before" data-pdfdesk-reflection-anchor="thm-ex-1.1"/u.test(html)
   && /class="pdfdesk-reflection-add" data-pdfdesk-reflection-add="after" data-pdfdesk-reflection-anchor="[^"]+"/u.test(html))
-ok('the top bar has one 我的感悟 entry',
-  html.includes('data-reader-action="reflection-new"') && html.includes('>我的感悟</button>'))
+ok('a seam is a thin dashed line with a centered +, not a text pill button',
+  html.includes('<span class="pdfdesk-reflection-plus" aria-hidden="true">+</span></button>')
+  && !html.includes('>＋ 我的感悟</button>')
+  && html.includes('.pdfdesk-doc .pdfdesk-reflection-add::before {')
+  && html.includes('border-top: 1px dashed color-mix(in srgb, currentColor 45%, transparent);')
+  && html.includes('.pdfdesk-doc .pdfdesk-reflection-plus')
+  && NOTE_READER_CSS.includes('.pdfdesk-has-reader .pdfdesk-reflection-plus')
+  && NOTE_READER_CSS.includes('border-top: 1px dashed color-mix(in srgb, currentColor 45%, transparent);'))
+ok('the top bar has one 我的感悟 toggle that starts in the off state',
+  html.includes('data-reader-action="reflection-add-mode" aria-pressed="false"')
+  && html.includes('>我的感悟</button>') && html.includes('data-reflection-add="off"')
+  && !html.includes('reflection-new'))
+ok('the seams stay hidden until the top-bar toggle turns add mode on',
+  NOTE_READER_CSS.includes('.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-reflection-seam { display: none; }')
+  && NOTE_READER_CSS.includes('.pdfdesk-has-reader .pdfdesk-reader[data-reflection-add="on"] .pdfdesk-reflection-seam { display: block; }')
+  && NOTE_READER_CSS.includes('button.pdfdesk-reader-reflection[aria-pressed="true"]')
+  && NOTE_READER_SCRIPT.includes("setAttribute('data-reflection-add', on === true ? 'on' : 'off')")
+  && NOTE_READER_SCRIPT.includes("name === 'reflection-add-mode'")
+  && NOTE_READER_SCRIPT.includes('setReflectionAddMode(root.getAttribute'))
+ok('a seam explains itself on hover and carries no visible text beyond +',
+  html.includes('data-tip="在这张卡片上方写一条我的感悟"')
+  && html.includes('aria-label="在这张卡片上方写一条我的感悟"')
+  && html.includes('data-tip="在本节末尾写一条我的感悟"')
+  && !html.includes('＋ 我的感悟'))
 ok('the editor overlay and save/delete controls live in the page script',
   NOTE_READER_SCRIPT.includes('data-reflection-editor')
   && NOTE_READER_SCRIPT.includes('data-reflection-save')
@@ -282,6 +304,12 @@ ok('the page script validates empty markdown and sends the anchor/position/op',
 ok('the saved-page CSS hides seams/actions/editor in print',
   /@media print \{[\s\S]*?\.pdfdesk-reflection-editor \{ display: none !important; \}/u.test(NOTE_READER_CSS)
   && /@media print \{[\s\S]*?\.pdfdesk-reflection-seam/u.test(NOTE_READER_CSS))
+ok('the editor overlay CSS is standalone (the overlay is appended to body, outside .pdfdesk-has-reader)',
+  NOTE_READER_CSS.includes('.pdfdesk-reflection-input { display: block; box-sizing: border-box; width: 100%; min-height: 200px;')
+  && !NOTE_READER_CSS.includes('.pdfdesk-has-reader .pdfdesk-reflection-input')
+  && !NOTE_READER_CSS.includes('.pdfdesk-has-reader .pdfdesk-reflection-editor'))
+ok('a hidden control inside the editor stays hidden (the button display rule cannot override [hidden])',
+  NOTE_READER_CSS.includes('.pdfdesk-reflection-editor [hidden] { display: none !important; }'))
 ok('the base document print CSS also hides seams, action rows and the overlay',
   /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-reflection-seam \{ display: none !important; \}/u.test(html)
   && /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-reflection-actions \{ display: none !important; \}/u.test(html)

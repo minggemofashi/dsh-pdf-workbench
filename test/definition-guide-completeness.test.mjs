@@ -164,6 +164,23 @@ ok('projecting an old half definition card shows both missing 如果 paragraphs'
   projected.markdown.includes('如果 $X$ 中每个元素都满足 $x=x$，就称 $X$ 为自反集合.')
   && projected.markdown.includes('如果 $X$ 中至少有一个元素，就称 $X$ 为非空集合.'),
   projected.markdown)
+ok('a short repaired definition stays one compact paragraph instead of one paragraph per source line',
+  projected.markdown.includes(`> ${LEAD}\n> ${IF_ONE}\n> ${IF_TWO}`)
+  && !projected.markdown.includes(`> ${LEAD}\n>\n> ${IF_ONE}`),
+  projected.markdown)
+const LONG_PREFIX = `设对象满足${'这是一段用于验证定义分段的长句，'.repeat(12)}`
+const MATH_SOURCE = {
+  ...SOURCE,
+  theorems: [{
+    id: 'def-s1-n1', kind: 'def', number: '1', title: '带公式的定义', page: 1, pageEnd: 1,
+    statement: `${LONG_PREFIX}\n\\[\na = b.\n\\]\n就称它为好对象。\n另一段从新句开始。`,
+    proofId: '',
+  }],
+}
+const mathProjection = projectNoteMarkdown(makeNotebook(PARTIAL), MATH_SOURCE, { view: 'full' })
+ok('a long definition split around display math keeps the formula in its sentence and breaks only after it is full',
+  mathProjection.includes(`> ${LONG_PREFIX}\n> \\[\n> a = b.\n> \\]\n> 就称它为好对象。\n>\n> 另一段从新句开始。`),
+  mathProjection)
 same('projection does not mutate or write back the stored notebook',
   JSON.stringify(stored), storedBefore)
 same('projection leaves the stored block text partial until a server write path repairs it',
