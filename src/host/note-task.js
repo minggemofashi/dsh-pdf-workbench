@@ -80,7 +80,7 @@ import {
 } from './note-cards.js'
 import { readNoteLog, writeNoteLog } from './note-log.js'
 import { effectiveSectionsOf, projectNoteMarkdown } from './note-projection.js'
-import { ocrAllowFor, ocrPaths, readOcrAllow } from './ocr.js'
+import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow } from './ocr.js'
 import { maskIncompletePages } from './reading-units.js'
 import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
@@ -703,18 +703,37 @@ export function noteSectionAddresses(source, section, range) {
  * @param {string} code - chapter code.
  * @returns {Promise<{ markdown: string, mtimeMs: number, qualityOk: boolean, accepted: boolean, coverage: number, needsReview: number[] } | null>} the OCR files.
  */
-async function readOcrCandidate(libraryDir, book, code) {
+async function readOcrCandidate(libraryDir, book, code, vault = null, source = '') {
   const paths = ocrPaths(libraryDir, book, code)
   let sidecar = null
+  let mtimeMs = 0
   try {
     sidecar = JSON.parse(await readFile(paths.json, 'utf8'))
   } catch {
-    return null
+    sidecar = null
+  }
+  if (isRecord(sidecar)) {
+    const info = await stat(paths.markdown).catch(() => null)
+    if (info !== null && info.isFile() && info.size > 0) {
+      mtimeMs = Math.round(info.mtimeMs)
+    } else {
+      sidecar = null
+    }
+  }
+  let markdown = sidecar === null ? null : await readFile(paths.markdown, 'utf8').catch(() => null)
+  if ((sidecar === null || typeof markdown !== 'string' || markdown.trim() === '')
+    && vault !== null && source !== '') {
+    const info = await stat(source).catch(() => null)
+    if (info !== null && info.isFile()) {
+      const durable = await loadOcrDurable(vault, libraryDir, book, code, source, { size: info.size, mtimeMs: Math.round(info.mtimeMs) })
+      if (durable.existing !== null) {
+        sidecar = durable.existing.sidecar
+        markdown = durable.existing.markdown
+        mtimeMs = Math.round(info.mtimeMs)
+      }
+    }
   }
   if (!isRecord(sidecar)) return null
-  const info = await stat(paths.markdown).catch(() => null)
-  if (info === null || !info.isFile() || info.size === 0) return null
-  const markdown = await readFile(paths.markdown, 'utf8').catch(() => null)
   if (typeof markdown !== 'string' || markdown.trim() === '') return null
   const quality = isRecord(sidecar.quality) ? sidecar.quality : {}
   const coverage = Number(quality.coverage)
@@ -729,7 +748,7 @@ async function readOcrCandidate(libraryDir, book, code) {
   const accepted = accept !== null && ocrAllowFor(accept, sidecar)
   return {
     markdown,
-    mtimeMs: Math.round(info.mtimeMs),
+    mtimeMs,
     qualityOk,
     accepted,
     coverage: Number.isFinite(coverage) ? coverage : 0,
@@ -757,7 +776,7 @@ async function readOcrCandidate(libraryDir, book, code) {
  * @param {string} code - chapter code.
  * @returns {Promise<{ ok: true, provider: 'text' | 'ocr', text: string, quality: 'ok' | 'low', mtimeMs: number, scan: boolean, needsReview?: number[] } | { ok: false, status: number, code: string, message: string }>} the choice or the refusal.
  */
-async function chooseNoteText(libraryDir, book, code) {
+async function chooseNoteText(libraryDir, book, code, vault = null, source = '') {
   const textPath = chapterTextPath(libraryDir, book, code)
   const textInfo = await stat(textPath).catch(() => null)
   let text = null
@@ -765,7 +784,7 @@ async function chooseNoteText(libraryDir, book, code) {
     const raw = await readFile(textPath, 'utf8').catch(() => null)
     if (typeof raw === 'string' && raw.trim() !== '') text = raw
   }
-  const ocr = await readOcrCandidate(libraryDir, book, code)
+  const ocr = await readOcrCandidate(libraryDir, book, code, vault, source)
   const textQuality = text === null ? 'low' : textQualityOf(text, pageCountOf(text))
   const scan = textQuality === 'low'
   const ocrUsable = ocr !== null && (ocr.qualityOk || ocr.accepted)
@@ -835,7 +854,13 @@ async function ensureTaskSource(input) {
  */
 export async function readNotePreviewSource(input) {
   const { library, book, code } = input
-  const chosen = await chooseNoteText(library.libraryDir, book, code)
+  const vault = input.vault ?? null
+  const pdfSource = typeof input.source === 'string' && input.source !== ''
+    ? input.source
+    : typeof input.chapterPdf === 'function'
+      ? await input.chapterPdf(library, book, code).catch(() => null)
+      : ''
+  const chosen = await chooseNoteText(library.libraryDir, book, code, vault, typeof pdfSource === 'string' ? pdfSource : '')
   if (chosen.ok !== true) return chosen
   const stored = await readSource(library, book, code)
   // Use a stored record only when it describes the same provider and is at
@@ -5001,7 +5026,7 @@ async function beginAbsorbTask(input) {
     return refuse(409, 'no-notebook', '这一章还没有笔记：先生成笔记，再收入答疑卡')
   }
   // 2. The address space, read-only (a preview never writes the source record).
-  const prepared = await readNotePreviewSource({ library, book, code })
+  const prepared = await readNotePreviewSource({ library, book, code, vault: input.vault ?? null, chapterPdf: input.chapterPdf })
   if (prepared.ok !== true) return prepared
   // 3. The answered card itself: one address, qa blocks only.
   const verdict = validateNotePatch({ address: requested.address, blocks: requested.blocks }, prepared.source, { knownAddresses })
@@ -5101,7 +5126,7 @@ async function beginAnswerTask(input) {
     return refuse(400, 'bad-action', '这个按钮没有对应的答案类型（walk 或 check）')
   }
   // 1. The address space, read-only: the preview never writes the source record.
-  const prepared = await readNotePreviewSource({ library, book, code })
+  const prepared = await readNotePreviewSource({ library, book, code, vault: input.vault ?? null, chapterPdf: input.chapterPdf })
   if (prepared.ok !== true) return prepared
   const address = typeof input.address === 'string' ? input.address.trim() : ''
   const meta = buildNoteIndex(prepared.source).byAddress.get(address)
@@ -5239,7 +5264,7 @@ async function beginLocateTask(input) {
   }
   // 1. The address space, read-only: the locate turn may only answer with an
   //    address this record explains, and the card is validated against it.
-  const prepared = await readNotePreviewSource({ library, book, code })
+  const prepared = await readNotePreviewSource({ library, book, code, vault: input.vault ?? null, chapterPdf: input.chapterPdf })
   if (prepared.ok !== true) return prepared
   if (buildNoteIndex(prepared.source).byAddress.size === 0) {
     return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能收入笔记卡片')

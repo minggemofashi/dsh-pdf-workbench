@@ -64,3 +64,19 @@
   - `python -m py_compile tools\pdf_ocr_embed.py` → 0；全仓 `test/*.test.mjs` → 206/206；未改路由/快照。
 - 风险／未覆盖：① 仅做了一次真实请求、单页 `finish_reason:stop`，不能代表全书各版式；返回真值可作为后续金样本。实测 2.6 秒/页，现有 10 页/批与 200 秒超时余量充足，但真实长章节未测。② 复制内容是 OCR 返回的 LaTeX 源码（`\(...\)`/`\[...\]`），不是排版后 Unicode 数学符号；用户需开启 Markdown/LaTeX 粘贴环境才能 render。③ 只保证阅读器文本抽取（PyMuPDF）与选中文本流；不同阅读器复制行为可能略有差异，未做真实阅读器鼠标拖选 E2E。④ 旧版 `china-s` 文字层（若已生成）不会自动重写；当前测试用新输出从空白 PDF 生成。⑤ 未解决 stale 层替换、笔记门禁直接读缓存、整书/分章同步、索引和书签 UI。
 - 给 CHANGELOG 的草稿：扫描 PDF 识别后，复制其中的公式得到的是连续可用的 LaTeX 源码，不再是拆开的字母和反斜杠；页码、页眉和脚注也能搜到，页面看起来完全没变。
+
+## T-20261218-16 · 隐藏文字层可刷新 + 笔记门禁/任务读取内嵌 OCR
+
+- 用户可感知：同一份 PDF 重新识别、补页或重试后，搜索/复制会使用新一版 OCR 文字，旧版隐藏文字被停用，不会新旧两份同时出现；若遇到无法安全拆卸的旧文字层，则保留旧层并明确标 `stale`，不会暗中叠加。清掉缓存后，笔记页的「为什么不能生成」提示、笔记预览/开始任务的门禁，也可从 PDF 内嵌存档恢复已付费 OCR。
+- 入口：
+  - `tools/pdf_ocr_embed.py`：`strip_previous_layer()` 按 `layer.streams` 记录的内容流 xref，只从各页 `/Contents` 数组移除本插件上一次加的流；先验证所有旧流仍存在，否则不动；`add_invisible_text_layer()` 记录新流；重写时走“移除旧层→按最新 OCR 包重建”，成功后 `layer.stale` 不再标记。无法证明归属的旧层（无 `streams`）不强行拆，继续标 `stale:true`。同字体同一基线的连续文本合并为一次 `insert_text`，一层内容流从约 791 降到约 192。
+  - `src/host/note-task.js`：`readOcrCandidate()`/`chooseNoteText()` 增加可选 `vault,source`，缓存缺失时调用 `loadOcrDurable` 并重算质量门；`readNotePreviewSource()` 接受 `vault` 与 `chapterPdf`（可解析原文路径）；absorb/answer/locate 三个内部预检也透传。
+  - `src/host/routes/notes.js`：`ocrGateReport()` 走 durable 读取并接受 `vault/source`；5 处 `readNotePreviewSource` 调用及 `startNoteTask` 调用传入 `chapterPdf`、`options.ocrVault`。旧测试不提供 `chapterPdf`/vault 时保持原行为。
+- 原因：T-14/15 已标出两个收尾缺口；用户要求继续。刷新文字层必须处理 PDF 追加历史里旧文字仍可提取的问题；笔记链路直接读缓存会让“清缓存不丢 OCR”在笔记页出现空窗。
+- 契约：无新路由/locale/依赖。内嵌 `data.layer` 加法有 `streams`；sidecar `layer` 继续是派生元数据；`startNoteTask` 输入与内部 `readNotePreviewSource` 调用增加可选 `vault`，旧调用不变。
+- 验证：
+  - `node ..\.dsh-scratch\ocr-layer-refresh-smoke.mjs`（真实 `out-real-20261218-rich.json`，假嵌入重跑不联网）→ exit 0：首次 layer blocks=16/chars=1487；替换文字后第二次 `stale:false`；PyMuPDF 抽取 `一致连续性` 已消失、新短语出现且**仅 1 次**、新公式标记存在、`int_` 连续、原页面 72dpi 渲染不变、原字节前缀保留；旧层记录的全部流被成功停用，新一层使用 192 条内容流。
+  - 同脚本分组后一层内容流 791→约 192，`ocr-rich-layer-smoke.mjs` 的首次写入、中文搜索、LaTeX 连续性、渲染不变仍 exit 0。
+  - `node test/note-html.test.mjs` → 123/123；`note-task.test.mjs` → **381/381**（全套首跑曾遇到一次 Windows 临时文件 `rename EPERM`，单独重跑及再跑全套均通过）；**全仓 `test/*.test.mjs` 复跑 206/206 文件通过**。`ocr.test` 65、`ocr-vault.test` 17、`ocr-route` 30、`ocr-prefix` 38 均过；`py_compile`、`check-routes`、`arch-snapshot` 通过。
+- 风险／未覆盖：① 重写会在 PDF 里保留不再被页引用的旧字体/旧流历史，文件随每次重识别增长（首次追加例 335KB→约 458KB；第二次约 581KB，未做垃圾回收）；② 没有 `streams` 的旧版文字层无法安全拆卸，只标 `stale`，需新生成一次或另做重写工具；③ 仍无真实阅读器鼠标拖选 E2E；④ 真实 DSH 重启与旧 OCR 真数据手测未做；⑤ 整书/分章页级同步、索引/书签 UI 仍未做。
+- 给 CHANGELOG 的草稿：重新识别一页后，PDF 里能搜到的也是新文字，不会同时翻出旧版本；清理缓存后打开笔记页，也能从 PDF 内部的 OCR 存档恢复判断和预览，不用再付一次钱。

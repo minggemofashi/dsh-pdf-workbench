@@ -136,6 +136,37 @@ def layer_placements(rect, tokens, size):
     return places, True
 
 
+def strip_previous_layer(document, prior_layer):
+    """Detach only this plugin's earlier invisible content streams.
+
+    Returns False without changing anything if any recorded stream is no
+    longer in that page's active /Contents, because then we cannot prove which
+    bytes are ours. Original content streams are never rewritten or removed.
+    """
+    streams = prior_layer.get("streams") if isinstance(prior_layer, dict) else None
+    if not isinstance(streams, dict):
+        return False
+    plans = []
+    for page in document:
+        raw = streams.get(str(page.number + 1))
+        if not isinstance(raw, list):
+            continue
+        old = {int(value) for value in raw if isinstance(value, int) or (isinstance(value, float) and value.is_integer())}
+        if not old:
+            continue
+        current = page.get_contents()
+        if not old.issubset(set(current)):
+            return False
+        keep = [xref for xref in current if xref not in old]
+        if not keep:
+            return False
+        plans.append((page, keep))
+    for page, keep in plans:
+        value = "[%s]" % " ".join("%d 0 R" % xref for xref in keep) if len(keep) > 1 else "%d 0 R" % keep[0]
+        document.xref_set_key(page.xref, "Contents", value)
+    return True
+
+
 def add_invisible_text_layer(document, package):
     """Add invisible (render mode 3) Unicode text for every rich OCR block.
 
@@ -155,6 +186,7 @@ def add_invisible_text_layer(document, package):
     applied_blocks = 0
     skipped_blocks = 0
     added_chars = 0
+    layer_streams = {}
     for page_info in data.get("pages", []):
         if not isinstance(page_info, dict):
             continue
@@ -163,6 +195,7 @@ def add_invisible_text_layer(document, package):
             continue
         page = document[number - 1]
         added_on_page = 0
+        before_streams = set(page.get_contents())
         for block in page_info.get("blocks", []):
             if not isinstance(block, dict):
                 skipped_blocks += 1
@@ -201,8 +234,23 @@ def add_invisible_text_layer(document, package):
                 if fits and len(places) > 0:
                     break
             if len(places) > 0:
-                for font, value, x, baseline in places:
-                    page.insert_text((x, baseline), value, fontname=font, fontsize=size, render_mode=3, overlay=True)
+                index = 0
+                while index < len(places):
+                    font, value, x, baseline = places[index]
+                    chunk = value
+                    end = x + fitz.get_text_length(value, fontname=font, fontsize=size)
+                    follow = index + 1
+                    while follow < len(places):
+                        next_font, next_value, next_x, next_baseline = places[follow]
+                        if next_font != font or abs(next_baseline - baseline) > 0.01 or abs(next_x - end) > 0.05:
+                            break
+                        chunk += next_value
+                        end += fitz.get_text_length(next_value, fontname=font, fontsize=size)
+                        follow += 1
+                    # One stream per contiguous same-font run instead of one
+                    # per glyph keeps the appended layer compact.
+                    page.insert_text((x, baseline), chunk, fontname=font, fontsize=size, render_mode=3, overlay=True)
+                    index = follow
                 added_on_page += 1
                 added_chars += len(text)
             else:
@@ -210,6 +258,9 @@ def add_invisible_text_layer(document, package):
         if added_on_page > 0:
             applied_pages.append(number)
             applied_blocks += added_on_page
+            new_streams = [xref for xref in page.get_contents() if xref not in before_streams]
+            if new_streams:
+                layer_streams[str(number)] = new_streams
     data["layer"] = {
         "format": 1,
         "font": "china-s+helv",
@@ -217,6 +268,7 @@ def add_invisible_text_layer(document, package):
         "blocks": applied_blocks,
         "chars": added_chars,
         "skipped": skipped_blocks,
+        "streams": layer_streams,
     }
     return package
 
@@ -273,9 +325,14 @@ def write_package(path, package_path):
             # both changes then land in one incremental revision. Layer
             # failures are recorded in `layer` and never discard paid OCR data.
             try:
-                if isinstance(prior_layer, dict) and not isinstance(package.get("data", {}).get("layer"), dict):
+                can_refresh = prior_layer is None or strip_previous_layer(document, prior_layer)
+                if can_refresh:
+                    package = add_invisible_text_layer(document, package)
+                else:
+                    # An older layer without recorded streams cannot be detached
+                    # safely in an append-only revision. Keep its searchable
+                    # text and mark it stale instead of duplicating it.
                     package.setdefault("data", {})["layer"] = {**prior_layer, "stale": True}
-                package = add_invisible_text_layer(document, package)
             except Exception as layer_error:
                 package.setdefault("data", {})["layer"] = {
                     "format": 1, "pages": [], "blocks": 0, "chars": 0,

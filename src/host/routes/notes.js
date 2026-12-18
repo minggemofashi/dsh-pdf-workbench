@@ -27,7 +27,7 @@ import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
 import { classifyIntent } from '../intent.js'
-import { ocrPaths } from '../ocr.js'
+import { loadOcrDurable, ocrPaths } from '../ocr.js'
 import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
 import { renderNoteCover } from '../note-cover.js'
 import { readNoteLog } from '../note-log.js'
@@ -270,15 +270,24 @@ async function exerciseStemForGroup(library, match, group) {
  * @param {string} code - chapter code.
  * @returns {Promise<{ pages: number, coverage: number, review: number[] } | null>} the report, or null.
  */
-async function ocrGateReport(libraryDir, book, code) {
+async function ocrGateReport(libraryDir, book, code, vault = null, source = '') {
   const paths = ocrPaths(libraryDir, book, code)
-  const raw = await readFile(paths.json, 'utf8').catch(() => null)
-  if (raw === null) return null
   let sidecar = null
-  try {
-    sidecar = JSON.parse(raw)
-  } catch {
-    return null
+  if (vault !== null && typeof source === 'string' && source !== '') {
+    const info = await stat(source).catch(() => null)
+    if (info !== null) {
+      const durable = await loadOcrDurable(vault, libraryDir, book, code, source, { size: info.size, mtimeMs: Math.round(info.mtimeMs) })
+      sidecar = durable.existing?.sidecar ?? null
+    }
+  }
+  if (sidecar === null) {
+    const raw = await readFile(paths.json, 'utf8').catch(() => null)
+    if (raw === null) return null
+    try {
+      sidecar = JSON.parse(raw)
+    } catch {
+      return null
+    }
   }
   if (sidecar === null || typeof sidecar !== 'object' || Array.isArray(sidecar)) return null
   const quality = sidecar.quality !== null && typeof sidecar.quality === 'object' ? sidecar.quality : {}
@@ -513,7 +522,7 @@ export function createNoteRoutes(context) {
       return { ok: false, status: match.code === 'unknown-chapter' ? 404 : 400, code: match.code, message: match.message }
     }
     const library = await activeLibrary()
-    const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+    const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code, chapterPdf, vault: options?.ocrVault ?? null })
     if (prepared.ok !== true) {
       // No address space, no group: the same refusal the note routes answer with,
       // under the one code this domain calls it.
@@ -1139,7 +1148,7 @@ export function createNoteRoutes(context) {
           // the preview route builds the same record in memory.
           let source = storedSource
           if (source === null) {
-            const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+            const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code, chapterPdf, vault: options?.ocrVault ?? null })
             source = prepared.ok === true ? prepared.source : null
           }
           const card = optionalRecord(record.card)
@@ -1465,6 +1474,7 @@ export function createNoteRoutes(context) {
               : {}),
             ...(kind === 'generate' && record.fillEmpty === true ? { fillEmpty: true } : {}),
             chapterPdf,
+            vault: options?.ocrVault ?? null,
             pending,
             services,
             config,
@@ -1507,7 +1517,7 @@ export function createNoteRoutes(context) {
         }
         try {
           const library = await activeLibrary()
-          const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+          const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code, chapterPdf, vault: options?.ocrVault ?? null })
           if (prepared.ok !== true) {
             fail(response, prepared.status, prepared.code, prepared.message)
             return
@@ -1624,7 +1634,7 @@ export function createNoteRoutes(context) {
           const library = await activeLibrary()
           const [notebookRead, prepared] = await Promise.all([
             readNotebook(library, match.book.id, match.chapter.code),
-            readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+            readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code, chapterPdf, vault: options?.ocrVault ?? null })
               .then(value => value, () => null),
           ])
           const source = prepared !== null && prepared !== undefined && prepared.ok === true
@@ -1666,7 +1676,10 @@ export function createNoteRoutes(context) {
             && prepared.chosen !== null && typeof prepared.chosen === 'object'
             && prepared.chosen.provider === 'ocr'
           const ocr = unavailable || ocrSource
-            ? await ocrGateReport(library.libraryDir, match.book.id, match.chapter.code)
+            ? await ocrGateReport(
+              library.libraryDir, match.book.id, match.chapter.code, options?.ocrVault ?? null,
+              typeof chapterPdf === 'function' ? (await chapterPdf(library, match.book.id, match.chapter.code)) ?? '' : '',
+            )
             : null
           const markdown = unavailable
             ? unavailableNoteMarkdown(prepared, ocr)
@@ -1878,7 +1891,7 @@ export function createNoteRoutes(context) {
           // The address space comes from the chapter source, built in memory
           // when P4b has not run yet: validating a card must never write.
           const library = await activeLibrary()
-          const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+          const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code, chapterPdf, vault: options?.ocrVault ?? null })
           if (prepared.ok !== true) {
             fail(response, prepared.status, prepared.code, prepared.message)
             return
