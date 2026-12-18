@@ -12,6 +12,7 @@
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { format } from '../../shared/locale.js'
 import { loadPdfjs } from '../../shared/pdfjs.js'
+import { request } from '../../shared/api.js'
 import { addQuoteToChat } from '../workspace/address-bridge.js'
 
 async function copyText(text) {
@@ -45,8 +46,10 @@ async function copyText(text) {
  */
 export function PdfTextSelectLayer(props) {
   const layerRef = useRef(null)
+  const rootRef = useRef(null)
   const [bar, setBar] = useState(null)
   const [status, setStatus] = useState('')
+  const [fallback, setFallback] = useState({ state: 'idle', text: '' })
 
   useEffect(() => {
     const node = layerRef.current
@@ -56,11 +59,31 @@ export function PdfTextSelectLayer(props) {
     node.replaceChildren()
     setBar(null)
     setStatus('')
+    setFallback({ state: 'idle', text: '' })
     const setup = async () => {
       const page = await props.doc.getPage(props.pageNumber)
       if (selectCancelled) return
       const textContent = await page.getTextContent()
       if (selectCancelled) return
+      const items = Array.isArray(textContent?.items) ? textContent.items : []
+      const hasPdfText = items.some(item => item !== null && typeof item === 'object'
+        && typeof item.str === 'string' && item.str.trim() !== '')
+      if (!hasPdfText) {
+        // Scanned pages have no PDF text layer: fall back to the OCR text the
+        // Host already stores for this page, shown as a selectable panel.
+        setFallback({ state: 'loading', text: '' })
+        request('POST', 'chapter-ocr', {
+          action: 'page-text', book: props.bookId, code: props.code, page: props.pageNumber,
+        }).then(payload => {
+          if (selectCancelled) return
+          const text = payload !== null && typeof payload === 'object' && typeof payload.text === 'string'
+            ? payload.text : ''
+          setFallback(text.trim() === '' ? { state: 'empty', text: '' } : { state: 'ready', text })
+        }, () => {
+          if (!selectCancelled) setFallback({ state: 'empty', text: '' })
+        })
+        return
+      }
       const lib = await loadPdfjs()
       if (selectCancelled) return
       const host = node.parentElement
@@ -100,7 +123,7 @@ export function PdfTextSelectLayer(props) {
       const target = event.target
       if (target !== null && target !== undefined && typeof target.closest === 'function'
         && target.closest('.md-pdf-text-actions') !== null) return
-      const node = layerRef.current
+      const node = rootRef.current
       const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
       if (node === null || selection === null || selection === undefined || selection.rangeCount < 1 || selection.isCollapsed) {
         setBar(null)
@@ -162,7 +185,21 @@ export function PdfTextSelectLayer(props) {
       status === '' ? null : h('span', { style: { color: 'var(--pdf-text-sub)', fontSize: '12px', padding: '0 4px' } },
         format(status === 'copied' ? 'textSelectCopied' : 'textSelectQuoted')))
 
-  return h('div', { className: 'md-pdf-text-select' },
+  const fallbackNode = fallback.state === 'idle'
+    ? null
+    : h('div', {
+      className: 'md-pdf-text-fallback',
+      role: 'region',
+      'aria-label': format('textSelect'),
+    },
+      h('div', { className: 'md-pdf-text-fallback-head' },
+        fallback.state === 'ready'
+          ? format('textSelectOcrFallback')
+          : fallback.state === 'loading' ? format('readerLoading') : format('textSelectNoText')),
+      fallback.state === 'ready' ? h('div', { className: 'md-pdf-text-fallback-body' }, fallback.text) : null)
+
+  return h('div', { className: 'md-pdf-text-select', ref: rootRef },
     h('div', { className: 'md-pdf-text-layer', ref: layerRef }),
+    fallbackNode,
     barNode)
 }

@@ -25,7 +25,7 @@ import { bodyRecord } from './shared.js'
  * (the note page's override button, 2026-12-15); it spends nothing and needs
  * no OCR service.
  */
-const ACTIONS = new Set(['start', 'status', 'cancel', 'info', 'accept'])
+const ACTIONS = new Set(['start', 'status', 'cancel', 'info', 'accept', 'page-text'])
 
 /**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
@@ -223,6 +223,39 @@ export function createOcrRoutes(context) {
           }
           await writeOcrAllow(library.libraryDir, target.match.book.id, target.match.chapter.code, existing.sidecar)
           sendJson(response, 200, { ok: true, accepted: true })
+          return
+        }
+        if (action === 'page-text') {
+          // A scanned page has no PDF text layer, so the reader's 选择文字
+          // overlay can fall back to the OCR text already stored for this page.
+          // Read-only and cheap: no OCR service or model call is involved.
+          const library = await activeLibrary()
+          const target = await resolveTarget(response, library, record.book, record.code)
+          if (target === null) return
+          const identity = {
+            size: target.info.size,
+            mtimeMs: Math.round(target.info.mtimeMs),
+            pages: target.pages,
+          }
+          const existing = (await loadOcrDurable(vault, library.libraryDir, target.match.book.id, target.match.chapter.code, target.source, identity)).existing
+          if (existing === null) {
+            fail(response, 404, 'no-sidecar', '这一章还没有 OCR 文本')
+            return
+          }
+          const page = Number(record.page)
+          if (!Number.isInteger(page) || page < 1 || page > target.pages) {
+            fail(response, 400, 'bad-page', '页码不合法')
+            return
+          }
+          const row = Array.isArray(existing.sidecar.pages)
+            ? existing.sidecar.pages.find(item => item !== null && typeof item === 'object' && Number(item.n) === page)
+            : null
+          const text = row !== null && typeof row.text === 'string' ? row.text : ''
+          if (text.trim() === '') {
+            fail(response, 404, 'no-page-text', '这一页还没有 OCR 文本')
+            return
+          }
+          sendJson(response, 200, { ok: true, page, text })
           return
         }
         if (service === null) {

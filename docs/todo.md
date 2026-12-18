@@ -2093,3 +2093,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/stores/notebook.js`（`saveReflection`/`deleteReflection`，编辑保留原 anchor）；`src/host/routes/notes.js`（`save-reflection`/`delete-reflection`）；`src/host/note-projection.js`（anchor before/after 插入、同节末尾/文档末尾降级、描述符重排、`pushDefinitionText` 定义分段）；`src/host/html-render.js` + `src/host/note-reader.js`（感悟卡、默认隐藏/顶栏切换的虚线 + 接缝、页内编辑器、编辑/删除/恢复、打印隐藏、编辑器 CSS 独立作用域与 `[hidden]` 修复）；`src/client/features/workspace/address-bridge.js` + `src/client/app/panes/reader.js`（`pdfdesk:reflection` 门禁与保存/删除后重读）。测试 `test/reflection-notes.test.mjs` 64/64、`test/definition-guide-completeness.test.mjs` 18/18。
 - 验证：全仓 `test/*.test.mjs` **218/218 通过**；`arch-snapshot`（routes=146/zh=en=1821/localStorage=53/endpoints=124）、`check-routes`、`check-keys`、`check-deps` 均 0；`build:client` 成功（client.js 3090.5 KB，`client-build` 16）；`build:host-ui` 成功（产物无 diff）；改动 JS/`client.js`/`index.js`/host 文件 `node --check` 均 0。无头 Edge（真实 c17 只读投影 + 内存样例感悟）验证明暗三档宽度、默认隐藏/按下显示、无溢出、编辑器 560/200；用户真实 DSH 窗口已确认顶栏按钮与提示、定义多段显示，并在真实窗口中修过编辑器 CSS 作用域问题。
 - 未覆盖：真实 DSH 窗口已手测保存链路（顶栏开关→细虚线 +→编辑器→保存→页面重读出现感悟卡→notebook JSON 写入，随后已恢复 c17 备份无残留）；「编辑→删除→恢复」交互链未在真实窗口点完（由真实路由 Node 端到端测试、消息门禁测试、静态渲染断言与无头 Edge 编辑态覆盖），需用户手测；写入失败重读会丢未保存 textarea；未知锚点降级到文档末尾；定义分段阈值（约 170 字）是显示层启发式，需按真实书页反馈再调。未运行既有环境 flaky 的 `host-test.mjs`。
+
+## T-20261219-01 · 「选择文字」扫描页回退 OCR 文本（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 docs/changes/next.md T-20261219-01；未 push/未发布。
+- 入口：src/host/routes/ocr.js 新增 chapter-ocr 的只读 page-text 动作；src/client/features/reader/text-select.js 在 PDF 无文字层时渲染 OCR 文本可选中面板/空态；src/client/app/theme.js fallback 样式；src/client/shared/locale.js 中英各 +2；	est/pdf-text-select.test.mjs 15/15；rch-snapshot zh=en=1823。
+- 验证：全仓 	est/*.test.mjs **218/218 通过**；rch-snapshot、check-routes 通过；client.js 3093.7 KB；host-ui 无 diff。
+- 风险：回退面板是页级 OCR 文本面板，不是原版面坐标；未 OCR 页只有空态提示；需刷新/重启后真机确认。

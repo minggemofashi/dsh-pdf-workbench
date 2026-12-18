@@ -390,3 +390,13 @@
 - 给 CHANGELOG 的草稿：
   - 笔记页可以添加「我的感悟」了：顶栏「我的感悟」打开添加模式后，卡片之间会出现细细的虚线，点中间的 `+` 就能写自己的 Markdown/公式；再点收起。写好的感悟留在对应卡片旁，不会被 AI 重写或清空，可以编辑、删除并从「全部」视图恢复；打印只保留正文与感悟本身。
   - 补齐后的定义卡不再挤成一大段，也不会被切得太碎：同一句里的公式留在同一段，句子凑够一段长度再分段，读起来更接近书里的停顿。
+
+
+## T-20261219-01 · 「选择文字」在无 PDF 文字层的扫描页回退 OCR 文本
+
+- 用户可感知：在扫描版 PDF 上点「选择文字」不再无反应：该页若有 OCR 结果，会在页内显示可原生选中、复制原文、引用到聊天的 OCR 文本面板；尚未 OCR 的页会明确提示「这一页没有可选择的文字层（扫描页尚未 OCR）」。PDF 自带文字层时仍使用原 PDF.js 透明 TextLayer 覆盖与拖选。
+- 原因：T-36 MVP 只挂 PDF.js TextLayer；用户手测的卓里奇数分二 c17 是纯扫描 PDF（PyMuPDF 读取首 0 字符、只有 image），`page.getTextContent()` 返回空 items，TextLayer 无 span 可拖选且没有任何提示。无头 Edge + 有文字层样张 PDF 隔离验证 TextLayer 可正常拖选（得到「1.1 定义」），排除 CSS/拖选逻辑问题。
+- 入口：`src/host/routes/ocr.js` 的 `/pdfdesk/chapter-ocr` 新增只读动作 `page-text`（读取 durable OCR sidecar 的指定页 `pages[].text`，不调模型、不扣费）；`src/client/features/reader/text-select.js` 在 `getTextContent()` 的 items 为空时调用该动作，渲染 `.md-pdf-text-fallback` 可选中面板或空态提示；`src/client/app/theme.js` 增加 fallback 面板样式（全部使用带 `--dsw-*` 回退的 `--pdf-*` tokens）；`src/client/shared/locale.js` 中英各 +2 个键（`textSelectNoText`、`textSelectOcrFallback`），`test/arch/snapshot.json` 更新为 zh=en=1823。`test/pdf-text-select.test.mjs` 扩为 15/15。
+- 验证：`node test/pdf-text-select.test.mjs` 15/15；`test/ocr-route.test.mjs` 31/31；`test/ocr.test.mjs` 65/65；`test/theme-scope.test.mjs` 17 checks；`test/note-reader.test.mjs` 65/65；`test/client-modules.test.mjs` 9；`test/client-build.test.mjs` 16；全仓 `test/*.test.mjs` **218/218 通过**；`arch-snapshot` 通过（routes=146/zh=en=1823/localStorage=53/endpoints=124）；`check-routes` 通过；`npm run build:client` 重建 **3093.7 KB**；`npm run build:host-ui` 通过（产物无 diff）。
+- 风险／未覆盖：回退面板使用 OCR sidecar 的 page text（含 Markdown/LaTeX），按页级显示、不是原版面坐标对齐；没有 OCR sidecar 的扫描页只能看到空态提示；本次未再次在真实 DSH 窗口手测 c17 的回退面板，需刷新/重启后确认。新增 locale 键已同步快照，仅本地提交、未 push/未发布。
+- 给 CHANGELOG 的草稿：扫描版 PDF 现在也能用「选择文字」选中该页已识别的 OCR 文本，复制或引用到聊天；还没有 OCR 的页面会明确告诉你原因，不再点了没反应。

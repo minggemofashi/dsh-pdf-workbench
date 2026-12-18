@@ -99,6 +99,20 @@ ok('the text layer CSS is transparent, user-selectable, and uses project theme t
   && themeText.includes('.md-pdf-text-layer ::selection')
   && themeText.includes('var(--dsw-alias-brand-primary)')
   && !themeText.includes('.md-pdf-text-layer { color: #'))
+ok('a scanned page (no PDF text) falls back to its stored OCR text in a selectable panel',
+  layerText.includes("request('POST', 'chapter-ocr'")
+  && layerText.includes("action: 'page-text'")
+  && layerText.includes('hasPdfText')
+  && layerText.includes('md-pdf-text-fallback')
+  && layerText.includes("format('textSelectOcrFallback')")
+  && layerText.includes("format('textSelectNoText')")
+  && themeText.includes('.md-pdf-text-fallback {')
+  && themeText.includes('user-select: text'))
+ok('the scanned-page fallback and empty-state copy exist in both languages',
+  typeof zh.textSelectNoText === 'string' && zh.textSelectNoText !== ''
+  && typeof en.textSelectNoText === 'string' && en.textSelectNoText !== ''
+  && typeof zh.textSelectOcrFallback === 'string' && zh.textSelectOcrFallback !== ''
+  && typeof en.textSelectOcrFallback === 'string' && en.textSelectOcrFallback !== '')
 ok('the UI label is localized in both tables, and the new keys exist in zh and en',
   zh.textSelect === '选择文字' && en.textSelect === 'Select text'
   && zh.textSelectCopy === '复制原文' && en.textSelectCopy === 'Copy text'
