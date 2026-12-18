@@ -2656,7 +2656,7 @@ ok('a rerun fills missing classes without duplicating the first block',
   const prompt = harness.state.messages.length === 1 ? harness.state.messages[0].content[0].text : ''
   ok('the answer prompt is the derived 条目, not the chapter',
     prompt.includes('条目：定理 1.1') && prompt.includes('对任意集合 A')
-    && prompt.includes('取 $A=\\{1\\}$') && prompt.includes('一条链'), prompt.slice(0, 400))
+    && prompt.includes('取 $A=\\{1\\}$') && prompt.includes('连续的教材式叙述'), prompt.slice(0, 400))
   const card = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1')
   const walks = card.blocks.filter(block => block.type === 'walk')
   ok('the answer lands as one walk block under the card',
@@ -2833,21 +2833,17 @@ ok('a rerun fills missing classes without duplicating the first block',
     && walk.prompt.includes('围栏外不要写任何字')
     && !walk.prompt.includes('只写一段连续的文字'), walk.prompt.slice(0, 900))
   ok('the walk prompt uses the textbook proof as the skeleton and forbids tools or a fresh proof',
-    walk.prompt.includes('书本证明') && walk.prompt.includes('以它为骨架')
-    && walk.prompt.includes('不要重新证明') && walk.prompt.includes('不需要调用任何工具')
-    && walk.prompt.includes('原文已经完整给出'), walk.prompt.slice(0, 900))
-  ok('the walk prompt fixes the steps schema: 3–5 steps, a ≤12-char title and a 1–3 sentence body',
-    walk.prompt.includes('"steps"') && walk.prompt.includes('"title"') && walk.prompt.includes('"body"')
-    && walk.prompt.includes('3–5 步') && walk.prompt.includes('≤12 字')
-    && walk.prompt.includes('1–3 句')
-    && !walk.prompt.includes('3–6 个短段'), walk.prompt.slice(0, 1000))
-  ok('the walk prompt caps all bodies at 200 Chinese characters with formulas excluded',
-    walk.prompt.includes('≤200 字') && walk.prompt.includes('公式不计')
-    && walk.prompt.includes('短句') && walk.prompt.includes('口语')
-    && walk.prompt.includes('每句自足'), walk.prompt.slice(0, 1200))
-  ok('the walk prompt keeps one chain, the worked numbers and the return to the general case',
-    walk.prompt.includes('一条链') && walk.prompt.includes('把例子算到底')
-    && walk.prompt.includes('最后一步回到一般情形')
+    walk.prompt.includes('书本证明') && walk.prompt.includes('为骨架')
+    && walk.prompt.includes('不要改换证明') && walk.prompt.includes('不要调用工具读取文件或联网'), walk.prompt.slice(0, 900))
+  ok('the walk prompt asks for one continuous proof instead of numbered step boxes',
+    walk.prompt.includes('"proof"') && !walk.prompt.includes('"steps"')
+    && walk.prompt.includes('连续的教材式叙述') && walk.prompt.includes('不要编号步骤')
+    && walk.prompt.includes('不要每步小标题'), walk.prompt.slice(0, 1000))
+  ok('the walk prompt drops the 200-char/step-caps and allows necessary explanation',
+    walk.prompt.includes('不再硬压成 200 字或固定句数') && walk.prompt.includes('必要的动机和关键转折')
+    && walk.prompt.includes('每句话要自足'), walk.prompt.slice(0, 1200))
+  ok('the walk prompt anchors to the given real example and forbids inventing one',
+    walk.prompt.includes('给定的真实例子') && walk.prompt.includes('不要自造一个与原文无关的例子')
     && walk.prompt.includes('$$…$$'), walk.prompt.slice(0, 1200))
   ok('the walk prompt carries the 条目, the 原文 and the card example',
     walk.prompt.includes('定理 1.1') && walk.prompt.includes(entry.statement)

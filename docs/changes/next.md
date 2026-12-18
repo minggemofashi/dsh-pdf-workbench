@@ -343,3 +343,12 @@
   - `npm.cmd run build:client` → exit 0（3087.0 KB）；`node test/client-build.test.mjs` → exit 0（16 checks）；全仓 `test/*.test.mjs`：**216/216 文件通过**，exit 0。`node scripts/arch-snapshot.mjs` 初次报告 locale 新增 5 个键，按流程 `--write` 后重新校验 exit 0（routes=146/zh=en=1821/localStorage=53/endpoints=124）；`node scripts/check-routes.mjs` exit 0；`node --check` 所有改动 JS + `client.js`/`index.js` exit 0；仓库外 check-keys/check-deps exit 0。
 - 风险／未覆盖：① **没有真实浏览器/真实 PDF 交互手测**：透明 TextLayer 的 span 对齐、中文字体、选区几何和浮动条位置都依赖实际 PDF.js 渲染，需要用真实扫描/文字版 PDF 手测；坐标按父容器宽度测量，1px 边框/缩放可能有轻微偏差。② MVP 只保证一页内选择；跨页拖选、双栏/表格精确阅读顺序、旋转页、旧坏 OCR 隐藏层/重复文字层不处理；`canSelectText` 排除了译文/产物，其他页面回退不变。③ TextLayer 选中的通常是 PDF 内嵌 Unicode 文字层，**不一定能保留 LaTeX**；扫描页隐藏 OCR 层也没有“OCR 近似选区”标记/质量提示，复杂公式选字可能错位，需后续处理。④ 未实现一键“引用到笔记/我的感悟”，目前路径是「复制原文」再粘贴（聊天引用已带 excerpt；笔记自动插入留到 T-37/后续）；⑤ 没有新增页面级回归 GUI 截图；构建与单测仅证明静态接线和纯数据。
 - 给 CHANGELOG 的草稿：阅读原文 PDF 时可以打开新的「选择文字」工具，直接拖选并复制页面里的字母、公式和段落，也可把选区引用到答疑；引用会一并把选中的原文交给 AI，不再只靠页码查找。
+
+## T-20261218-35（阶段 1/2，进行中）· “按例子的证明”改为连续教材式证明正文
+
+- 用户可感知（已完成部分）：新生成的“按例子的证明”不再被要求切成 3–5 个编号步骤/折叠小框，也不硬压 200 字；提示词要求围绕给定真实例子写一段连续的教材式证明，讲清动机、关键转折、估计与一般结论。渲染层接受新的 `{"proof":"连续 Markdown 证明"}` 围栏并作为单层正文输出；旧 `steps` JSON 仍按旧步骤框兼容显示。
+- 入口：`src/host/note-task.js` 的 `answerTaskPrompt()` walk 文案与 schema；`src/host/html-render.js` 的 `renderWalkFence()`（优先读取 `proof`，不满足长度/形状时回落旧 `parseWalkSteps`）。`test/note-task.test.mjs` 中 5 组旧步骤 schema/200 字提示断言按已确认 after 方向更新。
+- 原因：旧提示词同时要求“完整证明、不跳步、3–5 个带标题步骤、≤200 字、口语短句”，渲染又给每步一个 `<details>` 小框，实际变成与例子脱节的电报式清单；用户已确认 after 样张（真实例 3 锚点＋连续叙述）。
+- 契约：`pdfdesk-walk` 围栏新增 `proof` 字段（加法，旧 `steps` 保留兼容）；对外路由/locale/存储键未动。`client.js` 未改。
+- 验证（阶段）：`node test/note-task.test.mjs` → exit 0（381/381）；`node test/html-render.test.mjs` → exit 0（568）；全仓 `test/*.test.mjs` → **216/216** 文件通过；`node --check` 两个 Host 文件 exit 0。
+- 尚未完成（不能宣告 T-35 完成）：① 真实例子锚定——当前 startAnswer 仍只从同 address 的 guide-card fields.example 取例子，通常为空时提示“不要自造”但还不能从本章真实 example 卡候选选择并保存全文/来源；② 新 `proof` 围栏的专门渲染/取消/打印安全测试；③ 未改旧卡数据或重生成真实卡，也未调用真实模型。下一轮补齐后更新本记录。

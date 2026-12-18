@@ -1993,6 +1993,19 @@ function parseWalkSteps(content) {
  * @returns {string} HTML.
  */
 function renderWalkFence(token, md, env) {
+  // T-20261218-35: the new answer is one continuous proof. Older generated
+  // answers keep the legacy steps JSON and its step foldout untouched.
+  try {
+    const spec = JSON.parse(String(token.content))
+    if (spec !== null && typeof spec === 'object' && typeof spec.proof === 'string' && spec.proof.trim() !== '') {
+      const proof = spec.proof.trim()
+      if (proof.length <= WALK_BODY_LIMIT * 4) {
+        return `<div class="pdfdesk-co pdfdesk-co--proof"><div class="pdfdesk-walk pdfdesk-walk-prose">${md.render(proof, env)}</div></div>\n`
+      }
+    }
+  } catch {
+    // Fall through to the legacy parser and its bad-fence fallback.
+  }
   const steps = parseWalkSteps(token.content)
   if (steps === null) {
     return `<pre class="pdfdesk-walk-bad"><code>${escapeHtml(String(token.content).trimEnd())}</code></pre>\n`
