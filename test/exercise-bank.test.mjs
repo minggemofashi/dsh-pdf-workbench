@@ -457,6 +457,23 @@ ok('saving a bank view reports home/question/tab plus pending auto-before signat
   BANK_SCRIPT.includes("type: 'pdfdesk:bank-view'") && BANK_SCRIPT.includes("message.type === 'pdfdesk:restore-bank-view'")
   && BANK_SCRIPT.includes('beforeSame: state.pendingAutoBefore') && BANK_SCRIPT.includes('beforeSteps: state.pendingAutoBefore')
   && BANK_SCRIPT.includes('function applyRemoteView(view, announce)'))
+ok('the question toolbar adds 导出 PDF beside the two existing print buttons, in the same button group',
+  docBody.includes('class="bank-printbtns" role="group" aria-label="打印与导出"')
+  && docBody.indexOf('data-bank-print-all') < docBody.indexOf('data-bank-print-current')
+  && docBody.indexOf('data-bank-print-current') < docBody.indexOf('data-bank-export-pdf')
+  && docBody.includes('data-bank-export-pdf title="导出整份习题为带文本层的 PDF（使用本机 Edge/Chrome）">导出 PDF</button>'))
+ok('the export button posts to its parent and restores its label from the result message',
+  BANK_SCRIPT.includes('function exportPdf(button)') && BANK_SCRIPT.includes("type: 'pdfdesk:artifact-export-pdf'")
+  && BANK_SCRIPT.includes('pdfdesk:artifact-export-pdf-result') && BANK_SCRIPT.includes('function finishExport(message)')
+  && BANK_SCRIPT.includes("button.textContent = '正在生成 PDF…'") && BANK_SCRIPT.includes("button.disabled = true")
+  && BANK_SCRIPT.includes("button.disabled = false") && BANK_SCRIPT.includes('导出失败，重试'))
+const printOnly = await renderExerciseBankHtml(MARKDOWN, { ...OPTIONS, print: 'all', inlineFonts: false })
+ok('the export page is static and prints every question with its complete answer, without the reader script',
+  printOnly.includes('data-print="all"') && printOnly.includes('data-print-tab="all"')
+  && printOnly.includes('data-bank-question="0"') && printOnly.includes('data-bank-question="2"')
+  && printOnly.includes('由环的定义直接得到。') && printOnly.includes('data-bank-panel="answer"')
+  && !printOnly.includes('function printAll()') && !printOnly.includes('data-bank-export-pdf-result')
+  && !printOnly.includes('pdfdesk:bank-view') && !printOnly.includes('pdfdesk:artifact-export-pdf'))
 
 /* ------------------------------------------------------ multi-galaxy pages */
 const many = Array.from({ length: 11 }, (_, index) => `## 第 ${index + 1} 题\n\n::: stmt\n第 ${index + 1} 题的题干。\n:::\n`).join('\n')

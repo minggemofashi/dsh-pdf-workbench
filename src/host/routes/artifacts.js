@@ -13,8 +13,9 @@ import { dirname, join } from 'node:path'
 import { artifactFilePath, chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, MAX_ARTIFACT_BYTES, productsInListing, readArtifact, readArtifactText } from '../artifacts.js'
 import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { parseScaffold, readScaffold, scaffoldNameOf, SCAFFOLD_FORMAT, SCAFFOLD_MODES, SCAFFOLD_STEPS_MAX, SCAFFOLD_TITLE_MAX } from '../artifact-scaffold.js'
+import { htmlToPdf } from '../chromium-pdf.js'
 import { revealInFileManager } from '../exports.js'
-import { fail, isSameOrigin, sendJson } from '../http.js'
+import { fail, isSameOrigin, sendBytes, sendJson } from '../http.js'
 import { renderMarkdownHtml } from '../html-render.js'
 import { catalogNameOf, ensureCatalogGalaxy, readCatalog } from '../exercise-catalog.js'
 import { renderExerciseBankHtml } from '../exercise-bank.js'
@@ -69,8 +70,11 @@ const HTML_META_FORMAT = 1
  * moves the five-slot stars to the question header. A page rendered by 22
  * still has the answer folded inside the statement and is rendered again on
  * its next open.
+ * 25 (2026-12-18) adds the textbook exercise page's 「导出 PDF」 control to the
+ * existing print button group. A page rendered by 24 keeps the old toolbar and
+ * is rendered again on its next open; old files are never edited in place.
  */
-const HTML_RENDERER_VERSION = 24
+const HTML_RENDERER_VERSION = 25
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
@@ -431,10 +435,12 @@ async function headingAnchorsFor(library, book, chapter, markdownName, markdown,
  * @param {object} book - catalog book row.
  * @param {object} chapter - catalog chapter row.
  * @param {string[]} sources - Markdown file names in priority order.
- * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, the source identity and both optional sidecar identities, or why it failed.
+ * @param {{ print?: string }} [options] - `print: 'all'` renders the static print-only page used by PDF export.
+ * @returns {Promise<{ ok: true, html: string, kind: 'bank' | 'document', source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, its renderer kind, the source identity and both optional sidecar identities, or why it failed.
  */
-export async function renderArtifactHtml(library, book, chapter, sources) {
+export async function renderArtifactHtml(library, book, chapter, sources, options = {}) {
     const dir = chapterArtifactDir(library, book.id, chapter.code)
+    const printAll = options !== null && typeof options === 'object' && options.print === 'all'
     for (const markdownName of sources) {
       const source = await readArtifactText(library, book, chapter, markdownName)
       if (source.ok !== true) {
@@ -492,6 +498,7 @@ export async function renderArtifactHtml(library, book, chapter, sources) {
           chapterTitle: chapter.title ?? chapter.code,
           chapterCode: chapter.code,
           groupLabel,
+          print: printAll ? 'all' : '',
         })
         : await renderMarkdownHtml(source.text, {
           title: `${book.id} / ${chapter.code} / ${markdownName}`,
@@ -510,6 +517,7 @@ export async function renderArtifactHtml(library, book, chapter, sources) {
       return {
         ok: true,
         html,
+        kind: isBank ? 'bank' : 'document',
         source: identity,
         scaffold: scaffoldInfo === null ? null : { size: scaffoldInfo.size, mtimeMs: Math.round(scaffoldInfo.mtimeMs) },
         catalog: catalogInfo === null ? null : { size: catalogInfo.size, mtimeMs: Math.round(catalogInfo.mtimeMs) },
@@ -814,6 +822,67 @@ export function createArtifactRoutes(context) {
           fail(response, 500, 'artifact-html-failed', String(error && error.message ? error.message : error))
         }
         return
+      },
+    },
+    {
+      // The textbook exercise bank's 「导出 PDF」. It is the same local headless
+      // Chromium path as a general question set: render a static print-only
+      // page (all questions, answers and existing break-downs, no star-map or
+      // toolbar script), then print that to PDF with embedded text. Ordinary
+      // Markdown products are not exercise banks and are refused here; their
+      // existing reading/printing paths stay unchanged.
+      path: `${PREFIX}/artifact-pdf`,
+      async handler(request, response) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        const body = await mutationBody(request, response)
+        if (body === undefined) return
+        const record = bodyRecord(body)
+        const requested = htmlNameOf(record.name)
+        if (requested === null) {
+          fail(response, 400, 'bad-name', '只有教材习题的 .md / .markdown 产物可以导出 PDF')
+          return
+        }
+        const lookup = new URL('http://127.0.0.1/')
+        lookup.searchParams.set('book', typeof record.book === 'string' ? record.book : '')
+        lookup.searchParams.set('code', typeof record.code === 'string' ? record.code.toLowerCase() : '')
+        const match = await chapterFromQuery(lookup)
+        if (match.ok !== true) {
+          fail(response, match.status, match.code, match.message)
+          return
+        }
+        const library = await activeLibrary()
+        try {
+          const rendered = await renderArtifactHtml(library, match.book, match.chapter, requested.sources, { print: 'all' })
+          if (rendered.ok !== true) {
+            const tooLarge = rendered.reason === 'too-large'
+            const missing = rendered.reason === 'not-found'
+            fail(
+              response,
+              tooLarge ? 413 : missing ? 404 : 400,
+              tooLarge ? 'too-large' : missing ? 'not-found' : 'render-failed',
+              tooLarge ? '这份 Markdown 产物超过 16MB' : missing ? '读不到这份 Markdown 产物' : '这份产物不能导出为 PDF',
+            )
+            return
+          }
+          if (rendered.kind !== 'bank') {
+            fail(response, 422, 'not-exercises', '这份产物不是教材习题，不能使用习题导出')
+            return
+          }
+          const pdf = await htmlToPdf(rendered.html)
+          const stem = requested.stem.replace(/[\\/:*?"<>|\u0000-\u001f]+/gu, ' ').trim().slice(0, 80) || '习题'
+          const name = `${stem}.pdf`
+          const encoded = encodeURIComponent(name).replace(/[!'()*]/gu, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+          sendBytes(response, 200, pdf, 'application/pdf', `attachment; filename="exercises.pdf"; filename*=UTF-8''${encoded}`)
+        } catch (error) {
+          const code = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : ''
+          const message = String(error && error.message ? error.message : error)
+          if (code === 'no-browser') fail(response, 503, code, message)
+          else if (code === 'timeout') fail(response, 504, code, message)
+          else fail(response, 500, 'pdf-export-failed', message)
+        }
       },
     },
     {

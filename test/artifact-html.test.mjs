@@ -28,7 +28,7 @@ import {
   resolveChapter,
 } from '../src/host/artifacts.js'
 import { collectBackup, destinationOf } from '../src/host/backup.js'
-import { createArtifactRoutes } from '../src/host/routes/artifacts.js'
+import { createArtifactRoutes, renderArtifactHtml } from '../src/host/routes/artifacts.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
 import { adaptDirectoryFiles, productFileKind, readProducts } from '../src/host/stores/products.js'
 import { traceAndRecord } from '../src/host/trace-products.js'
@@ -100,6 +100,7 @@ try {
   })
   const htmlRoute = routes.find(route => route.path === '/pdfdesk/artifact-html')
   const scaffoldRoute = routes.find(route => route.path === '/pdfdesk/artifact-scaffold')
+  const pdfRoute = routes.find(route => route.path === '/pdfdesk/artifact-pdf')
 
   /** Drive the document route; book/code default to the fixture chapter. */
   async function requestHtml(fields, method = 'GET') {
@@ -117,6 +118,14 @@ try {
     postBody = body
     const response = responseStub()
     await scaffoldRoute.handler(request, response, new URL('http://127.0.0.1/pdfdesk/artifact-scaffold'))
+    return response
+  }
+
+  /** Drive the exercise PDF export route; its body and method are all it reads before rendering. */
+  async function requestPdf(fields, method = 'POST') {
+    postBody = { book: '书', code: 'c01', ...fields }
+    const response = responseStub()
+    await pdfRoute.handler({ method, headers: {} }, response, new URL('http://127.0.0.1/pdfdesk/artifact-pdf'))
     return response
   }
 
@@ -159,7 +168,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-  firstMeta.format === 1 && firstMeta.renderer === 24 && typeof firstMeta.generatedAt === 'number')
+  firstMeta.format === 1 && firstMeta.renderer === 25 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -264,7 +273,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-  upgradedMeta.renderer === 24 && upgradedMeta.generatedAt > 1,
+  upgradedMeta.renderer === 25 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 3
@@ -373,7 +382,23 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-  anchoredExerciseMeta.renderer === 24 && anchoredExerciseMeta.catalog !== null)
+  anchoredExerciseMeta.renderer === 25 && anchoredExerciseMeta.catalog !== null)
+  const exportedExercise = await renderArtifactHtml(library, book, chapter, ['习题.md'], { print: 'all' })
+  ok('the Host export renderer builds the static, script-free print page for an exercise bank',
+    exportedExercise.ok === true && exportedExercise.kind === 'bank'
+    && exportedExercise.html.includes('data-print="all"') && exportedExercise.html.includes('data-bank-question="1"')
+    && !exportedExercise.html.includes('function printAll()'), exportedExercise)
+  let pdfResult = await requestPdf({ name: '习题.md' }, 'GET')
+  ok('the artifact PDF export route is POST only', pdfResult.status === 405, pdfResult.json)
+  pdfResult = await requestPdf({ name: '坏名字.txt' })
+  ok('the artifact PDF export route refuses a name that is not an artifact source',
+    pdfResult.status === 400 && JSON.parse(pdfResult.body).error.code === 'bad-name', pdfResult.body)
+  pdfResult = await requestPdf({ name: '笔记.md' })
+  ok('the artifact PDF export route refuses an ordinary Markdown product before launching a browser',
+    pdfResult.status === 422 && JSON.parse(pdfResult.body).error.code === 'not-exercises', pdfResult.body)
+  pdfResult = await requestPdf({ book: 'missing', name: '习题.md' })
+  ok('the artifact PDF export route reports an unknown chapter before rendering',
+    pdfResult.status === 404 && JSON.parse(pdfResult.body).error.code === 'unknown-chapter', pdfResult.body)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)

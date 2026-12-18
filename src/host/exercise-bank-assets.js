@@ -465,6 +465,7 @@ p.bank-toc-mention { margin: 12px 4px 18px; color: var(--bk-muted); font: 11px/1
 .bank-printbtns { padding-left: 10px; border-left: 1px solid var(--bk-line); }
 .bank-stepnav button:disabled { opacity: .3; cursor: default; }
 .bank-printbtns button { font-size: 11px; color: var(--bk-muted); }
+.bank-printbtns button:disabled { opacity: .45; cursor: default; }
 
 .bank-question-viewport { flex: 1 1 auto; padding: clamp(30px, 4.4vw, 64px) clamp(24px, 5vw, 68px) 84px; }
 .bank-question { max-width: 940px; margin: 0 auto; outline: none; }
@@ -1264,6 +1265,34 @@ export const BANK_SCRIPT = String.raw`(function () {
       articles[i].setAttribute('data-bank-print-current', Number(articles[i].getAttribute('data-bank-question')) === state.index ? 'true' : 'false');
     }
   }
+  var exportResetTimer = 0;
+  function finishExport(message) {
+    var button = root.querySelector('button[data-bank-export-pdf]');
+    if (button === null) return;
+    window.clearTimeout(exportResetTimer);
+    button.disabled = false;
+    button.textContent = '导出 PDF';
+    var ok = message.ok === true;
+    button.setAttribute('title', ok ? '已开始下载 PDF' : String(message.message || '导出 PDF 失败'));
+    if (!ok) button.textContent = '导出失败，重试';
+    exportResetTimer = window.setTimeout(function () {
+      button.textContent = '导出 PDF';
+      button.setAttribute('title', '导出整份习题为带文本层的 PDF（使用本机 Edge/Chrome）');
+    }, 3000);
+  }
+  function exportPdf(button) {
+    var host = parentWindow();
+    window.clearTimeout(exportResetTimer);
+    if (host === null) {
+      button.textContent = '请在阅读器中打开';
+      exportResetTimer = window.setTimeout(function () { button.textContent = '导出 PDF'; }, 2000);
+      return;
+    }
+    if (button.disabled === true) return;
+    button.disabled = true;
+    button.textContent = '正在生成 PDF…';
+    host.postMessage({ type: 'pdfdesk:artifact-export-pdf' }, '*');
+  }
   window.addEventListener('beforeprint', function () {
     if (root.getAttribute('data-print') === 'all' || root.getAttribute('data-print') === 'current') return;
     if (state.view !== 'question') return;
@@ -1318,6 +1347,8 @@ export const BANK_SCRIPT = String.raw`(function () {
     // the print dialog (2026-12-16).
     if (target.closest('button[data-bank-print-all]') !== null) { printAll(); return; }
     if (target.closest('button[data-bank-print-current]') !== null) { printCurrent(); return; }
+    var exportButton = target.closest('button[data-bank-export-pdf]');
+    if (exportButton !== null) { exportPdf(exportButton); return; }
   });
 
   planetButtons.forEach(function (button) {
@@ -1352,6 +1383,7 @@ export const BANK_SCRIPT = String.raw`(function () {
     if (message === null || typeof message !== 'object') return;
     if (message.type === 'pdfdesk:restore-bank-view') { applyRemoteView(message.view, false); return; }
     if (message.type === 'pdfdesk:focus-address' && typeof message.address === 'string') focusAddress(message.address);
+    if (message.type === 'pdfdesk:artifact-export-pdf-result') finishExport(message);
   });
 
   /* ------------------------------------------------------------ start-up -- */

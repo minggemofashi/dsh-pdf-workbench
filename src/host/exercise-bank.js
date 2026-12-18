@@ -394,6 +394,7 @@ function skySvg(layout, count, pageNumber) {
  */
 export async function renderExerciseBankHtml(markdown, options = {}) {
   const assetDir = typeof options.assetDir === 'string' ? options.assetDir : ''
+  const printAll = options.print === 'all'
   const pageStem = typeof options.pageStem === 'string' ? options.pageStem : ''
   const groupLabel = typeof options.groupLabel === 'string' && options.groupLabel.trim() !== ''
     ? options.groupLabel.trim() : '习题'
@@ -570,7 +571,7 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
     + '<div class="bank-qtools-left"><button type="button" class="bank-backbtn" data-bank-home title="返回题库星图"><span aria-hidden="true">←</span><span>返回题库</span></button><button type="button" class="bank-toc-toggle" data-bank-toc-open aria-controls="bank-toc" aria-expanded="false">目录</button></div>'
     + '<div class="bank-progress" aria-live="polite"><span class="bank-progress-label">题目进度</span><span>第</span><strong data-bank-progress>01</strong><span aria-hidden="true">/</span><span class="bank-progress-total" data-bank-progress-total>' + pad2(questions.length) + '</span><span>题</span><span class="bank-progress-track" aria-hidden="true"><i data-bank-progress-bar></i></span></div>'
     + '<div class="bank-qtools-right"><div class="bank-stepnav" role="group" aria-label="切换题目"><button type="button" data-bank-prev disabled>← 上一题</button><button type="button" data-bank-next' + (questions.length <= 1 ? ' disabled' : '') + '>下一题 →</button></div>'
-    + '<div class="bank-printbtns" role="group" aria-label="打印"><button type="button" data-bank-print-all>打印全部</button><button type="button" data-bank-print-current>打印本页</button></div></div>'
+    + '<div class="bank-printbtns" role="group" aria-label="打印与导出"><button type="button" data-bank-print-all>打印全部</button><button type="button" data-bank-print-current>打印本页</button><button type="button" data-bank-export-pdf title="导出整份习题为带文本层的 PDF（使用本机 Edge/Chrome）">导出 PDF</button></div></div>'
     + '</header>'
 
   const questionsHtml = []
@@ -691,11 +692,13 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
   const mathCss = body.includes('class="katex') ? await katexStylesheet(body, options.inlineFonts !== false) : ''
   const docTitle = options.title || `${bookTitle} · ${chapterTitle} · ${groupLabel}`
   return documentHtml(docTitle, body, mathCss, {
-    bridge: true,
+    bridge: !printAll,
     extraCss: BANK_CSS,
-    extraScript: BANK_SCRIPT,
+    extraScript: printAll ? '' : BANK_SCRIPT,
     articleClass: 'pdfdesk-bank',
-    articleAttributes: 'data-bank-root data-view="home" data-galaxy-page="0" data-print="" data-print-tab="statement"',
+    articleAttributes: printAll
+      ? 'data-bank-root data-view="home" data-galaxy-page="0" data-print="all" data-print-tab="all"'
+      : 'data-bank-root data-view="home" data-galaxy-page="0" data-print="" data-print-tab="statement"',
     bodyClass: 'pdfdesk-bank-body',
   })
 }

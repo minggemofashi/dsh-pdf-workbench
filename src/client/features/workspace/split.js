@@ -32,7 +32,7 @@ import { bankViewKey, bankViewOf, readBankViewMessage, rememberBankView, restore
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
-import { artifactHtmlUrl } from '../../shared/api.js'
+import { artifactHtmlUrl, downloadArtifactPdf, errorText } from '../../shared/api.js'
 import { useThemeDark } from '../../shared/theme.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
@@ -733,6 +733,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const tab = { kind: 'html', name: props.name }
       const htmlFrame = useRef(null)
       const htmlFrameOff = useRef(null)
+      const artifactExportBusy = useRef(false)
       // The passage this page last reported, waiting for the「引用」click.
       const [quotePick, setQuotePick] = useState(null)
       // The produced page's own scroll memory key (`html|book|code|tabName`):
@@ -799,6 +800,32 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         addQuoteToChat(props.bookId, props.code, pick)
       }
 
+      /**
+       * The 「导出 PDF」 request from this stage's exercise page.
+       * The page only asks; this surface owns the current book/chapter/product
+       * and asks the Host to render that exact product's static print page.
+       * @param {Window} win - this stage's html iframe window.
+       * @returns {Promise<void>}
+       */
+      const exportArtifactPdf = useCallback(async win => {
+        if (artifactExportBusy.current) return
+        artifactExportBusy.current = true
+        const result = { type: 'pdfdesk:artifact-export-pdf-result', ok: false, message: '' }
+        try {
+          await downloadArtifactPdf(props.bookId, props.code, props.name)
+          result.ok = true
+        } catch (reason) {
+          result.message = errorText(reason)
+        } finally {
+          artifactExportBusy.current = false
+        }
+        try {
+          win.postMessage(result, '*')
+        } catch {
+          // The artifact tab may have closed while Chromium was rendering.
+        }
+      }, [props.bookId, props.code, props.name])
+
       // The produced page reports a clicked card to this surface. Only this
       // frame's messages count (`event.source`), and only a P4 address survives
       // the gate; the workspace never reads a path or product name from it.
@@ -808,6 +835,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           const node = htmlFrame.current
           const win = node === null || node === undefined ? null : node.contentWindow
           if (win === null) return
+          const data = event.data
+          if (event.source === win && data !== null && typeof data === 'object'
+            && data.type === 'pdfdesk:artifact-export-pdf') {
+            void exportArtifactPdf(win)
+            return
+          }
           const bankView = readBankViewMessage(event, win)
           if (bankView !== null) {
             rememberBankView(htmlViewKey, bankView)
@@ -851,7 +884,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [props.index, props.bookId, props.code, htmlScrollKey, htmlViewKey, props.onOpenAddress, props.onHtmlAction])
+      }, [props.index, props.bookId, props.code, props.name, htmlScrollKey, htmlViewKey, props.onOpenAddress, props.onHtmlAction, exportArtifactPdf])
 
       // N6b-3 follow-up (2026-12-13, boss: 超链跳转像卡住): an exercise page's
       // own click lights this chapter's notebook in the other half, and that

@@ -155,4 +155,74 @@ import { format } from './locale.js'
       return theme === 'dark' || theme === 'light' ? `${base}&theme=${theme}` : base
     }
 
-export { ENDPOINT, REQUEST_TIMEOUT_MS, request, requestRaw, errorText, artifactHtmlUrl }
+    /** Read the UTF-8 filename the Host put in Content-Disposition. */
+    function pdfNameOf(disposition, fallback) {
+      const raw = typeof disposition === 'string' ? disposition : ''
+      const star = /filename\*=UTF-8''([^;]+)/iu.exec(raw)
+      if (star !== null) {
+        try {
+          return decodeURIComponent(star[1].trim().replace(/^"|"$/gu, ''))
+        } catch {
+          // Fall through to the ASCII filename.
+        }
+      }
+      const plain = /filename="?([^";]+)"?/iu.exec(raw)
+      return plain === null ? fallback : plain[1].trim()
+    }
+
+    /**
+     * Export one textbook exercise bank to PDF with local headless Chromium and
+     * start its download. The Host renders a static print-only page, so the
+     * browser's own print path never needs to embed vector outlines.
+     * @param {string} bookId - catalog book id.
+     * @param {string} code - chapter code.
+     * @param {string} name - the product name shown in the artifact tab.
+     * @returns {Promise<string>} the downloaded file name.
+     */
+    async function downloadArtifactPdf(bookId, code, name) {
+      if (typeof bookId !== 'string' || bookId === '' || typeof code !== 'string' || code === ''
+        || typeof name !== 'string' || name === '') throw new Error('没有可导出的习题')
+      const controller = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = controller === null ? null : setTimeout(() => controller.abort(), 120000)
+      let response
+      try {
+        response = await fetch(`${ENDPOINT}artifact-pdf`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { accept: 'application/pdf', 'content-type': 'application/json' },
+          body: JSON.stringify({ book: bookId, code, name }),
+          signal: controller === null ? undefined : controller.signal,
+        })
+      } catch (error) {
+        if (error !== null && error !== undefined && error.name === 'AbortError') throw new Error('timeout')
+        throw error
+      } finally {
+        if (timer !== null) clearTimeout(timer)
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null)
+        const message = payload !== null && payload.error !== undefined && payload.error.message !== undefined
+          ? payload.error.message
+          : `HTTP ${response.status}`
+        throw new Error(message)
+      }
+      const blob = await response.blob()
+      if (blob.size === 0) throw new Error('浏览器没有生成 PDF 文件')
+      const fallback = `${name.replace(/\.(?:md|markdown|html)$/iu, '')}.pdf`
+      const fileName = pdfNameOf(response.headers.get('content-disposition'), fallback)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = fileName
+      anchor.style.display = 'none'
+      document.body.appendChild(anchor)
+      try {
+        anchor.click()
+      } finally {
+        anchor.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 10000)
+      }
+      return fileName
+    }
+
+export { ENDPOINT, REQUEST_TIMEOUT_MS, request, requestRaw, errorText, artifactHtmlUrl, downloadArtifactPdf }

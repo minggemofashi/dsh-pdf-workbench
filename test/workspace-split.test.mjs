@@ -1922,6 +1922,21 @@ ok('the two box titles say 疑问 / 定理 and 笔记 labels the notes group',
   && localeText.includes("noteGroup: '笔记'")
   && notesRowText.includes("format('noteGroup')"), true)
 
+ok('the artifact stage answers only its own exercise export request and downloads the current product', (() => {
+  const apiText = source('shared/api.js')
+  return splitText.includes('const exportArtifactPdf = useCallback')
+    && splitText.includes("data.type === 'pdfdesk:artifact-export-pdf'")
+    && splitText.includes('event.source === win')
+    && splitText.includes('downloadArtifactPdf(props.bookId, props.code, props.name)')
+    && splitText.includes("type: 'pdfdesk:artifact-export-pdf-result'")
+    && splitText.includes('win.postMessage(result')
+    && apiText.includes('fetch(`${ENDPOINT}artifact-pdf`')
+    && apiText.includes("method: 'POST'")
+    && apiText.includes('JSON.stringify({ book: bookId, code, name })')
+    && apiText.includes('anchor.download = fileName')
+    && apiText.includes('URL.revokeObjectURL(url)')
+})(), true)
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`WORKSPACE SPLIT FAILED (${failures})`)

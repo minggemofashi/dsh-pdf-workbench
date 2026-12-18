@@ -265,7 +265,7 @@ const sideView = splitText.indexOf('h(SidePdfView, {')
 ok('the html branch sits after the chat branch and before the PDF viewer',
   blankBranch >= 0 && chatBranch > blankBranch && htmlBranch > chatBranch && sideView > htmlBranch,
   [blankBranch, chatBranch, htmlBranch, sideView])
-ok('the split imports the URL helper', splitText.includes("import { artifactHtmlUrl } from '../../shared/api.js'"), true)
+ok('the split imports the URL helper', /import \{[^}]*artifactHtmlUrl[^}]*\} from '\.\.\/\.\.\/shared\/api\.js'/u.test(splitText), true)
 ok('the iframe src is built from the pane chapter and the tab name',
   splitText.includes("src: artifactHtmlUrl(props.bookId, props.code, tab.name, themeDark ? 'dark' : 'light')")
   && splitText.includes('const themeDark = useThemeDark()'), true)
