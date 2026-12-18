@@ -459,14 +459,69 @@ def write_package(path, package_path):
                 pass
 
 
+def remap_inherited_layer_streams(source_path, target_path, layer, start, end):
+    """Find the copied hidden-layer streams under their new xrefs in the child.
+
+    insert_pdf copies content stream bytes but renumbers objects. The parent
+    layer records exactly which streams are ours, so matching those bytes
+    against the child page's active contents recovers ownership without
+    guessing or touching any original page stream. If any recorded page
+    cannot be matched completely, return empty (the caller keeps the old
+    conservative inherited metadata instead of leaving half a layer active).
+    """
+    streams = layer.get("streams") if isinstance(layer, dict) else None
+    if not isinstance(streams, dict) or len(streams) == 0:
+        return {}
+    expected = []
+    for parent_number in range(start, end + 1):
+        raw = streams.get(str(parent_number))
+        if isinstance(raw, list) and len(raw) > 0:
+            expected.append(parent_number)
+    if len(expected) == 0:
+        return {}
+    source_doc = fitz.open(source_path)
+    target_doc = fitz.open(target_path)
+    try:
+        mapped = {}
+        for parent_number in expected:
+            local_number = parent_number - start + 1
+            if local_number < 1 or local_number > target_doc.page_count:
+                return {}
+            wanted = set()
+            for value in streams.get(str(parent_number), []):
+                try:
+                    wanted.add(source_doc.xref_stream(int(value)))
+                except Exception:
+                    return {}
+            if len(wanted) == 0:
+                return {}
+            target_page = target_doc[local_number - 1]
+            found = []
+            for xref in target_page.get_contents():
+                try:
+                    if target_doc.xref_stream(xref) in wanted:
+                        found.append(xref)
+                except Exception:
+                    continue
+            if len(found) == 0:
+                return {}
+            mapped[str(local_number)] = found
+        return mapped
+    finally:
+        source_doc.close()
+        target_doc.close()
+
+
 def inherit_to_part(source_path, target_path, start, end):
     """Copy the OCR package pages in [start,end] from a parent into one split.
 
     The splitter calls this right after writing the part. Page numbers are
     renumbered to 1..N for the child; the source anchor becomes the freshly
     saved child bytes. A parent's already-rendered hidden text is physically
-    copied by insert_pdf, so its layer metadata is inherited without xrefs
-    (those numbers differ in the child) and the writer must not add it twice.
+    copied by insert_pdf; its new content-stream xrefs are recovered by
+    matching the recorded parent streams' bytes, so a later re-recognition can
+    detach only this plugin's old layer and rebuild it. The writer must not
+    add the layer again while the metadata already exists.
     Returns True when a package was written, False when there is nothing to
     inherit. A corrupt parent package never breaks a split.
     """
@@ -506,7 +561,7 @@ def inherit_to_part(source_path, target_path, start, end):
     if isinstance(layer, dict):
         inherited = {key: value for key, value in layer.items() if key != "streams"}
         inherited["inherited"] = True
-        inherited["streams"] = {}
+        inherited["streams"] = remap_inherited_layer_streams(source_path, target_path, layer, start, end)
         old_pages = layer.get("pages") if isinstance(layer.get("pages"), list) else []
         inherited["pages"] = [number - start + 1 for number in old_pages if start <= number <= end]
         child_data["layer"] = inherited

@@ -163,3 +163,17 @@
   - 仓库外真实工具假模型冒烟：`.dsh-scratch/ocr-translation-source-smoke.mjs` → exit 0：用真实 rich 样页 21 块解析出 14 个待译块（含 1 公式），`ocrStructuredPages=1`、页面图仍发送 1 次、提示词含 `[formula]` 与原始公式、不含页眉“第十八章…”/页码“· 446 ·”、无重复 OCR REFERENCE，14 块全部落盘，真实 XeLaTeX 渲染任务 `status=done`。`.dsh-scratch/translate-job-test.mjs` 与 `.dsh-scratch/translate-shared-cache-test.mjs` 复跑均 exit 0。
 - 风险／未覆盖：① 结构化 OCR 仍可能有错字/错公式；当前只靠页面图同发与提示词，没有真实模型质量对照，不能宣称质量已提升；真实 A/B 待用户授权后跑；② 公式标记交给模型可能被模型擅改（提示已要求只做最小修复），须在真实样本里人工核对；③ OCR 块只有框，没有印刷基线/行距，实验性覆盖层如用这些块可能不如原 `pdf_blocks` 精准；段落对读新 UI 已暂缓；④ 旧 PDF 文本层/无 rich 块页未走新路径；⑤ 未重启真实 DSH 手测。
 - 给 CHANGELOG 的草稿：扫描章的翻译现在优先使用已识别好的结构化文字，并继续把原页面图交给模型核对，减少乱码块造成的误译；原书页眉页码等噪声不再干扰翻译，公式仍保持为 LaTeX。
+
+## T-20261218-23 · 拆分继承层记录子件真实流 xref，重新识别时可安全替换旧文字层
+
+- 用户可感知：从已 OCR 原书拆出的章节，重新识别该章后，搜索和复制会得到新的识别文字，不再停留在继承来的旧文字；不会把新文字层叠在旧隐藏文字层上（同一短语只出现一次），原书和其他拆分件不受影响。
+- 入口：`tools/pdf_ocr_embed.py` 新增 `remap_inherited_layer_streams()`；`inherit_to_part()` 不再把 `layer.streams` 固定清空，而是用父包记录的隐藏层流字节，在 `split_pdf.py` 新保存的子 PDF 活动 `/Contents` 中找回收到的 xref（`insert_pdf` 会复制流但重编号）。只有父层记录了流且当前拆分范围涉及的每一页都能完整匹配时才写入映射，否则回退空表（保守 `stale`，不会把一半旧层当可拆）。`strip_previous_layer()` 与 `add_invisible_text_layer()` 本身未改。
+- 原因：此前 `inherit_to_part` 把 streams 设为 `{}`，而子页物理上带着父页复制来的隐藏文字；再次识别时 `strip_previous_layer` 因没有 xref 可验证而返回 False，只标记 `stale:true`，不生成新层，旧文字继续可搜。实测父层 xref `36/37` 在子件各自变为 `4`，按流字节匹配可准确找回。
+- 契约：无新路由/locale/包格式；继承层 `layer.streams` 从历史空对象改为子件实际内容流 xref 列表，`inherited:true` 仍保留；旧已拆子件的空 streams 不受影响，仍按原保守 stale 行为。
+- 验证：
+  - `python -m py_compile tools/pdf_ocr_embed.py tools/split_pdf.py` → exit 0。
+  - 仓库外 `.dsh-scratch/split-inherit-probe.py` → exit 0：父层 `streams={"1":[36],"2":[37]}`，拆出子件分别继承 `{"1":[4]}` 且 `inherited:true`，页面里仍有继承文字。
+  - 仓库外 `.dsh-scratch/inherit-layer-refresh-smoke.mjs`（真实样张、真实 `split_pdf.py`/包工具、假 OCR 传输、不联网）→ exit 0：子件拆出时 `streams {"1":[4]}`；以 `force:true` 重新识别 1 次后任务 `done`，`embedError/linkedError` 空，最终层 `stale:false`、`blocks:1`、新流 `[26]`；PyMuPDF 抽取旧短语 0 次、新短语 1 次（未叠层）。
+  - 改动仅 Python 工具，无 JS 改动；已有 Node 侧 208 测试基线不受影响，将在下一个收尾批次复跑全仓。
+- 风险／未覆盖：① 仅修复由 `split_pdf.py` 走 `inherit_to_part` 生成的继承层；升级前已拆出、包内 streams 为空的老子件不会自动修复，仍需重新拆或单独迁移；② 完全绕过本插件继承记录的外部工具重拆不在本修复内；若其物理复制了隐藏层但没带包，匹配写包时仍可能叠层；③ 只记录可完整匹配的层，部分匹配则保守回退旧行为；④ 未重启真实 DSH 手测。
+- 给 CHANGELOG 的草稿：拆分出来的章节重新 OCR 后会正确更新可搜索文字，旧识别文字被替换且不会重复；继承了父书文字层的章节也能安全刷新。
