@@ -345,8 +345,8 @@ ok('only the focused pane answers keys', (sideText.match(/if \(!paneFocused\) re
 ok('a product pane still marks itself for product scope',
   /const paneReadOnly = paneMode && paneName !== ''/u.test(sideText), true)
 ok('a product pane keeps its page layers',
-  /children: \[masksLayer, annotLayer, editLayer, questionLayer\]\.filter\(Boolean\)/u.test(sideText)
-  && /overlay: \[sideBounds, masksLayer, annotLayer, editLayer, questionLayer\]\.filter\(Boolean\)/u.test(sideText)
+  /children: \[masksLayer, annotLayer, editLayer, questionLayer, textSelectLayer\]\.filter\(Boolean\)/u.test(sideText)
+  && /overlay: \[sideBounds, masksLayer, annotLayer, editLayer, questionLayer, textSelectLayer\]\.filter\(Boolean\)/u.test(sideText)
   && /overlayFor: page => h\(StaticInk, \{/u.test(sideText)
   && !/paneReadOnly \? \[\] :/u.test(sideText)
   && !/paneReadOnly \? undefined :/u.test(sideText), true)
@@ -1697,12 +1697,12 @@ ok('the notes entries ride the marking section, not a block below it', (() => {
     && notesRowText.includes("className: 'md-side-section md-side-notes'")
     && notesRowText.includes("'data-label': format('noteGroup')")
     && /style: \{ display: 'contents' \}/u.test(notesRowText)
-    // One section on the marking row; the three entries follow the six tools.
+    // One section on the marking row; the three entries follow the seven tools.
     && sectionAt >= 0
     && (sectionText.match(/className: 'md-side-section'/gu) ?? []).length === 1
     && sectionText.includes('notesRow,')
     && sectionText.indexOf('notesRow,') > sectionText.lastIndexOf("toggleTool('")
-    && (sectionText.match(/toggleTool\('/gu) ?? []).length === 6
+    && (sectionText.match(/toggleTool\('/gu) ?? []).length === 7
 })(), annotRowText.slice(-400))
 ok('the notes group only keeps the safe open entry', (() => {
   return notesRowText.includes('h(NoteViewButton,')
@@ -1802,14 +1802,14 @@ ok('the stylesheet is no longer the popover width source', (() => {
     && /maxWidth: `\$\{/u.test(sideText)
     && /\.md-side-row-top \{ position: relative; \}/u.test(themeText)
 })(), true)
-ok('the bottom row keeps the six marking tools unfolded', (() => {
+ok('the bottom row keeps the seven marking tools unfolded', (() => {
   const open = sideText.indexOf("className: 'md-side-row md-side-row-annot'")
   const next = sideText.indexOf('// The pointer layer lives beside the scroller')
   const annot = sideText.slice(open, next)
   return open >= 0 && next > open
     && annot.includes("className: 'md-side-section'")
     && annot.includes("'data-label': format('readerSectionAnnot')")
-    && (annot.match(/toggleTool\('/gu) ?? []).length === 6
+    && (annot.match(/toggleTool\('/gu) ?? []).length === 7
     && /\.md-side \.md-side-bar \.md-side-section \{/u.test(themeText)
     && /\.md-side \.md-side-bar \.md-side-section::before \{ content: attr\(data-label\);/u.test(themeText)
 })(), true)

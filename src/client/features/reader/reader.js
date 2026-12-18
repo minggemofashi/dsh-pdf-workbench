@@ -31,6 +31,7 @@ import { readOverlayReflow, writeOverlayReflow } from './overlay-state.js'
 import { OverlayTextLayer, overlayTextPageOk } from './overlay.js'
 import { BlockOverlay, ZOOM_SETTLE_MS, applyPageZoom, createZoomGesture } from './page.js'
 import { createPageDraftStore, saveReaderPage, useChapterView } from './state.js'
+import { PdfTextSelectLayer } from './text-select.js'
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
 import { modeOf } from '../sessions/state.js'
@@ -373,7 +374,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // The tools that leave marks. Only these get the stage-sized capture layer
       // (so a stroke can start outside the page); the question box keeps its own
       // page-sized layer and the mask layer keeps its own pointers.
-      const inkTool = annotTool !== '' && annotTool !== 'hand' && annotTool !== 'question' && annotTool !== 'mask'
+      const inkTool = annotTool !== '' && annotTool !== 'hand' && annotTool !== 'question' && annotTool !== 'mask' && annotTool !== 'readtext'
       useEffect(() => {
         if (!spaceHeld) return undefined
         // A window that loses focus never delivers the keyup: drop the hold.
@@ -810,6 +811,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // original page they were drawn on, and the same predicate already gates
       // the note row (`panel.js`'s `sourceDoc`).
       const chapterDocument = reader.name === '' && reader.variant !== 'translated'
+      const canSelectText = chapterDocument
       const inkStore = useMemo(
         () => createAnnotationStore(reader.bookId, reader.code, 'reader', documentKey, legacyInk),
         [reader.bookId, reader.code, documentKey, legacyInk],
@@ -1741,7 +1743,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       })
       const annotDown = (event, side) => {
         if (event.button !== 0) return
-        if (annotTool === '') return
+        if (annotTool === '' || annotTool === 'readtext') return
         // Keep receiving moves and the release even when the pointer leaves the
         // page mid-drag; without this a drag towards the page edge stops dead.
         // The capture layer steps aside once handles appear, so capture is taken
@@ -3108,6 +3110,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         if (chapterDocument) return
         setAnnotTool(current => (current === 'question' ? '' : current))
       }, [chapterDocument])
+      useEffect(() => {
+        if (canSelectText) return
+        setAnnotTool(current => (current === 'readtext' ? '' : current))
+      }, [canSelectText])
       /**
        * Replace the chapter's marks, on screen first and on disk right after.
        * @param {object[]} list - the marks to keep.
@@ -3213,6 +3219,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           onAsk: question => {
             void questionPageAddress(question.page).then(address => addQuestionToChat(reader.bookId, reader.code, question, address))
           },
+        })
+        : null
+      const textSelectLayer = canSelectText && annotTool === 'readtext' && stageDoc !== null && stageDoc !== undefined
+        ? h(PdfTextSelectLayer, {
+          doc: stageDoc,
+          pageNumber: stagePage,
+          scale: reader.scale,
+          bookId: reader.bookId,
+          code: reader.code,
         })
         : null
       // Both views let a mark start outside the page: a stage-sized layer takes
@@ -3649,6 +3664,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             readerDrawTool('erase', 'annotErase', ERASER_ICON),
             readerDrawTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01', !chapterDocument),
             readerDrawTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
+            readerDrawTool('readtext', 'textSelect', 'M4 3h4M4 7h4M4 11h4M12 5h8M12 10h8M12 15h8M4 19h16', !canSelectText),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-icon-btn',
@@ -3821,6 +3837,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                     masksLayer,
                     annotLayer('main'),
                     questionLayer,
+                    textSelectLayer,
                     h(BlockOverlay, { key: 'blocks', bookId: reader.bookId, code: reader.code, pageNumber: reader.page, show: showBlocks }),
                   ],
                   // The editing page owns the interactive layer. In continuous
@@ -3830,8 +3847,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   // previous page's ink on the new page for a frame and never
                   // leaves a page bare.
                   overlay: (masksLayer === null
-                    ? [planeBoundsLayer, annotLayer('main'), questionLayer]
-                    : [planeBoundsLayer, masksLayer, annotLayer('main'), questionLayer]),
+                    ? [planeBoundsLayer, annotLayer('main'), questionLayer, textSelectLayer].filter(Boolean)
+                    : [planeBoundsLayer, masksLayer, annotLayer('main'), questionLayer, textSelectLayer].filter(Boolean)),
                   // Every other page keeps a read-only copy of its own marks, so a
                   // page turn never shows a page bare or drags the previous page's
                   // ink onto it for a frame.
@@ -3872,6 +3889,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           h('div', { className: 'md-rail', 'data-open': railOpen ? 'true' : undefined, role: 'toolbar', 'aria-label': format('annotTools') },
             railTool('hand', 'annotHand', 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'),
             railTool('select', 'annotSelect', 'M5 3l7 17 2-7 7-2z'),
+            railTool('readtext', 'textSelect', 'M4 3h4M4 7h4M4 11h4M12 5h8M12 10h8M12 15h8M4 19h16', !canSelectText),
             railTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
             railTool('erase', 'annotErase', ERASER_ICON),
             railTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),

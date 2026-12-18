@@ -238,9 +238,21 @@
       if (text === '') return null
       const address = textOf(record.address)
       const page = Math.round(Number(record.page))
-      /** @type {{ address: string, page?: number }} */
+      /** @type {{ address: string, page?: number, excerpt?: string, source?: string, bookId?: string, code?: string }} */
       const payload = { address }
       if (Number.isFinite(page) && page > 0) payload.page = page
+      // A PDF selection is different from a DOM quote: its passage may have no
+      // P4 address, and the user expects the model to read the selected words
+      // themselves. Only this explicit opt-in carries the excerpt in the
+      // hidden prompt payload; ordinary quotes keep their address-only shape.
+      if (record.excerpt === true) {
+        payload.excerpt = text
+        payload.source = 'pdf'
+        const bookId = textOf(record.bookId)
+        const code = textOf(record.code)
+        if (bookId !== '') payload.bookId = bookId
+        if (code !== '') payload.code = code
+      }
       return {
         kind: 'quote',
         id: `quote:${address}:${quoteHashOf(text)}`,
@@ -314,7 +326,12 @@
         lines.push('artifact 的 payload.stem 是本章产物的文件名去掉扩展名（.html 优先于 .pdf）；要看内容，自己去本章产物目录读这个文件。')
       }
       if (attachments.some(item => item.kind === 'quote')) {
-        lines.push('quote 的 payload.address 是选区所在条目的 P4 地址（拿不到时是空串），label 是选区的开头几个字；选区正文不发过来，要看原文就按地址自己查，不要在回答里复述选区。')
+        if (attachments.some(item => item.kind === 'quote' && typeof item.payload.excerpt === 'string' && item.payload.excerpt !== '')) {
+          lines.push('PDF 选区 quote 的 payload.excerpt 是用户直接选中的原文全文，可直接据此回答；payload.page 是 PDF 物理页，payload.bookId/payload.code 是所在章节，payload.address 可能为空。')
+        }
+        if (attachments.some(item => item.kind === 'quote' && typeof item.payload.excerpt !== 'string')) {
+          lines.push('quote 的 payload.address 是选区所在条目的 P4 地址（拿不到时是空串），label 是选区的开头几个字；选区正文不发过来，要看原文就按地址自己查，不要在回答里复述选区。')
+        }
       }
       lines.push(ATTACHMENT_CONTEXT_END)
       return lines.join('\n')

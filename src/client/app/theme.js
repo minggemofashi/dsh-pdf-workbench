@@ -1374,6 +1374,12 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-mask-draft { border-style: solid; background: color-mix(in srgb, var(--annot-ui-ink) 16%, transparent); }
 @keyframes md-desk-spin { to { transform: rotate(360deg); } }
 .md-reader-page-wrap { position: relative; display: inline-block; max-width: 100%; }
+.md-pdf-text-select { position: absolute; inset: 0; z-index: 35; pointer-events: none; }
+.md-pdf-text-layer { position: absolute; inset: 0; overflow: clip; pointer-events: auto; user-select: text; -webkit-user-select: text; text-align: initial; line-height: 1; text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; }
+.md-pdf-text-layer :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.md-pdf-text-layer > :not(.markedContent), .md-pdf-text-layer .markedContent span:not(.markedContent) { --font-height: 0; font-size: calc(var(--total-scale-factor) * var(--font-height)); transform: scaleX(var(--scale-x, 1)) rotate(var(--rotate, 0deg)); }
+.md-pdf-text-layer .markedContent { top: 0; height: 0; }
+.md-pdf-text-layer ::selection { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 36%, transparent); color: transparent; }
 .md-blocklayer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 .md-blockbox { position: absolute; box-sizing: border-box; border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, transparent); background: transparent; }
 .md-blockbox[data-kind="heading"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 95%, transparent); background: transparent; }

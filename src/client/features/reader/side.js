@@ -26,6 +26,7 @@ import { ERASER_ICON, annotIcon } from './icons.js'
 import { MaskBoxes } from './masks.js'
 import { OverlayTextLayer, overlayTextPageOk } from './overlay.js'
 import { reportChapterPage, setChapterCount, setChapterPage, useChapterView } from './state.js'
+import { PdfTextSelectLayer } from './text-select.js'
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
 import { openHostSession, requestDeskOpen, requestDeskSession, useArchivedIds } from '../sessions/host.js'
@@ -1377,6 +1378,16 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // identity-stable across renders.
       const renderScaleRef = useRef(renderScale)
       renderScaleRef.current = renderScale
+      const canSelectText = !paneReadOnly && docVariant !== 'translated'
+      const textSelectLayer = tool === 'readtext' && canSelectText && doc !== null
+        ? h(PdfTextSelectLayer, {
+          doc,
+          pageNumber: displayPage,
+          scale: renderScale,
+          bookId,
+          code,
+        })
+        : null
 
       const zoomTo = useCallback(value => {
         const next = Math.max(0.2, Math.min(4, Math.round(value * 100) / 100))
@@ -1871,7 +1882,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // events while a tool is picked, so scrolling stays untouched otherwise.
       // The question tool is excluded: its own marks layer handles the drag, and
       // this layer would swallow every press before it (the reader does the same).
-      const editLayer = tool === '' || tool === 'hand' || tool === 'question'
+      const editLayer = tool === '' || tool === 'hand' || tool === 'question' || tool === 'readtext'
         ? null
         : h('div', {
           className: 'md-annot md-annot-edit',
@@ -2207,6 +2218,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
               { id: 'hand', label: `${check(state.tool === 'hand')}${format('annotHand')}`, run: () => toggleTool('hand') },
               { id: 'erase', label: `${check(state.tool === 'erase')}${format('annotErase')}`, run: () => toggleTool('erase') },
               { id: 'text', label: `${check(state.tool === 'text')}${format('annotText')}`, run: () => toggleTool('text') },
+              { id: 'readtext', label: `${check(state.tool === 'readtext')}${format('textSelect')}`, run: () => toggleTool('readtext') },
               { id: 'mask', label: `${check(state.tool === 'mask')}${format('translateBox')}`, disabled: state.overlayUnavailable === true, run: () => toggleTool('mask') },
               {
                 id: 'undo',
@@ -2498,10 +2510,10 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
               // document key. Its questions stay empty: the load door above never
               // opened for a product pane, so `questionLayer` has no items to
               // paint on its pages.
-              children: [masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
+              children: [masksLayer, annotLayer, editLayer, questionLayer, textSelectLayer].filter(Boolean),
               // Continuous mode has no single page box: the same layers ride on
               // the page being read, so drawing and boxes work there too.
-              overlay: [sideBounds, masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
+              overlay: [sideBounds, masksLayer, annotLayer, editLayer, questionLayer, textSelectLayer].filter(Boolean),
               overlayPage: displayPage,
               // Neighbour pages carry their own committed marks, exactly like
               // the reader, so panning the preview shows the same plane.
@@ -3000,6 +3012,15 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
                 'aria-label': format('annotText'),
                 onClick: () => toggleTool('text'),
               }, annotIcon('M4 6h16M12 6v13M9 19h6')),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                disabled: !canSelectText,
+                'aria-pressed': tool === 'readtext' ? 'true' : 'false',
+                title: format('textSelect'),
+                'aria-label': format('textSelect'),
+                onClick: () => toggleTool('readtext'),
+              }, annotIcon('M4 3h4M4 7h4M4 11h4M12 5h8M12 10h8M12 15h8M4 19h16')),
               h(KitButton, {
                 type: 'button',
                 className: 'md-btn md-btn-small md-icon-btn',

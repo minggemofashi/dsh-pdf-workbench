@@ -933,7 +933,10 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       const book = typeof bookId === 'string' ? bookId.trim() : ''
       const chapter = typeof code === 'string' ? code.trim() : ''
       if (book === '' || chapter === '') return false
-      const attachment = quoteAttachmentOf(selection)
+      const candidate = selection !== null && typeof selection === 'object' && selection.excerpt === true
+        ? { ...selection, bookId: book, code: chapter }
+        : selection
+      const attachment = quoteAttachmentOf(candidate)
       if (attachment === null) return false
       const detail = { bookId: book, code: chapter, mode: 'attachment', attachment, handled: false }
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function'
