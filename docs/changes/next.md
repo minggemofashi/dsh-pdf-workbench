@@ -375,14 +375,14 @@
   - `node test/reflection-notes.test.mjs` → exit 0，**63/63**：纯 store 的新建/编辑保锚点/墓碑/恢复/拒绝坏记录/200 上限；projection 的 before/after/同锚点顺序/同节末尾与文档末尾降级/full 墓碑 vs polished 隐藏/描述符重排/reflections-only/无 reflection 零变化；渲染的固定标题、编辑删除恢复、隐藏源码转义、细虚线 + 接缝、顶栏开关与默认隐藏/按下显示、hover 文案、打印隐藏、bridge 门禁、reader pane 接线、真实 `createHandler` 路由端到端 save→update→delete→GET 回读→bad-reflection 400→持久文件含 `reflections[]`。
   - `node test/definition-guide-completeness.test.mjs` → exit 0，**18/18**（含新增：短定义保持紧凑一段；长定义里公式/续行仍在同段，句末累计够长才分段）。
   - `node test/note-projection.test.mjs` → 343/343；`test/notebook.test.mjs` → 261/261；`test/routes-notes.test.mjs` → 152/152；`test/note-reader.test.mjs` → 65/65；`test/note-html.test.mjs` → 125/125；`test/html-render.test.mjs` → 568；`test/stores.test.mjs` → 139/139；`test/workspace-split.test.mjs` → 360/360。
-  - **真实 DSH 窗口（重载插件 + 刷新后）**：曾打开本章笔记页，确认顶栏「我的感悟」出现、悬停提示为「添加我的感悟卡片：显示可点击的虚线接缝」、定义卡多段显示正常；在此过程中发现并修复了编辑器文本域过矮/删除按钮在新建态漏出的 CSS 问题，后续又按反馈改为默认隐藏虚线、顶栏切换 add-mode、细虚线 + 居中 `+` 与 3 段定义分组。
+  - **真实 DSH 窗口（重载插件 + 刷新后）**：打开 c17 §1 笔记页确认顶栏「我的感悟」出现、悬停提示为「添加我的感悟卡片：显示可点击的虚线接缝」、定义卡按 3 段显示；点顶栏后按钮高亮且卡片上下出现细虚线 + 居中 `+`；点 `+` 打开页内编辑器（200px 高文本域，只有取消/保存，无删除按钮）；粘贴 Markdown 点保存后页面自动重读，页面上方出现「我的感悟」卡和 编辑/删除；直接读取真实 c17 notebook JSON 确认 `ref-mxt73xj4-0`、`anchor: def-s1-n1`、`position: before`、markdown、createdAt/updatedAt 已写入。测试后已用测试前备份恢复 c17 notebook（hash 一致，`reflections` 回到 undefined，卡片 85 张），无测试数据残留。编辑→删除→恢复这一整链未能在真实窗口内完成（用户在此期间切入对话视图操作），由真实路由 Node 端到端测试、消息门禁测试与无头 Edge 编辑态覆盖。在此过程中还发现并修复了编辑器文本域过矮/新建态删除按钮漏出的 CSS 作用域问题。
   - **无头 Edge（真实 c17 source/notebook 只读投影 + 内存加 2 条样例感悟，不写用户数据）**：`.dsh-scratch/t37-ui-shots.mjs` → 明暗各 1280/1600/1920 截图 `t37-{light,dark}-{1280,1600,1920}.png` + 无接缝态 `*-rest.png` + 编辑器/编辑态/感悟卡截图；断言默认 `aria-pressed=false` 且 seam 宽 0，按下后 `aria-pressed=true` 且 seam 宽 760、`+` 文本、无旧文字胶囊、三档 `overflowX=0`、编辑器 560px/输入 200px/无删除按钮、编辑态删除按钮显示；截图已人工查看明暗与极简虚线样式。
   - 全仓 `test/*.test.mjs`：**218/218 文件通过**，exit 0（首轮曾出现一次既有 `note-task.test.mjs` 临时目录 rename EPERM，重跑通过；第二轮最终整轮全过）。
   - `node --check client.js`、`index.js`、全部 `src/host/*.js` / `routes/*.js` / `stores/*.js` 与改动客户端文件 exit 0；`NOTE_READER_SCRIPT` 抽取语法检查 exit 0。
   - `node scripts/arch-snapshot.mjs` → exit 0（`routes=146 source=modules prefix=3 zh=en=1821 localStorage=53 endpoints=124`）；`node scripts/check-routes.mjs` → exit 0；仓库外 `node .dsh-scratch/check-keys.mjs`、`check-deps.mjs` exit 0。
   - `npm.cmd run build:client` → exit 0（3090.5 KB）；`npm.cmd run build:host-ui` → exit 0（host-ui.cjs 151713 bytes / host-ui.css 18804 bytes，需 danger-full-access 因为 esbuild 在 workspace-write 下 spawn EPERM；产物无 diff）。
 - 风险／未覆盖：
-  1. **未做真实 DSH 窗口里的保存/删除/恢复端到端点击手测**（窗口被用户占用且触发了界面切换）；保存/删除/恢复链路由真实路由端到端 Node 测试、消息门禁测试、静态渲染断言和无头 Edge 编辑器验证覆盖，但仍需真实重启/刷新后手测一次（client 改动不热更新；改完需重启/刷新）。
+  1. **真实 DSH 窗口只完成了保存链路的手测**；编辑→删除→恢复全链未在真实窗口点完（窗口被用户切入对话视图），由真实路由端到端 Node 测试、消息门禁测试、静态渲染断言与无头 Edge 编辑态覆盖，仍需真实重启/刷新后手测一次（client 改动不热更新；改完需重启/刷新）。
   2. 页内编辑器在 sandboxed iframe 中通过 `postMessage` 交给父页面；写入失败时父页面会提示并重读页面，正在编辑但未保存的 textarea 文本会丢（与既有笔记卡动作的失败重读一致）。
   3. 「同节末尾」降级依赖 source index 的节归属；源里完全没有的锚点地址会降级到文档末尾而不是猜测节。节末接缝锚定到最后一张可见卡片 address（position after）；没有可见卡片的节用节 address 兜底。
   4. `pushDefinitionText` 是显示层启发式（约 170 字的句末目标，显示数学块/续行保持同段），不是语义段落识别；不同书籍可能仍有更理想的断段，需要用户按真实书页手测后再调阈值或规则。它只影响定义卡投影，不改存储/source。
