@@ -15,6 +15,9 @@ import { renderMarkdown } from './render.js'
 import { pythonCandidates, pythonEnv } from './python-install.js'
 import { translatePage } from './translate.js'
 import { translatePageBlocks } from './translate-blocks.js'
+import {
+  applyTranslationPage, makeTranslationPageRecord, readTranslationPage, translationIdentity, writeTranslationPage,
+} from './translation-pages.js'
 
 const CONCURRENCY = 4
 
@@ -120,6 +123,7 @@ export async function startChapterJob(options) {
     failed: 0,
     failedPages: /** @type {number[]} */ ([]),
     ocrReferencePages: 0,
+    translationCacheHits: 0,
     pdf: '',
     error: '',
     startedAt: Date.now(),
@@ -185,40 +189,90 @@ export async function startChapterJob(options) {
           // pages without a trusted reference keep the old prompt byte for byte.
           const reference = ocrPages !== null ? (ocrPages.get(index + 1) ?? '') : ''
           if (reference !== '') state.ocrReferencePages = (state.ocrReferencePages ?? 0) + 1
+          let pageMarkdown = ''
+          let blockError = ''
+          let blockTranslations = null
+          let sourceBlocks = null
+          let usedWholePageFallback = false
+          const hasBlockCache = typeof options.cacheDir === 'string' && options.cacheDir !== ''
+            && typeof options.toolsDir === 'string' && options.toolsDir !== ''
+          const blockCachePath = hasBlockCache
+            ? join(options.cacheDir, `page-${String(index + 1).padStart(3, '0')}.blocks.json`)
+            : ''
+          if (hasBlockCache) {
+            try {
+              const raw = await capture(join(options.toolsDir, 'pdf_blocks.py'), [options.source, String(index + 1)])
+              const parsed = JSON.parse(raw)
+              if (Array.isArray(parsed) && parsed.length > 0) sourceBlocks = parsed
+              else blockError = '这一页没有解析出文本块'
+            } catch (error) {
+              blockError = String(error !== null && error !== undefined && error.message ? error.message : error)
+            }
+          }
+          const fingerprint = Array.isArray(options.pageFingerprints) && typeof options.pageFingerprints[index] === 'string'
+            ? options.pageFingerprints[index]
+            : ''
+          /** @type {ReturnType<typeof translationIdentity> | null} */
+          let sharedIdentity = null
+          if (hasBlockCache && typeof options.sharedCacheRoot === 'string' && options.sharedCacheRoot !== '' && fingerprint !== '') {
+            try {
+              sharedIdentity = translationIdentity({
+                fingerprint,
+                target: options.target,
+                model: String(options.ai.label ?? ''),
+                reference,
+                blocks: sourceBlocks ?? [],
+              })
+              const cached = await readTranslationPage(options.sharedCacheRoot, sharedIdentity)
+              const applied = applyTranslationPage(cached, sourceBlocks)
+              if (applied !== null) {
+                pageMarkdown = applied.markdown
+                blockTranslations = applied.translated
+                if (blockTranslations !== null) {
+                  await writeFile(blockCachePath, JSON.stringify(blockTranslations), 'utf8')
+                } else {
+                  await rm(blockCachePath, { force: true }).catch(() => {})
+                }
+                if (blockError !== '') {
+                  state.blockErrors = Array.from(new Set([...(state.blockErrors ?? []), `第 ${index + 1} 页：${blockError}`]))
+                }
+                state.translationCacheHits = (state.translationCacheHits ?? 0) + 1
+                chunks[index] = pageMarkdown
+                state.done += 1
+                await save()
+                continue
+              }
+            } catch {
+              // A shared-cache miss, corrupt record or IO error never blocks translation.
+            }
+          }
           // One image per page: the block call and the whole-page fallback share
           // the same stored attachment, so a retry costs no extra storage.
           const image = await options.ai.image(await readFile(join(temporary, files[index])))
-          let pageMarkdown = ''
-          let blockError = ''
-          if (typeof options.cacheDir === 'string' && typeof options.toolsDir === 'string') {
+          if (hasBlockCache && sourceBlocks !== null) {
             try {
-              const raw = await capture(join(options.toolsDir, 'pdf_blocks.py'), [options.source, String(index + 1)])
-              const blocks = JSON.parse(raw)
-              if (Array.isArray(blocks) && blocks.length > 0) {
-                const translated = await translatePageBlocks({
-                  chat: options.ai.chat,
-                  image,
-                  blocks,
-                  target: options.target,
-                  reference,
-                  onUsage: addUsage,
-                })
-                const name = `page-${String(index + 1).padStart(3, '0')}.blocks.json`
-                // A page that came back with holes is not a success: the overlay
-                // would show an empty box and the note would stay silent.
-                const missingBlocks = translated.filter(block => block.missing === true).length
-                if (missingBlocks > 0) {
-                  blockError = `第 ${index + 1} 页有 ${missingBlocks} 个块没有返回译文`
-                }
-                pageMarkdown = translated.map(block => block.md).filter(part => part !== '').join('\n\n')
-                if (pageMarkdown.trim() !== '') {
-                  await writeFile(join(options.cacheDir, name), JSON.stringify(translated), 'utf8').catch(() => {})
-                } else {
-                  await rm(join(options.cacheDir, name), { force: true }).catch(() => {})
-                  blockError = '模型没有返回任何块的译文'
-                }
+              const translated = await translatePageBlocks({
+                chat: options.ai.chat,
+                image,
+                blocks: sourceBlocks,
+                target: options.target,
+                reference,
+                onUsage: addUsage,
+              })
+              const name = `page-${String(index + 1).padStart(3, '0')}.blocks.json`
+              // A page that came back with holes is not a success: the overlay
+              // would show an empty box and the note would stay silent.
+              const missingBlocks = translated.filter(block => block.missing === true).length
+              if (missingBlocks > 0) {
+                blockError = `第 ${index + 1} 页有 ${missingBlocks} 个块没有返回译文`
+              }
+              pageMarkdown = translated.map(block => block.md).filter(part => part !== '').join('\n\n')
+              if (pageMarkdown.trim() !== '') {
+                await writeFile(join(options.cacheDir, name), JSON.stringify(translated), 'utf8').catch(() => {})
+                if (missingBlocks === 0) blockTranslations = translated
               } else {
-                blockError = '这一页没有解析出文本块'
+                await rm(join(options.cacheDir, name), { force: true }).catch(() => {})
+                blockError = '模型没有返回任何块的译文'
               }
             } catch (error) {
               // Falling back to whole-page translation is not silent any more:
@@ -227,13 +281,14 @@ export async function startChapterJob(options) {
               blockError = String(error !== null && error !== undefined && error.message ? error.message : error)
               pageMarkdown = ''
             }
-            if (blockError !== '') {
-              state.blockErrors = Array.from(new Set([...(state.blockErrors ?? []), `第 ${index + 1} 页：${blockError}`]))
-            }
+          }
+          if (blockError !== '') {
+            state.blockErrors = Array.from(new Set([...(state.blockErrors ?? []), `第 ${index + 1} 页：${blockError}`]))
           }
           if (pageMarkdown.trim() === '') {
             try {
               pageMarkdown = await translatePage({ chat: options.ai.chat, image, target: options.target, reference, onUsage: addUsage })
+              if (pageMarkdown.trim() !== '') usedWholePageFallback = true
             } catch (error) {
               // One page failing must not throw away the pages that worked: keep
               // the page empty, remember why, and let the chapter finish.
@@ -245,6 +300,18 @@ export async function startChapterJob(options) {
           if (pageMarkdown.trim() === '') {
             state.failed = (state.failed ?? 0) + 1
             state.failedPages = Array.from(new Set([...(state.failedPages ?? []), index + 1]))
+          } else if (sharedIdentity !== null && (blockTranslations !== null || usedWholePageFallback)) {
+            try {
+              const record = makeTranslationPageRecord(
+                sharedIdentity,
+                blockTranslations === null ? null : sourceBlocks,
+                blockTranslations,
+                pageMarkdown,
+              )
+              await writeTranslationPage(options.sharedCacheRoot, record)
+            } catch {
+              // The local per-chapter cache is the contract; sharing is an optimisation.
+            }
           }
           chunks[index] = pageMarkdown
           state.done += 1

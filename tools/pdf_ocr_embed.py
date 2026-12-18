@@ -552,6 +552,15 @@ def main():
         if command == "match" and len(sys.argv) >= 3:
             emit(match_packages(sys.argv[2], sys.argv[3:]))
             return
+        if command == "fingerprints" and len(sys.argv) >= 3:
+            document = open_pdf(sys.argv[2])
+            try:
+                if document.needs_pass:
+                    failure("encrypted", "这个 PDF 受密码保护，无法读取页面指纹")
+                emit({"ok": True, "pages": [page_fingerprint(page) for page in document]})
+            finally:
+                document.close()
+            return
         if command == "write" and len(sys.argv) >= 4:
             emit(write_package(sys.argv[2], sys.argv[3]))
             return

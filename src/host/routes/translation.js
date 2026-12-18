@@ -308,9 +308,23 @@ export function createTranslationRoutes(context) {
             if (answerAiFailure(response, error)) return
             throw error
           }
+          // Page-content fingerprints let the same page in the original book
+          // and a split copy reuse its translated text. Missing fingerprints
+          // only lose the shortcut: translation continues with the chapter cache.
+          const vault = options?.ocrVault ?? null
+          let pageFingerprints = null
+          if (vault !== null && typeof vault.fingerprints === 'function') {
+            try {
+              pageFingerprints = await vault.fingerprints(source)
+            } catch {
+              pageFingerprints = null
+            }
+          }
           const jobId = await startChapterJob({
             jobDir: join(config.dataDir, 'translate-jobs'),
             cacheDir: chapterCacheDir(library, book, code),
+            sharedCacheRoot: join(translationRoot(library), '.pages'),
+            pageFingerprints,
             toolsDir: config.toolsDir,
             overlayPath: resolveDerivedFor(source, 'overlay'),
             rasterScript: join(config.toolsDir, 'pdf_raster.py'),

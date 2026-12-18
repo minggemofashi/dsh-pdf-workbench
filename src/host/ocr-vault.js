@@ -205,5 +205,23 @@ export function createOcrVault(options) {
     return { targetPages: Number(result.targetPages) || 0, matches }
   }
 
-  return { read, readVerified, embed, match }
+  /**
+   * The rendered-content fingerprint of every page, in PDF page order.
+   * It is computed locally from 72 dpi grayscale pixels, so an invisible OCR
+   * text layer does not change it. Used by translation and page-identity
+   * caches without requiring the PDF to have been OCR-recognised first.
+   */
+  async function fingerprints(source) {
+    const result = await command(['fingerprints', source])
+    if (result.ok !== true) {
+      const error = result.error ?? {}
+      throw new OcrVaultError(String(error.code ?? 'fingerprint-failed'), String(error.message ?? '无法计算 PDF 页面的内容指纹'))
+    }
+    if (!Array.isArray(result.pages) || result.pages.some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value))) {
+      throw new OcrVaultError('invalid', '页面指纹工具返回了无效结果')
+    }
+    return [...result.pages]
+  }
+
+  return { read, readVerified, embed, match, fingerprints }
 }

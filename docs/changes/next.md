@@ -136,3 +136,16 @@
   - 仓库外 `check-keys.mjs`（missing zh/en: none）、`check-deps.mjs`（declarations tracked: 9、forward references: none）exit 0；`host-test.mjs` 在其自建 scratch 夹具的备份恢复步骤 `rename` 到 `讲义.pdf` 处三次均报 Windows `EPERM`（即使 danger-full-access；单独对该文件做 rename 探测成功，栈只经过未改动的 `backup.js`/scratch 夹具，不涉及本单元 diff），**该脚本不判通过**，未据此放行本单元。
 - 风险／未覆盖：① 部分命中的目标会追加两次增量修订（局部→最终）并累积旧流对象，文件体积增长沿用既有未 GC 限制；② 复用的匹配页若原本被标为 `finish !== 'stop'` 会保留原标记并被门禁拦住，本次只识别缺页，不会顺手重买这些页；③ 自动续跑依赖客户端在 `status` 看到 `state!=done` 且 `native:'low'` 后调用 `start`，未重启真实 DSH 做浏览器手测；④ 仅按同书既有候选扫描，跨书库/索引未做；⑤ 单章或整本缺页数超过对应 OCR 上限仍按原上限拒绝，未调整上限。
 - 给 CHANGELOG 的草稿：一章节里有些页以前 OCR 过、有些还没有时，现在只识别尚未识别的页并只收这些页的费用；中途失败或重启后会继续补缺页，已付费的页不会重复扣费。
+
+## T-20261218-21 · 译文按页面内容指纹跨原书/拆章复用，不再重复调用翻译模型
+
+- 用户可感知：同一书库内，原书某一页已经翻译过，再翻译含同一页的拆分章节时直接复用该页译文和逐块对应，不再上传页面图或调用翻译模型；模型、目标语言、提示词版本或 OCR 页文本改变时该页自动失效，不会误用旧译文。换字体/重排仍只读已保存译文，不重译。
+- 入口：`tools/pdf_ocr_embed.py` 新增 `fingerprints <pdf>`（复用 72dpi 灰度页面指纹，不要求 OCR）；`src/host/ocr-vault.js` 新增 `fingerprints()` 封装。新增 `src/host/translation-pages.js`：`translationIdentity()` 生成页面指纹＋目标语言＋模型＋提示词版本＋OCR 文本 hash＋归一化源块 hash 的键，`makeTranslationPageRecord()` / `applyTranslationPage()` 存可移植译文并在本地块上重建 md，`readTranslationPage()` / `writeTranslationPage()` 原子读写并复查身份。`src/host/translate-job.js` 的 `startChapterJob()` 在创建页面图/调用模型前查询共享页缓存，命中则写本地 `page-NNN.blocks.json` 并跳过该页 AI；成功后写共享记录，写缓存失败不影响本章本地结果，整页回退也可共享但明确 `blocks:null`。`src/host/routes/translation.js` 的 `/translate-chapter` 传入真实页面指纹与 `<库>/.pdfdesk/translation/.pages` 根；`state.translationCacheHits` 为加法观测字段。
+- 原因：旧缓存只有 `<书>/<章>/page-NNN.md` 页码键，原书与拆分件同页各花一次模型调用；页码也会在拆分后重排。新键改用页面内容，并把书签式的块 id/本地页码从共享记录中剥离，读取时按本地块重新绑定。
+- 契约：无新路由/locale/包格式；新增库内派生缓存目录 `<库>/.pdfdesk/translation/.pages/`（可删，进入现有清译文缓存范围）；`createOcrVault` 新增 `fingerprints` 方法（加法）；`startChapterJob` 新增可选 `sharedCacheRoot` / `pageFingerprints` 与 job 加法字段 `translationCacheHits`，不传时行为不变。未改字体设置或客户端。
+- 验证：
+  - 新增 `node test/translation-pages.test.mjs` → exit 0，**14/14**：原书/拆章键一致、源 id 忽略、模型/目标/OCR 文本/源块/指纹任一变化失效、路径只收定长摘要、记录往返、本地块重新绑定、源块变化不误配、损坏/异身份记录当 miss、整页回退记录、vault 指纹封装。
+  - `node test/translate-ocr-reference.test.mjs`（exit 0）、`node test/ocr-vault.test.mjs`（33/33）、`node --check` 改动的 Host 文件通过。
+  - 仓库外 `.dsh-scratch/translate-shared-cache-test.mjs`（真实示例 PDF、真实 `split_pdf.py`/PyMuPDF/TeX、假模型、不联网）→ exit 0：先翻译原书 2 页（2 次模型调用、2 张图、命中 0）；再翻译拆分出的原第 2 页副本（**0 次调用、0 张图、命中 1**），两处 Markdown 相同、两处块译文相同，本地块 id 从 `b-0002-01` 正确重绑为 `b-0001-01`。既有 `.dsh-scratch/translate-job-test.mjs` → `TRANSLATE JOB OK`（17 块基线/5 项对齐与最低字号断言全过）。
+- 风险／未覆盖：① 共享缓存只覆盖同书库同页且指纹/源块完全一致；页面被重压导致像素变化仍会 miss，宁可多译不误用；② 命中会跳过 `ai.image()`，若旧环境把附件缺失当作问题需留意，但正常本地 `page-NNN.blocks.json` 与旧缓存路径一致；③ 跨副本共享只到译文文本/块对应，overlay 版式仍由副本本地生成；④ 未做真实模型 A/B，不改变任何提示词/默认发送图片行为；⑤ 尚未重启真实 DSH 手测。
+- 给 CHANGELOG 的草稿：同一页在原书或拆分章节里翻译过一次，另一处就直接复用译文，不再重复调用模型；换字体只重新排版，不重译内容。
