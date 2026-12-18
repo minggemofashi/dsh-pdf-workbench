@@ -202,3 +202,16 @@
   - `node --check` 新模块与改动的 `routes/bookmarks.js` 通过；全仓测试在本轮末统一复跑。
 - 风险／未覆盖：① 只按同书拆分清单建立父子映射；无清单、跨书副本不共享（宁可不共享）；② 旧书签首次在本章再次保存时才可能被晋升为共享，纯打开不改写旧文件；③ 同一页在两边分别新建的旧书签因 id 不同会并存显示，按计划仅相同 id 去重；④ 书级共享上限 1000、墓碑最多 2000；⑤ 新抽屉 UI 尚未接线，旧居中弹窗仍可用新后端；⑥ 未重启真实 DSH 手测。
 - 给 CHANGELOG 的草稿：同一本书的原书和拆分章节现在共用书签：在一处加、改名或删除，另一处对应页会同步出现或消失，旧分章书签继续可读且删掉后不会再冒出来。
+
+## T-20261218-26 · 阅读位置按页面内容身份跨原书/拆章共享，最近一次阅读为准
+
+- 用户可感知：在原书读到第 3 页，切到包含该页的拆分章节会落到该章的本地对应页；在拆分章节又往后读，回到原书会落在最新的对应页。不同副本书不会串位置；不包含该页的章节不会乱跳。原来每章各自的本地页码记忆照旧保留，共享位置不可用或读写失败时阅读不受影响。
+- 入口：`src/host/page-bookmarks.js` 新增 `readingPositionFile()`、`readSharedReadingPosition()`、`writeSharedReadingPosition()`（`<库>/.pdfdesk/bookmarks/<书>/_position.json`，format 1，最新时间戳 wins，旧的延迟请求不能把位置移回去），并把页身份映射抽为 `chapterPageKeys()` 供书签与位置共用。新增路由 `src/host/routes/page-position.js`（`GET/PUT /pdfdesk/page-position`，GET 返回本章解析后的 `page` 或 null，PUT 校验本地页码后写规范化页键），在 `src/host/routes.js` 注册。客户端 `src/client/features/reader/chapter-data.js` 新增 `loadSharedReadingPosition()`/`saveSharedReadingPosition()`；`src/client/features/reader/panel.js` 的 `openReader()` 仅在无显式跳页目标、无产物名、非译文副本时异步恢复共享位置（带 token，任何用户翻页/滚动/关闭会取消，避免抢走刚做的跳转）；`readerPage()` 与 `readerVisible()` 在用户翻页/连续滚动时报告位置，读取/恢复程序跳转不回写；译文副本不参与。
+- 原因：旧阅读位置只有 localStorage `pdfdesk:page:<书>:<章>` 分章键，原书与拆分件页码互不相通。新共享位置用与书签相同的指纹＋出现序号映射到同书系；写用服务器时间戳，避免旧请求覆盖新位置。
+- 契约：新增 `/pdfdesk/page-position` 路由（GET/PUT，同源 PUT 校验，错误码 `bad-page`/`unknown-chapter` 等）；架构快照已按流程更新：`routes=145`、`clientEndpoints=123`，prefix=3、zh=en=1797、localStorage=53 不变，并已在本条说明。新增可迁移派生存储 `_position.json` 与书签共用目录。`client.js` 已重建（`npm.cmd run build:client`，3043.0 KB）。无 locale 新增。
+- 验证：
+  - 新增 `node test/page-position.test.mjs` → exit 0，**11/11**：无记录为 null、旧时间戳不倒退、坏文件读空；路由：原书第 3 页→子章本地第 2 页、不含该页的子章返回 null、子章后读第 1 页→原书第 2 页、子章读第 2 页（第二个同指纹出现）→原书第 3 页不误配第 1 页、越界页 400 且不移位、无 vault 时 `shared:false` 安全降级。
+  - `node test/page-bookmarks.test.mjs` 17/17 仍通过；`node test/client-build.test.mjs` 16 checks、`client build ok`；`node --check client.js`、`node --check index.js` 等通过。
+  - `node scripts/arch-snapshot.mjs` → `routes=145 … endpoints=123` 与更新后的 deliberate snapshot 一致；`check-routes` 通过。
+- 风险／未覆盖：① 共享的是章级页码，不含页内滚动像素/段落偏移；同一页内滚到哪仍由本机浏览器原有行为管理；② 首次打开无显式目标时会先显示本地页码，再异步跳到共享页（通常很快，期间如用户主动操作则取消恢复）；③ 没有时间戳的旧 local page 与共享位置冲突时以服务器最新共享记录为准，可能覆盖本机更早的分章位置；④ 仅主阅读器单页/连续通过 `readerPage`/`readerVisible` 上报，独立分栏/特殊跳转入口未逐一实测；⑤ 未重启真实 DSH 手测。
+- 给 CHANGELOG 的草稿：同一本书在原书和拆分章节之间会记住并共享最近读到的对应页：在原书看到哪一页，打开拆出的那一章会自动落在对应位置，反过来也一样。

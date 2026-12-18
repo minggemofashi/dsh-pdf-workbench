@@ -6,7 +6,9 @@
  * @module dsh-pdf-workbench/client/features/reader/panel
  */
 
-import { loadChapterBookmarks, saveChapterBookmarks } from './chapter-data.js'
+import {
+  loadChapterBookmarks, loadSharedReadingPosition, saveChapterBookmarks, saveSharedReadingPosition,
+} from './chapter-data.js'
 import { readReaderPage, reportChapterPage, setChapterCount, setChapterPage } from './state.js'
 import { READER_ACTIONS, readBookScale, writeBookScale } from './view-prefs.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
@@ -135,6 +137,9 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
         workRef,
       } = deps
 
+      // One-shot ownership token for the async shared-position lookup when a
+      // chapter opens. Any explicit page move or newer open cancels it.
+      const sharedRestoreRef = useRef(0)
       const openReader = useCallback((target, force) => {
         pendingReaderFocus.current = target.code
         setPreview(null)
@@ -142,6 +147,8 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
         setRenaming(null)
         const name = target.name ?? ''
         const wanted = Number(target.page)
+        const explicitPage = Number.isFinite(wanted) && wanted > 0
+        const restoreToken = ++sharedRestoreRef.current
         const page = Number.isFinite(wanted) && wanted > 0 ? Math.round(wanted) : readReaderPage(target.bookId, target.code)
         // The width belongs to the book and the reading mode to everyone: both
         // are remembered across reader closes and app restarts.
@@ -193,6 +200,21 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
             attempt: same ? previous.attempt + 1 : 0,
           }
         })
+        if (name === '' && (target.variant ?? '') === '' && !explicitPage) {
+          void loadSharedReadingPosition(target.bookId, target.code).then(shared => {
+            if (shared === null || sharedRestoreRef.current !== restoreToken) return
+            const shown = readerRef.current
+            if (shown === null || shown.bookId !== target.bookId || shown.code !== target.code
+              || shown.name !== '' || (shown.variant ?? '') !== '' || shown.page !== page) return
+            const next = Number(shown.count) > 0 ? Math.min(Number(shown.count), shared.page) : shared.page
+            if (next === shown.page) return
+            setReader(previous => previous === null || previous.bookId !== target.bookId
+              || previous.code !== target.code || previous.page === next
+              ? previous
+              : { ...previous, page: next, jump: (previous.jump ?? 0) + 1 })
+            setChapterPage(target.bookId, target.code, 'reader', next, 'load')
+          })
+        }
       }, [])
 
       // Loading one document: the pdf.js build first, then its bytes from the
@@ -379,6 +401,7 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
       // so it keeps its page to itself. `atBottom` marks the one turn that
       // lands at the new page's bottom.
       const readerPage = useCallback((page, atBottom = false) => {
+        sharedRestoreRef.current += 1
         const shown = readerRef.current
         if (shown === null) return
         const limit = shown.count > 0 ? shown.count : 1
@@ -391,6 +414,7 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
         }
         if (shown.name === '') {
           setChapterPage(shown.bookId, shown.code, 'reader', page, 'navigate')
+          if ((shown.variant ?? '') !== 'translated') void saveSharedReadingPosition(shown.bookId, shown.code, wanted)
           return
         }
         setReader(previous => {
@@ -421,10 +445,16 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
 
       /** A page scrolled into view in continuous mode: a report, never a jump. */
       const readerVisible = useCallback(page => {
+        sharedRestoreRef.current += 1
         const shown = readerRef.current
         if (shown === null) return
         if (shown.name === '') {
-          reportChapterPage(shown.bookId, shown.code, 'reader', page)
+          const accepted = reportChapterPage(shown.bookId, shown.code, 'reader', page)
+          if (accepted && (shown.variant ?? '') !== 'translated') {
+            const limit = shown.count > 0 ? shown.count : Math.round(Number(page) || 1)
+            const saved = Math.max(1, Math.min(limit, Math.round(Number(page) || 1)))
+            void saveSharedReadingPosition(shown.bookId, shown.code, saved)
+          }
           return
         }
         setReader(previous => (previous === null || previous.page === page ? previous : { ...previous, page }))
@@ -464,7 +494,10 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
         })
       }, [])
 
-      const closeReader = useCallback(() => setReader(null), [])
+      const closeReader = useCallback(() => {
+        sharedRestoreRef.current += 1
+        setReader(null)
+      }, [])
 
       // Whether the open book reads at "fit the width". The stored preference is
       // the truth here: `reader.scale` records the number a fit produced, not the

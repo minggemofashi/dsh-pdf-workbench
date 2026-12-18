@@ -14,9 +14,10 @@
  * @module dsh-pdf-workbench/page-bookmarks
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 export const PAGE_BOOKMARKS_FORMAT = 1
+export const PAGE_POSITION_FORMAT = 1
 const ID = /^b-[A-Za-z0-9._-]{1,64}$/u
 const MAX_TITLE = 100
 const MAX_SHARED = 1000
@@ -65,10 +66,104 @@ export function canonicalPageKeys(localFingerprints, parentFingerprints = null, 
   })
 }
 
+function sameFilePath(left, right) {
+  const normal = value => resolve(String(value ?? '')).replace(/\\/gu, '/').toLowerCase()
+  return normal(left) === normal(right) && normal(left) !== ''
+}
+
+/**
+ * Canonical page keys for one chapter PDF. A same-book split manifest maps a
+ * child's pages back to the parent sequence; occurrence numbers come from the
+ * parent so repeated blank/template pages cannot collapse. Returns null when
+ * no fingerprint source is available (callers keep legacy behaviour).
+ * @param {string} libraryDir - library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {string | null} source - chapter PDF path.
+ * @param {{ fingerprints?: Function } | null} vault - OCR vault bridge.
+ * @returns {Promise<string[] | null>} keys aligned to the chapter's pages.
+ */
+export async function chapterPageKeys(libraryDir, book, code, source, vault) {
+  if (source === null || source === undefined || source === '' || vault === null || vault === undefined || typeof vault.fingerprints !== 'function') return null
+  let localFingerprints
+  try {
+    localFingerprints = await vault.fingerprints(source)
+  } catch {
+    return null
+  }
+  let parentFingerprints = null
+  let from = 1
+  try {
+    const manifest = JSON.parse(await readFile(join(libraryDir, '分片', book, '拆分清单.json'), 'utf8'))
+    if (typeof manifest?.input === 'string' && sameFilePath(manifest.input, source)) {
+      parentFingerprints = localFingerprints
+    } else {
+      const parts = Array.isArray(manifest?.parts) ? manifest.parts : []
+      const part = parts.find(item => item !== null && typeof item === 'object' && sameFilePath(item.path, source))
+      if (part !== undefined) {
+        const start = Number(part.from)
+        if (Number.isInteger(start) && start >= 1) {
+          from = start
+          try {
+            parentFingerprints = await vault.fingerprints(manifest.input)
+          } catch {
+            parentFingerprints = null
+          }
+        }
+      }
+    }
+  } catch {
+    // No manifest: this source's own sequence is the identity sequence.
+  }
+  return canonicalPageKeys(localFingerprints, parentFingerprints, from)
+}
+
 /** One book's shared page-identity bookmark file. */
 export function sharedBookmarksFile(libraryDir, book) {
   if (typeof book !== 'string' || !SEGMENT.test(book) || book === '.' || book === '..') throw new Error('书不合法')
   return join(libraryDir, '.pdfdesk', 'bookmarks', book, '_shared.json')
+}
+
+/** One book's latest shared reading position file, beside its shared bookmarks. */
+export function readingPositionFile(libraryDir, book) {
+  if (typeof book !== 'string' || !SEGMENT.test(book) || book === '.' || book === '..') throw new Error('书不合法')
+  return join(libraryDir, '.pdfdesk', 'bookmarks', book, '_position.json')
+}
+
+/**
+ * Latest canonical page read anywhere in this book family.
+ * @returns {Promise<{format:number, book:string, pageKey:string, updatedAt:number} | null>}
+ */
+export async function readSharedReadingPosition(libraryDir, book) {
+  let parsed
+  try {
+    parsed = JSON.parse(await readFile(readingPositionFile(libraryDir, book), 'utf8'))
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object' || parsed.format !== PAGE_POSITION_FORMAT) return null
+  if (typeof parsed.pageKey !== 'string' || parsed.pageKey === '' || !Number.isFinite(Number(parsed.updatedAt))) return null
+  return { format: PAGE_POSITION_FORMAT, book, pageKey: parsed.pageKey, updatedAt: Number(parsed.updatedAt) }
+}
+
+/**
+ * Record the latest read page, last write wins only when its timestamp is not
+ * older than the stored one (a delayed stale request cannot move the reader).
+ * @returns {Promise<{format:number, book:string, pageKey:string, updatedAt:number}>} stored value.
+ */
+export async function writeSharedReadingPosition(libraryDir, book, input) {
+  const target = readingPositionFile(libraryDir, book)
+  const existing = await readSharedReadingPosition(libraryDir, book)
+  const pageKey = typeof input?.pageKey === 'string' ? input.pageKey : ''
+  const stamp = Number(input?.updatedAt)
+  if (pageKey === '' || !pageKey.includes(':') || !Number.isFinite(stamp) || stamp <= 0) throw new Error('阅读位置不合法')
+  if (existing !== null && existing.updatedAt > stamp) return existing
+  const record = { format: PAGE_POSITION_FORMAT, book, pageKey, updatedAt: stamp }
+  const temporary = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
+  await mkdir(dirname(target), { recursive: true })
+  await writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
+  await rename(temporary, target)
+  return record
 }
 
 function cleanTitle(value, fallback) {
