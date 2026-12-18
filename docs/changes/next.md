@@ -51,3 +51,16 @@
   - 早先 `.dsh-scratch/ocr-e2e-smoke.mjs` 在加入文字层后再跑仍 exit 0：首跑 calls=1、mode=rich；删缓存 start=cached 且 calls=1；旧 sidecar 迁移 calls=0。
 - 风险／未覆盖：① **仍未真实调用付费 OCR**；用于验证的是 2026-12-14 留存的真实 rich 输出样张，当前 paid API 的耗时/返回可能变化，需真机跑一页；② 文字层由 `china-s` 标块坐标插入，搜索/复制中文正文已证；公式是 LaTeX 源码近似放入，贴出不是排版公式，块内高亮粒度与框精度仍未真机确认；③ 已带文字层的旧 PDF 上重跑整章 OCR 或补页不会重写旧文字层，只标 `stale:true`，搜索文本可能还是上一版；④ 纯文本旧 OCR 没有坐标，不生成文字层，只内嵌复用；⑤ 无 OCR 的 `notes.js`／`note-task.js` 仍是直接读缓存 sidecar 的边角（不会触发计费），未统一接入；⑥ 索引、书签 UI、整书/分章页级同步未做；⑦ 本轮是本地提交，未重启真实 DSH。
 - 给 CHANGELOG 的草稿：新的扫描章节识别完成后，PDF 里会自带一层看不见的文字，普通阅读器也能搜索和复制；识别结果、恢复和文字层放在同一次写入里。清缓存后，问答和阅读工具也会直接读回 PDF 里的 OCR，不会让已付费的结果“消失”。
+
+## T-20261218-15 · 真实 rich OCR 请求基准 + 隐藏文字层复制为连续 LaTeX
+
+- 用户可感知：在带 OCR 文字层的 PDF 上选中、复制数学文字时，拉丁字母和公式命令不再被逐字拆开（旧层会得到 `\ p i` 之类）；内联 `\(...\)`、行间 `\[...\]` 或 `$...$`/`$$...$$` 保留 LaTeX 定界符，中文正文仍可搜索、复制。页眉、页码、脚注也进入可搜索层；扫描页外观不变。
+- 真实请求（用户明确授权，**仅此一次、仅一页**）：2026-12-18 用 `.dsh-scratch/ocr-probe/p38.pdf` 对 `https://api.deepseek.com/v1/tools/ocr` 发起一次 `rich_layout_recognition`。HTTP 200，**耗时 2619 ms**；请求 id `ocr-fb1929a8-0fe9-4b67-a174-3f0e896da69e`；`page_count:1`，`finish_reason:stop`，`usage:{input_tokens:335, output_tokens:1130, total_tokens:1465}`；按项目记录的 ¥1.5/1000 页估算本次约 **¥0.0015**。原始返回仅保存在仓库外 `.dsh-scratch/ocr-probe/out-real-20261218-rich.json`，未把密钥写入任何文件或日志。
+- 真实返回分析：21 块＝`page_number:1`、`header:1`、`text:6`、`image:4`、`image_caption:5`、`equation:1`、`list:1`（空容器）、`page_footnote:2`；`parseOcrPage` 取到 1502 个正文/公式字符，所有类型名已剥离。`list` 容器无正文，后续正文块独立存在，不丢文；图片块 4 个按设计不入字层；其余 16 块全部进入文字层，1 个空 `list` 记入 skipped。
+- 入口：`tools/pdf_ocr_embed.py`：`LAYER_MATH` 纳入 `\(...\)` 与 `\[...\]`；`layer_tokens` 以“非 ASCII/中文用内建 `china-s`，ASCII/LaTeX 用内建 `helv`”拆分绘制，数学定界符内部不换行；`layer_placements` 用 `get_text_length` 排在同一基线并用框宽高决定字号（11→4）。没有引入系统字体／fontTools，不把 PDF 撑大；层元数据 `font:'china-s+helv'`、`blocks`、`chars`、`skipped`。此前 T-14 的 `china-s` 全量绘制已被本单元取代。
+- 验证：
+  - 用刚取得的真实返回、**假传输不再次调用 API** 跑 `createOcrService` + 真实 Python 工具 + 原 p38 PDF（`.dsh-scratch/ocr-rich-layer-smoke.mjs`，被改成读取 `out-real-20261218-rich.json`）→ exit 0：服务 `state:done`、calls=1（脚本内假传输）、`embedError:''`；字节前缀保留；`layer.pages:[1], blocks:16, chars:1487, skipped:1, font:'china-s+helv'`。
+  - PyMuPDF 从成品抽出 **1541 字符**；「一致连续性」「命题2」「傅里叶级数的积分运算」「克雷洛夫」均可搜；无原始 `<｜ref｜>`；`hasFragmentedLatex:false`、`hasLatexDelimiter:true`、`hasContiguousCommand:true`（`\\int_` 或 `\\int _` 连续）；72dpi 前后渲染像素完全相同、页数 1。
+  - `python -m py_compile tools\pdf_ocr_embed.py` → 0；全仓 `test/*.test.mjs` → 206/206；未改路由/快照。
+- 风险／未覆盖：① 仅做了一次真实请求、单页 `finish_reason:stop`，不能代表全书各版式；返回真值可作为后续金样本。实测 2.6 秒/页，现有 10 页/批与 200 秒超时余量充足，但真实长章节未测。② 复制内容是 OCR 返回的 LaTeX 源码（`\(...\)`/`\[...\]`），不是排版后 Unicode 数学符号；用户需开启 Markdown/LaTeX 粘贴环境才能 render。③ 只保证阅读器文本抽取（PyMuPDF）与选中文本流；不同阅读器复制行为可能略有差异，未做真实阅读器鼠标拖选 E2E。④ 旧版 `china-s` 文字层（若已生成）不会自动重写；当前测试用新输出从空白 PDF 生成。⑤ 未解决 stale 层替换、笔记门禁直接读缓存、整书/分章同步、索引和书签 UI。
+- 给 CHANGELOG 的草稿：扫描 PDF 识别后，复制其中的公式得到的是连续可用的 LaTeX 源码，不再是拆开的字母和反斜杠；页码、页眉和脚注也能搜到，页面看起来完全没变。

@@ -13,6 +13,7 @@ pages, annotations, and earlier revisions are never rewritten.
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -21,7 +22,10 @@ import fitz
 
 ATTACHMENT_NAME = "pdfdesk-ocr.json"
 MAX_PACKAGE_BYTES = 64 * 1024 * 1024
-TEXT_LAYER_KINDS = {"text", "title", "equation", "image_caption", "table", "table_caption", "table_footnote", "code", "list", "aside_text", "footnote"}
+TEXT_LAYER_KINDS = {
+    "text", "title", "section_header", "equation", "image_caption", "table", "table_caption", "table_footnote",
+    "code", "list", "aside_text", "footnote", "page_footnote", "header", "footer", "page_number",
+}
 
 
 def emit(value):
@@ -65,12 +69,80 @@ def read_sigflags(document):
         return -1
 
 
-def add_invisible_text_layer(document, package):
-    """Add one invisible (render mode 3) Unicode text run per rich block.
+LAYER_MATH = re.compile(r"(\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\\])+\$)")
+LAYER_PLAIN = re.compile(r"(\n|[ \t]+|[^\x00-\x7f]|[^\s\x00-\x7f]+|[\x21-\x7e]+)")
 
-    The package's page blocks are the paid recognition result. A block is
-    placed inside its normalized [0,1000] box; font size shrinks until
-    PyMuPDF says the whole block fits. Image blocks have no text to add.
+
+def layer_tokens(text):
+    """Split OCR Markdown into (font, text) draws without breaking math.
+
+    Built-in `china-s` writes CJK correctly but its Latin glyph metrics make
+    PyMuPDF insert spaces inside copied LaTeX (`\\\\ p i`). ASCII/math runs use
+    the built-in `helv` instead; CJK runs use `china-s`. Both are standard PDF
+    fonts, so this stays append-only and does not embed a 15 MB system font.
+    A `$...$` or `$$...$$` span is one token and is never wrapped mid-formula.
+    """
+    tokens = []
+    cursor = 0
+    for match in LAYER_MATH.finditer(text):
+        plain = text[cursor:match.start()]
+        for part in LAYER_PLAIN.findall(plain):
+            if part in ("\r", "\n"):
+                tokens.append(("newline", ""))
+            elif part.strip() == "":
+                tokens.append(("helv", " "))
+            elif part[0].isascii():
+                tokens.append(("helv", part))
+            else:
+                tokens.extend(("china-s", char) for char in part)
+        formula = re.sub(r"\s+", " ", match.group(0)).strip()
+        tokens.append(("helv" if formula.isascii() else "china-s", formula))
+        cursor = match.end()
+    for part in LAYER_PLAIN.findall(text[cursor:]):
+        if part in ("\r", "\n"):
+            tokens.append(("newline", ""))
+        elif part.strip() == "":
+            tokens.append(("helv", " "))
+        elif part[0].isascii():
+            tokens.append(("helv", part))
+        else:
+            tokens.extend(("china-s", char) for char in part)
+    return [(font, value) for font, value in tokens if value != ""]
+
+
+def layer_placements(rect, tokens, size):
+    """Place tokens into a block box. Returns (places, fits)."""
+    places = []
+    x = 0.0
+    line = 0
+    for font, text in tokens:
+        if font == "newline":
+            x = 0.0
+            line += 1
+            continue
+        width = fitz.get_text_length(text, fontname=font, fontsize=size)
+        if width > rect.width + 0.5:
+            return [], False
+        if x > 0.01 and x + width > rect.width + 0.5:
+            x = 0.0
+            line += 1
+        if x <= 0.01 and text == " ":
+            continue
+        baseline = rect.y0 + size + line * size * 1.2
+        if baseline + size * 0.25 > rect.y1 + 1.0:
+            return [], False
+        places.append((font, text, rect.x0 + x, baseline))
+        x += width
+    return places, True
+
+
+def add_invisible_text_layer(document, package):
+    """Add invisible (render mode 3) Unicode text for every rich OCR block.
+
+    Chinese runs use the built-in CJK font and ASCII/LaTeX runs use Helvetica.
+    That keeps copied equations contiguous (`\\int_0^x`, not `\\ i n t _ 0 ^ x`)
+    while Chinese search/copy still works. Font size shrinks until the block's
+    tokens fit its normalized [0,1000] box. Image blocks have no text to add.
     A block that cannot be placed is recorded, never allowed to abort the
     durable OCR write. A package that already carries a layer is left alone:
     page content is append-only, so repeating the write must not duplicate
@@ -119,13 +191,18 @@ def add_invisible_text_layer(document, package):
             if rect.width < 1 or rect.height < 1:
                 skipped_blocks += 1
                 continue
-            inserted = False
+            tokens = layer_tokens(text)
+            if len(tokens) == 0:
+                skipped_blocks += 1
+                continue
+            places = []
             for size in range(11, 3, -1):
-                spare = page.insert_textbox(rect, text, fontname="china-s", fontsize=size, render_mode=3, align=0, overlay=True)
-                if spare >= 0:
-                    inserted = True
+                places, fits = layer_placements(rect, tokens, size)
+                if fits and len(places) > 0:
                     break
-            if inserted:
+            if len(places) > 0:
+                for font, value, x, baseline in places:
+                    page.insert_text((x, baseline), value, fontname=font, fontsize=size, render_mode=3, overlay=True)
                 added_on_page += 1
                 added_chars += len(text)
             else:
@@ -135,7 +212,7 @@ def add_invisible_text_layer(document, package):
             applied_blocks += added_on_page
     data["layer"] = {
         "format": 1,
-        "font": "china-s",
+        "font": "china-s+helv",
         "pages": applied_pages,
         "blocks": applied_blocks,
         "chars": added_chars,
