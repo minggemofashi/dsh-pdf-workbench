@@ -937,6 +937,80 @@ export function stripGuideTextLabel(value) {
   return text
 }
 
+/**
+ * Comparison form for a definition quote: whitespace, Markdown emphasis and
+ * full-width punctuation are presentation, not missing source text. Formulas
+ * stay untouched; only their spacing and emphasis around them are ignored.
+ * @param {unknown} value - candidate text.
+ * @returns {string} the comparison form.
+ */
+function definitionCoverageText(value) {
+  return stripGuideTextLabel(typeof value === 'string' ? value : '')
+    .replace(/\uFEFF/gu, '')
+    .replace(/\*\*|__/gu, '')
+    .replace(/[\uFF01-\uFF5E]/gu, char => String.fromCharCode(char.charCodeAt(0) - 0xFEE0))
+    .replace(/。/gu, '.')
+    .replace(/、/gu, ',')
+    .replace(/\s+/gu, '')
+}
+
+/**
+ * The statement the Host owns for one definition address, or '' for every
+ * other source entry. The card's model-written text is never authoritative.
+ * @param {unknown} entry - one `buildNoteIndex(...).byAddress` entry.
+ * @returns {string} the authoritative statement.
+ */
+function authoritativeDefinitionStatement(entry) {
+  if (!isRecord(entry) || entry.family !== 'theorem' || entry.kind !== 'definition') return ''
+  const record = isRecord(entry.record) ? entry.record : null
+  return record !== null && typeof record.statement === 'string' ? record.statement.trim() : ''
+}
+
+/**
+ * Complete one definition guide-card body from the Host's source statement.
+ *
+ * Only guide cards that already quote a body (`text` is a non-empty string)
+ * are checked. If that text covers the whole source statement, the model's
+ * formatting (bold terms, line breaks, punctuation) is kept. If any part is
+ * missing or changed, the body is replaced with the authoritative statement;
+ * fields, intent and every other block property stay as they are. Legacy cards
+ * that only carry named fields are left untouched, as are non-definition
+ * addresses and definitions without a statement.
+ * @param {object} block - one stored/validated block.
+ * @param {unknown} entry - the address's source index entry.
+ * @returns {object} the original block, or a repaired copy.
+ */
+export function repairDefinitionGuideBlock(block, entry) {
+  if (!isRecord(block) || block.type !== 'guide-card'
+    || typeof block.text !== 'string' || block.text.trim() === '') return block
+  const statement = authoritativeDefinitionStatement(entry)
+  if (statement === '') return block
+  const wanted = definitionCoverageText(statement)
+  if (wanted === '' || definitionCoverageText(block.text).includes(wanted)) return block
+  return { ...block, text: statement }
+}
+
+/**
+ * A read-only copy of one definition card with its guide-card body completed
+ * from the source. Every other card is returned unchanged (same reference);
+ * the input card and its blocks are never mutated.
+ * @param {object} card - one stored/draft card.
+ * @param {unknown} entry - the card address's source index entry.
+ * @returns {object} the original card, or a shallow copy with repaired blocks.
+ */
+export function repairDefinitionGuideCard(card, entry) {
+  if (!isRecord(card) || !Array.isArray(card.blocks)) return card
+  const statement = authoritativeDefinitionStatement(entry)
+  if (statement === '') return card
+  let changed = false
+  const blocks = card.blocks.map(block => {
+    const next = repairDefinitionGuideBlock(block, entry)
+    if (next !== block) changed = true
+    return next
+  })
+  return changed ? { ...card, blocks } : card
+}
+
 function readBlock(value, limits, options = {}) {
   if (!isRecord(value)) return { code: 'bad-block' }
   const record = /** @type {Record<string, unknown>} */ (value)
@@ -1177,7 +1251,7 @@ export function validateNoteCards(cards, source, options = {}) {
         refused = true
         continue
       }
-      blocks.push(result.block)
+      blocks.push(repairDefinitionGuideBlock(result.block, index.byAddress.get(address)))
     }
     if (refused) continue
 
@@ -1365,7 +1439,8 @@ export function toNotebookCards(cards, source, options = {}) {
       if (entry.blocks.length >= limits.maxBlocks) break
       const result = readBlock(candidate, limits)
       if (result.block === undefined) continue
-      if (shouldMerge(entry.blocks, result.block)) entry.blocks.push(result.block)
+      const block = repairDefinitionGuideBlock(result.block, index.byAddress.get(address))
+      if (shouldMerge(entry.blocks, block)) entry.blocks.push(block)
     }
   }
 

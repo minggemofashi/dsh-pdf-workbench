@@ -257,3 +257,19 @@
 - 契约：无新公开路由/存储/包字段；`write` CLI 增加可选来源参数，`embedOcrCopy`/vault.embed 新增可选 options（旧调用兼容）；`client.js` 重建（3063.9 KB）。
 - 风险／未覆盖：① 外部工具若重压缩/改写隐藏流字节则无法精确匹配，保守不剥离（可能仍重影，需后续内容模式识别）；② 仅剥离与 peer 包记录的隐藏流完全同字节的流，不处理旧坏缓存已写入的重复层；③ Ctrl/Cmd+F 在多个分栏中只作用于当前拥有焦点的那个；④ 块级命中高亮与真实 DSH 重启手测仍未做。
 - 给 CHANGELOG 的草稿：即使章节是用别的工具重新拆出来的，插件也能认出并替换旧的可搜索文字层，不会让同一段文字出现两遍；阅读时按 Ctrl+F（Mac 上 Cmd+F）即可从左侧索引抽屉直接搜索本章正文、目录和书签。
+
+## T-20261218-30 · 定义卡正文以权威原文补齐：旧卡显示时只读补齐，新卡写入前补齐
+
+- 用户可感知：定义卡的模型抄录漏掉后面的“如果…”等段落时，屏幕笔记、预览和打印不再显示半截定义，而是按书中已提取的完整原文补齐；完整抄录的卡片保有自己的加粗、空行与标点。新生成、重载或填补空卡得到的定义正文也会在保存前补齐；旧的半截卡不改写磁盘上的 notebook。
+- 入口：`src/host/note-cards.js` 新增内部比较与补齐函数 `definitionCoverageText()`、`authoritativeDefinitionStatement()`，以及可复用导出 `repairDefinitionGuideBlock(block, entry)` / `repairDefinitionGuideCard(card, entry)`；`validateNoteCards()`、`toNotebookCards()` 在读取/校验指南块后调用补齐，因此 generation、fill-empty、note-card-reload 的新正文都会在写入前补齐；`src/host/note-projection.js` 的 `projectNoteDocument()` 对投影用的 `cards` 生成只读修复副本，所以 saved note-html、live preview、cover/目录与打印共用同一结果。新增 `test/definition-guide-completeness.test.mjs`。
+- 原因：c17 `def-s1-n1` 的权威 `source.statement` 有 614 字且完整包含两个“如果”，但旧 notebook 的 `guide-card.text` 只抄了 170 字；旧校验只查形状和长度，不比对原文。模型复述有遗漏时，半截卡会直接落盘并显示。本单元只修卡片正文与已有权威 `statement` 的完整性，不改段落定义发现的范围合并、旧 `def-prose-*` 升级、缓存版本或 `source` 数据。
+- 契约：无新路由、locale、存储键、sidecar、notebook schema、包字段或客户端代码；`repairDefinitionGuideBlock` / `repairDefinitionGuideCard` 是 `note-cards.js` 的内部加法导出。比较用归一化忽略空白、Markdown `**`/`__` 强调符号、BOM 和常见全半角标点；公式本身不归一化。仅处理定义地址且已有非空 `text` 的 `guide-card`：已覆盖则原样保留，缺段则以 `source.statement.trim()` 整段替换正文并保留 `fields.name` 等其它属性；旧式只有字段、没有 `text` 的定义卡不改，非定义卡不改，无 `statement` 的定义不改。
+- 验证：
+  - 新增 `node test/definition-guide-completeness.test.mjs` → exit 0，**16/16**：c17 等价夹具（首段+两个“如果”+后文）经 `validateNoteCards` / `toNotebookCards` / `validateReloadReply` 均在写入前补齐且保留短名、不改输入；完整加粗版式原样保留；非定义定理、旧字段卡、无权威 statement 的定义不做改写；投影旧半截卡显示后两段“如果”和结论、不改内存输入、不回写磁盘；完整卡在投影中保留自身加粗。
+  - 仓库外只读核验用户 c17 原始数据（未写入、未把书籍原文或个人路径写进仓库）：修复前存储正文 170 字，source.statement 614 字；修复后投影包含两段“如果…”和“这当然仅仅是术语上的一些约定”，输入 notebook 的正文仍为 170 字（仅显示副本补齐）。
+  - 目标回归：`node test/note-cards.test.mjs` → exit 0（271/271）；`node test/note-projection.test.mjs` → exit 0（343/343）；`node test/definition-discovery.test.mjs` → exit 0（30/30）；`node test/note-card-reload.test.mjs` → exit 0（100 checks）；`node test/note-preview.test.mjs` → exit 0（44/44）。
+  - 全仓 `test/*.test.mjs`：**214/214 文件通过**，exit 0。
+  - 语法与契约：`node --check client.js`、`node --check index.js`、全部 `src/host/*.js` 与 `src/host/routes/*.js` → exit 0；`node scripts/arch-snapshot.mjs` → `snapshot ok (routes=146 source=modules prefix=3 zh=1816 en=1816 localStorage=53 endpoints=124)`；`node scripts/check-routes.mjs` → `route modules ok (35 files, 37 context names)`；shelf-tree/client-modules/hook-bindings/shelf-actions/settings-tabs/events/figure-types/tools 架构测试均 exit 0。未改客户端，不需重建 `client.js`。
+  - 仓库外 `check-keys.mjs`（missing zh/en: none）、`check-deps.mjs`（declarations tracked: 9，forward references: none）exit 0；`host-test.mjs` exit 1，仍是既有的 Windows `EPERM: rename ...\.tmp -> 讲义.pdf`，栈只经过未改动的 `backup.js` 与 scratch 夹具，**该脚本不判通过**，不作为本单元回归。
+- 风险／未覆盖：① 旧卡是显示时只读补齐，直接读磁盘 notebook JSON 的其它消费者仍会看到旧半截正文，直到该卡经生成/重载/填补空卡等写路径保存；这是按确认选择的低风险策略；② 完整判断是归一化覆盖而非数学等价证明，模型改成等价但不同 TeX 写法或改写标点时，可能被权威原文整段替换，从而丢掉该卡的加粗版式；③ 旧式只有 `condition`/`conclusion` 字段、没有 `text` 的定义卡保持原样，不会自动改成原文卡；④ 不改段落定义发现：旧 `def-prose-*` 若 source 自己只有半截 statement，不会被本单元凭卡内文字反推扩容；⑤ 未做真实 DSH 重启手测，没有新的模型或 OCR 调用。
+- 给 CHANGELOG 的草稿：定义卡如果漏抄了后面的“如果…”等原文段落，现在显示时会直接按书中已提取的完整定义补齐，新生成或重载的卡也会在保存前补齐；已经完整抄录的卡片仍保留原有的加粗与分段。

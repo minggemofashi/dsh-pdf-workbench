@@ -124,7 +124,7 @@
  *
  * @module dsh-pdf-workbench/note-projection
  */
-import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES, stripGuideTextLabel, stripTitleNumberStars } from './note-cards.js'
+import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES, repairDefinitionGuideCard, stripGuideTextLabel, stripTitleNumberStars } from './note-cards.js'
 import { hiddenBlockIds } from './stores/notebook.js'
 
 /** The two views a notebook can be projected as. */
@@ -4296,11 +4296,17 @@ export function projectNoteDocument(notebook, source, options = {}) {
   // The page's printed words follow the book, not the UI: an English chapter
   // lists `Theorem 2.1` in its cards and its TOC, a Chinese one keeps 定理.
   localizeIndexTitles(index, noteDocumentLang(source))
-  const cards = cardsOf(notebook).filter(card => {
-    if (!renderableCard(card)) return false
-    if (view !== 'polished') return true
-    return !isPruned(card)
-  })
+  const cards = cardsOf(notebook)
+    .filter(card => {
+      if (!renderableCard(card)) return false
+      if (view !== 'polished') return true
+      return !isPruned(card)
+    })
+    // Legacy definition cards may have stored only the first paragraph of a
+    // model-written quote. Complete that body in this projection copy from the
+    // Host's source statement; the stored notebook is never rewritten here.
+    // New cards are already completed by the shared validator before writing.
+    .map(card => repairDefinitionGuideCard(card, index.byAddress.get(card.address)))
   // The produced exercise pages this chapter has, if the caller discovered any.
   // Without the option every covered address is unknown and nothing changes.
   const exercises = exercisePlanOf(options, index)
