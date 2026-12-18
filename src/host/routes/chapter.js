@@ -18,7 +18,7 @@ import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuildin
 import { buildSourceRecord, PARSER_VERSION } from '../chapter-source.js'
 import { chapterTextPath, prepareChapterText, textQualityOf } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
-import { loadOcr, ocrAllowFor, ocrPaths, readOcrAllow } from '../ocr.js'
+import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow } from '../ocr.js'
 import { printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
 import { readSource, writeSource } from '../stores/source.js'
@@ -118,8 +118,8 @@ async function existingChapterSource(libraryDir, book, code) {
  * @param {{ size: number, mtimeMs: number }} pdf - the current PDF identity.
  * @returns {Promise<string>} the usable OCR Markdown, or ''.
  */
-async function scanOcrText(libraryDir, book, code, pdf) {
-  const ocr = await loadOcr(libraryDir, book, code, pdf)
+async function scanOcrText(libraryDir, book, code, pdf, vault, source) {
+  const ocr = (await loadOcrDurable(vault, libraryDir, book, code, source, pdf)).existing
   if (ocr === null) return ''
   const markdown = typeof ocr.markdown === 'string' ? ocr.markdown.trim() : ''
   if (markdown === '' || markdown.length > SCAN_OCR_TEXT_LIMIT) return ''
@@ -482,7 +482,7 @@ export function createChapterRoutes(context) {
           // one tool-free call (2026-12-15). No usable OCR (absent, stale, below
           // the quality gate without an allowance, or over the size limit)
           // keeps the existing page-image path unchanged.
-          const ocrText = scan ? await scanOcrText(library.libraryDir, book, code, pdfIdentity) : ''
+          const ocrText = scan ? await scanOcrText(library.libraryDir, book, code, pdfIdentity, options?.ocrVault ?? null, source) : ''
           let chapterText = !scan && section && typeof text.path === 'string' && text.path !== ''
             ? await readFile(text.path, 'utf8')
             : ''
@@ -679,7 +679,7 @@ export function createChapterRoutes(context) {
           const job = service !== null && service !== undefined && typeof service.status === 'function'
             ? service.status(book, code)
             : null
-          const existing = await loadOcr(library.libraryDir, book, code, identity)
+          const existing = (await loadOcrDurable(options?.ocrVault ?? null, library.libraryDir, book, code, source, identity)).existing
           // The sidecar is the durable truth; only a job that is actually
           // running outranks it. An error is reported only when nothing finished.
           let state = 'missing'

@@ -21,6 +21,7 @@ import fitz
 
 ATTACHMENT_NAME = "pdfdesk-ocr.json"
 MAX_PACKAGE_BYTES = 64 * 1024 * 1024
+TEXT_LAYER_KINDS = {"text", "title", "equation", "image_caption", "table", "table_caption", "table_footnote", "code", "list", "aside_text", "footnote"}
 
 
 def emit(value):
@@ -64,6 +65,85 @@ def read_sigflags(document):
         return -1
 
 
+def add_invisible_text_layer(document, package):
+    """Add one invisible (render mode 3) Unicode text run per rich block.
+
+    The package's page blocks are the paid recognition result. A block is
+    placed inside its normalized [0,1000] box; font size shrinks until
+    PyMuPDF says the whole block fits. Image blocks have no text to add.
+    A block that cannot be placed is recorded, never allowed to abort the
+    durable OCR write. A package that already carries a layer is left alone:
+    page content is append-only, so repeating the write must not duplicate
+    searchable text.
+    """
+    data = package.setdefault("data", {})
+    if isinstance(data.get("layer"), dict):
+        return package
+    applied_pages = []
+    applied_blocks = 0
+    skipped_blocks = 0
+    added_chars = 0
+    for page_info in data.get("pages", []):
+        if not isinstance(page_info, dict):
+            continue
+        number = int(page_info.get("n", 0))
+        if number < 1 or number > document.page_count:
+            continue
+        page = document[number - 1]
+        added_on_page = 0
+        for block in page_info.get("blocks", []):
+            if not isinstance(block, dict):
+                skipped_blocks += 1
+                continue
+            kind = str(block.get("kind", "text"))
+            text = str(block.get("text", "") or "").strip()
+            box = block.get("bbox")
+            if kind not in TEXT_LAYER_KINDS or text == "" or not isinstance(box, list) or len(box) != 4:
+                if kind != "image":
+                    skipped_blocks += 1
+                continue
+            try:
+                left, top, right, bottom = [float(value) for value in box]
+            except (TypeError, ValueError):
+                skipped_blocks += 1
+                continue
+            if not (0 <= left < right <= 1000 and 0 <= top < bottom <= 1000):
+                skipped_blocks += 1
+                continue
+            rect = fitz.Rect(
+                page.rect.x0 + left / 1000.0 * page.rect.width,
+                page.rect.y0 + top / 1000.0 * page.rect.height,
+                page.rect.x0 + right / 1000.0 * page.rect.width,
+                page.rect.y0 + bottom / 1000.0 * page.rect.height,
+            )
+            if rect.width < 1 or rect.height < 1:
+                skipped_blocks += 1
+                continue
+            inserted = False
+            for size in range(11, 3, -1):
+                spare = page.insert_textbox(rect, text, fontname="china-s", fontsize=size, render_mode=3, align=0, overlay=True)
+                if spare >= 0:
+                    inserted = True
+                    break
+            if inserted:
+                added_on_page += 1
+                added_chars += len(text)
+            else:
+                skipped_blocks += 1
+        if added_on_page > 0:
+            applied_pages.append(number)
+            applied_blocks += added_on_page
+    data["layer"] = {
+        "format": 1,
+        "font": "china-s",
+        "pages": applied_pages,
+        "blocks": applied_blocks,
+        "chars": added_chars,
+        "skipped": skipped_blocks,
+    }
+    return package
+
+
 def write_package(path, package_path):
     source = os.path.abspath(path)
     try:
@@ -104,8 +184,27 @@ def write_package(path, package_path):
                 failure("signed", "这个 PDF 带数字签名，写入内嵌存档会使签名失效，已拒绝")
             if document.page_count != fitz.open(source).page_count:
                 failure("anchor-mismatch", "PDF 页数发生变化")
+            prior_layer = None
             if ATTACHMENT_NAME in document.embfile_names():
+                try:
+                    prior_package = json.loads(document.embfile_get(ATTACHMENT_NAME).decode("utf-8"))
+                    prior_layer = prior_package.get("data", {}).get("layer")
+                except Exception:
+                    prior_layer = None
                 document.embfile_del(ATTACHMENT_NAME)
+            # Add the invisible text layer before attaching the final package:
+            # both changes then land in one incremental revision. Layer
+            # failures are recorded in `layer` and never discard paid OCR data.
+            try:
+                if isinstance(prior_layer, dict) and not isinstance(package.get("data", {}).get("layer"), dict):
+                    package.setdefault("data", {})["layer"] = {**prior_layer, "stale": True}
+                package = add_invisible_text_layer(document, package)
+            except Exception as layer_error:
+                package.setdefault("data", {})["layer"] = {
+                    "format": 1, "pages": [], "blocks": 0, "chars": 0,
+                    "error": "文字层生成失败：%s" % str(layer_error).splitlines()[-1],
+                }
+            raw = json.dumps(package, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             document.embfile_add(
                 ATTACHMENT_NAME,
                 raw,
@@ -128,7 +227,7 @@ def write_package(path, package_path):
         finally:
             check.close()
         os.replace(temporary, source)
-        return {"ok": True, "bytesBefore": len(original), "bytesAfter": len(updated)}
+        return {"ok": True, "bytesBefore": len(original), "bytesAfter": len(updated), "package": package}
     except Exception as error:
         if temporary and os.path.exists(temporary):
             try:

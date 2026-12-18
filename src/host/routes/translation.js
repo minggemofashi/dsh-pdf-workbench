@@ -16,7 +16,7 @@ import { PLUGIN_VERSION } from '../config.js'
 import { ensureDerived, resolveDerived, resolveDerivedFor } from '../derived.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { clearNotices } from '../notices.js'
-import { loadOcr, ocrAllowFor, readOcrAllow } from '../ocr.js'
+import { loadOcrDurable, ocrAllowFor, readOcrAllow } from '../ocr.js'
 import { renderMarkdown } from '../render.js'
 import { translatePage } from '../translate.js'
 import { startChapterJob } from '../translate-job.js'
@@ -51,8 +51,8 @@ const KEPT_PAGE_CACHE = /^(?:page-\d+\.(?:md|blocks\.json|layout\.json)|translat
  * @param {{ size: number, mtimeMs: number }} pdf - the current PDF identity.
  * @returns {Promise<Map<number, string>>} page number → OCR Markdown (1-based).
  */
-export async function ocrTranslationReference(libraryDir, book, code, pdf) {
-  const ocr = await loadOcr(libraryDir, book, code, pdf)
+export async function ocrTranslationReference(libraryDir, book, code, pdf, source = '', vault = null) {
+  const ocr = (await loadOcrDurable(vault, libraryDir, book, code, source, pdf)).existing
   if (ocr === null) return new Map()
   const sidecar = ocr.sidecar
   const quality = sidecar !== null && typeof sidecar === 'object' ? sidecar.quality : null
@@ -294,7 +294,7 @@ export function createTranslationRoutes(context) {
           let ocrPages = null
           try {
             const info = await stat(source)
-            ocrPages = await ocrTranslationReference(library.libraryDir, book, code, { size: info.size, mtimeMs: Math.round(info.mtimeMs) })
+            ocrPages = await ocrTranslationReference(library.libraryDir, book, code, { size: info.size, mtimeMs: Math.round(info.mtimeMs) }, source, options?.ocrVault ?? null)
           } catch {
             ocrPages = null
           }

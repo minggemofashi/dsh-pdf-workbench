@@ -963,13 +963,14 @@ export async function apply(ctx, rawConfig) {
   // `pdf_text`/`pdf_find` read the text layer (the same `text.md` the shared
   // prefix uses). A scanned chapter has none, and both tools say so instead of
   // letting the model search an empty string.
-  const textTools = createTextTools({
+const textTools = createTextTools({
     config,
     libraries,
     pending,
     titleOf,
     run: (script, args) => toolOutput(script, args),
-    chapters,
+  chapters,
+  vault: ocrVault,
   })
   // `article_pdf` typesets the long-form answer into the chapter's products, so
   // "长文 → PDF" no longer needs a manual copy/export step.
@@ -1003,11 +1004,12 @@ export async function apply(ctx, rawConfig) {
       return false
     }
   }
-  const generalLibraryTool = createGeneralLibraryTool({
-    config, libraries, chapters, pageTool,
-    runText: (script, args) => toolOutput(script, args),
-    applies: appliesToGeneral,
-  })
+const generalLibraryTool = createGeneralLibraryTool({
+  config, libraries, chapters, pageTool,
+  runText: (script, args) => toolOutput(script, args),
+  applies: appliesToGeneral,
+  vault: ocrVault,
+})
   const generalAttachmentTool = createGeneralAttachmentTool({
     root: () => generalAttachmentSettings.currentRoot(), script: join(config.toolsDir, 'pdf_text.py'),
     runText: (script, args) => toolOutput(script, args),

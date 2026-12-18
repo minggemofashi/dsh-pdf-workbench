@@ -14,7 +14,7 @@ import { join } from 'node:path'
 
 import { listArtifacts, readArtifact, resolveChapter } from './artifacts.js'
 import { prepareChapterText, readChapterText as readCachedChapterText } from './chapter-text.js'
-import { loadOcr } from './ocr.js'
+import { loadOcrDurable } from './ocr.js'
 import { readAnnotations } from './stores/annotations.js'
 import { readBookmarks } from './stores/bookmarks.js'
 import { listJournalDays, readJournal } from './stores/journal.js'
@@ -106,7 +106,7 @@ function boundedNoteCard(card) {
  * @returns {object} ToolDefinition with its own per-session visibility predicate.
  */
 export function createGeneralLibraryTool(deps) {
-  const { config, libraries, chapters, pageTool, runText, applies } = deps
+  const { config, libraries, chapters, pageTool, runText, applies, vault = null } = deps
 
   async function activeLibrary() {
     const library = await libraries.active()
@@ -154,7 +154,7 @@ export function createGeneralLibraryTool(deps) {
   async function readChapterText(context, args) {
     const info = await stat(context.path).catch(() => null)
     const pdf = info === null ? undefined : { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
-    const ocr = await loadOcr(context.library.libraryDir, context.book.id, context.chapter.code, pdf)
+    const ocr = (await loadOcrDurable(vault, context.library.libraryDir, context.book.id, context.chapter.code, context.path, pdf)).existing
     let source = 'native'
     let markdown = ''
     let pageCount = 0

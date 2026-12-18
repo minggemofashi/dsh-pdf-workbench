@@ -37,3 +37,17 @@
   - 真实 Python/PyMuPDF 冒烟（仓库外 `.dsh-scratch/ocr-vault-smoke.mjs`，不联网）→ 0：样例两页 PDF 181628 → 182662 字节，原前缀保留，中文 rich 页文本/块框写入、更新后读回正确，锚稳定。`.dsh-scratch/ocr-e2e-smoke.mjs` 用假 OCR 传输跑真实 `createOcrService` + Python 工具 → 0：首跑 `calls=1`、`mode=rich_layout_recognition`、附件标记存在；删 cache 后 `cached:true` 且 `calls` 仍 1；旧 sidecar 迁移 `calls=0`、写入包且身份刷新。
 - 风险／未覆盖：① **未发真实 OCR 请求**，rich layout 返回的块框是否够逐行对齐、真实服务耗时/限额需下一片付费小样验证；② 目前只有 OCR 路由/服务读取链会主动从 PDF 补水；其它直接调用 `loadOcr` 的文本工具在缓存刚被清且尚未经过 OCR 检查时仍可能回到旧来源，不会触发重复计费，但尚未统一接入；③ 锚绑定完整原始字节前缀，任何非追加式的整 PDF 重存/优化会使旧包失效（安全拒绝，不误用）；页级内容指纹与整书/分章同步尚未做；④ 未生成隐藏文字层、未改索引/书签 UI；⑤ 加密/签名/只读三种拒绝分支只按工具代码审阅，未在真实加密/签名样本上实测；⑥ 未重启真实 DSH、未提交发布。
 - 给 CHANGELOG 的草稿：OCR 结果现在会保存进 PDF 本身。清理缓存或搬动书库后，插件直接读回已有识别结果，不再为同一批页面重复付费；已有的识别结果也会自动迁入，新识别一次获取文字和位置，为之后可搜索的 OCR PDF 做准备。
+
+## T-20261218-14 · rich layout 真实块格式修正 + 不可见文字层 + 其它读取链恢复内嵌 OCR
+
+- 用户可感知：新跑出的 rich OCR 成功后，PDF 自己就带上一层不可见文字——在普通阅读器里可以搜索、选中、复制中文正文，扫描图的外观不变，不需要额外点击或再调用模型。原文里的「定义」「附注 9」「命题 2」等不再被洗掉，也不会混入 `text`／`image` 这类布局类型名。清缓存后，`pdf_text`／`pdf_find`、通用书库只读工具、章节前缀/来源读取也会从 PDF 内嵌 OCR 恢复，不再只有 OCR 按钮那条链认得。
+- 入口：`src/host/ocr.js` 的 `parseOcrPage`（识别真实 `<｜ref｜>text<｜/ref｜><｜box｜>…` 块：标签是块类型、后面才是正文；保留旧标签样本兼容；`image` 不进正文；`image_caption` 去 `<center>`）、`embedOcrCopy`（把工具写的 `layer` 元数据带回 sidecar）；`tools/pdf_ocr_embed.py` 的 `add_invisible_text_layer`（对 `text/title/equation/image_caption` 等块按归一化框插入 `china-s` 字形、render_mode=3，字号 11→4 收缩到放得下；跳过无法放置的块并记数；`layer:{format,pages,blocks,chars,skipped}` 随包保存）；新 OCR 写包时同一增量修订里写文字层；已有 layer 不重复叠加，后续重识别/补页把旧 layer 标 `stale:true`。
+- 读取链：`createTextTools`、`createGeneralLibraryTool` 接收 `vault`，改用 `loadOcrDurable`；`routes/chapter.js`（`scanOcrText`、`chapter-prefix`）和 `routes/translation.js`（`ocrTranslationReference`，新参数可选、旧调用不变）也走 durable；`index.js` 向三个工厂注入同一个 `ocrVault`。`loadOcr` 仍是纯缓存读取器，供测试和已确认缓存路径使用。
+- 原因：接上 2026-12-18 的真实 rich 输出样张后才发现真实格式是“类型在 ref、正文在其后”，旧解析器会把每块类型名当成正文；只把包嵌进去而不恢复读取链也会让清缓存后的文本工具看不到已付费结果。用户要求继续做。
+- 契约：无新路由／无 locale；OCR sidecar 在 `embedded` 之外加法带 `layer`；内嵌包的 `data.layer` 也是加法字段；`ocrTranslationReference` 末尾两个可选参数向后兼容；`createTextTools`/`createGeneralLibraryTool` 的 `vault` 依赖可选；无 package 变化、无客户端变化。
+- 验证：
+  - `node test/ocr.test.mjs` 63→65 条（新增真实 rich 块 kind／正文分离／图片块不进正文 2 条）；`node test/ocr-vault.test.mjs` 17 条；`ocr-route` 30、`ocr-prefix` 38、`chapter-prefix`、`chapter-source-route`、`translate-ocr-reference`、`general-library-tool`、`tools` 均 exit 0；全仓 `test/*.test.mjs` → **206/206 文件通过**，`arch-snapshot`、`check-routes`、`py_compile` 均 exit 0。
+  - 历史真实 rich 样张离线验证（仓库外 `.dsh-scratch/ocr-rich-layer-smoke.mjs`，假传输返回 `.dsh-scratch/ocr-probe/out-pdf-rich.json`，不发起付费请求）→ exit 0：样张解析为 10 块（`text,image,image_caption,equation`），正文不含类型名；写入后 `layer.pages=[1]`、`blocks=9`、`chars=1207`、`skipped=0`；PyMuPDF 从 PDF 抽取 **1761 字符**，可搜到「一致连续性」「附注 9」「命题 2」「傅里叶级数的积分运算」，无原始 `<｜ref｜>` 标记；PDF 72dpi 渲染前后完全相同，原字节前缀保留，页数 1；真实 `createOcrService`+Python 工具链路只调用一次 OCR。
+  - 早先 `.dsh-scratch/ocr-e2e-smoke.mjs` 在加入文字层后再跑仍 exit 0：首跑 calls=1、mode=rich；删缓存 start=cached 且 calls=1；旧 sidecar 迁移 calls=0。
+- 风险／未覆盖：① **仍未真实调用付费 OCR**；用于验证的是 2026-12-14 留存的真实 rich 输出样张，当前 paid API 的耗时/返回可能变化，需真机跑一页；② 文字层由 `china-s` 标块坐标插入，搜索/复制中文正文已证；公式是 LaTeX 源码近似放入，贴出不是排版公式，块内高亮粒度与框精度仍未真机确认；③ 已带文字层的旧 PDF 上重跑整章 OCR 或补页不会重写旧文字层，只标 `stale:true`，搜索文本可能还是上一版；④ 纯文本旧 OCR 没有坐标，不生成文字层，只内嵌复用；⑤ 无 OCR 的 `notes.js`／`note-task.js` 仍是直接读缓存 sidecar 的边角（不会触发计费），未统一接入；⑥ 索引、书签 UI、整书/分章页级同步未做；⑦ 本轮是本地提交，未重启真实 DSH。
+- 给 CHANGELOG 的草稿：新的扫描章节识别完成后，PDF 里会自带一层看不见的文字，普通阅读器也能搜索和复制；识别结果、恢复和文字层放在同一次写入里。清缓存后，问答和阅读工具也会直接读回 PDF 里的 OCR，不会让已付费的结果“消失”。

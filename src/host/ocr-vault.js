@@ -180,7 +180,12 @@ export function createOcrVault(options) {
         const error = result.error ?? {}
         throw new OcrVaultError(String(error.code ?? 'write-failed'), String(error.message ?? '写入 PDF 内的 OCR 存档失败'))
       }
-      return { anchor, package: pkg }
+      let written = pkg
+      if (result.package !== undefined) {
+        const parsed = parseOcrPackage(result.package)
+        written = { format: OCR_PACKAGE_FORMAT, kind: OCR_PACKAGE_KIND, anchor: parsed.anchor, data: parsed.data }
+      }
+      return { anchor, package: written }
     } finally {
       await rm(work, { recursive: true, force: true }).catch(() => {})
     }

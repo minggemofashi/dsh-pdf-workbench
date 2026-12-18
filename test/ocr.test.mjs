@@ -57,6 +57,20 @@ ok('a token with a box keeps its normalised bbox',
   parsed.blocks)
 ok('a token without a box has no geometry', parsed.blocks[1].bbox === null, parsed.blocks[1])
 ok('empty ref labels are dropped', parseOcrPage('<|ref|>  <|/ref|>').blocks.length === 0)
+const realRich = parseOcrPage([
+  '<｜ref｜>text<｜/ref｜><｜box｜>[[94,73,985,212]]<｜/box｜> 第一段正文',
+  '<｜ref｜>image<｜/ref｜><｜box｜>[[97,383,984,475]]<｜/box｜>',
+  '<｜ref｜>image_caption<｜/ref｜><｜box｜>[[186,496,256,511]]<｜/box｜> <center>图 105</center>',
+  '<｜ref｜>equation<｜/ref｜><｜box｜>[[317,739,768,785]]<｜/box｜> $$x+y=z$$',
+].join('\n'))
+ok('real rich-layout kind tokens become block kinds, not OCR text',
+  realRich.blocks.map(block => block.kind).join(',') === 'text,image,image_caption,equation'
+  && realRich.blocks[0].text === '第一段正文' && realRich.blocks[1].text === ''
+  && realRich.blocks[2].text === '图 105' && realRich.blocks[3].text === '$$x+y=z$$', realRich)
+ok('the readable text excludes rich block kinds and image blocks',
+  !/^text$/mu.test(realRich.text) && !realRich.text.includes('image_caption') && !realRich.text.includes('image')
+  && realRich.text.includes('第一段正文') && realRich.text.includes('图 105') && realRich.text.includes('$$x+y=z$$')
+  && realRich.blocks[3].bbox.join(',') === '317,739,768,785', realRich.text)
 
 const sidecar = toOcrSidecar({
   id: 'ocr-1',

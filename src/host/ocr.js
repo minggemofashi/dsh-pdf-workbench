@@ -72,11 +72,17 @@ export const OCR_BATCH_PAGES = 10
  */
 export const OCR_RETRY_DPI = 150
 
-/** The two special-token bars (ASCII and fullwidth) both appear in output. */
-const TOKEN_SPAN = /<[｜|](?:ref|box|\/ref|\/box)[｜|]>/gu
-
-/** A `<|ref|>label<|/ref|>` optionally followed by its `<|box|>[[x1,y1,x2,y2]]<|/box|>`. */
-const REF_SPAN = /<[｜|]ref[｜|]>([\s\S]*?)<[｜|]\/ref[｜|]>(?:<[｜|]box[｜|]>\[\[([-\d.,\s]+)\]\]<[｜|]\/box[｜|]>)?/gu
+/**
+ * One rich-layout block header: `<｜ref｜>kind<｜/ref｜><｜box｜>[[x1,y1,x2,y2]]<｜/box｜>`.
+ * Real rich-layout output puts the block *kind* inside `ref` and the block's
+ * Markdown after the header; older synthetic samples put a readable label in
+ * `ref` instead. `parseOcrPage` understands both shapes.
+ */
+const OCR_BLOCK_SPAN = /<[｜|]ref[｜|]>([\s\S]*?)<[｜|]\/ref[｜|]>(?:<[｜|]box[｜|]>\[\[([-\d.,\s]+)\]\]<[｜|]\/box[｜|]>)?/gu
+/** Real layout kind names are lower-case identifiers; labels like `Lemma 2` are not. */
+const OCR_LAYOUT_KIND = /^[a-z][a-z0-9_]*$/u
+/** Inline HTML wrappers rich layout uses around captions. */
+const OCR_INLINE_TAG = /<\/?[a-z][^>]*>/giu
 
 /**
  * One error the route or the service can show without a stack trace.
@@ -197,23 +203,37 @@ export function ocrAllowFor(allow, sidecar) {
 export function parseOcrPage(raw) {
   const source = typeof raw === 'string' ? raw : ''
   const blocks = []
-  let text = ''
+  const parts = []
   let cursor = 0
-  for (const match of source.matchAll(REF_SPAN)) {
-    text += source.slice(cursor, match.index)
+  const matches = [...source.matchAll(OCR_BLOCK_SPAN)]
+  for (let index = 0; index < matches.length; index += 1) {
+    const match = matches[index]
+    const before = source.slice(cursor, match.index).trim()
+    if (before !== '') parts.push(before)
     const label = match[1].trim()
-    if (label !== '') {
-      const box = match[2] === undefined
-        ? null
-        : match[2].split(',').map(value => Number(value.trim())).filter(value => Number.isFinite(value))
-      text += label
-      blocks.push({ kind: 'text', bbox: box, text: label })
+    const box = match[2] === undefined
+      ? null
+      : match[2].split(',').map(value => Number(value.trim())).filter(value => Number.isFinite(value))
+    const next = index + 1 < matches.length ? matches[index + 1].index : source.length
+    const after = source.slice(match.index + match[0].length, next)
+    if (OCR_LAYOUT_KIND.test(label)) {
+      const body = label === 'image' ? '' : after.replace(OCR_INLINE_TAG, '').trim()
+      blocks.push({ kind: label, bbox: box, text: body })
+      if (body !== '') parts.push(body)
+    } else {
+      // Backward compatibility with the old label-in-ref test/fixture shape.
+      if (label !== '') {
+        blocks.push({ kind: 'text', bbox: box, text: label })
+        parts.push(label)
+      }
+      if (after.trim() !== '') parts.push(after.trim())
     }
-    cursor = match.index + match[0].length
+    cursor = next
   }
-  text += source.slice(cursor)
+  const tail = source.slice(cursor).trim()
+  if (tail !== '') parts.push(tail)
   return {
-    text: text.replace(TOKEN_SPAN, '').replace(/\n{3,}/gu, '\n\n').trim(),
+    text: parts.join('\n').replace(OCR_BLOCK_SPAN, '').replace(/\n{3,}/gu, '\n\n').trim(),
     blocks,
   }
 }
@@ -442,6 +462,7 @@ export async function hydrateOcrFromVault(vault, libraryDir, book, code, source,
 export async function embedOcrCopy(vault, libraryDir, book, code, source, sidecar, markdown) {
   const written = await vault.embed(source, sidecar)
   const info = await stat(source)
+  const layer = written.package?.data?.layer
   const updated = {
     ...sidecar,
     pdf: {
@@ -450,6 +471,7 @@ export async function embedOcrCopy(vault, libraryDir, book, code, source, sideca
       pages: Number(sidecar.pdf?.pages ?? sidecar.pages.length),
     },
     embedded: { format: 1, anchor: { bytes: written.anchor.bytes, sha256: written.anchor.sha256 } },
+    ...(layer !== undefined ? { layer } : {}),
   }
   await writeOcr(ocrPaths(libraryDir, book, code), updated, markdown)
   return updated

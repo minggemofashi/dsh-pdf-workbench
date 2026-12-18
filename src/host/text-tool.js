@@ -20,7 +20,7 @@ import { join } from 'node:path'
 
 import { chapterArtifactDir } from './artifacts.js'
 import { prepareChapterText, readChapterText } from './chapter-text.js'
-import { loadOcr } from './ocr.js'
+import { loadOcrDurable } from './ocr.js'
 import { createChapterLocator } from './page-tool.js'
 import { pagesSchema, readPages } from './page-spec.js'
 import { getReaderPage } from './reader-page.js'
@@ -194,12 +194,14 @@ export function findInPages(pages, query, limit = DEFAULT_FIND_HITS) {
  *   titleOf: (sessionId: string) => Promise<string>,
  *   run: (script: string, args: string[]) => Promise<string>,
  *   chapters?: ReturnType<typeof createChapterLocator>,
+ *   vault?: { readVerified: Function, embed: Function } | null,
  * }} deps - injected services.
  * @returns {{ text: object, find: object, index: object, applies: (sessionId: string) => Promise<boolean> }} the tools.
  */
 export function createTextTools(deps) {
   const { config, run } = deps
   const chapters = deps.chapters ?? createChapterLocator(deps)
+  const vault = deps.vault ?? null
   const noText = new Map()
 
   /**
@@ -221,7 +223,7 @@ export function createTextTools(deps) {
     // layer parses: the user asked for the recognition and paid for it, and on a
     // scanned chapter it is the only text that contains the words at all. A
     // stale sidecar (re-imported PDF) reads as null and falls through.
-    const ocr = await loadOcr(target.library.libraryDir, target.book.id, target.chapter.code, pdf)
+    const ocr = (await loadOcrDurable(vault, target.library.libraryDir, target.book.id, target.chapter.code, target.path, pdf)).existing
     if (ocr !== null) return { target, pages: parsePageText(ocr.markdown), source: 'ocr' }
     const identity = info === null ? target.path : `${target.path}|${info.size}|${Math.round(info.mtimeMs)}`
     const verdict = noText.get(identity)
