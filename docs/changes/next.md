@@ -80,3 +80,13 @@
   - `node test/note-html.test.mjs` → 123/123；`note-task.test.mjs` → **381/381**（全套首跑曾遇到一次 Windows 临时文件 `rename EPERM`，单独重跑及再跑全套均通过）；**全仓 `test/*.test.mjs` 复跑 206/206 文件通过**。`ocr.test` 65、`ocr-vault.test` 17、`ocr-route` 30、`ocr-prefix` 38 均过；`py_compile`、`check-routes`、`arch-snapshot` 通过。
 - 风险／未覆盖：① 重写会在 PDF 里保留不再被页引用的旧字体/旧流历史，文件随每次重识别增长（首次追加例 335KB→约 458KB；第二次约 581KB，未做垃圾回收）；② 没有 `streams` 的旧版文字层无法安全拆卸，只标 `stale`，需新生成一次或另做重写工具；③ 仍无真实阅读器鼠标拖选 E2E；④ 真实 DSH 重启与旧 OCR 真数据手测未做；⑤ 整书/分章页级同步、索引/书签 UI 仍未做。
 - 给 CHANGELOG 的草稿：重新识别一页后，PDF 里能搜到的也是新文字，不会同时翻出旧版本；清理缓存后打开笔记页，也能从 PDF 内部的 OCR 存档恢复判断和预览，不用再付一次钱。
+
+## T-20261218-17 · 拆分时子章节继承原书已有 OCR 包与隐藏文字层（父→子）
+
+- 用户可感知：原书已经 OCR 过再拆章，拆出的每个章节 PDF 自带对应页的 OCR 数据与可搜索/复制文字层，打开章节就能搜，不需要再为这些页付一次钱；拆分动作本身不调用 OCR、不联网。
+- 入口：`tools/pdf_ocr_embed.py` 新增 `inherit_to_part(source_path,target_path,start,end)`：读父包，取 `start..end` 页并重编号为 1..N，按子集重算 quality.coverage/needsReview；父 `layer` 去掉不可复用的 xref `streams`、标 `inherited:true`，避免在子文件里重复写层；新 anchor 绑定刚拆出的子 PDF 字节。`tools/split_pdf.py` 的 `write_parts()` 在 `part.save()`+close 后对每个生成文件调用一次；没有父 OCR 包或包损坏时静默跳过，不影响拆分。
+- 原因：整书与分章共用 OCR 是用户原始要求之一；整书先识别、后拆章是目前代码能明确拿到页码范围的方向，先落这一半。
+- 契约：无新路由、locale、存储键或客户端变化。子 PDF 内嵌包仍是 `format:1,kind:'pdfdesk-ocr'`，`data.layer` 加法包含 `inherited:true` 与空 streams；OCR 包页码相对子 PDF（1..N），原书依旧保留自己的页码。
+- 验证：仓库外 `.dsh-scratch/split-inherit-probe.py`（真实 PyMuPDF、仓库样例 PDF、写入两页合成 OCR 后调用真实 `split_pdf.write_parts`，再拆成 1-1 与 2-2）→ exit 0：两个子包各只有 1 页且重编号为 [1]，文本分别「第一页继承」「第二页继承」，`layerInherited:true`、`streams:{}`；PyMuPDF 从两份子 PDF 都能搜到对应继承文字。`py_compile` 两个 Python 工具通过；无 JS 改动，Node 全仓前一轮基线 206/206。
+- 风险／未覆盖：① 本轮只做 **原书→拆分件**；先拆章再 OCR 时回写原书、以及更新到其它同页拆分件（子→父/同级）尚未做；② 继承的文字层没有可拆卸流记录（`streams:{}`），若子章重识别会走已有 `stale` 保护、不会重复叠加，但不能自动替换掉继承层；③ 仅 `split_pdf.py` 拆出的 PDF 会自动继承；其它外部工具已生成的拆分件需靠后续“扫描匹配/同步”补；④ 继承依赖拆分时父 PDF 已有 OCR 包，父无 OCR 时无内容可传；⑤ 未重启真机。
+- 给 CHANGELOG 的草稿：先认出原书的文字后再拆章，拆出的章节会直接带上对应的 OCR 结果和可搜索文字；拆书本身不产生新的识别费用。

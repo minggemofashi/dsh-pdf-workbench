@@ -11,6 +11,7 @@ the attachment back, and only then replaces the source atomically. Existing
 pages, annotations, and earlier revisions are never rewritten.
 """
 import hashlib
+import copy
 import json
 import os
 import re
@@ -377,6 +378,88 @@ def write_package(path, package_path):
                 os.remove(temporary)
             except OSError:
                 pass
+
+
+def inherit_to_part(source_path, target_path, start, end):
+    """Copy the OCR package pages in [start,end] from a parent into one split.
+
+    The splitter calls this right after writing the part. Page numbers are
+    renumbered to 1..N for the child; the source anchor becomes the freshly
+    saved child bytes. A parent's already-rendered hidden text is physically
+    copied by insert_pdf, so its layer metadata is inherited without xrefs
+    (those numbers differ in the child) and the writer must not add it twice.
+    Returns True when a package was written, False when there is nothing to
+    inherit. A corrupt parent package never breaks a split.
+    """
+    try:
+        status = read_package(source_path)
+    except Exception:
+        return False
+    if not status.get("ok"):
+        return False
+    parent = status["package"]
+    data = parent.get("data") if isinstance(parent, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
+        return False
+    child_data = copy.deepcopy(data)
+    pages = []
+    for page in data["pages"]:
+        try:
+            number = int(page.get("n", 0))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if start <= number <= end:
+            mapped = copy.deepcopy(page)
+            mapped["n"] = number - start + 1
+            pages.append(mapped)
+    if not pages:
+        return False
+    pages.sort(key=lambda page: page["n"])
+    child_data["pages"] = pages
+    quality = child_data.get("quality") if isinstance(child_data.get("quality"), dict) else {}
+    covered = len(pages)
+    filled = sum(1 for page in pages if NumberInt(page.get("chars", 0)) > 0)
+    quality = dict(quality)
+    quality["coverage"] = round(filled / covered, 6) if covered else 0
+    quality["needsReview"] = [page["n"] for page in pages if page.get("finish", "stop") != "stop"]
+    child_data["quality"] = quality
+    layer = child_data.get("layer")
+    if isinstance(layer, dict):
+        inherited = {key: value for key, value in layer.items() if key != "streams"}
+        inherited["inherited"] = True
+        inherited["streams"] = {}
+        old_pages = layer.get("pages") if isinstance(layer.get("pages"), list) else []
+        inherited["pages"] = [number - start + 1 for number in old_pages if start <= number <= end]
+        child_data["layer"] = inherited
+    with open(target_path, "rb") as handle:
+        target_bytes = handle.read()
+    child = {
+        "format": parent.get("format", 1),
+        "kind": parent.get("kind", "pdfdesk-ocr"),
+        "anchor": {"bytes": len(target_bytes), "sha256": hashlib.sha256(target_bytes).hexdigest()},
+        "data": child_data,
+    }
+    fd, temp_json = tempfile.mkstemp(prefix="pdfdesk-ocr-inherit-", suffix=".json")
+    os.close(fd)
+    try:
+        with open(temp_json, "w", encoding="utf-8") as handle:
+            json.dump(child, handle, ensure_ascii=False)
+        result = write_package(target_path, temp_json)
+        return bool(result.get("ok"))
+    except Exception:
+        return False
+    finally:
+        try:
+            os.remove(temp_json)
+        except OSError:
+            pass
+
+
+def NumberInt(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def main():

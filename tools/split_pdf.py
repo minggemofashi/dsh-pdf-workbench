@@ -28,6 +28,7 @@ sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 try:
     import fitz
+    from pdf_ocr_embed import inherit_to_part
 except ImportError:  # pragma: no cover - PyMuPDF is a plugin dependency
     raise SystemExit("需要 PyMuPDF：py -m pip install pymupdf")
 
@@ -145,6 +146,9 @@ def write_parts(input_path, out_dir, parts, book_id, progress_path=""):
                 part.save(target, garbage=3, deflate=True)
             finally:
                 part.close()
+            # Pages the parent already paid to OCR keep their package and
+            # inherited invisible text in the split part. No OCR call here.
+            inherit_to_part(input_path, target, start, end)
             written.append({"code": code, "from": start, "to": end, "title": title, "path": target})
             print("%s  %d-%d  %s" % (code, start, end, name))
             write_progress(progress_path, {
