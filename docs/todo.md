@@ -2086,3 +2086,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：新增 `src/client/shared/feedback.js`（`feedbackIssueUrl` / `openExternalLink` / `openFeedbackIssue`）；`settings/dialog.js` 的 `openFeedback` 改用它（与首页共用同一预填 GitHub issue URL）；`use-workbench.js` 传 `onFeedback`（用 `catalog.version`）；`deck.js` 在刷新后加可选按钮；locale 中英各 +1 `feedbackHome`。无 Host/路由/存储/CSS 改动。
 - 验证：新增 `test/home-feedback.test.mjs` 15 checks；`settings-cleanup` 21、`settings-tabs` 25、`client-modules` 9、`hook-bindings` 33、`client-build` 16 均过；`arch-snapshot`（`routes=143/zh=en=1797/endpoints=121`）、`check-routes`、`check-keys`、`check-deps`、`release-guard-test`、`git diff --check` 均 0；`client.js` 3,109,996 bytes / SHA-256 `0264B6AA3FA87E999C0FA9025EA5A57E380C4716ACF43F148CF52DE3EFA2753D`。deck 画廊截图 `feedback-p1-{1280,1600,1920}-{light,dark}.png` 六张及空库态已看，18 张 report 全 `overflow: []`；980/1024 窄宽也已补拍、980 查看正常。
 - 风险：未在真实 DSH 点击外链（共享 `openExternalLink` 改为单次 anchor，取代设置页原先 window.open→anchor 的双触发写法）；需重启/刷新后手测；tooltip 在触摸屏不显示；只第 1 页有入口。
+
+## T-20261218-37 · notebook 顶层 reflections /「我的感悟」数据模型、路由、投影与页面交互（2026-12-18 晚，待用户手测）
+
+- 状态：**待用户验收**。完整记录见 `docs/changes/next.md` T-20261218-37；从 `6936ad6` 沿用顶层 `reflections[]` 方案，仅本地提交，未升版/未 push/未发布。
+- 入口：`src/host/stores/notebook.js`（`saveReflection`/`deleteReflection`，编辑保留原 anchor）；`src/host/routes/notes.js`（`save-reflection`/`delete-reflection`）；`src/host/note-projection.js`（anchor before/after 插入、同节末尾/文档末尾降级、描述符重排）；`src/host/html-render.js` + `src/host/note-reader.js`（感悟卡、before/节末 after 接缝、顶栏「我的感悟」、页内编辑器、编辑/删除/恢复、打印隐藏）；`src/client/features/workspace/address-bridge.js` + `src/client/app/panes/reader.js`（`pdfdesk:reflection` 门禁与保存/删除后重读）。新增 `test/reflection-notes.test.mjs` 58/58。
+- 验证：全仓 `test/*.test.mjs` **218/218 通过**；`arch-snapshot`（routes=146/zh=en=1821/localStorage=53/endpoints=124）、`check-routes`、`check-keys`、`check-deps` 均 0；`build:client` 成功（client.js 3090.5 KB，`client-build` 16）；`build:host-ui` 成功（产物无 diff）；改动 JS/`client.js`/`index.js`/host 文件 `node --check` 均 0。
+- 未覆盖：无真实浏览器/DSH 重启手测（接缝、编辑器保存后重读、恢复、打印对话框需用户实机确认）；写入失败重读会丢未保存的 textarea 文本；未知锚点降级到文档末尾。未运行既有环境 flaky 的 `host-test.mjs`。

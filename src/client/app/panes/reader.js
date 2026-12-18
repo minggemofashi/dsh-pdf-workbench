@@ -20,6 +20,7 @@ import { ExercisePicker, pickerActBody, pickerSubmitBody } from '../../features/
 import { figureAddonAvailable } from '../../features/settings/addons.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
 import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
+import { readReflectionMessage } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
 import { EXTENSION_ACTION_EVENT, HTML_ACTION_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
@@ -1237,6 +1238,51 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         })
       }, [showNotice])
 
+      /**
+       * T-20261218-37: one reader-written reflection save/delete/restore from a
+       * note page. The Host notebook route's `save-reflection` /
+       * `delete-reflection` verbs write it — never a model call, never an AI
+       * block — and both outcomes re-read the page so an old editor state or a
+       * refused write cannot stay on screen as if it had been stored.
+       * @param {{ kind: string, bookId: string, code: string }} frame - the frame that sent the write.
+       * @param {{ op: 'save' | 'delete', id: string, anchor: string, position: string, markdown: string }} reflection - the validated write.
+       * @returns {void}
+       */
+      const submitReflection = useCallback((frame, reflection) => {
+        if (frame === null || frame === undefined || frame.kind !== 'note') return
+        const refBook = typeof frame.bookId === 'string' ? frame.bookId : ''
+        const refCode = typeof frame.code === 'string' ? frame.code : ''
+        if (refBook === '' || refCode === '') return
+        const warn = detail => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:reflection] ${detail}`)
+          }
+        }
+        const reread = () => {
+          forgetNoteHtml(refBook, refCode)
+          setNotePageRevision(value => value + 1)
+        }
+        const body = reflection.op === 'delete'
+          ? { action: 'delete-reflection', book: refBook, code: refCode, id: reflection.id }
+          : {
+            action: 'save-reflection',
+            book: refBook,
+            code: refCode,
+            ...(reflection.id === '' ? {} : { id: reflection.id }),
+            anchor: reflection.anchor,
+            position: reflection.position,
+            markdown: reflection.markdown,
+          }
+        void request('POST', 'notebook', body).then(() => {
+          reread()
+        }).catch(reason => {
+          const text = errorText(reason)
+          if (typeof showNotice === 'function') showNotice(text)
+          warn(text)
+          reread()
+        })
+      }, [showNotice])
+
       // The single column has no SplitPane to forward a page's act, so the
       // page hears its registered note frame itself. A chat act from a `note`
       // frame is taken here; an `html` frame belongs to a split pane, which tags
@@ -1250,6 +1296,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
         const onMessage = event => {
+          const reflection = readReflectionMessage(event)
+          if (reflection !== null) {
+            const reflectionFrame = bridgeFrameOfSource(event.source)
+            if (reflectionFrame === null) return
+            submitReflection(reflectionFrame, reflection)
+            return
+          }
           const quiz = readQuizMessage(event)
           if (quiz !== null) {
             const quizFrame = bridgeFrameOfSource(event.source)
@@ -1268,7 +1321,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [dispatchHtmlAction, dispatchPaneAct, submitQuizAnswer])
+      }, [dispatchHtmlAction, dispatchPaneAct, submitQuizAnswer, submitReflection])
 
       /**
        * The `视图` pick. The split picture's halves are placement targets: the

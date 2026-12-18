@@ -4134,6 +4134,149 @@ function chapterCoverOf(cards, index, sections, sectionMeta, exercises = null) {
 }
 
 /**
+ * The source section an anchor address belongs to, or -1 when nothing places it.
+ *
+ * A reflection keeps its anchor address after the card it was written beside
+ * disappears (hidden in 节选, pruned, or the source record vanished). The
+ * approved degradation is to print it at the end of the same section, so this
+ * mirrors the projection's own section ownership ({@link sectionAddresses}) and
+ * only falls back to the source index when the address is not in `owned`.
+ * @param {string} anchor - the reflection's stored anchor address.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object[]} sections - sections in document order.
+ * @param {Map<string, string[]>} owned - section id → addresses.
+ * @returns {number} the section position, or -1.
+ */
+function reflectionFallbackSection(anchor, index, sections, owned) {
+  if (typeof anchor !== 'string' || anchor === '') return -1
+  for (const [sectionId, addresses] of owned) {
+    if (!Array.isArray(addresses) || !addresses.includes(anchor)) continue
+    const position = sections.findIndex(section => trimOf(section?.id) === trimOf(sectionId))
+    if (position >= 0) return position
+  }
+  const entry = index.byAddress.get(anchor)
+  if (entry === undefined || entry === null) return -1
+  if (trimOf(entry.family) === 'section') {
+    const id = trimOf(entry.record?.id)
+    const position = sections.findIndex(item => trimOf(item?.id) === id)
+    if (position >= 0) return position
+  }
+  let section = null
+  if (isRecord(entry.theorem)) section = sectionForTheorem(entry.theorem, sections)
+  else if (trimOf(entry.family) === 'theorem' || trimOf(entry.family) === 'proof') {
+    section = sectionForTheorem(entry.record, sections)
+  } else section = sectionForPage(entry.page, sections)
+  if (section === null) return -1
+  const id = trimOf(section.id)
+  return sections.findIndex(item => trimOf(item?.id) === id)
+}
+
+/**
+ * Move the staged reflection callouts next to their anchor card.
+ *
+ * The reflections are first rendered at the end of the document so the
+ * Markdown/LaTeX pipeline and the callout descriptor list stay in one order.
+ * Every top-level callout is one blank-line-separated Markdown part (all body
+ * lines are quoted, so a callout never contains a blank line). The descriptors
+ * line up with those parts in order, which lets this move the reflection parts
+ * — and only the reflection parts — beside their anchor: before the anchor
+ * card's first callout or after its last. An anchor that renders nothing in
+ * this view degrades to the end of its source section, and an address the
+ * source never owned degrades to the end of the document. `callouts` is then
+ * re-ordered to match the final document order; every other byte of the
+ * projection is left alone.
+ *
+ * Called with no reflections it returns the input unchanged (the pre-T-37
+ * projection's exact bytes).
+ * @param {string[]} blocks - the document's top-level Markdown blocks.
+ * @param {ProjectionOutput} output - callouts in the pre-placement order.
+ * @param {object[]} reflections - the visible, normalized reflections in stored order.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object[]} sections - the effective sections in document order.
+ * @param {Map<string, string[]>} owned - section id → addresses.
+ * @returns {{ markdown: string, callouts: CalloutDescriptor[] }} the placed projection.
+ */
+function placeReflectionCallouts(blocks, output, reflections, index, sections, owned) {
+  const raw = `${blocks.join('\n\n')}\n`
+  if (reflections.length === 0) return { markdown: raw, callouts: output.callouts }
+  const parts = blocks.join('\n\n').split('\n\n')
+  const entries = []
+  let cursor = 0
+  for (const text of parts) {
+    if (text.startsWith('>')) {
+      entries.push({ text, callout: cursor })
+      cursor += 1
+    } else {
+      entries.push({ text, callout: -1 })
+    }
+  }
+  // The scan and the descriptor list disagree: keep the staged chapter-end
+  // layout instead of risking a descriptor on the wrong card.
+  if (cursor !== output.callouts.length) return { markdown: raw, callouts: output.callouts }
+  const reflectionStart = cursor - reflections.length
+  if (reflectionStart < 0
+    || !output.callouts.slice(reflectionStart).every(item => isRecord(item) && isRecord(item.reflection))) {
+    return { markdown: raw, callouts: output.callouts }
+  }
+  const base = []
+  const reflectionEntries = []
+  for (const entry of entries) {
+    if (entry.callout >= reflectionStart) {
+      reflectionEntries.push({ ...entry, reflection: output.callouts[entry.callout].reflection })
+    } else {
+      base.push(entry)
+    }
+  }
+  /** Every anchor card's visible callout range, in the stripped document. */
+  const ranges = new Map()
+  for (let position = 0; position < base.length; position += 1) {
+    const entry = base[position]
+    if (entry.callout < 0) continue
+    const descriptor = output.callouts[entry.callout]
+    const address = descriptor !== null && typeof descriptor === 'object' && typeof descriptor.address === 'string'
+      ? descriptor.address
+      : ''
+    if (address === '') continue
+    const range = ranges.get(address)
+    if (range === undefined) ranges.set(address, { first: position, last: position })
+    else range.last = position
+  }
+  /** Positions of the document's own section headings, in order. */
+  const headings = []
+  for (let position = 0; position < base.length; position += 1) {
+    if (base[position].text.startsWith('## ')) headings.push(position)
+  }
+  const insertAt = new Map()
+  for (const entry of reflectionEntries) {
+    const reflection = entry.reflection
+    let position = -1
+    const range = ranges.get(reflection.anchor)
+    if (range !== undefined) {
+      position = reflection.position === 'before' ? range.first : range.last + 1
+    } else {
+      const section = reflectionFallbackSection(reflection.anchor, index, sections, owned)
+      if (section >= 0 && section < headings.length) {
+        position = section + 1 < headings.length ? headings[section + 1] : base.length
+      }
+    }
+    if (position < 0) position = base.length
+    const list = insertAt.get(position)
+    if (list === undefined) insertAt.set(position, [entry])
+    else list.push(entry)
+  }
+  const final = []
+  for (let position = 0; position <= base.length; position += 1) {
+    const list = insertAt.get(position)
+    if (list !== undefined) final.push(...list)
+    if (position < base.length) final.push(base[position])
+  }
+  return {
+    markdown: `${final.map(entry => entry.text).join('\n\n')}\n`,
+    callouts: final.filter(entry => entry.callout >= 0).map(entry => output.callouts[entry.callout]),
+  }
+}
+
+/**
  * Project one chapter's notebook as Markdown in book order, plus one anchor
  * descriptor per rendered callout.
  *
@@ -4380,23 +4523,38 @@ export function projectNoteDocument(notebook, source, options = {}) {
   }
 
   // T-20261218-37: user-written reflections are never model cards. They have
-  // no address and are kept in notebook.reflections; until their seam anchor
-  // is wired they still appear at the chapter end (full view: tombstones are
-  // shown as 已剪枝; polished hides them). Their Markdown goes through the
-  // same renderer as the rest of the note page, so math/print agree.
+  // no address and are kept in notebook.reflections; each is staged at the
+  // chapter end, then moved beside its anchor card by placeReflectionCallouts
+  // below (full view: tombstones are shown as 已剪枝; polished hides them).
+  // Their Markdown goes through the same renderer as the rest of the page, so
+  // math and print agree.
   if (visibleReflections.length > 0) {
-    blocks.push('## 我的感悟')
     for (const reflection of visibleReflections) {
       const pruned = reflection.deletedAt != null
       const lines = reflection.markdown.replace(/\r\n?/gu, '\n').split('\n')
       const quoted = lines.map(line => (line === '' ? '>' : `> ${line}`)).join('\n')
       blocks.push(`> [!感悟] 我的感悟${pruned ? ' · 已剪枝' : ''}\n${quoted}`)
+      output.callouts.push({
+        address: '',
+        anchorId: false,
+        block: '',
+        hidden: false,
+        link: '',
+        reflection: {
+          id: reflection.id,
+          anchor: reflection.anchor,
+          position: reflection.position,
+          deleted: pruned,
+          markdown: reflection.markdown,
+        },
+      })
     }
   }
 
+  const placed = placeReflectionCallouts(blocks, output, visibleReflections, index, sections, owned)
   return {
-    markdown: `${blocks.join('\n\n')}\n`,
-    callouts: output.callouts,
+    markdown: placed.markdown,
+    callouts: placed.callouts,
     toc: tocEntriesOf(output.toc),
     sections: [...sectionMeta.values()],
     cover,

@@ -52,6 +52,47 @@ function sectionTitleOf(entry) {
   return entry.number === '' ? entry.title : `${entry.number} ${entry.title}`
 }
 
+/** The P4 address shape the notebook route and the page bridge accept. */
+const READER_CARD_ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
+
+/**
+ * The last visible card address in one section's rendered HTML, or ''.
+ *
+ * The section-end 「我的感悟」 seam anchors after that card (position `after`) so
+ * a press at the foot of the section saves a reflection beside the last card
+ * there. Invisible `pdfdesk-co--anchor` callouts are skipped: they paint
+ * nothing, so a seam would look like it hung in empty space.
+ * @param {string} html - one section's inner HTML.
+ * @returns {string} the address, or ''.
+ */
+function lastCardAddressOf(html) {
+  const tags = String(html ?? '').match(/<[a-z][^>]*>/giu) ?? []
+  for (let index = tags.length - 1; index >= 0; index -= 1) {
+    const tag = tags[index]
+    if (!tag.includes('data-pdfdesk-address="')) continue
+    if (tag.includes('pdfdesk-co--anchor')) continue
+    if (!/class="[^"]*\bpdfdesk-co\b/u.test(tag)) continue
+    const match = /data-pdfdesk-address="([^"]+)"/u.exec(tag)
+    if (match === null) continue
+    const address = decodeReaderLabel(match[1])
+    if (READER_CARD_ADDRESS.test(address)) return address
+  }
+  return ''
+}
+
+/**
+ * The one seam the reading shell adds itself: at the foot of a section, after
+ * the last visible card. Every other seam is emitted by `html-render.js` right
+ * before a card that owns an `addr-…` id.
+ * @param {string} address - the last card's address.
+ * @returns {string} the seam HTML.
+ */
+function reflectionSeamAfterHtml(address) {
+  return `<div class="pdfdesk-reflection-seam pdfdesk-reflection-seam--after" data-pdfdesk-reflection-seam="after">`
+    + `<button type="button" class="pdfdesk-reflection-add" data-pdfdesk-reflection-add="after"`
+    + ` data-pdfdesk-reflection-anchor="${escapeReaderHtml(address)}" data-tip="在本节末尾写一条我的感悟">＋ 我的感悟</button></div>`
+}
+
 /**
  * Index the projected explicit TOC into its level-1 sections and level-2
  * entries. The projection already balanced levels; a malformed item is skipped.
@@ -138,11 +179,17 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
   const cover = model !== null && typeof model === 'object' && model.cover !== null && typeof model.cover === 'object'
     ? model.cover : {}
   const view = model !== null && typeof model === 'object' && model.view === 'polished' ? 'polished' : 'full'
+  // A page without the bridge has no clickable seam and no top-bar write entry
+  // (the print projection, an old caller): the reflection text still prints.
+  const bridge = !(model !== null && typeof model === 'object' && model.bridge === false)
   const rows = Array.isArray(cover.sections) ? cover.sections : []
   const toc = Array.isArray(model.toc) ? model.toc : []
   const sourceSections = Array.isArray(model.sections) ? model.sections : []
   const rowByAnchor = new Map(rows.filter(row => row !== null && typeof row === 'object' && typeof row.anchor === 'string').map(row => [row.anchor, row]))
   const sourceAnchors = new Set(sourceSections.filter(item => item !== null && typeof item === 'object' && typeof item.anchor === 'string').map(item => item.anchor))
+  const sourceAnchorAddress = new Map(sourceSections
+    .filter(item => item !== null && typeof item === 'object' && typeof item.anchor === 'string')
+    .map(item => [item.anchor, typeof item.address === 'string' ? item.address : '']))
   const subtoc = readerSubtoc(toc)
 
   /** Every top-level h2 heading in the note body, with its exact spans. */
@@ -168,10 +215,12 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
 
   const entries = headings.map((heading, documentIndex) => {
     const row = rowByAnchor.get(heading.anchor) ?? null
+    const address = sourceAnchorAddress.get(heading.anchor) ?? ''
     if (row !== null) {
       return {
         ...heading,
         documentIndex,
+        address,
         aux: false,
         number: typeof row.number === 'string' ? row.number.trim() : '',
         title: typeof row.title === 'string' ? row.title.trim() : headingPlainText(heading.inner),
@@ -185,6 +234,7 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
       return {
         ...heading,
         documentIndex,
+        address,
         aux: true,
         number: '',
         title: headingPlainText(heading.inner),
@@ -196,6 +246,7 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
     return {
       ...heading,
       documentIndex,
+      address: '',
       aux: false,
       number: '',
       title: headingPlainText(heading.inner) || '未归类',
@@ -222,7 +273,15 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
     const nextHtml = next === null
       ? `<a class="pdfdesk-reading-next pdfdesk-reading-next--end" href="#pdfdesk-cover" data-reader-action="home"><span class="pdfdesk-reading-next-label">本章读完</span><span class="pdfdesk-reading-next-go">回到卷首</span></a>`
       : `<a class="pdfdesk-reading-next" href="#${escapeReaderHtml(next.anchor)}" data-reader-goto="${escapeReaderHtml(next.anchor)}"><span class="pdfdesk-reading-next-label">下一节 <strong>${renderLabel(sectionTitleOf(next))}</strong></span><span class="pdfdesk-reading-next-go">继续阅读</span></a>`
-    pieces.push(`<section class="pdfdesk-reading-section${current ? ' is-current' : ' is-off'}" data-pdfdesk-section="${escapeReaderHtml(entry.anchor)}" data-reader-index="${indexVisible}">\n${inner}\n${nextHtml}\n</section>`)
+    const lastAddress = lastCardAddressOf(inner)
+    const seamAfter = bridge && lastAddress !== '' ? reflectionSeamAfterHtml(lastAddress) : ''
+    // The section's own address rides a hidden marker rather than a new
+    // attribute on the `<section>`: the wrapper markup stays exactly as the
+    // reader shell's tests and rules expect it.
+    const addressMarker = entry.address === ''
+      ? ''
+      : `<span hidden data-pdfdesk-section-address="${escapeReaderHtml(entry.address)}"></span>\n`
+    pieces.push(`<section class="pdfdesk-reading-section${current ? ' is-current' : ' is-off'}" data-pdfdesk-section="${escapeReaderHtml(entry.anchor)}" data-reader-index="${indexVisible}">\n${addressMarker}${inner}\n${seamAfter}\n${nextHtml}\n</section>`)
   }
 
   const items = visible.map((entry, index) => {
@@ -244,6 +303,7 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
     </div>
     <span class="pdfdesk-reader-position" data-reader-position aria-live="polite">第 1 / ${visible.length} 节</span>
     <div class="pdfdesk-reader-tools">
+      ${bridge ? '<button type="button" class="pdfdesk-reader-reflection" data-reader-action="reflection-new" data-tip="在本节末尾写一条我的感悟">我的感悟</button>' : ''}
       <div class="pdfdesk-reader-doc" data-reader-doc-controls role="group" aria-label="笔记范围" hidden>
         <button type="button" data-tip="显示整章笔记，包括被隐藏或删除的卡片" data-reader-view="full" aria-pressed="${view === 'full' ? 'true' : 'false'}">全部</button>
         <button type="button" data-tip="只显示保留下来的卡片，不显示被隐藏或删除的内容" data-reader-view="polished" aria-pressed="${view === 'polished' ? 'true' : 'false'}">节选</button>
@@ -388,6 +448,39 @@ const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-1
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--skeleton { border-style: dashed; border-color: color-mix(in srgb, var(--note-text) 20%, transparent); background: transparent; box-shadow: none; }
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--anchor { margin: 0; padding: 0; }
 
+/* T-20261218-37: 我的感悟 — user-written reflections, the hover seam that adds
+   one beside a card, and the in-page editor overlay. The reflection card keeps
+   the note's frame above and takes the accent colour so it reads as the
+   reader's own words; the seam and the edit row never print. */
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection { border-color: color-mix(in srgb, var(--note-link) 26%, transparent); background: color-mix(in srgb, var(--note-link) 5%, var(--note-bg)); }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection > .pdfdesk-co-title { --co-ink: color-mix(in srgb, var(--note-link) 62%, var(--note-text)); color: var(--co-ink); border-bottom-color: color-mix(in srgb, var(--co-ink) 24%, transparent); }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection > .pdfdesk-co-title::before { background: var(--co-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--co-ink) 14%, transparent); }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection.pdfdesk-reflection--deleted { opacity: .62; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-reflection-actions { display: flex; flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-top: 6px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-reflection-source { display: none !important; }
+.pdfdesk-has-reader .pdfdesk-reflection-seam { position: relative; display: flex; align-items: center; justify-content: center; min-height: 18px; margin: 2px 0; }
+.pdfdesk-has-reader .pdfdesk-reflection-seam::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed color-mix(in srgb, var(--note-text) 14%, transparent); opacity: .55; }
+.pdfdesk-has-reader .pdfdesk-reflection-add { position: relative; z-index: 1; appearance: none; height: 22px; margin: 0; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--note-text) 16%, transparent); border-radius: 999px; background: var(--note-bg); color: var(--note-text-sub); font: inherit; font-size: 11px; line-height: 1; white-space: nowrap; cursor: pointer; opacity: .38; transition: opacity .15s ease; }
+.pdfdesk-has-reader .pdfdesk-reflection-seam:hover .pdfdesk-reflection-add, .pdfdesk-has-reader .pdfdesk-reflection-add:focus-visible { opacity: 1; }
+.pdfdesk-has-reader .pdfdesk-reflection-seam:hover::before { opacity: 1; }
+@media (hover: none) { .pdfdesk-has-reader .pdfdesk-reflection-add { opacity: .75; } }
+.pdfdesk-reflection-editor { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 24px; background: color-mix(in srgb, var(--note-heading) 36%, transparent); }
+.pdfdesk-reflection-editor[hidden] { display: none; }
+.pdfdesk-reflection-editor-card { box-sizing: border-box; width: min(640px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 18px 20px; border: 1px solid var(--note-border); border-radius: 14px; background: var(--note-bg); color: var(--note-text); box-shadow: 0 18px 60px color-mix(in srgb, var(--note-heading) 20%, transparent); }
+.pdfdesk-reflection-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.pdfdesk-reflection-editor-head strong { font-size: 15px; font-weight: 650; }
+.pdfdesk-reflection-editor-head button { appearance: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--note-text-sub); font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+.pdfdesk-reflection-editor-head button:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); }
+.pdfdesk-reflection-editor-hint { margin: 0 0 10px; color: var(--note-text-sub); font-size: 12px; line-height: 1.6; }
+.pdfdesk-has-reader .pdfdesk-reflection-input { display: block; box-sizing: border-box; width: 100%; min-height: 200px; padding: 12px 14px; border: 1px solid var(--note-border-strong); border-radius: 10px; background: var(--note-bg); color: var(--note-text); font: inherit; font-size: 14px; line-height: 1.7; resize: vertical; }
+.pdfdesk-has-reader .pdfdesk-reflection-input:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+.pdfdesk-reflection-editor-error { margin: 8px 0 0; color: color-mix(in srgb, #a24545 75%, var(--note-text)); font-size: 12px; }
+.pdfdesk-reflection-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.pdfdesk-reflection-editor-actions button { appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 13px; border: 1px solid var(--note-border); border-radius: 8px; background: transparent; color: var(--note-text); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
+.pdfdesk-reflection-editor-actions button[data-reflection-save] { border-color: color-mix(in srgb, var(--note-link) 40%, transparent); background: color-mix(in srgb, var(--note-link) 12%, transparent); color: var(--note-link); font-weight: 650; }
+.pdfdesk-reflection-editor-actions button[data-reflection-delete] { margin-right: auto; color: color-mix(in srgb, #a24545 75%, var(--note-text)); }
+.pdfdesk-reflection-editor-actions button:disabled { opacity: .55; cursor: default; }
+
 @media (max-width: 1080px) {
   .pdfdesk-has-reader .pdfdesk-reader { padding: 16px 16px 72px; }
   .pdfdesk-has-reader .pdfdesk-reader-bar { top: 8px; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; padding: 6px 8px; }
@@ -427,6 +520,7 @@ const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-1
   .pdfdesk-has-reader .pdfdesk-reading-section.is-aux { display: none !important; }
   .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act { display: none !important; }
   .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block { display: none !important; }
+  .pdfdesk-has-reader .pdfdesk-reflection-seam, .pdfdesk-has-reader .pdfdesk-reflection-actions, .pdfdesk-reflection-editor { display: none !important; }
 }
 `
 
@@ -1019,6 +1113,184 @@ const NOTE_READER_SCRIPT = `(function () {
     taskUi = data !== null && typeof data === 'object' ? data : null;
     renderTaskUi();
   }
+  /* --------------------------------------------------------- 我的感悟 --
+     T-20261218-37: the page side of a reader-written reflection. The editor
+     and its save/delete messages live here; the Host validates and writes the
+     notebook through the parent, and the parent re-reads this page afterwards,
+     so the stored notebook stays the one truth. */
+  var reflectionEditor = null;
+  var reflectionParts = null;
+  var reflectionEditing = null;
+  function ensureReflectionEditor() {
+    if (reflectionEditor !== null) return;
+    var overlay = document.createElement('div');
+    overlay.className = 'pdfdesk-reflection-editor';
+    overlay.setAttribute('data-reflection-editor', '');
+    overlay.hidden = true;
+    overlay.innerHTML = '<div class="pdfdesk-reflection-editor-card" role="dialog" aria-modal="true" aria-label="我的感悟">'
+      + '<div class="pdfdesk-reflection-editor-head"><strong>我的感悟</strong>'
+      + '<button type="button" data-reflection-cancel aria-label="关闭">×</button></div>'
+      + '<p class="pdfdesk-reflection-editor-hint" data-reflection-hint></p>'
+      + '<textarea class="pdfdesk-reflection-input" data-reflection-input maxlength="20000" placeholder="写下你的理解、联想或疑问…（支持 Markdown 与 LaTeX）"></textarea>'
+      + '<p class="pdfdesk-reflection-editor-error" data-reflection-error role="alert" hidden></p>'
+      + '<div class="pdfdesk-reflection-editor-actions">'
+      + '<button type="button" data-reflection-delete hidden>删除</button>'
+      + '<button type="button" data-reflection-cancel>取消</button>'
+      + '<button type="button" data-reflection-save>保存</button>'
+      + '</div></div>';
+    document.body.appendChild(overlay);
+    reflectionEditor = overlay;
+    reflectionParts = {
+      input: overlay.querySelector('[data-reflection-input]'),
+      hint: overlay.querySelector('[data-reflection-hint]'),
+      error: overlay.querySelector('[data-reflection-error]'),
+      save: overlay.querySelector('[data-reflection-save]'),
+      remove: overlay.querySelector('[data-reflection-delete]')
+    };
+  }
+  function setReflectionBusy(busy) {
+    if (reflectionEditor === null) return;
+    var buttons = reflectionEditor.querySelectorAll('button');
+    for (var index = 0; index < buttons.length; index += 1) buttons[index].disabled = busy === true;
+    reflectionParts.input.disabled = busy === true;
+  }
+  function openReflectionEditor(options) {
+    ensureReflectionEditor();
+    reflectionEditing = options === null || options === undefined ? null : options;
+    var editing = reflectionEditing !== null && typeof reflectionEditing.id === 'string' && reflectionEditing.id !== '';
+    reflectionParts.input.value = editing ? String(reflectionEditing.markdown || '') : '';
+    reflectionParts.input.disabled = false;
+    reflectionParts.error.textContent = '';
+    reflectionParts.error.hidden = true;
+    reflectionParts.remove.hidden = !editing;
+    reflectionParts.hint.textContent = editing
+      ? '只修改你写的这条感悟，不会改动 AI 笔记。'
+      : '写在这一张卡片' + (reflectionEditing !== null && reflectionEditing.position === 'before' ? '上方' : '下方') + '。保存后它会留在卡片旁，不会改动 AI 笔记。';
+    var buttons = reflectionEditor.querySelectorAll('button');
+    for (var index = 0; index < buttons.length; index += 1) buttons[index].disabled = false;
+    reflectionEditor.hidden = false;
+    try { reflectionParts.input.focus(); } catch (error) {}
+  }
+  function closeReflectionEditor() {
+    if (reflectionEditor !== null) reflectionEditor.hidden = true;
+    reflectionEditing = null;
+  }
+  function reflectionError(text) {
+    reflectionParts.error.textContent = text;
+    reflectionParts.error.hidden = text === '';
+  }
+  function postReflectionMessage(payload) {
+    if (window.parent === window) return;
+    try { window.parent.postMessage(Object.assign({ type: 'pdfdesk:reflection' }, payload), '*'); } catch (error) {}
+  }
+  function reflectionSourceOf(node) {
+    if (node === null || node === undefined) return '';
+    var source = node.querySelector('.pdfdesk-reflection-source');
+    return source === null ? '' : String(source.textContent || '');
+  }
+  function saveReflectionFromEditor() {
+    if (reflectionEditing === null) return;
+    var markdown = String(reflectionParts.input.value || '').trim();
+    if (markdown === '') { reflectionError('先写一点内容，再保存。'); return; }
+    if (markdown.length > 20000) { reflectionError('内容太长了，最多 20000 字。'); return; }
+    var payload = {
+      op: 'save',
+      anchor: reflectionEditing.anchor || '',
+      position: reflectionEditing.position === 'before' ? 'before' : 'after',
+      markdown: markdown
+    };
+    if (typeof reflectionEditing.id === 'string' && reflectionEditing.id !== '') payload.id = reflectionEditing.id;
+    setReflectionBusy(true);
+    reflectionParts.hint.textContent = '正在保存…';
+    postReflectionMessage(payload);
+  }
+  function openNewReflectionAtSection() {
+    var section = sections[current] || null;
+    var anchor = '';
+    if (section !== null) {
+      var cards = section.querySelectorAll('.pdfdesk-co[data-pdfdesk-address]:not(.pdfdesk-co--anchor)');
+      for (var index = cards.length - 1; index >= 0; index -= 1) {
+        var candidate = cards[index].getAttribute('data-pdfdesk-address') || '';
+        if (CARD_ADDRESS.test(candidate)) { anchor = candidate; break; }
+      }
+      if (anchor === '') {
+        var addressMarker = section.querySelector('[data-pdfdesk-section-address]');
+        var sectionAddress = addressMarker === null ? '' : (addressMarker.getAttribute('data-pdfdesk-section-address') || '');
+        if (CARD_ADDRESS.test(sectionAddress)) anchor = sectionAddress;
+      }
+    }
+    if (anchor === '') return;
+    openReflectionEditor({ anchor: anchor, position: 'after' });
+  }
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    var add = target.closest('[data-pdfdesk-reflection-add]');
+    if (add !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      var addAnchor = add.getAttribute('data-pdfdesk-reflection-anchor') || '';
+      if (!CARD_ADDRESS.test(addAnchor)) return;
+      openReflectionEditor({
+        anchor: addAnchor,
+        position: add.getAttribute('data-pdfdesk-reflection-add') === 'before' ? 'before' : 'after'
+      });
+      return;
+    }
+    var opButton = target.closest('[data-pdfdesk-reflection-op]');
+    if (opButton !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (opButton.disabled === true) return;
+      var card = opButton.closest('.pdfdesk-reflection');
+      if (card === null) return;
+      var id = card.getAttribute('data-pdfdesk-reflection') || '';
+      var op = opButton.getAttribute('data-pdfdesk-reflection-op') || '';
+      var anchor = card.getAttribute('data-pdfdesk-reflection-anchor') || '';
+      var position = card.getAttribute('data-pdfdesk-reflection-position') === 'before' ? 'before' : 'after';
+      var source = reflectionSourceOf(card);
+      if (op === 'edit') {
+        openReflectionEditor({ id: id, anchor: anchor, position: position, markdown: source });
+        return;
+      }
+      if (op === 'delete') {
+        opButton.disabled = true;
+        postReflectionMessage({ op: 'delete', id: id });
+        return;
+      }
+      if (op === 'restore') {
+        opButton.disabled = true;
+        postReflectionMessage({ op: 'save', id: id, anchor: anchor, position: position, markdown: source.trim() });
+        return;
+      }
+      return;
+    }
+    if (reflectionEditor === null || reflectionEditor.hidden) return;
+    if (target.closest('[data-reflection-save]') !== null) {
+      event.preventDefault();
+      saveReflectionFromEditor();
+      return;
+    }
+    if (target.closest('[data-reflection-delete]') !== null) {
+      event.preventDefault();
+      if (reflectionEditing === null || typeof reflectionEditing.id !== 'string' || reflectionEditing.id === '') return;
+      setReflectionBusy(true);
+      reflectionParts.hint.textContent = '正在删除…';
+      postReflectionMessage({ op: 'delete', id: reflectionEditing.id });
+      return;
+    }
+    if (target.closest('[data-reflection-cancel]') !== null || target === reflectionEditor) {
+      event.preventDefault();
+      closeReflectionEditor();
+    }
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    if (reflectionEditor !== null && !reflectionEditor.hidden) {
+      closeReflectionEditor();
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
+    }
+  }, true);
   document.addEventListener('click', function (event) {
     var target = event.target;
     if (target === null || typeof target.closest !== 'function') return;
@@ -1193,6 +1465,7 @@ const NOTE_READER_SCRIPT = `(function () {
     var action = target.closest('[data-reader-action]');
     if (action === null) return;
     var name = action.getAttribute('data-reader-action');
+    if (name === 'reflection-new') { event.preventDefault(); openNewReflectionAtSection(); return; }
     if (name === 'nav') { event.preventDefault(); setNav(root.getAttribute('data-reader-nav') !== 'open'); return; }
     if (name === 'close-nav') { setNav(false); return; }
     if (name === 'home') { event.preventDefault(); showHome(); return; }

@@ -846,7 +846,7 @@ export function saveReflection(notebook, input, now) {
   const existing = given === '' ? null : list.find(item => isRecord(item) && item.id === given) ?? null
   const id = existing !== null ? existing.id : `ref-${at.toString(36)}-${list.length.toString(36)}`
   const record = {
-    id, anchor,
+    id, anchor: existing !== null ? existing.anchor : anchor,
     position: existing !== null ? existing.position : position,
     markdown,
     createdAt: existing !== null ? existing.createdAt : at,

@@ -101,6 +101,21 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     const BRIDGE_QUIZ_ANSWERS_MAX = 20
 
     /**
+     * The message a note page sends when the reader saves, tombstones or
+     * restores one of their own reflections (T-20261218-37). A reflection is
+     * not a model block: it has an id, an anchor card address, a before/after
+     * position and Markdown of its own. This is its own gate, like the quiz
+     * sheet, because the Markdown is far longer than an act's 题干 text.
+     */
+    const BRIDGE_REFLECTION_TYPE = 'pdfdesk:reflection'
+
+    /** The Host notebook store's own ceiling for one reflection's Markdown. */
+    const BRIDGE_REFLECTION_MARKDOWN_MAX = 20000
+
+    /** The reflection id shape the notebook store accepts. */
+    const BRIDGE_REFLECTION_ID_PATTERN = /^ref-[A-Za-z0-9_-]{1,64}$/
+
+    /**
      * The most characters one selection report carries. The Host page cuts to
      * the same number; the parent repeats the rule so a stale or foreign
      * message cannot put an unbounded label on a chip.
@@ -659,6 +674,58 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * The reflection write a `pdfdesk:reflection` message from one bridge frame
+     * reports, or null (T-20261218-37).
+     *
+     * The source gate is the same one {@link readActMessage} applies — the
+     * event must come from a registered note/html frame (the page is sandboxed,
+     * so `event.origin` says nothing) — plus the message's own shape: `op` is
+     * `save` or `delete`; an existing id must match the store's `ref-…` shape;
+     * a save names a non-empty (≤200 chars) anchor, a `before`/`after` position
+     * and 1–20000 characters of Markdown. A delete needs only its id. The parent adds the
+     * chapter from the frame registration, never from the message.
+     * @param {{ source?: *, data?: * } | null} event - the DOM event.
+     * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
+     * @returns {{ op: 'save' | 'delete', id: string, anchor: string, position: 'before' | 'after' | '', markdown: string } | null} the write, or null.
+     */
+    function readReflectionMessage(event, win) {
+      if (event === null || typeof event !== 'object') return null
+      const source = event.source
+      if (source === null || source === undefined) return null
+      if (win === undefined) {
+        if (bridgeFrameOfSource(source) === null) return null
+      } else if (win === null || source !== win) {
+        return null
+      }
+      const data = event.data
+      if (data === null || typeof data !== 'object') return null
+      if (data.type !== BRIDGE_REFLECTION_TYPE) return null
+      const op = data.op === 'save' || data.op === 'delete' ? data.op : ''
+      if (op === '') return null
+      const rawId = typeof data.id === 'string' ? data.id : ''
+      if (rawId !== '' && !BRIDGE_REFLECTION_ID_PATTERN.test(rawId)) return null
+      if (op === 'delete' && rawId === '') return null
+      // The notebook store bounds the anchor at 200 characters (it names a card
+      // address); the page only carries it through, so the gate mirrors that
+      // bound instead of the narrower P4 shape.
+      const rawAnchor = typeof data.anchor === 'string' ? data.anchor.trim() : ''
+      const anchor = rawAnchor.length <= 200 ? rawAnchor : ''
+      const position = data.position === 'before' ? 'before' : data.position === 'after' ? 'after' : ''
+      const markdown = typeof data.markdown === 'string' ? data.markdown.trim() : ''
+      if (op === 'save') {
+        if (anchor === '' || position === '' || markdown === ''
+          || markdown.length > BRIDGE_REFLECTION_MARKDOWN_MAX) return null
+      }
+      return {
+        op,
+        id: rawId,
+        anchor,
+        position: op === 'save' ? position : '',
+        markdown: op === 'save' ? markdown : '',
+      }
+    }
+
+    /**
      * Whether one registered frame is the one a `(kind, bookId, code)` names.
      * @param {{ kind: string, bookId: string, code: string }} frame - one record.
      * @param {string} kind - `note` or `html`.
@@ -1028,6 +1095,8 @@ export {
   BRIDGE_SELECTION_TEXT_MAX,
   BRIDGE_QUIZ_TYPE,
   BRIDGE_QUIZ_ANSWERS_MAX,
+  BRIDGE_REFLECTION_TYPE,
+  BRIDGE_REFLECTION_MARKDOWN_MAX,
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_PANE_ACTIONS,
   BRIDGE_ACT_ANSWER_VALUES,
@@ -1053,6 +1122,7 @@ export {
   readOpenAddress,
   readActMessage,
   readQuizMessage,
+  readReflectionMessage,
   readScrollMessage,
   readSelectionMessage,
   scrollMemoryKey,

@@ -2135,6 +2135,10 @@ const CALLOUT_STYLES = new Map([
   // still scrolls there.
   ['锚', { slug: 'anchor', label: '锚', prefix: '', mode: 'title' }],
   ['解', { slug: 'solution', label: '解', prefix: '', mode: 'fixed' }],
+  // T-20261218-37: user-written reflections (notebook.reflections[], never a
+  // model card). The projection fixes the headline to 我的感悟; the slug only
+  // gives them a quiet colour of their own.
+  ['感悟', { slug: 'reflection', label: '我的感悟', prefix: '', mode: 'title' }],
 ])
 
 /**
@@ -2497,10 +2501,34 @@ function anchorLabelOf(value) {
  * @param {object} env - render environment.
  * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string, figure: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I), the 习题 circle's scope and its row label (2026-12-14), and the illustration id a figure callout opens (2026-12-15).
  */
+/**
+ * The validated reflection descriptor a callout may carry (T-20261218-37), or
+ * null. A reflection is not a card address: it has its own id, anchor card and
+ * before/after position. Only the shapes the notebook store accepts pass, so a
+ * malformed value drops every reflection attribute instead of reaching markup.
+ * @param {unknown} value - the descriptor's `reflection` field.
+ * @returns {{ id: string, anchor: string, position: 'before' | 'after', deleted: boolean, markdown: string } | null} the reflection, or null.
+ */
+function reflectionOf(value) {
+  if (value === null || typeof value !== 'object') return null
+  const record = /** @type {Record<string, unknown>} */ (value)
+  const id = typeof record.id === 'string' ? record.id : ''
+  if (!/^ref-[A-Za-z0-9_-]{1,64}$/u.test(id)) return null
+  const anchor = typeof record.anchor === 'string' ? record.anchor : ''
+  // Same bounds as the notebook store: an anchor names a card address but the
+  // page must not drop a stored reflection's controls because its anchor did
+  // not match the narrower P4 shape (it degrades to the section end instead).
+  if (anchor === '' || anchor.length > 200) return null
+  const position = record.position === 'before' ? 'before' : record.position === 'after' ? 'after' : ''
+  if (position === '') return null
+  const markdown = typeof record.markdown === 'string' ? record.markdown : ''
+  return { id, anchor, position, deleted: record.deleted === true, markdown }
+}
+
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string, figure: string }} */
+  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '', exercises: string, label: string, figure: string, reflection: { id: string, anchor: string, position: 'before' | 'after', deleted: boolean, markdown: string } | null }} */
   const none = {
     attributes: '',
     address: '',
@@ -2516,6 +2544,7 @@ function calloutAnchorAttributes(token, env) {
     exercises: '',
     label: '',
     figure: '',
+    reflection: null,
   }
   // A callout spliced in from an exercise break-down is not part of the
   // projection's list: it must not consume the address of a later card.
@@ -2525,6 +2554,32 @@ function calloutAnchorAttributes(token, env) {
   state.calloutCursor += 1
   const entry = list[state.calloutCursor - 1]
   if (entry === null || typeof entry !== 'object') return none
+  // T-20261218-37: a user-written reflection is its own callout kind. It owns
+  // no card address and never gets `id="addr-…"`; only its own attributes do.
+  const reflection = reflectionOf(entry.reflection)
+  if (reflection !== null) {
+    const data = ` data-pdfdesk-reflection="${escapeAttr(reflection.id)}"`
+      + ` data-pdfdesk-reflection-anchor="${escapeAttr(reflection.anchor)}"`
+      + ` data-pdfdesk-reflection-position="${escapeAttr(reflection.position)}"`
+      + (reflection.deleted ? ' data-pdfdesk-reflection-deleted="1"' : '')
+    return {
+      attributes: data,
+      address: '',
+      anchorId: false,
+      block: '',
+      hidden: false,
+      link: '',
+      answer: '',
+      quiz: null,
+      skeleton: false,
+      exampleGroup: null,
+      exampleGroupPos: '',
+      exercises: '',
+      label: '',
+      figure: '',
+      reflection,
+    }
+  }
   const address = typeof entry.address === 'string' ? entry.address : ''
   if (!isNoteAddress(address)) return none
   const block = typeof entry.block === 'string' && BLOCK_ID.test(entry.block) ? entry.block : ''
@@ -2548,7 +2603,7 @@ function calloutAnchorAttributes(token, env) {
   const figure = typeof entry.figure === 'string' && FIGURE_ID.test(entry.figure) ? entry.figure : ''
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
   if (entry.anchorId !== true) {
-    return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton, exampleGroup, exampleGroupPos, exercises, label, figure }
+    return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton, exampleGroup, exampleGroupPos, exercises, label, figure, reflection: null }
   }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
@@ -2567,7 +2622,46 @@ function calloutAnchorAttributes(token, env) {
     exercises,
     label,
     figure,
+    reflection: null,
   }
+}
+
+/**
+ * One reflection seam: the quiet line between cards that opens the editor for a
+ * new 我的感悟 anchored to the card below/beside it (T-20261218-37). It ships
+ * only when the page carries the bridge (`actions`); the page stylesheet keeps
+ * it out of print and reveals it on hover/focus.
+ * @param {string} address - the anchor card address.
+ * @param {'before' | 'after'} position - which side of that card.
+ * @returns {string} the seam HTML.
+ */
+function reflectionSeamHtml(address, position) {
+  const tip = position === 'after' ? '在这张卡片下方写一条我的感悟' : '在这张卡片上方写一条我的感悟'
+  return `<div class="pdfdesk-reflection-seam pdfdesk-reflection-seam--${position}" data-pdfdesk-reflection-seam="${position}">`
+    + `<button type="button" class="pdfdesk-reflection-add" data-pdfdesk-reflection-add="${position}"`
+    + ` data-pdfdesk-reflection-anchor="${escapeAttr(address)}" data-tip="${tip}">＋ 我的感悟</button></div>`
+}
+
+/**
+ * The edit / delete / restore controls of one reflection callout. These are
+ * page-local buttons the reading script wires to a `pdfdesk:reflection` message;
+ * they never carry `data-pdfdesk-action`, so the card-action bridge leaves them
+ * alone. A tombstone only offers 恢复.
+ * @param {{ id: string, deleted: boolean }} reflection - the validated reflection.
+ * @returns {string} the action row HTML.
+ */
+function reflectionActionHtml(reflection) {
+  const id = escapeAttr(reflection.id)
+  if (reflection.deleted) {
+    return '<div class="pdfdesk-reflection-actions">'
+      + `<button type="button" class="pdfdesk-ref-act" data-pdfdesk-reflection-op="restore"`
+      + ` data-pdfdesk-reflection-id="${id}" data-tip="恢复显示这条我的感悟">恢复</button></div>`
+  }
+  return '<div class="pdfdesk-reflection-actions">'
+    + `<button type="button" class="pdfdesk-ref-act" data-pdfdesk-reflection-op="edit"`
+    + ` data-pdfdesk-reflection-id="${id}" data-tip="编辑这条我的感悟">编辑</button>`
+    + `<button type="button" class="pdfdesk-ref-act pdfdesk-ref-act--danger" data-pdfdesk-reflection-op="delete"`
+    + ` data-pdfdesk-reflection-id="${id}" data-tip="删除这条我的感悟（可在“全部”视图恢复）">删除</button></div>`
 }
 
 /**
@@ -2622,15 +2716,25 @@ function calloutAnchorAttributes(token, env) {
 function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const callout = tokens[index].meta?.callout
   if (callout === undefined) return renderer.renderToken(tokens, index, options)
-  const header = calloutHeader(callout, options, env, renderer)
   const anchor = calloutAnchorAttributes(tokens[index], env)
+  const reflection = anchor.reflection
+  // T-20261218-37: the reflection headline is fixed copy, never model output.
+  const header = reflection === null
+    ? calloutHeader(callout, options, env, renderer)
+    : `我的感悟${reflection.deleted ? ' · 已剪枝' : ''}`
   const groupClass = anchor.exampleGroup === null
     ? ''
     : ` pdfdesk-example-group${anchor.exampleGroupPos === '' ? '' : ` pdfdesk-example-group--${anchor.exampleGroupPos}`}`
   const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}`
     + `${anchor.hidden ? ' pdfdesk-hidden' : ''}${anchor.skeleton ? ' pdfdesk-co--skeleton' : ''}`
+    + `${reflection === null ? '' : ` pdfdesk-reflection${reflection.deleted ? ' pdfdesk-reflection--deleted' : ''}`}`
     + groupClass
   const actions = env.pdfdesk.actions === true
+  env.pdfdesk.reflectionStack.push(reflection)
+  const seamBefore = actions && reflection === null && anchor.anchorId && anchor.address !== ''
+    && callout.style.slug !== 'anchor'
+    ? reflectionSeamHtml(anchor.address, 'before')
+    : ''
   const button = actions ? noteActionButton(callout, anchor, env) : ''
   const figureButton = actions ? figureOpenButton(callout, anchor) : ''
   const blockControl = actions ? noteBlockButton(anchor) : ''
@@ -2672,12 +2776,12 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
     const headLine = runCaption === '' ? '' : `${runCaption}\n`
     const title = runToggle === '' ? header : `<span class="pdfdesk-co-title-text">${header}</span>${runToggle}`
     if (againButton !== '') {
-      return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
+      return `${seamBefore}<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
         + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${solveGroup}${button}${figureGroup}`
     }
-    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${title}</summary>\n${solveGroup}${button}${figureGroup}${blockButton}`
+    return `${seamBefore}<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${title}</summary>\n${solveGroup}${button}${figureGroup}${blockButton}`
   }
-  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${solveGroup}${button}${figureGroup}${blockButton}`
+  return `${seamBefore}<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${solveGroup}${button}${figureGroup}${blockButton}`
 }
 
 /**
@@ -2692,12 +2796,17 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
 function renderBlockquoteClose(tokens, index, options, env, renderer) {
   const callout = tokens[index].meta?.callout
   if (callout === undefined) return renderer.renderToken(tokens, index, options)
+  const reflection = env.pdfdesk.reflectionStack.pop() ?? null
   // 2026-12-14 (T-105): the Q&A card's 「跳到这条回答」 button. The address was
   // stashed by the open hook; it is emitted here so the button is the card's
   // last line, at its bottom-right. A print page has no bridge and no chat, so
   // the button is not drawn there (the stylesheet also drops its row).
   const chatAddress = callout.kind === '答疑' ? env.pdfdesk.chatStack.pop() ?? '' : ''
   if (callout.details) return '</details>\n'
+  const reflectionActions = env.pdfdesk.actions === true && reflection !== null ? reflectionActionHtml(reflection) : ''
+  const reflectionSource = env.pdfdesk.actions === true && reflection !== null
+    ? `<textarea class="pdfdesk-reflection-source" hidden aria-hidden="true" tabindex="-1">${escapeHtml(reflection.markdown)}</textarea>`
+    : ''
   const chatRow = env.pdfdesk.actions === true && isNoteAddress(chatAddress)
     ? '<div class="pdfdesk-co-chat-row">'
       + `<button type="button" class="pdfdesk-chat-jump" data-pdfdesk-action="open-chat"`
@@ -2707,7 +2816,7 @@ function renderBlockquoteClose(tokens, index, options, env, renderer) {
       + '<path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>'
       + '<span>跳到这条回答</span></button></div>'
     : ''
-  return `${callout.qed ? '<p class="pdfdesk-co-qed">□</p>' : ''}${chatRow}</div>\n`
+  return `${reflectionActions}${reflectionSource}${callout.qed ? '<p class="pdfdesk-co-qed">□</p>' : ''}${chatRow}</div>\n`
 }
 
 /**
@@ -5444,6 +5553,39 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--anchor { margin: 0; padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; }
 .pdfdesk-doc .pdfdesk-co--anchor > * { display: none; }
+/* T-20261218-37: 我的感悟 — user-written reflections, never a model card. They
+   keep the note's card frame and take the accent colour so they read as the
+   reader's own words. The edit/delete row and the hover seam are screen-only. */
+.pdfdesk-doc .pdfdesk-co--reflection > .pdfdesk-co-title {
+  --co-ink: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
+.pdfdesk-doc .pdfdesk-co--reflection.pdfdesk-reflection--deleted { opacity: .62; }
+.pdfdesk-doc .pdfdesk-reflection-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin: 0 0 8px; }
+.pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act {
+  appearance: none; display: inline-flex; align-items: center; height: 26px; margin: 0;
+  padding: 0 9px; border: 1px solid color-mix(in srgb, var(--note-text) 16%, transparent);
+  border-radius: 7px; background: transparent; color: var(--note-text-sub);
+  font: inherit; font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap; cursor: pointer; }
+.pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act:hover {
+  background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); }
+.pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+.pdfdesk-doc .pdfdesk-reflection-actions .pdfdesk-ref-act--danger { color: color-mix(in srgb, #a24545 70%, var(--note-text)); }
+.pdfdesk-doc .pdfdesk-reflection-source { display: none !important; }
+.pdfdesk-doc .pdfdesk-reflection-seam { position: relative; display: flex; align-items: center; justify-content: center; min-height: 18px; margin: 2px 0; }
+.pdfdesk-doc .pdfdesk-reflection-seam::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%;
+  border-top: 1px dashed color-mix(in srgb, var(--note-text) 14%, transparent); opacity: .55; }
+.pdfdesk-doc .pdfdesk-reflection-add {
+  position: relative; z-index: 1; appearance: none; height: 22px; margin: 0; padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--note-text) 16%, transparent); border-radius: 999px;
+  background: var(--note-bg, #fff); color: var(--note-text-sub); font: inherit; font-size: 11px;
+  line-height: 1; white-space: nowrap; cursor: pointer; opacity: .38; transition: opacity .15s ease; }
+.pdfdesk-doc .pdfdesk-reflection-seam:hover .pdfdesk-reflection-add,
+.pdfdesk-doc .pdfdesk-reflection-add:focus-visible { opacity: 1; }
+.pdfdesk-doc .pdfdesk-reflection-seam:hover::before { opacity: 1; }
+@media (hover: none) {
+  .pdfdesk-doc .pdfdesk-reflection-add { opacity: .75; }
+}
 /* The note page draws every 条目 as one visible card (2026-12-13): a light
    wash, a 1px edge and an 8px corner, with the type on the title row inside it.
    Only .pdfdesk-note gets this frame; the artifact pages keep the frameless
@@ -5911,6 +6053,11 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-ext-bar { display: none; }
   /* A card's 「跳到这条回答」 is a screen affordance: paper drops its row. */
   .pdfdesk-doc .pdfdesk-co-chat-row { display: none; }
+  /* T-20261218-37: paper keeps the reflections themselves and drops every seam,
+     edit/delete control and editor overlay. */
+  .pdfdesk-doc .pdfdesk-reflection-seam { display: none !important; }
+  .pdfdesk-doc .pdfdesk-reflection-actions { display: none !important; }
+  .pdfdesk-reflection-editor { display: none !important; }
   /* The note page's cards keep their edge on paper but lose the screen wash;
      a 待写 row prints as a solid hairline, because a dashed edge breaks up. */
   .pdfdesk-note .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--example):not(.pdfdesk-co--proof):not(.pdfdesk-co--stmt):not(.pdfdesk-co--solution) {
@@ -6376,7 +6523,7 @@ function prepareDocumentSource(markdown) {
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
   const md = getMarkdown()
-  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean, pageStem: string, exerciseLeads: boolean, chatStack: string[] } }} */
+  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean, pageStem: string, exerciseLeads: boolean, chatStack: string[], reflectionStack: Array<any> } }} */
   const env = {
     pdfdesk: {
       images: new Map(),
@@ -6391,6 +6538,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       pageStem: typeof options.pageStem === 'string' && LINK_STEM.test(options.pageStem) ? options.pageStem : '',
       exerciseLeads: options.exerciseLeads !== false,
       chatStack: [],
+    reflectionStack: [],
       entryActions: Array.isArray(options.entryActions) ? options.entryActions : [],
     },
   }
@@ -6484,7 +6632,7 @@ export async function renderMarkdownHtml(markdown, options = {}) {
   const coverHtml = typeof options.coverHtml === 'string' ? options.coverHtml : ''
   const coverCss = typeof options.coverCss === 'string' ? options.coverCss : ''
   const reader = options.noteReader !== undefined && options.noteReader !== null && typeof options.noteReader === 'object'
-    ? decorateNoteReader(body, options.noteReader, renderTocLabel)
+    ? decorateNoteReader(body, { ...options.noteReader, bridge: options.bridge === true }, renderTocLabel)
     : null
   if (reader !== null) body = reader.body
   const hasMath = `${coverHtml}\n${body}`.includes('class="katex')
