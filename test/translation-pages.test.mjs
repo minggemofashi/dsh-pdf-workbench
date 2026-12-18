@@ -95,21 +95,25 @@ try {
 
 /* ------------------------------------------------------- vault fingerprints -- */
 {
+  const fingerprintWork = await mkdtemp(join(tmpdir(), 'pdfdesk-vault-fingerprints-'))
+  const sample = join(fingerprintWork, 'sample.pdf')
+  await writeFile(sample, '%PDF-1.4 sample')
   const calls = []
   const pageHashes = ['1'.repeat(64), '2'.repeat(64)]
   const vault = createOcrVault({
     script: 'fake.py',
     run: async (script, args) => { calls.push([script, ...args]); return JSON.stringify({ ok: true, pages: pageHashes }) },
   })
-  const got = await vault.fingerprints('sample.pdf')
+  const got = await vault.fingerprints(sample)
   ok('the vault bridge asks the local tool for every page fingerprint and returns them in order',
     got.length === 2 && got[0] === pageHashes[0] && got[1] === pageHashes[1]
-    && calls.length === 1 && calls[0][0] === 'fake.py' && calls[0][1] === 'fingerprints' && calls[0][2] === 'sample.pdf',
+    && calls.length === 1 && calls[0][0] === 'fake.py' && calls[0][1] === 'fingerprints' && calls[0][2] === sample,
     { got, calls })
   const bad = createOcrVault({ script: 'fake.py', run: async () => JSON.stringify({ ok: true, pages: ['bad'] }) })
   let rejected = ''
-  try { await bad.fingerprints('sample.pdf') } catch (error) { rejected = error.code }
+  try { await bad.fingerprints(sample) } catch (error) { rejected = error.code }
   ok('an invalid fingerprint response is refused rather than trusted', rejected === 'invalid', rejected)
+  await rm(fingerprintWork, { recursive: true, force: true })
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`)

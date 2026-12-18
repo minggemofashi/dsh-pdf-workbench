@@ -10,9 +10,9 @@
  * @module dsh-pdf-workbench/ocr-vault
  */
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 /** Attachment name inside every PDF. */
 export const OCR_PACKAGE_NAME = 'pdfdesk-ocr.json'
@@ -118,6 +118,53 @@ export function createOcrVault(options) {
     return result
   }
 
+  const indexFile = typeof options?.indexFile === 'string' ? options.indexFile : ''
+  let index = null
+  let indexWrite = Promise.resolve()
+  const keyOfPath = path => resolve(path).replace(/\\/gu, '/').toLowerCase()
+
+  /** Lazy in-memory view of the optional derived fingerprint index. */
+  async function loadIndex() {
+    if (index !== null) return index
+    index = new Map()
+    if (indexFile === '') return index
+    try {
+      const parsed = JSON.parse(await readFile(indexFile, 'utf8'))
+      if (parsed !== null && typeof parsed === 'object' && parsed.format === 1 && parsed.files !== null && typeof parsed.files === 'object') {
+        for (const [path, entry] of Object.entries(parsed.files)) {
+          if (entry !== null && typeof entry === 'object' && Array.isArray(entry.pages)) index.set(path, entry)
+        }
+      }
+    } catch {
+      // A missing or damaged derived index is just a cold cache.
+    }
+    return index
+  }
+
+  /** Persist after the current mutation; cache IO must never fail an OCR call. */
+  function queueIndexWrite() {
+    if (indexFile === '' || index === null) return indexWrite
+    const snapshot = JSON.stringify({ format: 1, files: Object.fromEntries(index) })
+    indexWrite = indexWrite.then(async () => {
+      const temporary = `${indexFile}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
+      try {
+        await mkdir(dirname(indexFile), { recursive: true })
+        await writeFile(temporary, snapshot, 'utf8')
+        await rename(temporary, indexFile)
+      } catch {
+        await rm(temporary, { force: true }).catch(() => {})
+      }
+    }).catch(() => {})
+    return indexWrite
+  }
+
+  /** Record a file's page fingerprints for its current stat identity. */
+  async function rememberFingerprints(source, info, pages) {
+    const store = await loadIndex()
+    store.set(keyOfPath(source), { size: info.size, mtimeMs: Math.round(info.mtimeMs), pages: [...pages] })
+    await queueIndexWrite()
+  }
+
   /**
    * Read the package from one PDF. A missing attachment is null; a damaged
    * one throws so a caller can decide whether to ignore it or report it.
@@ -185,24 +232,33 @@ export function createOcrVault(options) {
         const parsed = parseOcrPackage(result.package)
         written = { format: OCR_PACKAGE_FORMAT, kind: OCR_PACKAGE_KIND, anchor: parsed.anchor, data: parsed.data }
       }
+      // Appending our own package/layer never changes the rendered pixels.
+      // Refresh the fingerprint index for the new stat instead of paying to
+      // re-render a file we just wrote; page records may also be more complete.
+      try {
+        const info = await stat(source)
+        const store = await loadIndex()
+        const previous = store.get(keyOfPath(source))
+        const total = Number(written.data.pdf?.pages) || 0
+        const pages = Array.isArray(previous?.pages) && (total <= 0 || previous.pages.length === total)
+          ? [...previous.pages]
+          : []
+        for (const page of Array.isArray(written.data.pages) ? written.data.pages : []) {
+          const number = Number(page?.n)
+          if (Number.isInteger(number) && number >= 1 && typeof page.fingerprint === 'string' && /^[a-f0-9]{64}$/u.test(page.fingerprint)) {
+            pages[number - 1] = page.fingerprint
+          }
+        }
+        if (pages.length > 0 && pages.every(value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value))) {
+          await rememberFingerprints(source, info, pages)
+        }
+      } catch {
+        // Index maintenance is derived and must not turn a successful embed into a failure.
+      }
       return { anchor, package: written }
     } finally {
       await rm(work, { recursive: true, force: true }).catch(() => {})
     }
-  }
-
-  /** Find already-recognised pages by rendered-content fingerprint. */
-  async function match(source, candidates = []) {
-    const files = Array.isArray(candidates) ? candidates.filter(path => typeof path === 'string' && path !== '') : []
-    const result = await command(['match', source, ...files])
-    if (result.ok !== true) {
-      const error = result.error ?? {}
-      throw new OcrVaultError(String(error.code ?? 'match-failed'), String(error.message ?? '无法比对 PDF 页内容'))
-    }
-    const matches = (Array.isArray(result.matches) ? result.matches : [])
-      .filter(item => Number.isInteger(Number(item?.n)) && item.page !== null && typeof item.page === 'object')
-      .map(item => ({ n: Number(item.n), from: String(item.from ?? ''), page: item.page }))
-    return { targetPages: Number(result.targetPages) || 0, matches }
   }
 
   /**
@@ -212,6 +268,13 @@ export function createOcrVault(options) {
    * caches without requiring the PDF to have been OCR-recognised first.
    */
   async function fingerprints(source) {
+    const info = await stat(source)
+    const store = await loadIndex()
+    const cached = store.get(keyOfPath(source))
+    if (cached !== undefined && cached.size === info.size && Number(cached.mtimeMs) === Math.round(info.mtimeMs)
+      && Array.isArray(cached.pages) && cached.pages.every(value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value))) {
+      return [...cached.pages]
+    }
     const result = await command(['fingerprints', source])
     if (result.ok !== true) {
       const error = result.error ?? {}
@@ -220,7 +283,63 @@ export function createOcrVault(options) {
     if (!Array.isArray(result.pages) || result.pages.some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value))) {
       throw new OcrVaultError('invalid', '页面指纹工具返回了无效结果')
     }
-    return [...result.pages]
+    const pages = [...result.pages]
+    await rememberFingerprints(source, info, pages)
+    return pages
+  }
+
+  /**
+   * Find already-recognised pages by rendered-content fingerprint. The target
+   * and fingerprint-less old peers go through the cached `fingerprints()` path,
+   * so a book is not re-rendered on every OCR start. Matching still reads only
+   * candidate packages explicitly provided by the same-book caller.
+   */
+  async function match(source, candidates = []) {
+    const files = Array.isArray(candidates) ? candidates.filter(path => typeof path === 'string' && path !== '') : []
+    const own = keyOfPath(source)
+    const targetFps = await fingerprints(source)
+    /** @type {Map<string, { page: object, from: string }>} */
+    const byFingerprint = new Map()
+    for (const path of files) {
+      if (keyOfPath(path) === own) continue
+      let pkg
+      try {
+        pkg = await read(path)
+      } catch {
+        continue
+      }
+      if (pkg === null) continue
+      const pages = Array.isArray(pkg.data?.pages) ? pkg.data.pages : []
+      let candidateFps = null
+      try {
+        for (const page of pages) {
+          if (page === null || typeof page !== 'object') continue
+          const number = Number(page.n)
+          if (!Number.isInteger(number) || number < 1) continue
+          let fingerprint = typeof page.fingerprint === 'string' && /^[a-f0-9]{64}$/u.test(page.fingerprint)
+            ? page.fingerprint
+            : ''
+          if (fingerprint === '') {
+            if (candidateFps === null) candidateFps = await fingerprints(path)
+            if (number > candidateFps.length) continue
+            fingerprint = candidateFps[number - 1]
+          }
+          if (!byFingerprint.has(fingerprint)) {
+            byFingerprint.set(fingerprint, { page: { ...page }, from: path })
+          }
+        }
+      } catch {
+        // An unreadable candidate is skipped, as the Python matcher did.
+      }
+    }
+    const matches = []
+    for (let index = 0; index < targetFps.length; index += 1) {
+      const found = byFingerprint.get(targetFps[index])
+      if (found === undefined) continue
+      const n = index + 1
+      matches.push({ n, page: { ...found.page, n, fingerprint: targetFps[index] }, from: found.from })
+    }
+    return { targetPages: targetFps.length, matches }
   }
 
   return { read, readVerified, embed, match, fingerprints }

@@ -177,3 +177,16 @@
   - 改动仅 Python 工具，无 JS 改动；已有 Node 侧 208 测试基线不受影响，将在下一个收尾批次复跑全仓。
 - 风险／未覆盖：① 仅修复由 `split_pdf.py` 走 `inherit_to_part` 生成的继承层；升级前已拆出、包内 streams 为空的老子件不会自动修复，仍需重新拆或单独迁移；② 完全绕过本插件继承记录的外部工具重拆不在本修复内；若其物理复制了隐藏层但没带包，匹配写包时仍可能叠层；③ 只记录可完整匹配的层，部分匹配则保守回退旧行为；④ 未重启真实 DSH 手测。
 - 给 CHANGELOG 的草稿：拆分出来的章节重新 OCR 后会正确更新可搜索文字，旧识别文字被替换且不会重复；继承了父书文字层的章节也能安全刷新。
+
+## T-20261218-24 · 本地页指纹索引：同书 OCR 内容匹配不再每次重渲染，旧包缺指纹只补算一次
+
+- 用户可感知：同一本书反复检查 OCR、拆分后补缺页或启动翻译缓存时，不再每次把整本 PDF 重新渲染一遍来算页指纹；已算过的页在当前进程和重启后都可复用。文件被外部改动后指纹自动失效并重算，绝不拿旧指纹错配页面。
+- 入口：`src/host/ocr-vault.js` 的 `createOcrVault()` 新增可选 `indexFile`（插件数据目录下的派生 JSON）；内部 `fingerprints()` 先按 `path+size+mtimeMs` 查内存/磁盘索引，未命中才调用本地 Python `fingerprints`，写成 `{format:1, files:{<规范化路径>:{size,mtimeMs,pages:[sha256…]}}}` 并按顺序原子落盘；`match()` 改为在 JS 中用 `fingerprints()` 取得目标与缺指纹旧候选页的缓存摘要、再读候选已内嵌包建立 `fingerprint→{pdf路径,页}`，不再每次调用会重渲染的 Python `match`。`embed()` 成功后按新 stat 刷新索引，沿用旧页指纹并叠加包内新写的 fingerprint（只追加不改像素）；损坏/缺失索引当冷缓存重新建立。`index.js` 传入 `join(config.dataDir,'ocr-page-index.json')`。`peerOcrCandidates()` 仍只扫同书 `整本/`、`分片/<书>/` 与清单 input，不扩到跨书库。
+- 原因：上一切换到按内容复用后，每次 OCR 预匹配都要重新渲染目标所有页并遍历候选；翻译指纹复用也会重复渲染。页像素指纹只与页面内容有关，适合作为可删派生缓存，但原书嵌入 OCR 后文件 stat 会变，必须识别“我们自己的追加”并延续原指纹。
+- 契约：无新路由/locale/包格式；`createOcrVault` 可选 `indexFile`（省略时仅内存索引，行为兼容），插件数据目录新增可删派生文件 `ocr-page-index.json`。`match()` 返回形状保持 `{targetPages,matches:[{n,from,page}]}`，候选页对象仍带目标 `n` 与匹配到的 `fingerprint`。未改客户端。
+- 验证：
+  - 新增 `node test/ocr-vault-index.test.mjs` → exit 0，**10/10**：首次算指纹、内存命中、JSON 仅含路径与摘要、旧候选缺指纹补算一次、已带指纹候选不补算、重复匹配不再渲染目标/候选、新 vault 复用磁盘索引、embed 后新 stat 延续页指纹、外部改动失效重算、损坏索引可重建。
+  - `node test/ocr-vault.test.mjs`（33/33）、`node test/translation-pages.test.mjs`（14/14）、`node test/ocr-translation-source.test.mjs`（12/12）均 exit 0。
+  - 仓库外真实工具 `.dsh-scratch/ocr-match-smoke.mjs`、`.dsh-scratch/ocr-partial-smoke.mjs` 复跑均 exit 0（真实 PDF/PyMuPDF、假传输不联网）：内容指纹命中与部分缺页复用结果不变。
+- 风险／未覆盖：① 索引是派生可删数据，不参与备份；删除或损坏最多重算一次；② 候选包仍需逐个读，没有做跨目录/跨书库扫描或全库内容索引，保持同书边界；③ 外部进程若在极短时间内写入等长内容且 mtime 四舍五入相同，理论上可能命中旧指纹（常规文件改动会变 size/mtime）；④ `index.js` 的依赖接线未单独测试，但实际插件加载与既有单测待最终全仓复跑；⑤ 未重启真实 DSH 手测。
+- 给 CHANGELOG 的草稿：插件会记住已算过的页面内容指纹，同一本书再次复用 OCR 或翻译缓存时更快，不会反复渲染整本书；文件被改动后会重新校验，不会用错页。

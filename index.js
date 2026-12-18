@@ -670,6 +670,9 @@ export async function apply(ctx, rawConfig) {
   const ocrVault = createOcrVault({
     run: (script, args) => toolOutput(script, args),
     script: join(config.toolsDir, 'pdf_ocr_embed.py'),
+    // Derived, deletable cache of rendered page fingerprints: avoids
+    // re-rasterizing a book for every OCR match or translation-cache lookup.
+    indexFile: join(config.dataDir, 'ocr-page-index.json'),
   })
   const ocr = createOcrService({
     authorize: async () => {
