@@ -599,7 +599,7 @@ try {
       hiddenBlock.status === 200 && hiddenBlock.json?.ok === true
       && JSON.stringify(Object.keys(hiddenBlock.json ?? {})) === '["ok","notebook"]'
       && JSON.stringify(Object.keys(hiddenBlock.json?.notebook ?? {}))
-        === '["format","version","book","code","updatedAt","cards","prune"]', hiddenBlock.json)
+       === '["format","version","book","code","updatedAt","cards","prune","reflections"]', hiddenBlock.json)
     ok('POST hide with a blockId records the block tombstone',
       hiddenBlock.json?.notebook?.prune?.length === 1
       && hiddenBlock.json.notebook.prune[0].cardId === 'card-thm-thm-1.1'

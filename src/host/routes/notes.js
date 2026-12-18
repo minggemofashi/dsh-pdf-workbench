@@ -22,7 +22,7 @@ import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapte
 import { catalogNameOf, mergeCatalog, readCatalog } from '../exercise-catalog.js'
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseHeadingCount, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, inferredExerciseAnchors, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
-import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, deleteReflection, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, saveReflection, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -81,7 +81,7 @@ const EXERCISE_PAGE_ACTIONS = new Set(['ensure', 'solutions', 'rebuild'])
  * are chapter-level (N7c): the first clears every 导读 block and archives the
  * chapter's 导读 branch, the second groups and de-duplicates each card's blocks.
  */
-const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize', 'answer-quiz', 'hide-blocks', 'restore-blocks', 'delete-block'])
+const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize', 'answer-quiz', 'hide-blocks', 'restore-blocks', 'delete-block', 'save-reflection', 'delete-reflection'])
 
 /**
  * A `blockId` a `hide` / `restore` body may name: `blk-` plus at most 40 safe
@@ -904,6 +904,18 @@ export function createNoteRoutes(context) {
             readSource(library, match.book.id, match.chapter.code),
           ])
           const at = Date.now()
+          if (action === 'save-reflection' || action === 'delete-reflection') {
+            const next = action === 'save-reflection'
+              ? saveReflection(notebook, record, at)
+              : deleteReflection(notebook, typeof record.id === 'string' ? record.id : '', at)
+            if (next === notebook) {
+              fail(response, 400, 'bad-reflection', '感悟内容、锚点或 id 不合法')
+              return
+            }
+            const storedNotebook = await writeNotebook(library, match.book.id, match.chapter.code, next)
+            sendJson(response, 200, { ok: true, notebook: storedNotebook })
+            return
+          }
           // N7c: the 导读 reset is chapter-level, not card-level. The notebook
           // loses the three 导读 block types (a card left with no blocks is
           // removed outright, because a tombstone would keep the next generated
