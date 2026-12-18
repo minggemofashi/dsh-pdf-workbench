@@ -10,9 +10,11 @@
  * @module dsh-pdf-workbench/translate-blocks
  */
 
-function promptFor(target, blocks, reference) {
+function promptFor(target, blocks, reference, ocrSource = false) {
   const language = target === 'zh' ? 'Simplified Chinese' : 'English'
-  const list = blocks.map(block => `${block.id}: ${block.text}`).join('\n')
+  const list = blocks.map(block => ocrSource && typeof block.kind === 'string'
+    ? `[${block.kind}] ${block.id}: ${block.text}`
+    : `${block.id}: ${block.text}`).join('\n')
   const lines = [
     'You are a mathematics textbook translator.',
     `Translate each block below into ${language}.`,
@@ -28,6 +30,16 @@ function promptFor(target, blocks, reference) {
     'BLOCKS:',
     list,
   ]
+  if (ocrSource) {
+    // OCR-primary path: the text blocks are the authoritative transcription;
+    // the image stays attached as visual evidence for ambiguous symbols.
+    lines.splice(2, 0,
+      'The block texts below are a layout-aware OCR transcription of the attached page image.',
+      'Translate the natural language in each OCR block. Use the page image to verify ambiguous symbols, formulas and layout; do not invent content that is not in the block.',
+      'Inline LaTeX delivered as \\(...\\), \\[...\\], $...$ or $$...$$ must stay LaTeX; do not translate variable names or theorem numbers.',
+      'A block marked [formula] is an equation, not prose: do not translate or rephrase it; return its LaTeX. If its OCR LaTeX has a clear TeX syntax error (for example a double superscript), make only the minimal correction needed so it compiles without changing the mathematics.',
+    )
+  }
   const ocr = typeof reference === 'string' ? reference.trim() : ''
   if (ocr !== '') {
     // 2026-12-15: scanned chapters already have a paid OCR transcription, while
@@ -98,7 +110,7 @@ function unwrap(parsed) {
 }
 
 /**
- * @param {{ chat: Function, image: object, blocks: object[], target: 'zh'|'en', reference?: string, signal?: AbortSignal, onUsage?: Function }} options - the Host channel, the stored page image, the block list, and the optional per-page OCR reference text.
+ * @param {{ chat: Function, image: object, blocks: object[], target: 'zh'|'en', reference?: string, ocrSource?: boolean, signal?: AbortSignal, onUsage?: Function }} options - the Host channel, the stored page image, the block list, the optional per-page OCR reference text, and whether the blocks themselves are OCR-primary.
  * @returns {Promise<object[]>} blocks with `md` filled in.
  */
 export async function translatePageBlocks(options) {
@@ -112,7 +124,7 @@ export async function translatePageBlocks(options) {
    */
   const ask = async list => {
     const content = await options.chat({
-      prompt: promptFor(options.target, list, options.reference),
+      prompt: promptFor(options.target, list, options.ocrSource === true ? '' : options.reference, options.ocrSource === true),
       image: options.image,
       signal: options.signal,
       onUsage: options.onUsage,

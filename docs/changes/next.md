@@ -149,3 +149,17 @@
   - 仓库外 `.dsh-scratch/translate-shared-cache-test.mjs`（真实示例 PDF、真实 `split_pdf.py`/PyMuPDF/TeX、假模型、不联网）→ exit 0：先翻译原书 2 页（2 次模型调用、2 张图、命中 0）；再翻译拆分出的原第 2 页副本（**0 次调用、0 张图、命中 1**），两处 Markdown 相同、两处块译文相同，本地块 id 从 `b-0002-01` 正确重绑为 `b-0001-01`。既有 `.dsh-scratch/translate-job-test.mjs` → `TRANSLATE JOB OK`（17 块基线/5 项对齐与最低字号断言全过）。
 - 风险／未覆盖：① 共享缓存只覆盖同书库同页且指纹/源块完全一致；页面被重压导致像素变化仍会 miss，宁可多译不误用；② 命中会跳过 `ai.image()`，若旧环境把附件缺失当作问题需留意，但正常本地 `page-NNN.blocks.json` 与旧缓存路径一致；③ 跨副本共享只到译文文本/块对应，overlay 版式仍由副本本地生成；④ 未做真实模型 A/B，不改变任何提示词/默认发送图片行为；⑤ 尚未重启真实 DSH 手测。
 - 给 CHANGELOG 的草稿：同一页在原书或拆分章节里翻译过一次，另一处就直接复用译文，不再重复调用模型；换字体只重新排版，不重译内容。
+
+## T-20261218-22 · OCR 结构化块成为翻译主文本源（保留页面图做校验）
+
+- 用户可感知：OCR 通过质量门的扫描章，翻译不再把扫描层乱码块喂给模型，而是把 rich OCR 的正文／标题／图注／脚注等块按原顺序结构化后作为主文本，页面图仍一并发送供模型核对公式与版式。页眉、页脚、页码、图片占位不进提示词；行间公式以 `[formula]` 标记交给模型“不翻译、仅原样返回或最小修复 OCR 的 TeX 语法错误”，不把 OCR 的损坏 LaTeX 直接灌进译文 PDF。未过门禁或没有 rich 块的页仍走原“原文字块＋页面图＋OCR 参考”路径。
+- 入口：新增 `src/host/ocr-translation-source.js`（`ocrTranslationBlocks()` 归一化 bbox、过滤噪声与非法框、以页面指纹前缀生成稳定 id；`mergeOcrTranslationBlocks()` 按阅读序合回并保留缺失标记）。`src/host/translate-blocks.js` 的 `promptFor()` 新增 `ocrSource` 分支，仅 OCR 主路径加结构化说明与 `[formula]` 指引，普通路径 prompt 保持逐字节不变。`src/host/routes/translation.js` 抽取可信 OCR 页读取，新增导出 `ocrTranslationPages()` 返回通过质量门的 rich 块源；`/translate-chapter` 传入 `ocrStructuredPages`。`src/host/translate-job.js` 对有结构化源的页跳过 `pdf_blocks.py`，用 OCR 块翻译、把每块译文写回本地 `.blocks.json`，并在 job 中记录加法计数 `ocrStructuredPages`；公式/图注等块保留原文框供实验性覆盖层使用。
+- 原因：旧翻译链每次仍从原 PDF 抽文字块；扫描页的原文字块常为私用区乱码或与 OCR 参考不对应，模型需要在两套互相冲突的输入间猜。rich OCR 已有干净的块类型与坐标，可直接做主源，同时保留页面图，先争取质量提升而不是先砍图省钱。
+- 契约：无新路由/locale/包格式；`translate-blocks` 新增可选 `ocrSource` 入参（省略时旧行为逐字节不变）；`startChapterJob` 新增可选 `ocrStructuredPages` Map 与 job 加法字段 `ocrStructuredPages`；`routes/translation.js` 新增导出 `ocrTranslationPages`。**重要事实校正**：真实 rich 样页第 16 块 OCR 方程为 `\sum_{-\infty}^{\infty}^{\prime}`，原样送 XeLaTeX 会报 `Double superscript` 导致整份译文 PDF 失败；故没有按讨论稿“完全不送给模型”硬嵌原始公式，而是将公式单独标记、要求模型不翻译且仅在 TeX 明显坏时最小修复，原始公式仍留在 OCR 包不改。未做真实模型调用，质量是否提升尚待授权后 A/B。
+- 验证：
+  - 新增 `node test/ocr-translation-source.test.mjs` → exit 0，**12/12**：噪声/空块/坏框过滤、0..1000→归一化框、指纹前缀 id、公式分类、提示词保留页面图且仅带 OCR 结构化说明与 `[formula]`、不重复附加 OCR reference、按序合回与缺失不串位、仅公式页也能返回；质量门外的 flagged/纯文本页不进入结构化源。
+  - `node test/translate-ocr-reference.test.mjs` → exit 0，19 checks（旧 prompt 逐字节兼容与门禁回归）；`node test/translation-pages.test.mjs` → 14/14。
+  - 全仓 `test/*.test.mjs`：**208/208 文件通过**，exit 0。
+  - 仓库外真实工具假模型冒烟：`.dsh-scratch/ocr-translation-source-smoke.mjs` → exit 0：用真实 rich 样页 21 块解析出 14 个待译块（含 1 公式），`ocrStructuredPages=1`、页面图仍发送 1 次、提示词含 `[formula]` 与原始公式、不含页眉“第十八章…”/页码“· 446 ·”、无重复 OCR REFERENCE，14 块全部落盘，真实 XeLaTeX 渲染任务 `status=done`。`.dsh-scratch/translate-job-test.mjs` 与 `.dsh-scratch/translate-shared-cache-test.mjs` 复跑均 exit 0。
+- 风险／未覆盖：① 结构化 OCR 仍可能有错字/错公式；当前只靠页面图同发与提示词，没有真实模型质量对照，不能宣称质量已提升；真实 A/B 待用户授权后跑；② 公式标记交给模型可能被模型擅改（提示已要求只做最小修复），须在真实样本里人工核对；③ OCR 块只有框，没有印刷基线/行距，实验性覆盖层如用这些块可能不如原 `pdf_blocks` 精准；段落对读新 UI 已暂缓；④ 旧 PDF 文本层/无 rich 块页未走新路径；⑤ 未重启真实 DSH 手测。
+- 给 CHANGELOG 的草稿：扫描章的翻译现在优先使用已识别好的结构化文字，并继续把原页面图交给模型核对，减少乱码块造成的误译；原书页眉页码等噪声不再干扰翻译，公式仍保持为 LaTeX。

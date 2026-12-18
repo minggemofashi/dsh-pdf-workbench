@@ -16,6 +16,7 @@ import { PLUGIN_VERSION } from '../config.js'
 import { ensureDerived, resolveDerived, resolveDerivedFor } from '../derived.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { clearNotices } from '../notices.js'
+import { ocrTranslationBlocks } from '../ocr-translation-source.js'
 import { loadOcrDurable, ocrAllowFor, readOcrAllow } from '../ocr.js'
 import { renderMarkdown } from '../render.js'
 import { translatePage } from '../translate.js'
@@ -34,24 +35,12 @@ import { bodyRecord } from './shared.js'
 const KEPT_PAGE_CACHE = /^(?:page-\d+\.(?:md|blocks\.json|layout\.json)|translation-target\.json)$/
 
 /**
- * The per-page OCR text a chapter's translation may quote as a reference.
- *
- * 2026-12-15: the translation call itself stays a vision call (same prompt
- * contract, same page image, same block ids); the OCR transcription is only
- * extra evidence for the text it is translating. A chapter contributes only
- * when its OCR passed the same gate the notes use (`ocrQualityUsable`:
- * coverage ≥ 80% and no page flagged), or the reader explicitly allowed it
- * through `ocr-allow.json`. Inside an accepted chapter a page that is flagged
- * (`finish !== 'stop'` / in `needsReview`) is left out: its text is truncated
- * and would hurt rather than help. `loadOcr` is given the current PDF identity,
- * so a stale sidecar never leaks into a translation.
- * @param {string} libraryDir - the library root.
- * @param {string} book - book id.
- * @param {string} code - chapter code.
- * @param {{ size: number, mtimeMs: number }} pdf - the current PDF identity.
- * @returns {Promise<Map<number, string>>} page number → OCR Markdown (1-based).
+ * OCR pages a chapter's translation may use: only when the sidecar passed the
+ * notes' quality gate (`ocrQualityUsable`), or the reader explicitly allowed
+ * it. Flagged/truncated pages stay out even inside an allowed chapter.
+ * @returns {Promise<Map<number, object>>} page number → trusted OCR page.
  */
-export async function ocrTranslationReference(libraryDir, book, code, pdf, source = '', vault = null) {
+async function trustedOcrTranslationPages(libraryDir, book, code, pdf, source = '', vault = null) {
   const ocr = (await loadOcrDurable(vault, libraryDir, book, code, source, pdf)).existing
   if (ocr === null) return new Map()
   const sidecar = ocr.sidecar
@@ -63,14 +52,60 @@ export async function ocrTranslationReference(libraryDir, book, code, pdf, sourc
   }
   if (!usable) return new Map()
   const review = new Set(Array.isArray(quality?.needsReview) ? quality.needsReview.map(Number) : [])
-  /** @type {Map<number, string>} */
+  /** @type {Map<number, object>} */
   const pages = new Map()
   for (const page of Array.isArray(sidecar.pages) ? sidecar.pages : []) {
     const n = Number(page?.n)
     const text = typeof page?.text === 'string' ? page.text.trim() : ''
     if (!Number.isFinite(n) || n < 1 || text === '') continue
     if (page.finish !== 'stop' || review.has(n)) continue
-    pages.set(n, text)
+    pages.set(n, page)
+  }
+  return pages
+}
+
+/**
+ * The per-page plain OCR text a chapter's translation may quote as a reference.
+ * Kept for callers that only need the legacy reference string.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ size: number, mtimeMs: number }} pdf - the current PDF identity.
+ * @returns {Promise<Map<number, string>>} page number → OCR Markdown (1-based).
+ */
+export async function ocrTranslationReference(libraryDir, book, code, pdf, source = '', vault = null) {
+  const trusted = await trustedOcrTranslationPages(libraryDir, book, code, pdf, source, vault)
+  /** @type {Map<number, string>} */
+  const pages = new Map()
+  for (const [n, page] of trusted) {
+    const text = typeof page?.text === 'string' ? page.text.trim() : ''
+    if (text !== '') pages.set(n, text)
+  }
+  return pages
+}
+
+/**
+ * The quality-gated pages that can become OCR-primary translation blocks.
+ * Pages without usable rich blocks are omitted so the caller keeps the
+ * existing PDF-block + OCR-reference fallback untouched.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ size: number, mtimeMs: number }} pdf - current PDF identity.
+ * @param {string} [source] - chapter PDF path for durable embedded OCR.
+ * @param {object | null} [vault] - OCR package bridge.
+ * @param {string[] | null} [fingerprints] - rendered page fingerprints by page.
+ * @returns {Promise<Map<number, { reference: string, blocks: object[] }>>} page → OCR source.
+ */
+export async function ocrTranslationPages(libraryDir, book, code, pdf, source = '', vault = null, fingerprints = null) {
+  const trusted = await trustedOcrTranslationPages(libraryDir, book, code, pdf, source, vault)
+  /** @type {Map<number, { reference: string, blocks: object[] }>} */
+  const pages = new Map()
+  for (const [n, page] of trusted) {
+    const fingerprint = Array.isArray(fingerprints) ? fingerprints[n - 1] : ''
+    const blocks = ocrTranslationBlocks(page, n, typeof fingerprint === 'string' ? fingerprint : '')
+    if (blocks.length === 0) continue
+    pages.set(n, { reference: String(page?.text ?? '').trim(), blocks })
   }
   return pages
 }
@@ -288,16 +323,6 @@ export function createTranslationRoutes(context) {
             return
           }
           const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'translated')
-          // OCR reference text for the vision translation: read only when the
-          // chapter already has a trusted (gate-passed or allowed) sidecar for
-          // this exact PDF. Anything else leaves the existing prompt untouched.
-          let ocrPages = null
-          try {
-            const info = await stat(source)
-            ocrPages = await ocrTranslationReference(library.libraryDir, book, code, { size: info.size, mtimeMs: Math.round(info.mtimeMs) }, source, options?.ocrVault ?? null)
-          } catch {
-            ocrPages = null
-          }
           // Resolve the model before the job starts: a model that cannot read
           // images (or a missing one) is a 4xx the user can act on, not a job
           // that runs to the end with zero translated pages.
@@ -320,6 +345,21 @@ export function createTranslationRoutes(context) {
               pageFingerprints = null
             }
           }
+          // OCR text/blocks for translation: read only when the chapter has a
+          // trusted (gate-passed or allowed) sidecar for this exact PDF.
+          // Rich blocks become the primary source while the page image stays
+          // attached for verification; anything else keeps the old prompt.
+          let ocrPages = null
+          let ocrStructuredPages = null
+          try {
+            const info = await stat(source)
+            const pdf = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+            ocrPages = await ocrTranslationReference(library.libraryDir, book, code, pdf, source, vault)
+            ocrStructuredPages = await ocrTranslationPages(library.libraryDir, book, code, pdf, source, vault, pageFingerprints)
+          } catch {
+            ocrPages = null
+            ocrStructuredPages = null
+          }
           const jobId = await startChapterJob({
             jobDir: join(config.dataDir, 'translate-jobs'),
             cacheDir: chapterCacheDir(library, book, code),
@@ -333,6 +373,7 @@ export function createTranslationRoutes(context) {
             typstEnv: options.typstEnv,
             ai,
             ocrPages,
+            ocrStructuredPages,
             source,
             outPath,
             target,

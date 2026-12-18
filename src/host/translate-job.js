@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { renderMarkdown } from './render.js'
 import { pythonCandidates, pythonEnv } from './python-install.js'
+import { mergeOcrTranslationBlocks } from './ocr-translation-source.js'
 import { translatePage } from './translate.js'
 import { translatePageBlocks } from './translate-blocks.js'
 import {
@@ -124,6 +125,7 @@ export async function startChapterJob(options) {
     failedPages: /** @type {number[]} */ ([]),
     ocrReferencePages: 0,
     translationCacheHits: 0,
+    ocrStructuredPages: 0,
     pdf: '',
     error: '',
     startedAt: Date.now(),
@@ -199,7 +201,15 @@ export async function startChapterJob(options) {
           const blockCachePath = hasBlockCache
             ? join(options.cacheDir, `page-${String(index + 1).padStart(3, '0')}.blocks.json`)
             : ''
-          if (hasBlockCache) {
+          const structured = hasBlockCache && options.ocrStructuredPages instanceof Map
+            ? options.ocrStructuredPages.get(index + 1)
+            : null
+          const structuredSource = structured !== null && structured !== undefined
+            && Array.isArray(structured.blocks) && structured.blocks.length > 0
+          if (structuredSource) {
+            sourceBlocks = structured.blocks
+            state.ocrStructuredPages = (state.ocrStructuredPages ?? 0) + 1
+          } else if (hasBlockCache) {
             try {
               const raw = await capture(join(options.toolsDir, 'pdf_blocks.py'), [options.source, String(index + 1)])
               const parsed = JSON.parse(raw)
@@ -251,14 +261,18 @@ export async function startChapterJob(options) {
           const image = await options.ai.image(await readFile(join(temporary, files[index])))
           if (hasBlockCache && sourceBlocks !== null) {
             try {
-              const translated = await translatePageBlocks({
+              const translatedPrompt = await translatePageBlocks({
                 chat: options.ai.chat,
                 image,
                 blocks: sourceBlocks,
                 target: options.target,
-                reference,
+                ocrSource: structuredSource,
+                ...(structuredSource ? {} : { reference }),
                 onUsage: addUsage,
               })
+              const translated = structuredSource
+                ? mergeOcrTranslationBlocks(sourceBlocks, translatedPrompt)
+                : translatedPrompt
               const name = `page-${String(index + 1).padStart(3, '0')}.blocks.json`
               // A page that came back with holes is not a success: the overlay
               // would show an empty box and the note would stay silent.
