@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  createOcrService, embedOcrCopy, loadOcr, loadOcrDurable, ocrPaths, mergeLinkedOcrSidecar, sliceLinkedOcrSidecar,
+  createOcrService, embedOcrCopy, loadOcr, loadOcrDurable, ocrPaths, matchedOcrSidecar, mergeLinkedOcrSidecar, sliceLinkedOcrSidecar,
   OCR_ENGINE, OCR_PURPOSE_RICH, toOcrSidecar, writeOcr, formatOcrMarkdown,
 } from '../src/host/ocr.js'
 import {
@@ -90,6 +90,16 @@ ok('splitting a whole-book sidecar renumbers the selected range back to child pa
   linkedSlice.pages.length === 1 && linkedSlice.pages[0].n === 1 && linkedSlice.pages[0].text === '第二章', linkedSlice)
 ok('a split range with no recognized pages does not create a fake empty OCR result',
   sliceLinkedOcrSidecar(linkedBase, 2, 2) === null)
+const peerMatches = [
+  { n: 2, page: { n: 2, text: '后页', finish: 'stop', chars: 2 } },
+  { n: 1, page: { n: 1, text: '前页', finish: 'stop', chars: 2 } },
+]
+const adopted = matchedOcrSidecar({ pdf: { size: 10, mtimeMs: 20, pages: 2 } }, peerMatches, 2)
+ok('a complete content-fingerprint cover is adopted in page order with zero-page cost',
+  adopted !== null && adopted.pages.map(page => page.text).join(',') === '前页,后页' && adopted.cost.cny === 0
+  && adopted.quality.coverage === 1)
+ok('a partial content-fingerprint cover is not mistaken for a complete OCR run',
+  matchedOcrSidecar({ pdf: { size: 10, mtimeMs: 20, pages: 2 } }, peerMatches.slice(0, 1), 2) === null)
 
 const work = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-vault-'))
 try {

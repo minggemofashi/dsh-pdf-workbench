@@ -191,5 +191,19 @@ export function createOcrVault(options) {
     }
   }
 
-  return { read, readVerified, embed }
+  /** Find already-recognised pages by rendered-content fingerprint. */
+  async function match(source, candidates = []) {
+    const files = Array.isArray(candidates) ? candidates.filter(path => typeof path === 'string' && path !== '') : []
+    const result = await command(['match', source, ...files])
+    if (result.ok !== true) {
+      const error = result.error ?? {}
+      throw new OcrVaultError(String(error.code ?? 'match-failed'), String(error.message ?? '无法比对 PDF 页内容'))
+    }
+    const matches = (Array.isArray(result.matches) ? result.matches : [])
+      .filter(item => Number.isInteger(Number(item?.n)) && item.page !== null && typeof item.page === 'object')
+      .map(item => ({ n: Number(item.n), from: String(item.from ?? ''), page: item.page }))
+    return { targetPages: Number(result.targetPages) || 0, matches }
+  }
+
+  return { read, readVerified, embed, match }
 }

@@ -70,6 +70,84 @@ def read_sigflags(document):
         return -1
 
 
+def page_fingerprint(page):
+    """Stable visual identity for one page (72 dpi gray pixels, no text)."""
+    pixmap = page.get_pixmap(dpi=72, colorspace=fitz.csGRAY, alpha=False)
+    return hashlib.sha256(pixmap.samples).hexdigest()
+
+
+def valid_fingerprint(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def ensure_fingerprints(document, package):
+    """Attach page identities once; inherited copies keep the parent's value."""
+    for page_info in package.get("data", {}).get("pages", []):
+        if not isinstance(page_info, dict) or valid_fingerprint(page_info.get("fingerprint")):
+            continue
+        try:
+            number = int(page_info.get("n", 0))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= number <= document.page_count:
+            page_info["fingerprint"] = page_fingerprint(document[number - 1])
+    return package
+
+
+def match_packages(target_path, candidates):
+    """Find already-recognised pages with the same rendered content."""
+    target = open_pdf(target_path)
+    try:
+        target_fps = [page_fingerprint(target[index]) for index in range(target.page_count)]
+    finally:
+        target.close()
+    by_fp = {}
+    for path in candidates:
+        if not path or os.path.abspath(path) == os.path.abspath(target_path):
+            continue
+        try:
+            status = read_package(path)
+        except Exception:
+            continue
+        if not status.get("ok"):
+            continue
+        package = status.get("package", {})
+        pages = package.get("data", {}).get("pages", []) if isinstance(package, dict) else []
+        candidate_doc = None
+        try:
+            for page_info in pages:
+                if not isinstance(page_info, dict):
+                    continue
+                try:
+                    number = int(page_info.get("n", 0))
+                except (TypeError, ValueError):
+                    continue
+                fingerprint = page_info.get("fingerprint")
+                if not valid_fingerprint(fingerprint):
+                    if candidate_doc is None:
+                        candidate_doc = open_pdf(path)
+                    if not (1 <= number <= candidate_doc.page_count):
+                        continue
+                    fingerprint = page_fingerprint(candidate_doc[number - 1])
+                if fingerprint not in by_fp:
+                    by_fp[fingerprint] = {"page": copy.deepcopy(page_info), "from": path}
+        except Exception:
+            continue
+        finally:
+            if candidate_doc is not None:
+                candidate_doc.close()
+    matches = []
+    for index, fingerprint in enumerate(target_fps, start=1):
+        found = by_fp.get(fingerprint)
+        if found is None:
+            continue
+        page = found["page"]
+        page["n"] = index
+        page["fingerprint"] = fingerprint
+        matches.append({"n": index, "page": page, "from": found["from"]})
+    return {"ok": True, "targetPages": len(target_fps), "matches": matches}
+
+
 LAYER_MATH = re.compile(r"(\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\\])+\$)")
 LAYER_PLAIN = re.compile(r"(\n|[ \t]+|[^\x00-\x7f]|[^\s\x00-\x7f]+|[\x21-\x7e]+)")
 
@@ -326,6 +404,7 @@ def write_package(path, package_path):
             # both changes then land in one incremental revision. Layer
             # failures are recorded in `layer` and never discard paid OCR data.
             try:
+                package = ensure_fingerprints(document, package)
                 can_refresh = prior_layer is None or strip_previous_layer(document, prior_layer)
                 if can_refresh:
                     package = add_invisible_text_layer(document, package)
@@ -469,6 +548,9 @@ def main():
         command = sys.argv[1]
         if command == "read":
             emit(read_package(sys.argv[2]))
+            return
+        if command == "match" and len(sys.argv) >= 3:
+            emit(match_packages(sys.argv[2], sys.argv[3:]))
             return
         if command == "write" and len(sys.argv) >= 4:
             emit(write_package(sys.argv[2], sys.argv[3]))

@@ -17,7 +17,7 @@
  *
  * @module dsh-pdf-workbench/ocr
  */
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
@@ -463,8 +463,10 @@ export async function embedOcrCopy(vault, libraryDir, book, code, source, sideca
   const written = await vault.embed(source, sidecar)
   const info = await stat(source)
   const layer = written.package?.data?.layer
+  const writtenPages = Array.isArray(written.package?.data?.pages) ? written.package.data.pages : sidecar.pages
   const updated = {
     ...sidecar,
+    pages: writtenPages,
     pdf: {
       size: info.size,
       mtimeMs: Math.round(info.mtimeMs),
@@ -647,6 +649,56 @@ export async function propagateLinkedOcr(vault, libraryDir, book, code, source, 
     }
   }
   return warnings.join('；')
+}
+
+/** Candidate PDFs in the same book that may already hold recognized pages. */
+export async function peerOcrCandidates(libraryDir, book, source) {
+  const dirs = [join(libraryDir, '整本'), join(libraryDir, '分片', book)]
+  const files = new Set()
+  for (const dir of dirs) {
+    let entries = []
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      entries = []
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.pdf')) files.add(join(dir, entry.name))
+    }
+  }
+  try {
+    const manifest = JSON.parse(await readFile(join(libraryDir, '分片', book, '拆分清单.json'), 'utf8'))
+    if (typeof manifest?.input === 'string' && manifest.input !== '') files.add(manifest.input)
+  } catch {
+    // No manifest: same-directory PDFs are still candidates.
+  }
+  const own = resolve(source).replace(/\\/gu, '/').toLowerCase()
+  return [...files].filter(path => resolve(path).replace(/\\/gu, '/').toLowerCase() !== own)
+}
+
+/** Build a full-coverage OCR sidecar from peer pages matched by content. */
+export function matchedOcrSidecar(incoming, matches, pages) {
+  const chosen = (Array.isArray(matches) ? matches : [])
+    .filter(item => Number.isInteger(item?.n) && item.n >= 1 && item.n <= pages && item.page !== null && typeof item.page === 'object')
+  const unique = new Map(chosen.map(item => [item.n, { ...item.page, n: item.n }]))
+  if (unique.size !== pages) return null
+  const ordered = [...unique.values()].sort((left, right) => left.n - right.n)
+  const filled = ordered.filter(page => Number(page.chars) > 0).length
+  return {
+    version: 1,
+    engine: { id: OCR_ENGINE, mode: ordered.some(page => Array.isArray(page.blocks) && page.blocks.length > 0) ? OCR_PURPOSE_RICH : OCR_PURPOSE_TEXT, api: 'v1/tools/ocr' },
+    pdf: { size: incoming.pdf.size, mtimeMs: incoming.pdf.mtimeMs, pages },
+    job: { id: 'peer-content-match', elapsedMs: 0, requests: 0, pagesPerRequest: 0, expectedPages: pages },
+    quality: {
+      text: 'ocr',
+      coverage: pages === 0 ? 0 : filled / pages,
+      needsReview: ordered.filter(page => page.finish !== 'stop').map(page => page.n),
+    },
+    pages: ordered,
+    usage: null,
+    cost: { pages: 0, cny: 0 },
+    generatedAt: Date.now(),
+  }
 }
 
 /**
@@ -953,6 +1005,29 @@ export function createOcrService(deps) {
         }
         jobs.set(key, job)
         return snapshot(job, { cached: true })
+      }
+      // No OCR for this file yet. Before spending money, fingerprint its pages
+      // against other PDFs of the same book (original/splits, even renamed by
+      // another tool). A complete cover is adopted with zero OCR calls.
+      if (vault !== null && typeof vault.match === 'function') {
+        try {
+          const peers = await peerOcrCandidates(input.libraryDir, input.book, input.source)
+          if (peers.length > 0) {
+            const candidate = await vault.match(input.source, peers)
+            const adopted = matchedOcrSidecar({ pdf: input.pdf }, candidate.matches, input.pages)
+            if (adopted !== null) {
+              const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, formatOcrMarkdown(adopted))
+              const job = {
+                state: 'done', done: stored.pages.length, total: stored.pages.length, elapsedMs: 0, cny: 0,
+                error: '', embedError: '', linkedError: '', startedAt: Date.now(), controller: null, cancelled: false,
+              }
+              jobs.set(key, job)
+              return snapshot(job, { cached: true, reused: true })
+            }
+          }
+        } catch (error) {
+          // A miss in the content index must never block a real OCR request.
+        }
       }
     }
     const cap = input.whole === true ? OCR_MAX_WHOLE_PAGES : OCR_MAX_PAGES

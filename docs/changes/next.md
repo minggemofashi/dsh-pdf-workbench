@@ -105,3 +105,16 @@
   - `py_compile` 两个 Python 工具、`node --check src/host/ocr.js`、`check-routes`、`arch-snapshot` 通过；无新路由/语言键，快照不变。
 - 风险／未覆盖：① 只按 `split_pdf.py` 写出的 `拆分清单.json` 关联，外部工具或手工移动/改名后的拆分 PDF 不能自动同步；后续页内容指纹扫描可补；② 合并到原书会重写整包及重建原书已有层，文件继续累积增量（未 GC）；③ 章节更新同步给兄弟件时，若兄弟件已有不可拆的继承层，文字层会被标 stale、OCR 包是新版；④ 原书被外部修改导致 anchor 失配时同步失败，任务仅记 `linkedError`，已付费源章结果仍安全；⑤ 未重启真机；索引/书签 UI 未改。
 - 给 CHANGELOG 的草稿：同一本书先识别哪一章都一样：先拆后认，结果会回到原书并同步到含同页的章节；先认原书，已有章节也会自动得到对应页的文字。只有真正未识别的页才会请求 OCR。
+
+## T-20261218-19 · 按页面内容指纹识别同页已付费 OCR（不依赖文件名或清单）
+
+- 用户可感知：即使章节是外部工具拆的、改过名，或清单已经丢了，只要其中某份 PDF 的页面已经被 OCR，再次对另一份含同样页面的 PDF 检查 OCR 时，会直接采用原书/其它拆分件的已付费结果并生成文字层，不调用 OCR。真实整书/拆章样张测试里调用次数为 **0**。
+- 入口：`tools/pdf_ocr_embed.py` 新增 `page_fingerprint()`（72dpi 灰度渲染像素的 SHA-256，不受不可见文字层影响）、`ensure_fingerprints()`（写包时为缺指纹的页补上并存入页记录）、`match_packages()` 与 CLI `match <target> <candidate...>`；`src/host/ocr-vault.js` 的 `match()` 封装。`src/host/ocr.js` 新增 `peerOcrCandidates()`（同书 `整本/`、`分片/<书>/`、拆分清单 input 里的 PDF）、`matchedOcrSidecar()`（只有覆盖目标全部页才构造可采用的 sidecar，按页号排序、cost=0）和 `createOcrService.start()` 的预检：本章无已有 OCR 且非 force 时，先按内容匹配，全页命中就用 `embedOcrCopy` 写入目标（包+隐藏文字层），返回 `cached:true,reused:true`；匹配失败或仅部分命中则照原流程请求 OCR，错误绝不阻断正常 OCR。
+- 原因：上一片用拆分清单完成有清单的双向同步；用户目标还要求不依赖拆分来源也能按页共享。页内容指纹直接回答“这两页是不是同一页”，并把新包与目标 PDF 自己重新绑定（不是复制来源锚）。
+- 契约：无新路由/locale；`createOcrService` 返回值快照加法 `reused`（仅采用时）；内嵌包每页加法 `fingerprint` 字段（旧页可缺，读取时按当前渲染补）；`embedOcrCopy` 的 sidecar 页记录保留包内新写的 fingerprint。无客户端/存储键变化。
+- 验证：
+  - `node test/ocr-vault.test.mjs` 20→**22/22**（新增全页 adopted 排序/cost0/coverage 与部分命中不冒充完整 OCR）。
+  - 仓库外 `.dsh-scratch/ocr-match-smoke.mjs`（真实样例 PDF、真实 `split_pdf.py` 与 Python 工具、假 OCR 传输不联网）→ exit 0：先拆出两章（此时无包），再给原书写入含两页的 OCR 包（指纹自动写入），对拆出的第 1 章启动 OCR服务：`matchProbe` 用内容指纹找到原书第 1 页；返回 `state:done, cached:true, reused:true, calls:0`；子章包得到 `[1, 匹配第一页]`、带新文字层，PyMuPDF 抽取子页有「匹配第一页」、无「匹配第二页」。没有按文件名或清单继承（清单存在但子件是在父包写入前拆出的，不共享包）。
+  - `py_compile`、`node --check` 通过；改动了 Node 源码，需跑全仓测试（见下条）。
+- 风险／未覆盖：① 仅当匹配覆盖目标**全部页**才自动采用；部分页命中仍走整章 OCR，尚未做只识别缺页的增量合流；② 候选扫描范围限同一本书的整本与分片目录（+清单 input），跨书库/跨目录匹配未做；③ 指纹是 72dpi 灰度像素哈希，只对视觉相同页可靠；页面被重压/带不同水印会视作不同，宁可漏配不会错配；④ 旧包无 fingerprint 的候选页在 match 时现算；⑤ 没有改索引/书签 UI，也未重启真机。
+- 给 CHANGELOG 的草稿：同一页内容不管来自原书还是重新拆出的章节，只会被 OCR 一次；即使章节文件被别的工具拆出或改过名字，插件也能认出它认识的那一页，直接带上文字层。
