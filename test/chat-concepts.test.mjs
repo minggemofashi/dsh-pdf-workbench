@@ -121,7 +121,8 @@ ok('the manual picker is untouched',
 ok('the pane imports the row',
   /import \{ ConceptAction \} from '\.\.\/concepts\/concepts\.js'/u.test(paneText))
 ok('the row sits on the answer column',
-  /const CONCEPT_ROW_STYLE = \{[\s\S]{0,200}paddingLeft: '47px'/u.test(paneText))
+  /const CONCEPT_ROW_STYLE = \{[\s\S]{0,220}maxWidth: '100%'/u.test(paneText)
+  && /className: 'md-flux-extras'[\s\S]{0,260}conceptRow\)/u.test(paneText))
 
 const conceptAt = paneText.indexOf('const conceptRow =')
 const conceptEnd = paneText.indexOf(': null', conceptAt)
@@ -159,12 +160,14 @@ ok('the pane marks exactly its newest settled answer',
   conceptBlock.slice(-400))
 
 const liAt = paneText.indexOf("return h('li', {", conceptAt)
-const childCardAt = paneText.indexOf('cardRow,', liAt)
-const childIncomeAt = paneText.indexOf('h(ChatIncome, {', liAt)
-ok('the row closes the answer row, under the card and income actions',
-  liAt > conceptAt && childCardAt > liAt && childIncomeAt > childCardAt
-  && /h\(ChatIncome, \{[\s\S]{0,320}\}\),\n {14}conceptRow\)/u.test(paneText),
-  { liAt, childCardAt, childIncomeAt })
+const extrasAt = paneText.indexOf("className: 'md-flux-extras'", liAt)
+const childCardAt = paneText.indexOf('cardRow,', extrasAt)
+const childIncomeAt = paneText.indexOf('incomeRow,', extrasAt)
+const childConceptAt = paneText.indexOf('conceptRow)', extrasAt)
+ok('the row closes the answer action strip, under the card and income actions',
+  liAt > conceptAt && extrasAt > liAt && childCardAt > extrasAt
+  && childIncomeAt > childCardAt && childConceptAt > childIncomeAt,
+  { liAt, extrasAt, childCardAt, childIncomeAt, childConceptAt })
 ok('the pane still renders one row per message, not one per block',
   (paneText.match(/h\(ConceptAction, \{/gu) ?? []).length === 1,
   (paneText.match(/h\(ConceptAction, \{/gu) ?? []).length)

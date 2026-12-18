@@ -22,6 +22,9 @@ import { apply } from './app/plugin.js'
 
 export default {
   name: 'dsh-pdf-workbench',
-  inject: ['slots', 'locale'],
+  // `remote` is the same optional RPC face the native plugins use for speech
+  // readiness and transcription. Declaring it here makes the lazy
+  // `clientContext.get('remote')` lookup reliable before any chat mounts.
+  inject: ['slots', 'locale', 'remote'],
   apply,
 }

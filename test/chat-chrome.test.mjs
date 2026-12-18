@@ -111,6 +111,13 @@ ok('a non-finite wanted height falls back to the maximum', chatLogBounds(600, Nu
 ok('a pane shorter than the minimums still leaves the minimum',
   chatLogBounds(150, 300) === 80 && chatLogBounds(0, 200) === 80,
   [chatLogBounds(150, 300), chatLogBounds(0, 200)])
+ok('FLUX may drag back to the full measured free height without a second composer reserve',
+  chatLogBounds(480, 9999, 0) === 480 && chatLogBounds(480, 480, 0) === 480
+  && chatLogBounds(480, 100, 0) === 100 && chatLogBounds(60, 300, 0) === 80
+  && chatLogBounds(480, 100) === 100)
+ok('both FLUX drag paths pass zero reserve after measuring the real composer height',
+  paneText.includes('setLogHeight(chatLogBounds(available, box.height, 0))')
+  && paneText.includes('chatLogDragHeight(drag.startHeight, drag.startY, event.clientY), 0))'))
 // boss 2026-12-11 08:2x: the region's height follows the bottom hairline, so
 // dragging it down grows the messages and dragging it up shrinks them.
 ok('dragging the bottom hairline down grows the message region',
@@ -218,11 +225,12 @@ if (renderToStaticMarkup !== null) {
   bindLocale({ bind: () => key => zh[key] ?? key }, 'chat-chrome-test')
   try {
     const pending = renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: 7, mode: 'qa' }))
-    ok('the generating stopwatch is a pending assistant list row with the seconds copy',
-      pending.startsWith('<li data-pending="true" data-role="assistant">')
-      && pending.includes('src="/pdfdesk/vendor/chat/qa.png"')
+    ok('the generating stopwatch is a FLUX pending row with dots and the real seconds copy',
+      pending.startsWith('<li class="md-flux-entry" data-pending="true" data-role="assistant">')
+      && pending.includes('md-flux-typing')
+      && (pending.match(/md-flux-typing-dot/gu) ?? []).length === 3
       && pending.includes('正在奋笔疾书，耗时 7 秒')
-      && !pending.includes('<p>'), pending)
+      && !pending.includes('<img') && !pending.includes('<p>'), pending)
     ok('a missing or negative seconds value falls back to zero',
       renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: -3, mode: 'qa' }))
         .includes('耗时 0 秒')
@@ -244,7 +252,7 @@ if (renderToStaticMarkup !== null) {
       products: [],
     }))
     ok('the chat pane still renders with nothing configured',
-      html.includes('class="md-chat-pane"'), html.slice(0, 200))
+      html.includes('class="md-chat-pane md-flux"'), html.slice(0, 200))
     ok('the model chip is a button, never a native select',
       /<div class="md-chat-model-wrap"><button[^>]*aria-label="chatModel"/u.test(html)
       && !/<select[^>]*aria-label="chatModel"/u.test(html), html.slice(0, 1200))
@@ -252,13 +260,12 @@ if (renderToStaticMarkup !== null) {
       /<button[^>]*aria-label="chatModel"[^>]*disabled=""/u.test(html)
       && html.includes('md-chat-chip-value') && html.includes('chatModel…'), html.slice(0, 1400))
     ok('the message list is wrapped in one .md-chat-log region',
-      /<div class="md-chat-log"[^>]*><ul/u.test(html), html.slice(0, 600))
-    ok('the message region carries a top and a bottom hairline',
-      /class="md-chat-log"[^>]*border-top:1px solid var\(--pdf-border\);border-bottom:1px solid var\(--pdf-border\)/u.test(html),
-      html.slice(0, 1200))
+      /<div class="md-chat-log md-flux-log"[^>]*><ul class="md-flux-stream"/u.test(html), html.slice(0, 600))
+    ok('the conversation is the FLUX ledger stream, not a boxed message region',
+      html.includes('md-flux-entry md-flux-empty') && !html.includes('md-chat-band'), html.slice(0, 1200))
     ok('the lower hairline carries the resize hot zone',
-      /class="md-chat-log-resize"[^>]*cursor:row-resize[^>]*touch-action:none/u.test(html)
-      || /class="md-chat-log-resize"[^>]*touch-action:none[^>]*cursor:row-resize/u.test(html),
+      /class="md-chat-log-resize md-flux-log-resize"[^>]*cursor:row-resize[^>]*touch-action:none/u.test(html)
+      || /class="md-chat-log-resize md-flux-log-resize"[^>]*touch-action:none[^>]*cursor:row-resize/u.test(html),
       html.slice(0, 1600))
     ok('the handle comes after the scrolling list, inside the region',
       html.indexOf('</ul>') < html.lastIndexOf('md-chat-log-resize'),
@@ -267,9 +274,9 @@ if (renderToStaticMarkup !== null) {
       html.indexOf('</textarea>') < html.indexOf('md-chat-status')
       && html.indexOf('md-chat-log') < html.indexOf('md-chat-status'),
       [html.indexOf('</textarea>'), html.indexOf('md-chat-log'), html.indexOf('md-chat-status')])
-    ok('the status bar keeps its three blocks and the four labels',
+    ok('the status bar keeps its three blocks and the counts/usage labels',
       html.includes('data-block="steps"') && html.includes('data-block="tokens"')
-      && html.includes('data-block="context"') && html.includes('chatStatusSteps')
+      && html.includes('data-block="context"') && html.includes('chatStatusCounts')
       && html.includes('chatStatusTokens') && html.includes('chatStatusCache')
       && html.includes('chatStatusContext'), html.slice(0, 1400))
     ok('the mode picker is still above the textarea and the bottom line',
@@ -285,10 +292,10 @@ if (renderToStaticMarkup !== null) {
 
 /* ------------------------------------------- 5. source / asset guards -- */
 ok('the composer tool row keeps the mode picker, 另起 and both chips',
-  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}newSessionButton,\s*modelChip,\s*workspaceChip\)/u.test(paneText))
-ok('the composer bottom line carries the status bar and the send/stop slot, without 另起',
-  /BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,160}BOTTOM_ACTIONS_STYLE \}, sendAction\)\)/u.test(paneText)
-  && !/BOTTOM_ACTIONS_STYLE \},[\s\S]{0,80}newSessionButton/u.test(paneText)
+  /const slotSwitch = h\('div', \{ className: 'md-flux-tools' \},[\s\S]{0,1000}newSessionButton,\s*modelChip,\s*workspaceChip\)/u.test(paneText))
+ok('the composer places the send/stop slot inside the box and the real telemetry beneath it, without 另起',
+  /const composer = h\('div', \{[\s\S]{0,220}className: 'md-flux-composer'[\s\S]{0,1100}h\('div', \{ className: 'md-flux-box' \},[\s\S]{0,1800}sendAction\),\s*status\)/u.test(paneText)
+  && !/md-flux-box[\s\S]{0,2000}newSessionButton/u.test(paneText)
   // T-64 added the composer's attachment menu between `composer` and the
   // session panel, so the three children are no longer adjacent; the claim is
   // still "chat log, then composer, then session panel, in that order".
@@ -353,17 +360,14 @@ ok('boss 2026-12-13: both markers are 39px/8px and share the avatar box',
   && /const AVATAR_USER_STYLE = \{\s*\.\.\.AVATAR_STYLE,\s*background: AVATAR_INK/u.test(paneText)
   && /const AVATAR_INK = 'var\(--pdf-text-sub, var\(--dsw-alias-label-secondary\)\)'/u.test(paneText)
   && !/borderRadius: '50%'/u.test(paneText))
-// boss 2026-12-12: head + switcher are one band whose bottom edge is the
-// message region's hairline at 93px; the pane's top padding is folded into it
-// and the negative bottom margin spends the pane's own 8px row gap.
-ok('the header band owns the 93px line above the message region',
-  /const CHAT_BAND_STYLE = \{[\s\S]{0,500}boxSizing: 'border-box'[\s\S]{0,200}minHeight: '93px'[\s\S]{0,160}marginBottom: '-8px'/u.test(paneText)
-  && /padding: '0 12px 8px'/u.test(paneText)
-  && /const chatBand = h\('div', \{ className: 'md-chat-band', style: CHAT_BAND_STYLE \}, head, sessionSwitcher\)/u.test(paneText)
-  // T-20261213-19 put the queued-act reason line between the band and the
-  // error lines, so the pin is the order inside the pane's own JSX (band, then
-  // the optional status/error rows), not the adjacency it used to be.
-  && /h\('div', \{ className: 'md-chat-pane'[\s\S]{0,600}chatBand,[\s\S]{0,600}shownOpenError === ''/u.test(paneText))
+// FLUX: a real-data index rail and chapter heading above the stream. The old
+// 93px host-toolbar alignment belonged to the two-row avatar/chip band and is
+// deliberately gone.
+ok('the FLUX context rail and real chapter heading replace the old 93px chat band',
+  /const contextBar = h\('div', \{ className: 'md-flux-context' \}/u.test(paneText)
+  && /const threadHead = h\('div', \{ className: 'md-flux-thread' \}/u.test(paneText)
+  && /return h\('div', \{ className: 'md-chat-pane md-flux', 'data-slot': activeSlot \},\s*contextBar,\s*threadHead,/.test(paneText)
+  && !/const chatBand =/u.test(paneText))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

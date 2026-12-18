@@ -29,12 +29,14 @@ import { renderMarkdownHtml } from '../html-render.js'
 import { classifyIntent } from '../intent.js'
 import { ocrPaths } from '../ocr.js'
 import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
+import { renderNoteCover } from '../note-cover.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { NOTE_RELOAD_BODY_MAX_BYTES, reloadNoteCard } from '../note-card-reload.js'
 import { cancelNoteTask, describeNoteCardErrors, NOTE_LOCATE_HINT_CHARS, NOTE_LOCATE_TEXT_CHARS, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, readNoteTaskForReview, startNoteTask } from '../note-task.js'
 import { NOTE_REVIEW_QUESTION_CHARS, reviewNoteTask } from '../note-review.js'
 import { createExerciseScaffoldService } from '../exercise-scaffold-task.js'
+import { syncExerciseNoteCards } from '../exercise-note-cards.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -641,7 +643,18 @@ export function createNoteRoutes(context) {
       source: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
     })
     await writeTextAtomic(join(input.dir, addressesNameOf(mdName)), `${JSON.stringify(addresses, null, 2)}\n`)
-    return materializeExerciseHtml({ dir: input.dir, stem: input.stem, library: input.library, match: input.match })
+    const ready = await materializeExerciseHtml({ dir: input.dir, stem: input.stem, library: input.library, match: input.match })
+    if (ready) {
+      await syncExerciseNoteCards({
+        library: input.library,
+        book: input.book,
+        code: input.code,
+        source: null,
+        stem: input.stem,
+        group: input.group,
+      }).catch(() => {})
+    }
+    return ready
   }
 
   /**
@@ -1609,7 +1622,7 @@ export function createNoteRoutes(context) {
         }
         try {
           const library = await activeLibrary()
-          const [notebook, prepared] = await Promise.all([
+          const [notebookRead, prepared] = await Promise.all([
             readNotebook(library, match.book.id, match.chapter.code),
             readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
               .then(value => value, () => null),
@@ -1618,6 +1631,18 @@ export function createNoteRoutes(context) {
             ? prepared.source
             : await readSource(library, match.book.id, match.chapter.code)
           const exercises = await exerciseProductsOf(library, match)
+          // 2026-12-17: an exercise HTML page is the ready signal for its
+          // per-question note cards. Sync before projecting so the first open
+          // already shows them; failures here must not take the note page down.
+          const synced = await syncExerciseNoteCards({
+            library,
+            book: match.book.id,
+            code: match.chapter.code,
+            source,
+            notebook: notebookRead,
+            products: exercises,
+          }).catch(() => ({ notebook: notebookRead, changed: false }))
+          const notebook = synced.notebook
           const projected = projectNoteDocument(notebook, source, {
             view,
             exercises,
@@ -1690,6 +1715,23 @@ export function createNoteRoutes(context) {
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
+          // 2026-12-17: only the saved note page carries the chapter-home
+          // poster. Its data comes from the same projection as the cards below;
+          // a fixed empty state (no source / nothing to address) has no cover.
+          const cover = unavailable
+            ? { html: '', css: '' }
+            : await renderNoteCover({
+              book: match.book.title ?? match.book.id ?? '',
+              code: match.chapter.code,
+              chapterTitle: match.chapter.title ?? '',
+              cover: projected.cover,
+            })
+          // 2026-12-17: a saved page with a cover also gets the 按节 / 连读
+          // reading shell. The live preview and the fixed empty state keep
+          // their existing one-document flow untouched.
+          const noteReader = cover.html === ''
+            ? undefined
+            : { cover: projected.cover, toc, sections, view }
           const html = await renderMarkdownHtml(markdown, {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
             assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
@@ -1704,6 +1746,9 @@ export function createNoteRoutes(context) {
             bridge: true,
             entryActions: extensionActions('noteActions'),
             extensionPageActions: extensionActions('pageActions'),
+            coverHtml: cover.html,
+            coverCss: cover.css,
+            noteReader,
           })
           const bytes = Buffer.from(html, 'utf8')
           if (bytes.length > maxNoteHtml) {
@@ -2121,6 +2166,14 @@ export function createNoteRoutes(context) {
           // The screen page lands with the page itself, so a reader (or a
           // backup) finds `<stem>.html` the moment the group is ensured.
           await materializeExerciseHtml({ dir, stem, library: target.library, match: target.match })
+          await syncExerciseNoteCards({
+            library: target.library,
+            book,
+            code,
+            source: null,
+            stem,
+            group: target.group,
+          }).catch(() => {})
           sendJson(response, 200, {
             ok: true,
             stem,

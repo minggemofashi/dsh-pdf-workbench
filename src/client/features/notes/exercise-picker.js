@@ -33,6 +33,7 @@ import { request } from '../../shared/api.js'
 import { isBridgeAddress } from '../workspace/address-bridge.js'
 import { h, useCallback, useEffect, useState } from '../../shared/react.js'
 import { loadKatex, overlayMathNode } from '../reader/overlay.js'
+import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js'
 
     /* --------------------------------------------------------------- copy -- */
     // Inline on purpose (see the module doc): the picker is one task sentence,
@@ -72,6 +73,24 @@ import { loadKatex, overlayMathNode } from '../reader/overlay.js'
       return typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : ''
     }
 
+    /**
+     * One problem statement as the excerpt sees it (2026-12-17).
+     *
+     * The Host's statement is verbatim chapter-source text: it may use either
+     * delimiter family (`\(…\)` / `\[…\]`, as the OCR transcriptions do, or
+     * `$…$` / `$$…$$`) and hard line breaks. Normalise the LaTeX-style pairs to
+     * the renderer's own `$` pair *before* collapsing whitespace, so the split
+     * below can treat both alike; collapsing afterwards keeps the one-row
+     * excerpt. `normalizeMathDelimiters` is the shared pure helper the chat and
+     * Host HTML renderers already use.
+     * @param {unknown} value - the raw statement.
+     * @returns {string} the normalised, single-line statement, or ''.
+     */
+    function pickerStatementOf(value) {
+      if (typeof value !== 'string') return ''
+      return textOf(normalizeMathDelimiters(value.replace(/\r\n?/gu, '\n')))
+    }
+
     /** Whether a value is a plain object. */
     function isRecord(value) {
       return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -80,74 +99,120 @@ import { loadKatex, overlayMathNode } from '../reader/overlay.js'
     /**
      * The first sentence of a problem statement, cut to one row.
      *
-     * The Host hands over the statement as written (it may carry `$…$` maths and
-     * hard line breaks), so this keeps the opening sentence whole and only
-     * falls back to a hard cut with an ellipsis for a statement that never
-     * ends. Markup is not parsed: the excerpt is a plain-string summary for the
-     * row, and the full statement stays in `title`.
+     * The Host hands over the statement as written: it may carry maths in
+     * either delimiter family (`\(…\)` / `\[…\]` or `$…$` / `$$…$$`) and hard
+     * line breaks. This returns the plain form of the same segments the row
+     * renders (formulas re-wrapped as `$…$` / `$$…$$`), so both views agree on
+     * where the opening sentence ends and on the 50-character prose ceiling;
+     * only a hard cut appends an ellipsis. Markup is not parsed: the excerpt
+     * is a plain-string summary for the row, and the full statement stays in
+     * `title`.
      * @param {unknown} value - the raw statement.
-     * @param {number} [limit] - the character ceiling; defaults to {@link PICKER_STATEMENT_MAX}.
-     * @returns {string} the excerpt, or '' for an empty statement.
+     * @param {number} [limit] - the prose ceiling; defaults to {@link PICKER_STATEMENT_MAX}.
+     * @returns {string} the excerpt with `$…$` / `$$…$$` delimiters, or ''.
      */
     function pickerExcerptOf(value, limit) {
-      const text = textOf(value)
-      if (text === '') return ''
-      const max = typeof limit === 'number' && limit > 0 ? Math.floor(limit) : PICKER_STATEMENT_MAX
-      const cut = text.search(/[。！？；]|[.!?;](?=\s|$)/u)
-      const sentence = cut < 0 ? text : text.slice(0, cut + 1)
-      if (Array.from(sentence).length <= max) return sentence
-      return `${Array.from(sentence).slice(0, max).join('')}…`
+      return pickerExcerptSegments(value, limit).map(segment => {
+        if (segment.type !== 'math') return segment.value
+        return segment.display ? `$$${segment.value}$$` : `$${segment.value}$`
+      }).join('')
     }
 
-    /** One math span inside a statement: `$…$` or `$$…$$`, delimiters included. */
+    /** One math span inside a normalised statement: `$…$` or `$$…$$`, delimiters included. */
     const PICKER_MATH_SPAN = /(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/gu
+
+    /** One sentence-ending mark in prose: CJK always; ASCII only before whitespace or the end. */
+    const PICKER_SENTENCE_END = /[。！？；]|[.!?;](?=\s|$)/u
+
+    /**
+     * First sentence-ending mark of one prose span, or -1.
+     *
+     * Math spans never reach this scan, so a TeX `.`/`;` (`\right.`, `0.5`,
+     * `O(1);`) cannot end the excerpt. One real character after the span is
+     * included so `(?=\s|$)` sees what actually follows a punctuation at the
+     * span's edge: `结论.$$x$$` keeps the formula (`$` follows), while a mark
+     * at the end of the statement still ends it.
+     * @param {string} text - the normalised single-line statement.
+     * @param {number} start - first index of the text span.
+     * @param {number} end - index just past the text span.
+     * @returns {number} the mark's index in `text`, or -1.
+     */
+    function pickerSentenceEndIn(text, start, end) {
+      const probe = text.slice(start, Math.min(end + 1, text.length))
+      const found = probe.search(PICKER_SENTENCE_END)
+      return found < 0 || found >= end - start ? -1 : start + found
+    }
 
     /**
      * The same excerpt as renderable segments: plain text and formulas
-     * (2026-12-14, T-115).
+     * (2026-12-14, T-115; math-aware sentence cut 2026-12-17).
      *
      * The row used to print the raw `$…$` source, and a hard cut could land
-     * inside a formula and leave half a `\sum`. This keeps every formula whole —
-     * the character ceiling only counts the prose — and reports each formula as
-     * its own segment, so the panel can hand it to KaTeX. A formula the ceiling
-     * never reaches is dropped whole, exactly like prose.
+     * inside a formula and leave half a `\sum`. It also printed `\(…\)` and
+     * `\[…\]` as text because only the dollar pair was recognised. The
+     * statement is now normalised by {@link pickerStatementOf}, then the
+     * first-sentence cut searches **prose only**: a TeX `.`/`;` inside a
+     * formula (`\right.`, `0.`, `O(1);`) can no longer split it. Every formula
+     * stays whole — the character ceiling only counts the prose — and is
+     * reported as its own segment, so the panel can hand it to KaTeX. A formula
+     * the ceiling never reaches is dropped whole, exactly like prose.
      * @param {unknown} value - the raw statement.
      * @param {number} [limit] - the prose ceiling; defaults to {@link PICKER_STATEMENT_MAX}.
      * @returns {Array<{ type: 'text' | 'math', value: string, display: boolean }>} the segments, in reading order.
      */
     function pickerExcerptSegments(value, limit) {
-      const text = textOf(value)
+      const text = pickerStatementOf(value)
       if (text === '') return []
       const max = typeof limit === 'number' && limit > 0 ? Math.floor(limit) : PICKER_STATEMENT_MAX
-      const cut = text.search(/[。！？；]|[.!?;](?=\s|$)/u)
-      const source = cut < 0 ? text : text.slice(0, cut + 1)
       /** @type {Array<{ type: 'text' | 'math', value: string, display: boolean }>} */
       const segments = []
       let used = 0
       let truncated = false
-      let index = 0
-      for (const part of source.split(PICKER_MATH_SPAN)) {
-        if (part === '' || truncated) continue
-        const display = part.length >= 4 && part.startsWith('$$') && part.endsWith('$$')
-        const inline = !display && part.length >= 2 && part.startsWith('$') && part.endsWith('$')
+      let sentenceDone = false
+
+      // Split into prose and formula spans, keeping each span's offset in
+      // `text` so the sentence scan below can look at the real next character.
+      const spans = []
+      let cursor = 0
+      for (const match of text.matchAll(PICKER_MATH_SPAN)) {
+        const at = match.index
+        if (at > cursor) spans.push({ math: false, start: cursor, value: text.slice(cursor, at) })
+        spans.push({ math: true, start: at, value: match[0] })
+        cursor = at + match[0].length
+      }
+      if (cursor < text.length) spans.push({ math: false, start: cursor, value: text.slice(cursor) })
+
+      for (const span of spans) {
+        if (truncated || sentenceDone) break
+        const part = span.value
+        if (part === '') continue
+        const display = span.math && part.length >= 4 && part.startsWith('$$') && part.endsWith('$$')
+        const inline = span.math && !display && part.length >= 2 && part.startsWith('$') && part.endsWith('$')
         if (display || inline) {
           const latex = display ? part.slice(2, -2).trim() : part.slice(1, -1).trim()
           if (latex === '') continue
           segments.push({ type: 'math', value: latex, display })
-          index += 1
           continue
         }
-        const chars = Array.from(part)
+        // Prose only: a mark inside a math span can never reach this branch.
+        const boundary = span.math
+          ? -1
+          : pickerSentenceEndIn(text, span.start, span.start + part.length)
+        const prose = boundary < 0 ? part : part.slice(0, boundary - span.start + 1)
+        const chars = Array.from(prose)
         const room = max - used
         if (room <= 0) {
           truncated = true
           continue
         }
-        const taken = chars.length > room ? chars.slice(0, room).join('') : part
+        const taken = chars.length > room ? chars.slice(0, room).join('') : prose
         if (taken !== '') segments.push({ type: 'text', value: taken, display: false })
         used += Array.from(taken).length
-        if (taken.length < part.length) truncated = true
-        index += 1
+        if (taken !== prose) {
+          truncated = true
+          continue
+        }
+        if (boundary >= 0) sentenceDone = true
       }
       if (truncated) segments.push({ type: 'text', value: '…', display: false })
       return segments

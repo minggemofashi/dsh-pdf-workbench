@@ -190,6 +190,7 @@ export function toolOutput(script, args, env = {}) {
  */
 export function createRouteContext(config, options = {}) {
   const pending = options.pending
+  const general = options.general
   const links = options.links
   const libraries = options.libraries
   // The reading-toolkit install is injectable so its routes can be tested
@@ -580,6 +581,7 @@ export function createRouteContext(config, options = {}) {
     config,
     options,
     pending,
+    general,
     links,
     libraries,
     catalog,

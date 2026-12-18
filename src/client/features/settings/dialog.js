@@ -10,6 +10,7 @@ error/hint state. A tab only changes what its own rows show.
 
 import React from 'react'
 import { EngineRow, EnvSteps, PipPackagesRow, TypesetRow, useEngineStatus, usePipPackages, useToolkitStatus } from '../env/env.js'
+import { openExternalLink, openFeedbackIssue } from '../../shared/feedback.js'
 import { ClockPane } from './clock.js'
 import { ocrInfo as loadOcrInfo } from '../ocr/client.js'
 import { SplitStart } from '../split/start.js'
@@ -22,6 +23,7 @@ import { listNotices } from '../../shared/notices.js'
 import { normalizeHex } from '../../shared/color.js'
 import { HEAT_PALETTES, HEAT_PALETTE_IDS, heatBaseColor } from '../../shared/heat.js'
 import { useHostUi } from '../../shared/host-ui.js'
+import { clientContext } from '../../shared/plugin-context.js'
 import { KitButton, KitInput, KitModal } from '../../shared/kit.js'
 import { GITHUB_URL, PYTHON_URL, TEXLIVE_URL } from '../../shared/links.js'
 import { format, translate } from '../../shared/locale.js'
@@ -31,7 +33,7 @@ import { figureAddonAvailable } from './addons.js'
 import {
   SHORTCUT_ACTIONS, bindingLabel, bindingList, bindingOf, isPortableSetting, loadAiCatalog,
   readAiChoice, readImportSplitChoice, readOutputMode, readPageCacheLimit, readPrefBool, readShortcutBindings,
-  refreshXiaolaiFont, usePaperMode, writeAiChoice,
+  refreshXiaolaiFont, useChromeAutoHideChoice, usePaperMode, writeAiChoice,
   writeImportSplitChoice, writeOutputMode, writePageCacheLimit, writePrefBool, writeShortcutBindings,
 } from './prefs.js'
 
@@ -249,6 +251,7 @@ import {
     function SettingsDialog(props) {
       const hostUi = useHostUi()
       const paper = usePaperMode()
+      const chromeAutoHide = useChromeAutoHideChoice()
       const envTools = props.envTools ?? { python: false, tex: false }
       // The env tab and the library page show the same two installers through
       // one shared state each, so a running install is not polled twice.
@@ -385,6 +388,81 @@ import {
       const [dataRoots, setDataRoots] = useState({})
       const [dataStrategy, setDataStrategy] = useState('merge')
       const [dataReport, setDataReport] = useState(null)
+      // General-conversation attachment root: a Host setting, not a local pref.
+      const [attachmentRoot, setAttachmentRoot] = useState(null)
+      const [attachmentRootDraft, setAttachmentRootDraft] = useState('')
+      const [attachmentRootBusy, setAttachmentRootBusy] = useState(false)
+      const [attachmentRootNote, setAttachmentRootNote] = useState('')
+      const [attachmentRootError, setAttachmentRootError] = useState('')
+      const applyAttachmentRoot = useCallback(payload => {
+        if (payload === null || typeof payload !== 'object' || typeof payload.root !== 'string' || payload.root === '') {
+          throw new Error('invalid attachment settings response')
+        }
+        setAttachmentRoot({
+          root: payload.root,
+          defaultRoot: typeof payload.defaultRoot === 'string' ? payload.defaultRoot : payload.root,
+          custom: payload.custom === true,
+        })
+        setAttachmentRootDraft(payload.root)
+      }, [])
+      const loadAttachmentRoot = useCallback(async () => {
+        setAttachmentRootError('')
+        try {
+          applyAttachmentRoot(await request('GET', 'general/attachment-settings'))
+        } catch (error) {
+          setAttachmentRootError(errorText(error))
+        }
+      }, [applyAttachmentRoot])
+      useEffect(() => {
+        if (tab !== 'data' || attachmentRoot !== null) return
+        void loadAttachmentRoot()
+      }, [tab, attachmentRoot, loadAttachmentRoot])
+      const saveAttachmentRoot = async value => {
+        if (attachmentRootBusy) return
+        const root = String(value ?? '').trim()
+        if (root === '') {
+          setAttachmentRootNote(`${format('settingsGeneralAttachmentFailed')}${format('settingsGeneralAttachmentEmpty')}`)
+          return
+        }
+        setAttachmentRootBusy(true)
+        setAttachmentRootNote('')
+        try {
+          applyAttachmentRoot(await request('POST', 'general/attachment-settings', { action: 'set', root }))
+          setAttachmentRootNote(format('settingsGeneralAttachmentSaved'))
+        } catch (error) {
+          setAttachmentRootNote(`${format('settingsGeneralAttachmentFailed')}${errorText(error)}`)
+        } finally {
+          setAttachmentRootBusy(false)
+        }
+      }
+      const pickAttachmentRoot = async () => {
+        const uiWorkspace = clientContext === null ? null : clientContext.get('uiWorkspace')
+        if (uiWorkspace === null || uiWorkspace === undefined || typeof uiWorkspace.pickDirectory !== 'function') {
+          setAttachmentRootNote(format('settingsGeneralAttachmentPickUnavailable'))
+          return
+        }
+        try {
+          const picked = await uiWorkspace.pickDirectory({ title: format('settingsGeneralAttachmentPick') })
+          if (typeof picked !== 'string' || picked.trim() === '') return
+          setAttachmentRootDraft(picked.trim())
+          await saveAttachmentRoot(picked.trim())
+        } catch (error) {
+          setAttachmentRootNote(`${format('settingsGeneralAttachmentFailed')}${errorText(error)}`)
+        }
+      }
+      const resetAttachmentRoot = async () => {
+        if (attachmentRootBusy) return
+        setAttachmentRootBusy(true)
+        setAttachmentRootNote('')
+        try {
+          applyAttachmentRoot(await request('POST', 'general/attachment-settings', { action: 'reset' }))
+          setAttachmentRootNote(format('settingsGeneralAttachmentResetDone'))
+        } catch (error) {
+          setAttachmentRootNote(`${format('settingsGeneralAttachmentFailed')}${errorText(error)}`)
+        } finally {
+          setAttachmentRootBusy(false)
+        }
+      }
       const [cleanupBusy, setCleanupBusy] = useState(false)
       const [cleanupNote, setCleanupNote] = useState('')
       // Blank-session cleanup moved here from the page header, so the header only
@@ -938,25 +1016,7 @@ import {
         setBindingsState(next)
         writeShortcutBindings(next)
       }
-      const openLink = url => {
-        try {
-          const opened = window.open(url, '_blank', 'noopener')
-          if (opened !== null && opened !== undefined) return
-        } catch {
-          // popup blocked: fall through to an anchor click
-        }
-        try {
-          const anchor = document.createElement('a')
-          anchor.href = url
-          anchor.target = '_blank'
-          anchor.rel = 'noopener noreferrer'
-          document.body.appendChild(anchor)
-          anchor.click()
-          anchor.remove()
-        } catch {
-          // truly blocked (no window): nothing else to try
-        }
-      }
+      const openLink = openExternalLink
       const tabs = SETTINGS_TABS.map(item => ({ id: item.id, label: format(item.labelKey) }))
         .filter(item => item.id !== 'clock' || clockTab)
       // The add-on list can arrive after the dialog opened, or the bundle can be
@@ -1038,6 +1098,16 @@ import {
               h('option', { value: 'off' }, format('paperInvertOff')))
           ),
           h('p', { className: 'md-shelf-sub' }, format('paperInvertSettingHint')),
+          h('div', { className: 'md-settings-row' },
+            h('span', { title: format('autoHideToolbarHint') }, format('autoHideToolbar')),
+            h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small',
+              'aria-pressed': chromeAutoHide.enabled,
+              onClick: () => chromeAutoHide.setEnabled(!chromeAutoHide.enabled),
+            }, chromeAutoHide.enabled ? format('previewOn') : format('previewOff'))
+          ),
+          h('p', { className: 'md-shelf-sub' }, format('autoHideToolbarHint')),
           h('div', { className: 'md-settings-row' },
             h('span', null, format('sketchRoughness')),
             h('input', {
@@ -1308,25 +1378,9 @@ import {
         )
       )
       // A prefilled GitHub issue: version + system only, never files or local
-      // paths. The user reviews and submits it in the browser.
-      const openFeedback = () => {
-        const body = [
-          `### ${format('feedbackBodyVersion')}`,
-          typeof props.version === 'string' ? props.version : '',
-          '',
-          `### ${format('feedbackBodyEnv')}`,
-          typeof navigator === 'object' && navigator !== null ? String(navigator.userAgent ?? '') : '',
-          '',
-          `### ${format('feedbackBodyDesc')}`,
-          '',
-          '',
-          `### ${format('feedbackBodySteps')}`,
-          '1. ',
-          '',
-          `> ${format('feedbackBodyNote')}`,
-        ].join('\n')
-        openLink(`${GITHUB_URL}/issues/new?title=${encodeURIComponent(format('feedbackTitle'))}&body=${encodeURIComponent(body)}`)
-      }
+      // paths. The user reviews and submits it in the browser; the library
+      // home's 向作者反馈 link opens the same shared URL.
+      const openFeedback = () => openFeedbackIssue(props.version)
       const about = h('div', { className: 'md-settings-section' },
         // What this plugin is, for someone who opened Settings before the shelf:
         // three short paragraphs instead of a wall of bullet points.
@@ -1406,6 +1460,58 @@ import {
             h('code', { className: 'md-path' },
               props.dataDir === undefined || props.dataDir === '' ? format('dataLocationNone') : props.dataDir)),
           h('p', { className: 'md-settings-note' }, format('dataLocationsReadOnly'))
+        ),
+        h('div', { className: 'md-settings-section' },
+          h('h4', { className: 'md-settings-heading' }, format('settingsGeneralAttachmentHeading')),
+          h('p', { className: 'md-shelf-sub' }, format('settingsGeneralAttachmentHint')),
+          attachmentRoot === null
+            ? h('div', { className: 'md-settings-row' },
+              h('span', { className: 'md-settings-note', role: attachmentRootError === '' ? 'status' : 'alert' },
+                attachmentRootError === ''
+                  ? format('settingsGeneralAttachmentLoading')
+                  : `${format('settingsGeneralAttachmentFailed')}${attachmentRootError}`),
+              attachmentRootError === ''
+                ? null
+                : h(KitButton, {
+                  type: 'button', className: 'md-btn md-btn-small',
+                  onClick: () => { void loadAttachmentRoot() },
+                }, format('generalRetry')))
+            : h(React.Fragment, null,
+              h('div', { className: 'md-settings-row' },
+                h('span', null, format('settingsGeneralAttachmentCurrent')),
+                h('code', { className: 'md-path' }, attachmentRoot.root)),
+              attachmentRoot.custom === true
+                ? h('div', { className: 'md-settings-row' },
+                  h('span', null, format('settingsGeneralAttachmentDefault')),
+                  h('code', { className: 'md-path' }, attachmentRoot.defaultRoot))
+                : null,
+              h('div', { className: 'md-settings-row' },
+                h(KitInput, {
+                  className: 'md-settings-input',
+                  value: attachmentRootDraft,
+                  placeholder: format('settingsGeneralAttachmentPlaceholder'),
+                  'aria-label': format('settingsGeneralAttachmentHeading'),
+                  onChange: value => setAttachmentRootDraft(value),
+                }),
+                h(KitButton, {
+                  type: 'button', className: 'md-btn md-btn-small',
+                  disabled: attachmentRootBusy,
+                  onClick: () => { void pickAttachmentRoot() },
+                }, format('settingsGeneralAttachmentPick')),
+                h(KitButton, {
+                  type: 'button', className: 'md-btn md-btn-small',
+                  disabled: attachmentRootBusy || attachmentRootDraft.trim() === '',
+                  onClick: () => { void saveAttachmentRoot(attachmentRootDraft) },
+                }, format('settingsGeneralAttachmentSave')),
+                h(KitButton, {
+                  type: 'button', className: 'md-btn md-btn-small',
+                  disabled: attachmentRootBusy || attachmentRoot.custom !== true,
+                  onClick: () => { void resetAttachmentRoot() },
+                }, format('settingsGeneralAttachmentReset'))),
+              h('p', { className: 'md-settings-note' }, format('settingsGeneralAttachmentMovedNote')),
+              attachmentRootNote === ''
+                ? null
+                : h('p', { className: 'md-settings-note', role: 'status' }, attachmentRootNote))
         ),
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('cleanupSection')),

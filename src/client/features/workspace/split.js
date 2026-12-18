@@ -326,11 +326,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * A chapter document carries its pane's page into the target; a produced
      * PDF does not (its page is not persisted in this slice).
      *
-     * The notebook (B1) is not a document: a focused pane showing it is showing
-     * the chapter's notes, not some PDF. Leaving the split then keeps the
-     * reader exactly as it was (null) instead of borrowing the other pane's
-     * document — which may be another chapter's PDF — and the single layout
-     * draws the notebook again, because the tab stays lit in the record.
+     * The notebook, produced HTML, chat and blank sheet are first-class
+     * single-column stages, not PDF documents. A focused pane showing one of
+     * them returns null so leaving the split keeps it lit in the single main
+     * column instead of borrowing a PDF from the other pane.
      * @param {object} chapter - the chapter layout.
      * @param {{ bookId: string, code: string, title?: string, bookTitle?: string }} base - the chapter around the tabs.
      * @param {Function} [pageOf] - `(paneIndex, tab) => page`.
@@ -346,14 +345,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const tab = pane.tabs[pane.active]
         if (tab === undefined) continue
         const target = layoutTabTarget(tab, base)
-        // `blank`/`chat` have no reader target in this slice: fall through to
-        // the other pane instead of leaving the reader on a document the tab
-        // strip does not show. A notebook or a produced HTML page stops here
-        // (2026-12-16: the 100% column draws both): it is the surface the user
-        // was reading, so exit keeps the reader behind it and the single layout
-        // lights the same tab.
+        // These four kinds have no `openReader` document target; the single
+        // column draws them directly. Stop here (null) so exiting from that
+        // focused pane preserves what the user was looking at, rather than
+        // replacing it with another pane's PDF.
         if (target === null) {
-          if (tab.kind === 'notebook' || tab.kind === 'html') return null
+          if (tab.kind === 'notebook' || tab.kind === 'html' || tab.kind === 'chat' || tab.kind === 'blank') return null
           continue
         }
         if (tab.kind === 'reader' || tab.kind === 'translated') {
@@ -389,11 +386,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
 
     /**
      * The target to save when the split is left without its own buttons
-     * (unmount, chapter switch, hidden page). `exitTargetOf` already skips a
-     * focused chat tab for the other pane's document; a focused notebook
-     * returns null because it is not a document, so the fallback takes the
-     * other pane's chapter PDF exactly like the explicit 返回书架 / 返回章节 /
-     * 整页 exits.
+     * (unmount, chapter switch, hidden page). `exitTargetOf` returns null for
+     * a focused notebook/HTML/chat/blank stage too, so the fallback deliberately
+     * looks through to the other pane to save its PDF page; it is only a page
+     * memory lookup and never changes the layout the explicit exit preserves.
      * @param {object} chapter - the chapter layout.
      * @param {{ bookId: string, code: string, title?: string }} base - the chapter around the tabs.
      * @param {Function} [pageOf] - `(paneIndex, tab) => page`.
@@ -1061,9 +1057,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 bookId: blankChapter === null ? props.bookId : blankChapter.bookId,
                 code: blankChapter === null ? props.code : blankChapter.code,
               })
-              // P3: a chat tab is the read-only chat preview, never the chapter
-              // PDF. `layoutTabTarget` keeps returning null for it, so the
-              // single layout still has no place to show it.
+              // P3 + FLUX: a chat tab is the chat view, never the chapter PDF.
+              // In the split it fills this pane; when it is the lit tab of the
+              // single column, ReaderView draws the same ChatPane full-width.
               : tab.kind === 'chat'
                 ? h(ChatPane, {
                   key: `${props.index}|${layoutTabId(tab)}`,

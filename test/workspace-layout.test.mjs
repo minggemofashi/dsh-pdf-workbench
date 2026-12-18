@@ -240,23 +240,25 @@ ok('moveTab reorders the right pane too',
 
 /* ---------------------------------------------------- blank tab actions -- */
 const blankPreset = blankTabActions(split.chapters[key], key)
-ok('the blank preset opens the sheet in the right pane',
-  blankPreset.some(action => action.type === 'openTab' && action.pane === 1 && action.tab.kind === 'blank'), blankPreset)
-ok('the blank preset focuses the right pane',
-  blankPreset.some(action => action.type === 'focusPane' && action.pane === 1), blankPreset)
-ok('the blank preset switches the chapter to split',
-  blankPreset.some(action => action.type === 'setLayout' && action.layout === LAYOUT_SPLIT), blankPreset)
+ok('the blank entry opens the sheet in the focused pane of the main column',
+  blankPreset.some(action => action.type === 'openTab' && action.pane === split.chapters[key].focus && action.tab.kind === 'blank'), blankPreset)
+ok('the blank entry uses openTab focus instead of a split-only focusPane action',
+  blankPreset.every(action => action.type !== 'focusPane'), blankPreset)
+ok('the blank entry returns the chapter to single instead of splitting it',
+  blankPreset.some(action => action.type === 'setLayout' && action.layout === LAYOUT_SINGLE)
+  && blankPreset.every(action => !(action.type === 'setLayout' && action.layout === LAYOUT_SPLIT)), blankPreset)
 ok('a blank preset without a chapter key is a no-op', blankTabActions(split.chapters[key], '').length === 0, true)
 const withLeftBlank = reduceWorkspace(empty, { type: 'openTab', chapter: key, pane: 0, tab: { kind: 'blank' } })
 const leftBlankActions = blankTabActions(withLeftBlank.chapters[key], key)
-ok('a blank tab the left pane holds is closed first',
-  leftBlankActions[0].type === 'closeTab' && leftBlankActions[0].pane === 0, leftBlankActions)
+ok('a blank tab the left pane already holds is lit in place instead of closed or duplicated',
+  leftBlankActions.every(action => action.type !== 'closeTab'), leftBlankActions)
 let moved = withLeftBlank
 for (const action of leftBlankActions) moved = reduceWorkspace(moved, action)
-ok('the sheet ends up only in the right pane',
-  moved.chapters[key].panes[0].tabs.every(tab => tab.kind !== 'blank')
-  && moved.chapters[key].panes[1].tabs.filter(tab => tab.kind === 'blank').length === 1
-  && moved.chapters[key].focus === 1,
+ok('the sheet stays one lit copy in the main left pane within the single layout',
+  moved.chapters[key].layout === LAYOUT_SINGLE && moved.chapters[key].focus === 0
+  && moved.chapters[key].panes[0].tabs.filter(tab => tab.kind === 'blank').length === 1
+  && moved.chapters[key].panes[0].tabs[moved.chapters[key].panes[0].active].kind === 'blank'
+  && moved.chapters[key].panes[1].tabs.every(tab => tab.kind !== 'blank'),
   moved.chapters[key])
 
 /* ----------------------------------------------------- placing one tab -- */

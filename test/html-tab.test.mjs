@@ -282,18 +282,36 @@ ok('the 100% column mounts the same HTML stage when an html tab is lit',
   && /\n\s*htmlStage,/u.test(paneText), true)
 ok('ReaderView renders the html stage instead of the PDF stage while it is lit',
   /const htmlStage = props\.htmlStage === null \|\| props\.htmlStage === undefined/u.test(readerText)
-  && /noteStage === null && htmlStage === null/u.test(readerText)
-  && /: noteStage \?\? htmlStage,/u.test(readerText), true)
+  && /noteStage === null && htmlStage === null && chatStage === null && blankStage === null/u.test(readerText)
+  && /: noteStage \?\? htmlStage \?\? chatStage \?\? blankStage,/u.test(readerText), true)
 ok('the tab strip effect does not let the PDF behind an html tab steal its light',
   /if \(lit !== undefined && lit\.kind === 'html'\) return/u.test(source('features/workspace/tabs.js')), true)
 ok('the single-column top bar names the focused tab and folds for HTML',
   /const pageDisplay = tabDisplayOf\(litTab/u.test(paneText)
   && /pageTitle: pageDisplay\.title/u.test(paneText) && /pageSubtitle: pageDisplay\.subtitle/u.test(paneText)
   && /const hasHtmlStage = props\.htmlStage !== null && props\.htmlStage !== undefined/u.test(readerText)
-  && /const \[barOpen, setBarOpen\] = useState\(!hasHtmlStage\)/u.test(readerText)
-  && /style: barOpen \? undefined : \{ display: 'none' \}/u.test(readerText)
+  && /const hideTopBar = hasHtmlStage \|\| hasBlankStage \|\| props\.immersiveNote === true/u.test(readerText)
+  && /const \[barOpen, setBarOpen\] = useState\(!hideTopBar\)/u.test(readerText)
+  && /const \[barMotion, setBarMotion\] = useState\(null\)/u.test(readerText)
+  // 2026-12-17: the bar still hides with display:none once settled; while the
+  // 160ms FLIP runs it is an absolute overlay and inert so it cannot be clicked.
+  && /style: barMotion === null\s*\n\s*\? \(barOpen \? undefined : \{ display: 'none' \}\)\s*\n\s*: \{ position: 'absolute', top: 0, left: 0, right: 0 \}/u.test(readerText)
+  && /inert: barOpen && barMotion === null \? undefined : ''/u.test(readerText)
+  && /'data-bar-motion': barMotion === null \? undefined : barMotion/u.test(readerText)
+  // A tab switch syncs immediately (layout effect, no animation) and cancels
+  // any fold in flight instead of sliding the PDF bar over the new stage.
+  && /useLayoutEffect\(\(\) => \{\s*setBarMotion\(null\)\s*\n\s*setBarOpen\(!hideTopBar\)\s*\n\s*if \(hideTopBar\) setToolsOpen\(false\)\s*\n\s*\}, \[hideTopBar\]\)/u.test(readerText)
   && /className: 'md-btn md-btn-small md-btn-ghost md-reader-bar-toggle'/u.test(readerText)
-  && /format\(barOpen \? 'readerBarCollapse' : 'readerBarExpand'\)/u.test(readerText), true)
+  && /format\(barOpen \? 'readerBarCollapse' : 'readerBarExpand'\)/u.test(readerText)
+  // The toggle stays in the tab strip after the bar, outside the inert region
+  // and before the tool row: collapsing never takes away the way back.
+  && (() => {
+    const barAt = readerText.indexOf("className: 'md-reader-bar'")
+    const tabrowAt = readerText.indexOf("className: 'md-workspace-tabrow'")
+    const toggleAt = readerText.indexOf("className: 'md-btn md-btn-small md-btn-ghost md-reader-bar-toggle'")
+    const subbarAt = readerText.indexOf("className: 'md-reader-subbar'")
+    return barAt >= 0 && tabrowAt > barAt && toggleAt > tabrowAt && subbarAt > toggleAt
+  })(), true)
 ok('the split top bar follows the focused pane tab, not the record chapter only',
   /const focusedDisplay = tabDisplayOf\(focusedTab, base,/u.test(splitText)
   && /h\('span', \{ className: 'md-reader-name', title: focusedDisplay\.title \}, focusedDisplay\.title\)/u.test(splitText)

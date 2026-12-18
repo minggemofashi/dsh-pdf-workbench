@@ -24,7 +24,6 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-
 import { figuresRoot, findTypst, rasterize } from './src/rasterize.js'
 import { runtimeState } from './src/runtime.js'
 import { FigureSpecError, normalizeSpec } from './src/spec.js'
@@ -36,6 +35,46 @@ import {
   figureType,
 } from './src/types.js'
 import { ILLUSTRATION_EXTENSION, ILLUSTRATION_PREFIX, createIllustrationService } from './src/illustration-service.js'
+
+/**
+ * The public registry shape accepted by `ctx.tools.include({ get, getAll })`.
+ * This add-on owns a standalone package and declares no DSH SDK dependencies,
+ * so it carries the same per-Agent grant behavior as AgentToolRegistry without
+ * importing from the application archive.
+ */
+class AgentGrantRegistry {
+  constructor() {
+    this.entries = new Map()
+    this.grants = new WeakMap()
+  }
+
+  register(tool) {
+    if (tool === null || typeof tool !== 'object' || typeof tool.name !== 'string' || tool.name === '') {
+      throw new TypeError('an Agent tool needs a name')
+    }
+    if (this.entries.has(tool.name)) throw new Error(`duplicate tool ${tool.name}`)
+    this.entries.set(tool.name, tool)
+    return () => { this.entries.delete(tool.name) }
+  }
+
+  get(name, scope) {
+    if (scope !== undefined && this.grants.get(scope)?.has(name) !== true) return undefined
+    return this.entries.get(name)
+  }
+
+  getAll(scope) {
+    const all = [...this.entries.values()]
+    if (scope === undefined) return all
+    const granted = this.grants.get(scope)
+    return granted === undefined ? [] : all.filter(tool => granted.has(tool.name))
+  }
+
+  set(agent, names) {
+    const unknown = names.filter(name => !this.entries.has(name))
+    if (unknown.length > 0) throw new Error(`cannot grant unregistered tool ${unknown.join(', ')}`)
+    this.grants.set(agent, new Set(names))
+  }
+}
 
 /** Plugin name shown by the loader. */
 export const name = 'math-figure'
@@ -220,11 +259,11 @@ const CHAPTER_TITLE = /^\[(.+?) (c\d{2,3})\]/u
  * A positive answer is remembered forever; a negative one is not cached, because
  * a brand-new chapter session is renamed during its first turn and a cached "no"
  * would hide the tool from it. `readTitle` is a live-preferred metadata read, so
- * re-asking is cheap. The predicate never throws: a rejected `when` fails the
- * whole model step (`TOOL_ACTIVATION_FAILED`).
+ * re-asking is cheap. The AgentToolRegistry adapter treats a thrown read as a
+ * closed gate and retries on later Session events; it never fails the model step.
  *
  * @param {object} ctx - plugin context.
- * @returns {(agent: { id?: string } | undefined) => Promise<boolean>} the predicate.
+ * @returns {{ visible: (agent: { id?: string } | undefined) => Promise<boolean>, noteTitle: (sessionId: string, title: unknown) => boolean }} the title-derived visibility.
  */
 function createVisibility(ctx) {
   const readerSessions = new Set()
@@ -232,7 +271,7 @@ function createVisibility(ctx) {
    * @param {{ id?: string } | undefined} agent - the preparing agent.
    * @returns {Promise<boolean>} true for a chapter conversation.
    */
-  return async function visible(agent) {
+  async function visible(agent) {
     const sessionId = agent !== null && agent !== undefined && typeof agent.id === 'string' ? agent.id : ''
     if (sessionId === '') return false
     if (readerSessions.has(sessionId)) return true
@@ -249,20 +288,68 @@ function createVisibility(ctx) {
       return false
     }
   }
+
+  /**
+   * Apply the synchronous signal carried by `session/title`. A matching title
+   * grants without waiting for a later async title lookup; a positive cache is
+   * intentionally sticky, matching the original visibility predicate.
+   */
+  function noteTitle(sessionId, title) {
+    if (typeof sessionId !== 'string' || sessionId === '') return false
+    if (CHAPTER_TITLE.test(typeof title === 'string' ? title : '')) {
+      readerSessions.add(sessionId)
+      return true
+    }
+    return readerSessions.has(sessionId)
+  }
+
+  return { visible, noteTitle }
 }
 
 /**
  * Register the tool. Host-only bundle: nothing runs until a conversation calls
  * `figure_render`.
  * @param {object} ctx - plugin context.
- * @returns {void}
+ * @returns {void | Promise<void>}
  */
-export function apply(ctx) {
+export async function apply(ctx) {
   const tools = ctx.tools ?? ctx.get('tools')
   if (tools !== undefined && tools !== null && typeof tools.register === 'function') {
     const tool = createFigureTool(ctx)
     const visible = createVisibility(ctx)
-    ctx.effect(() => tools.register(tool, { when: async context => visible(context?.agent) }), 'math-figure: figure_render tool')
+    const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+    const agentRegistryReady = agents !== undefined && agents !== null
+      && typeof agents.list === 'function' && typeof agents.get === 'function'
+      && typeof tools.include === 'function' && typeof tools.register === 'function'
+      && typeof ctx.on === 'function' && typeof ctx.effect === 'function'
+    if (agentRegistryReady) {
+      const scoped = new AgentGrantRegistry()
+      ctx.effect(() => scoped.register(tool), 'math-figure: figure_render tool')
+      ctx.effect(() => tools.include(scoped), 'math-figure: figure_render agent registry')
+      let active = true
+      ctx.effect(() => () => { active = false }, 'math-figure: figure_render visibility lifetime')
+      const refresh = async agent => {
+        let ok = false
+        try { ok = (await visible.visible(agent)) === true } catch {}
+        if (active && ok) scoped.set(agent, [tool.name])
+      }
+      ctx.on('agent/created', async ({ agent }) => { await refresh(agent) })
+      ctx.on('session/event', (session, event) => {
+        if (!active) return
+        const agent = agents.get(session?.id)
+        if (agent === undefined) return
+        if (event?.type === 'session/title') {
+          const allowed = visible.noteTitle(session.id, event?.data?.title)
+          scoped.set(agent, allowed ? [tool.name] : [])
+        } else {
+          void refresh(agent)
+        }
+      })
+      await Promise.all(agents.list().map(agent => refresh(agent)))
+    } else {
+      // Offline/unit shim only; real DSH contexts have Agents and include().
+      ctx.effect(() => tools.register(tool), 'math-figure: figure_render tool')
+    }
   }
 
   // The optional illustration workbench: note-page actions plus its own

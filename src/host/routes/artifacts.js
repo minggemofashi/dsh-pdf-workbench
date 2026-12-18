@@ -19,6 +19,7 @@ import { renderMarkdownHtml } from '../html-render.js'
 import { catalogNameOf, ensureCatalogGalaxy, readCatalog } from '../exercise-catalog.js'
 import { renderExerciseBankHtml } from '../exercise-bank.js'
 import { exerciseHeadingCount, exerciseLabelFromStem, inferredExerciseAnchors } from '../exercise-page.js'
+import { syncExerciseNoteCards } from '../exercise-note-cards.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
 import { readSource } from '../stores/source.js'
@@ -63,8 +64,13 @@ const HTML_META_FORMAT = 1
  * catalog identity, so a title/stars update or a changed ring layout count
  * re-renders even when the Markdown did not move; a page rendered by 18 keeps
  * the streaming document and is rendered once more on next open.
+ * 23 (2026-12-17) splits the legacy bold-lead exercise pages (`**题.**` +
+ * `**解.**`, `**题目**` + `**分析**`/`**解**`) into statement and answer and
+ * moves the five-slot stars to the question header. A page rendered by 22
+ * still has the answer folded inside the statement and is rendered again on
+ * its next open.
  */
-const HTML_RENDERER_VERSION = 22
+const HTML_RENDERER_VERSION = 24
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
@@ -785,6 +791,23 @@ export function createArtifactRoutes(context) {
             // file on the next request; if this render created it, take it back.
             if (htmlInfo === null) await rm(htmlPath, { force: true }).catch(() => {})
             throw error
+          }
+          // 2026-12-17: the moment an exercise HTML lands, its chapter notebook
+          // gets one linked card per covered problem. Best-effort: the page is
+          // already written, a notebook write failure must not hide it; the
+          // next /note-html read retries through the same idempotent sync.
+          const productStem = requested.sources[0].replace(/\.(?:md|markdown)$/iu, '')
+          if (exerciseLabelFromStem(productStem) !== '') {
+            const chapterSource = await readSource(library, match.book.id, match.chapter.code).catch(() => null)
+            if (chapterSource !== null) {
+              await syncExerciseNoteCards({
+                library,
+                book: match.book.id,
+                code: match.chapter.code,
+                source: chapterSource,
+                stem: productStem,
+              }).catch(() => {})
+            }
           }
           sendHtmlDocument(response, body, theme)
         } catch (error) {

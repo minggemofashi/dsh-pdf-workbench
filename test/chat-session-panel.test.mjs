@@ -157,16 +157,16 @@ if (canRender) {
   const currentTag = buttonTag(html, 's-qa-2')
   const otherTag = buttonTag(html, 's-qa-1')
   ok('the current session carries aria-current', currentTag.includes('aria-current="true"'), currentTag.slice(0, 200))
-  ok('the current row uses the sub background',
-    currentTag.includes('background:var(--pdf-bg-sub)'), currentTag.slice(0, 400))
+  ok('the current row uses the FLUX blue wash',
+    currentTag.includes('background:var(--flux-blue-wash)'), currentTag.slice(0, 400))
   ok('a non-current row carries no aria-current and no highlight',
-    !otherTag.includes('aria-current') && !otherTag.includes('background:var(--pdf-bg-sub)'), otherTag.slice(0, 200))
+    !otherTag.includes('aria-current') && !otherTag.includes('background:var(--flux-blue-wash)'), otherTag.slice(0, 200))
 
   // Running dot: exactly the running row, and only for the literal true.
   ok('the running row carries one dot', countOf(html, 'data-running="true"') === 1
     && currentTag.includes('data-running="true"'), countOf(html, 'data-running="true"'))
   ok('a non-running row carries no dot', !otherTag.includes('data-running'), otherTag.slice(0, 200))
-  ok('the dot uses the accent token', currentTag.includes('background:var(--pdf-accent)'), currentTag.slice(0, 400))
+  ok('the dot uses the FLUX blue token', currentTag.includes('background:var(--flux-blue)'), currentTag.slice(0, 400))
 
   // Context: only when the lookup answers.
   ok('the context text is rendered once for the matching row',
@@ -323,16 +323,16 @@ ok('the panel imports neither the locale nor the theme',
   !/shared\/locale|shared\/session-modes|app\/theme/u.test(source))
 ok('the panel holds no local state', !/\buseState\b/u.test(source) && !/useReducer/u.test(source))
 ok('the panel is a pane-scoped absolute overlay',
-  /position: 'absolute'/u.test(source) && /inset: 0/u.test(source) && /zIndex: 70/u.test(source))
-ok('the overlay carries one border, one shadow and a 10–12px radius',
-  /border: '1px solid var\(--pdf-border\)'/u.test(source)
-  && /boxShadow: 'var\(--pdf-shadow, var\(--dsw-elevation-soft\)\)'/u.test(source)
-  && /borderRadius: '12px'/u.test(source))
-ok('the current row is highlighted with the sub background',
-  /background: 'var\(--pdf-bg-sub\)'/u.test(source))
+  /position: 'absolute'/u.test(source) && /inset: '8px'/u.test(source) && /zIndex: 70/u.test(source))
+ok('the overlay carries the FLUX ink border, blue hard shadow and square corner',
+  /border: '1.5px solid var\(--flux-ink\)'/u.test(source)
+  && /boxShadow: '5px 5px 0 var\(--flux-blue\)'/u.test(source)
+  && /borderRadius: '3px'/u.test(source))
+ok('the current row is highlighted with the FLUX blue wash',
+  /background: 'var\(--flux-blue-wash\)'/u.test(source))
 ok('the running dot is the accent token only for running === true',
   /'data-running': 'true'/u.test(source) && /row\.running === true/u.test(source)
-  && /background: 'var\(--pdf-accent\)'/u.test(source))
+  && /background: 'var\(--flux-blue\)'/u.test(source))
 ok('the current row sets aria-current',
   /'aria-current': isCurrent \? 'true' : undefined/u.test(source))
 ok('the panel exposes the three verbs and names the picked chapter',

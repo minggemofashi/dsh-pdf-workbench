@@ -36,9 +36,12 @@ function articleOf(html) {
   return match === null ? html : match[1]
 }
 function lastScriptOf(html) {
-  const open = html.lastIndexOf('<script>')
-  const close = html.lastIndexOf('</script>')
-  return open < 0 || close < open ? '' : html.slice(open + '<script>'.length, close)
+  // Renderer 24 appends the independent inner-scroll reporter after the fixed
+  // bridge; these checks exercise the interaction bridge itself.
+  for (const match of html.matchAll(/<script>\n([\s\S]*?)<\/script>/gu)) {
+    if (match[1].includes("'pdfdesk:open-address'")) return match[1]
+  }
+  return ''
 }
 
 /**

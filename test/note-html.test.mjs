@@ -499,10 +499,22 @@ async function noteHtml(harness, input = {}) {
     full.headers['content-security-policy']
     === "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'",
     full.headers['content-security-policy'])
+  // 2026-12-17: the saved page opens with its real-data chapter cover. The
+  // live preview route never passes one, and the article below is untouched.
+  const coverAt = full.text.indexOf('<section class="pdfdesk-ww"')
+  const articleAt = full.text.indexOf('<article class="pdfdesk-doc pdfdesk-note')
+  ok('the saved note page opens with the chapter-home cover before its article',
+    coverAt > 0 && articleAt > coverAt
+    && /<b>[1-9]\d*<\/b> 个小节/.test(full.text) && /<b>[1-9]\d*<\/b> 张卡片/.test(full.text)
+    && (full.text.match(/<section class="pdfdesk-ww"/gu) ?? []).length === 1,
+    { coverAt, articleAt })
   ok('the note page ships the fixed bridge next to the print helper',
-    (full.text.match(/<script>/gu) ?? []).length === 2
+    // 2026-12-17: the saved page also carries the fixed reading-shell script
+    // (print helper + bridge + inner-scroll reporter + reader), and no other script.
+    (full.text.match(/<script>/gu) ?? []).length === 4
     && (full.text.match(/<script>/gu) ?? []).length === (full.text.match(/<\/script>/gu) ?? []).length
-    && full.text.includes("'pdfdesk:open-address'") && full.text.includes("'pdfdesk:focus-address'"))
+    && full.text.includes("'pdfdesk:open-address'") && full.text.includes("'pdfdesk:focus-address'")
+    && full.text.includes("'pdfdesk-inner-scroll'"))
   ok('the body is bytes with a matching content-length',
     Number(full.headers['content-length']) === full.bytes.length, {
       header: full.headers['content-length'],
@@ -730,22 +742,18 @@ async function noteHtml(harness, input = {}) {
       + ` data-pdfdesk-action="open-exercise" data-pdfdesk-link="${C05_STEM}">`)
     && !groupedBody.includes('title="按例子的证明"'),
     groupedBody.slice(0, 1200))
-  // 2026-12-14 (片 D): the card opens the produced product as a whole, and the
-  // circle after its title starts the round that writes that group's answers
-  // (2026-12-14: `exercise-solve`, the Host's page being the thing it edits).
-  // One card, one circle; the card action stays where it was.
+  // 2026-12-17: when the exercise HTML/product exists, the linked group card is
+  // only the whole-card opener; the old 生成解答 circle is intentionally absent.
+  // (Unlinked/待写 exercise rows before a product exists still keep it.)
   const groupCardAt = groupedBody.indexOf('<div class="pdfdesk-co pdfdesk-co--exercise"')
   const groupCardEnd = groupedBody.indexOf('</div>', groupCardAt)
   const groupCard = groupCardAt < 0 || groupCardEnd < 0 ? '' : groupedBody.slice(groupCardAt, groupCardEnd)
-  ok('the group card carries the card action and one 生成解答 circle after its title',
+  ok('the linked group card carries the card action and no 生成解答 circle',
     groupCard.includes('data-pdfdesk-action="open-exercise"')
     && groupCard.includes('data-pdfdesk-link="' + C05_STEM + '"')
-    && new RegExp('<p class="pdfdesk-co-title">[^<]*</p>\\n<span class="pdfdesk-act-group">'
-      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="exercise-solve"'
-      + ' data-pdfdesk-address="thm-exr-1-s4.5" data-pdfdesk-text="习题五"'
-      + ' data-pdfdesk-exercises="thm-exr-1-s4.5,thm-exr-2-s4.5"'
-      + ' title="生成解答" aria-label="生成解答">', 'u').test(groupCard)
-    && (groupCard.match(/class="pdfdesk-act"/gu) ?? []).length === 1,
+    && !groupCard.includes('data-pdfdesk-action="exercise-solve"')
+    && !groupCard.includes('生成解答')
+    && (groupCard.match(/class="pdfdesk-act"/gu) ?? []).length === 0,
     groupCard)
   ok('no covered problem renders its own entry or exercise body',
     !groupedBody.includes('被产品覆盖的习题正文')
@@ -861,7 +869,7 @@ async function noteHtml(harness, input = {}) {
     && body.includes('<summary class="pdfdesk-walk-title">1. 算出 α</summary>')
     && body.includes('<summary class="pdfdesk-walk-title">3. 回到一般</summary>')
     && /<div class="pdfdesk-walk-body">先取[^<]*<span class="katex"/u.test(body)
-    && (page.text.match(/<script>/gu) ?? []).length === 3, body.slice(0, 400))
+    && (page.text.match(/<script>/gu) ?? []).length === 5, body.slice(0, 400))
 }
 
 /* ---------------------------------------------------- empty notebook -- */
@@ -870,13 +878,18 @@ async function noteHtml(harness, input = {}) {
   const empty = await noteHtml(harness, { query: '?book=book1&code=c02' })
   ok('a chapter with no notebook answers 200, not 404', empty.statusCode === 200,
     { status: empty.statusCode, body: empty.json })
+  ok('an unwritten chapter with real sections shows the new first screen with zero cards and the new reader',
+    empty.text.includes('<section class="pdfdesk-ww"') && empty.text.includes('--ww-wall-a')
+    && empty.text.includes('<b>0</b> 张卡片') && empty.text.includes('data-pdfdesk-reader')
+    && empty.text.includes('data-note-view="full"') && empty.text.includes('data-reader-mode="section"'),
+    empty.text.slice(0, 500))
   // 2026-12-13: an empty notebook renders the chapter's skeleton — every section
   // and every 条目 — so the page is useful before the model writes anything.
   ok('an empty notebook renders the chapter skeleton',
     empty.text.includes('<!doctype html') && empty.text.includes('待写')
     && !empty.text.includes('本章还没有笔记卡片'), empty.text?.slice(0, 500))
-  ok('the skeleton page carries the framed-card article class',
-    empty.text.includes('<article class="pdfdesk-doc pdfdesk-note">'), empty.text?.slice(0, 200))
+  ok('the skeleton page is still the framed note article, now with the reading-shell class',
+    empty.text.includes('<article class="pdfdesk-doc') && empty.text.includes('pdfdesk-has-reader'), empty.text?.slice(0, 200))
   ok('the skeleton page anchors every waiting entry',
     empty.text.includes(`id="addr-${skeletonTheorem.id}"`)
     && empty.text.includes(`data-pdfdesk-address="${skeletonTheorem.id}"`), empty.text?.slice(0, 600))
@@ -893,11 +906,15 @@ async function noteHtml(harness, input = {}) {
   ok('the empty notebook renders the complete table of contents',
     empty.text.includes('<details class="pdfdesk-toc"')
     && empty.text.includes('§2.1 未写的节') && empty.text.includes('定理 2.1'), empty.text?.slice(0, 600))
-  ok('even the empty note page keeps the fixed bridge',
-    (empty.text.match(/<script>/gu) ?? []).length === 2 && empty.text.includes("'pdfdesk:focus-address'"))
-  ok('the empty state is the same on both views', (await noteHtml(harness, {
-    query: '?book=book1&code=c02&view=polished',
-  })).bytes.equals(empty.bytes))
+  ok('even the empty note page keeps the fixed bridge plus the reader controller',
+    (empty.text.match(/<script>/gu) ?? []).length === 4 && empty.text.includes("'pdfdesk:focus-address'")
+    && empty.text.includes('data-reader-ready'))
+  const emptyPolished = await noteHtml(harness, { query: '?book=book1&code=c02&view=polished' })
+  ok('the empty-chapter first screen stays in both projections and marks the requested view',
+    !emptyPolished.bytes.equals(empty.bytes)
+    && emptyPolished.text.includes('<section class="pdfdesk-ww"') && emptyPolished.text.includes('待写')
+    && emptyPolished.text.includes('data-note-view="polished"')
+    && empty.text.includes('data-note-view="full"'))
   ok('reading an absent notebook creates no file',
     await readFile(notebookFile(library, 'book1', 'c02'), 'utf8').catch(() => null) === null)
 }
@@ -1054,8 +1071,9 @@ async function noteHtml(harness, input = {}) {
     && body.includes(`data-pdfdesk-link="${C11_STEM}"`)
     && body.includes('data-pdfdesk-action="open-exercise"'),
     body.slice(0, 900))
-  ok('the group row carries every problem of the source group',
-    body.includes('data-pdfdesk-exercises="thm-exr-1,thm-exr-2,thm-exr-3"'), body.slice(0, 900))
+  ok('a linked group row no longer carries the removed 生成解答 circle or its exercise list',
+    !body.includes('data-pdfdesk-action="exercise-solve"')
+    && !body.includes('data-pdfdesk-exercises="thm-exr-1,thm-exr-2,thm-exr-3"'), body.slice(0, 900))
   ok('the covered problems print no per-problem 待写 row',
     (body.match(/pdfdesk-co--exercise/gu) ?? []).length === 1 && !body.includes('待写'), body.slice(0, 900))
 }

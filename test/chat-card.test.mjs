@@ -1231,13 +1231,15 @@ ok('the bubble renders the fence-stripped text',
   /const visible = useMemo\(\(\) => stripCardFence\(text\), \[text\]\)/u.test(paneText))
 ok('the rich renderer receives the stripped text',
   /chatMessageNodes\(visible,/u.test(paneText) && !/chatMessageNodes\(text,/u.test(paneText))
-ok('the streaming renderer shows the stripped text', /return h\('div', \{ style: \{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' \} \}, visible\)/u.test(paneText))
+ok('the streaming renderer shows the stripped text',
+  /return h\('div', \{ className: 'md-flux-copy md-flux-streaming-text' \}, visible\)/u.test(paneText))
 ok('the KaTeX probe ignores the card fence', /stripCardFence\(message\.text\)\.includes\('\$'\)/u.test(paneText))
 ok('the answer list parses every settled answer card once',
   /function chatAnswerCards\(messages\) \{[\s\S]{0,700}extractCard\(message\.text\)/u.test(paneText)
   && /const answerCards = useMemo\(\(\) => chatAnswerCards\(view\.messages\), \[view\.messages\]\)/u.test(paneText))
-ok('the income row is mounted under the assistant bubble',
-  /h\(ChatBubble,[\s\S]{0,1800}card === null \|\| notebook === null[\s\S]{0,120}h\(ChatIncome,/u.test(paneText))
+ok('the income row is still mounted under the assistant answer',
+  /const incomeRow = card === null \|\| notebook === null[\s\S]{0,120}h\(ChatIncome,/u.test(paneText)
+  && /className: 'md-flux-extras'[\s\S]{0,320}incomeRow,/u.test(paneText))
 ok('the row receives the chapter, the card and the notebook',
   /h\(ChatIncome, \{[\s\S]{0,200}bookId: chatChapter\.bookId,[\s\S]{0,60}code: chatChapter\.code,[\s\S]{0,60}card,[\s\S]{0,60}notebook,/u.test(paneText))
 ok('the notebook is probed on chapter change and refresh',
@@ -1264,12 +1266,12 @@ ok('the pane does not open or create a native session',
 ok('the card row is a 答疑 fence or any slot\'s answered turn',
   /\(activeSlot === 'qa' && card !== null\) \|\| turnAddress !== ''/u.test(paneText)
   && /turnAddresses\.get\(turnAddressKey\(chatKey, activeSlot, message\.key\)\)/u.test(paneText))
-ok('a 习题 answer with only a fence keeps the row hidden',
-  !/const cardRow = card !== null \|\| turnAddress !== ''/u.test(paneText)
-  && /const cardRow = \(activeSlot === 'qa' && card !== null\) \|\| turnAddress !== ''/u.test(paneText))
-ok('the card row is mounted before the income row',
-  /\n\s+cardRow,\s*\n\s+card === null \|\| notebook === null/u.test(paneText)
-  && paneText.indexOf('cardRow,') < paneText.indexOf('h(ChatIncome'))
+ok('a 习题 answer with only a fence keeps the card row hidden',
+  !/const hasCardRow = card !== null \|\| turnAddress !== ''/u.test(paneText)
+  && /const hasCardRow = \(activeSlot === 'qa' && card !== null\) \|\| turnAddress !== ''/u.test(paneText))
+ok('the quiet action strip still mounts the card row before the income row',
+  /className: 'md-flux-extras'[\s\S]{0,320}cardRow,\s*\n\s*incomeRow,/u.test(paneText)
+  && paneText.indexOf('cardRow,') < paneText.indexOf('incomeRow,'))
 ok('the card row receives the stable message key and the chapter',
   /h\(ChatAnswerCard, \{[\s\S]{0,260}conversationId: effectiveId,[\s\S]{0,80}messageKey: String\(message\.key\),[\s\S]{0,80}text: message\.text,[\s\S]{0,80}card,[\s\S]{0,80}notebook,[\s\S]{0,80}bookId: chatChapter\.bookId,[\s\S]{0,80}code: chatChapter\.code,/u.test(paneText))
 ok('the card row never starts the paid absorb task',
@@ -1295,13 +1297,14 @@ ok('the answered turn keeps the page its act named, next to the address',
   && /const turnLink = turn === null \? '' : turn\.link/u.test(paneText)
   && /next\.set\(turnKey, \{\s*\n\s*address: target\.address,/u.test(paneText), true)
 ok('the exercise row rides the same answer and only when a page was named',
-  /const exerciseRow = turnLink === ''[\s\S]{0,80}\? null[\s\S]{0,400}h\(ChatAnswerExercise, \{/u.test(paneText)
+  /const exerciseRow = !hasExerciseRow\s*\n\s*\? null\s*\n\s*: h\(ChatAnswerExercise, \{/u.test(paneText)
+  && /const hasExerciseRow = turnLink !== '' && activeSlot === chatSlotOf\('exercise'\)/u.test(paneText)
   // 2026-12-14 (T-111): the 习题 solving answer's 「收入习题页」 row sits between
-  // the page entry and the card rows — same answer, same action strip.
-  && /\n\s+exerciseRow,\s*\n\s+solutionsRow,\s*\n\s+cardRow,/u.test(paneText))
+  // the page entry and the card rows — same answer, same FLUX action strip.
+  && /className: 'md-flux-extras'[\s\S]{0,200}exerciseRow,\s*\n\s*solutionsRow,\s*\n\s*cardRow,/u.test(paneText))
 ok('the exercise row is 习题-slot only: a 答疑 按例子证明 turn never offers it',
-  /const exerciseRow = turnLink === '' \|\| activeSlot !== chatSlotOf\('exercise'\)/u.test(paneText)
-  && paneText.indexOf("activeSlot !== chatSlotOf('exercise')") < paneText.indexOf('h(ChatAnswerExercise, {'),
+  /const hasExerciseRow = turnLink !== '' && activeSlot === chatSlotOf\('exercise'\)/u.test(paneText)
+  && paneText.indexOf("activeSlot === chatSlotOf('exercise')") < paneText.indexOf('h(ChatAnswerExercise, {'),
   paneText.slice(paneText.indexOf('const exerciseRow ='), paneText.indexOf('const exerciseRow =') + 200))
 ok('the exercise row writes one exercise block through the existing add-block route',
   /const block = exerciseBlockOf\(address, link\)/u.test(paneText)

@@ -15,6 +15,8 @@
  */
 import { ARTICLE_TOOL_NAME } from './article-tool.js'
 import { CONCEPT_TOOL_NAME } from './concept-tool.js'
+import { GENERAL_ATTACHMENT_TOOL_NAME } from './general-attachment-tool.js'
+import { GENERAL_LIBRARY_TOOL_NAME } from './general-library-tool.js'
 import { NOTE_CARD_TOOL_NAME } from './note-card-tool.js'
 import { PAGE_TOOL_NAME } from './page-tool.js'
 import { FIND_TOOL_NAME, INDEX_TOOL_NAME, TEXT_TOOL_NAME } from './text-tool.js'
@@ -31,6 +33,8 @@ export const TOOLS = Object.freeze([
   Object.freeze({ name: ARTICLE_TOOL_NAME, effect: 'pdfdesk: article_pdf tool' }),
   Object.freeze({ name: CONCEPT_TOOL_NAME, effect: 'pdfdesk: concept_mark tool' }),
   Object.freeze({ name: NOTE_CARD_TOOL_NAME, effect: 'pdfdesk: note_cards_put tool' }),
+  Object.freeze({ name: GENERAL_LIBRARY_TOOL_NAME, effect: 'pdfdesk: general_library_read tool' }),
+  Object.freeze({ name: GENERAL_ATTACHMENT_TOOL_NAME, effect: 'pdfdesk: general_attachment_read tool' }),
 ])
 
 /** The names alone, for tests and docs. */

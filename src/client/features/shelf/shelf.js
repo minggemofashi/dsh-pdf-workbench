@@ -16,6 +16,7 @@ import { h, useRef, useState } from '../../shared/react.js'
 import { StudyHeatmapCard } from '../heatmap/card.js'
 import { CoverView } from './cover.js'
 import { BookRenameDialog } from './rename.js'
+import { displayTopOrder } from './view.js'
 
     /**
      * One book card on the shelf.
@@ -68,7 +69,7 @@ import { BookRenameDialog } from './rename.js'
 
     /**
      * A multi-file tile: the "hidden books" folder or a user-made shelf.
-     * @param {{ id: string, name: string, count: number, droppable?: boolean, drop?: boolean, draggingTop?: boolean, onOpen: Function, onDelete: Function }} props - tile content, drop/drag state and opener.
+     * @param {{ id: string, name: string, count: number, droppable?: boolean, drop?: boolean, draggingTop?: boolean, draggableTop?: boolean, onOpen: Function, onDelete: Function }} props - tile content, drop/drag state and opener. `draggableTop` lets the undeletable general tile join the ordinary top-card order without enabling delete.
      * @returns {import('react').ReactElement} the tile.
      */
     function CollectionCard(props) {
@@ -82,7 +83,7 @@ import { BookRenameDialog } from './rename.js'
         type: 'button',
         className: `md-collection${shape}`,
         'data-shelf-id': props.droppable === false ? undefined : props.id,
-        'data-top-id': props.id,
+        'data-top-id': props.fixed === true && props.draggableTop !== true ? undefined : props.id,
         'data-top-dragging': props.draggingTop === true ? 'true' : undefined,
         'data-drop': props.drop === true ? 'true' : undefined,
         draggable: false,
@@ -90,9 +91,11 @@ import { BookRenameDialog } from './rename.js'
         onClick: props.onOpen,
         onContextMenu: event => {
           event.preventDefault()
-          props.onDelete()
+          if (props.fixed !== true && typeof props.onDelete === 'function') props.onDelete()
         },
-        title: `${props.name} · ${format('shelfCount', { n: props.count })} · ${format('shelfDeleteHint')}`,
+        title: typeof props.hint === 'string' && props.hint !== ''
+          ? props.hint
+          : `${props.name} · ${format('shelfCount', { n: props.count })} · ${format('shelfDeleteHint')}`,
       },
         h('span', { className: 'md-collection-stack', 'aria-hidden': true, style: { '--stack-depth': `${depth}px` } },
           h('span', { className: 'md-collection-sheet md-sheet-3' }),
@@ -100,8 +103,58 @@ import { BookRenameDialog } from './rename.js'
           h('span', { className: 'md-collection-sheet md-sheet-1' }),
           h('span', { className: 'md-collection-title' }, props.name)
         ),
-        h('span', { className: 'md-collection-count' }, format('shelfCount', { n: props.count }))
+        h('span', { className: 'md-collection-count' }, typeof props.subtitle === 'string' && props.subtitle !== ''
+          ? props.subtitle
+          : format('shelfCount', { n: props.count }))
       )
+    }
+
+    /**
+     * The general-conversation entry is a chat tile, not another volume on the
+     * shelf. It keeps the collection grid footprint (3:4 artwork plus subtitle)
+     * and the ordinary top-card drag contract, while the preview itself is a
+     * pair of message bubbles on the same white paper surface as the heat-map
+     * tile. Every colour follows the same light/dark `--pdf-*` tokens as the rest
+     * of the shelf.
+     * @param {{ id: string, name: string, subtitle: string, hint: string, dragging?: boolean, onOpen: Function }} props - tile copy, drag state and opener.
+     * @returns {import('react').ReactElement} the chat-styled shelf tile.
+     */
+    function GeneralShelfTile(props) {
+      const open = () => {
+        if (typeof props.onOpen === 'function') props.onOpen()
+      }
+      return h('div', {
+        className: 'md-card md-gen-shelf-tile',
+        'data-top-id': props.id,
+        'data-top-dragging': props.dragging === true ? 'true' : undefined,
+        draggable: false,
+        onDragStart: event => event.preventDefault(),
+        role: 'button',
+        tabIndex: 0,
+        onClick: open,
+        onKeyDown: event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          open()
+        },
+        onContextMenu: event => event.preventDefault(),
+        title: props.hint,
+        'aria-label': props.name,
+      },
+        h('span', { className: 'md-cover' },
+          h('span', { className: 'md-cover-rule' }),
+          h('span', { className: 'md-gen-shelf-tile-title' }, props.name),
+          h('span', { className: 'md-gen-shelf-tile-art', 'aria-hidden': true },
+            h('span', { className: 'md-gen-shelf-tile-bubbles' },
+              h('span', { className: 'md-gen-shelf-tile-bubble is-in' },
+                h('span', { className: 'md-gen-shelf-tile-dots' },
+                  h('span', { className: 'md-gen-shelf-tile-dot' }),
+                  h('span', { className: 'md-gen-shelf-tile-dot' }),
+                  h('span', { className: 'md-gen-shelf-tile-dot' }))),
+              h('span', { className: 'md-gen-shelf-tile-bubble is-out' },
+                h('span', { className: 'md-gen-shelf-tile-line' }),
+                h('span', { className: 'md-gen-shelf-tile-line is-short' }))))),
+        h('span', { className: 'md-gen-shelf-tile-sub' }, props.subtitle))
     }
 
     /**
@@ -240,6 +293,8 @@ import { BookRenameDialog } from './rename.js'
       }
       const topTitleOf = itemId => itemId === 'heatmap'
         ? format('heatmapYearTitle', { year: new Date().getFullYear() })
+        : itemId === '__general'
+          ? format('generalTitle')
         : itemId === 'hidden'
           ? format('hiddenShelf')
           : view.collections.find(item => item.id === itemId)?.name ?? itemId
@@ -506,12 +561,17 @@ import { BookRenameDialog } from './rename.js'
       // order is a per-device display preference; books stay a separate grid.
       const topItems = []
       if (view.group === null && props.showHeatmap !== false) topItems.push({ id: 'heatmap', kind: 'heatmap' })
+      if (view.group === null && typeof props.onOpenGeneral === 'function') topItems.push({ id: '__general', kind: 'general' })
       for (const item of view.collections) topItems.push({ id: item.id, kind: 'collection', item })
       const topOrder = Array.isArray(props.topOrder) ? props.topOrder : []
-      if (topOrder.length > 0) {
-        const rank = new Map(topOrder.map((id, index) => [id, index]))
+      // Older saved orders predate the general-conversation tile. Place it
+      // next to the heat map for that first display; once a drag saves a full
+      // order (which includes `__general`), the reader's own placement wins.
+      const effectiveTopOrder = displayTopOrder(topOrder)
+      if (effectiveTopOrder.length > 0) {
+        const rank = new Map(effectiveTopOrder.map((id, index) => [id, index]))
         const defaultRank = new Map(topItems.map((item, index) => [item.id, index]))
-        const rankOf = item => rank.get(item.id) ?? (topOrder.length + (defaultRank.get(item.id) ?? 0))
+        const rankOf = item => rank.get(item.id) ?? (effectiveTopOrder.length + (defaultRank.get(item.id) ?? 0))
         topItems.sort((left, right) => rankOf(left) - rankOf(right))
       }
       return h('div', {
@@ -588,7 +648,17 @@ import { BookRenameDialog } from './rename.js'
                   onOpen: props.onOpenHeatmap,
                   dragging: topDrag !== null && topDrag.itemId === 'heatmap',
                 })
-                : h(CollectionCard, {
+                : item.kind === 'general'
+                  ? h(GeneralShelfTile, {
+                    key: '__general',
+                    id: '__general',
+                    name: format('generalTitle'),
+                    subtitle: format('generalShelfSub'),
+                    hint: format('generalShelfHint'),
+                    dragging: topDrag !== null && topDrag.itemId === '__general',
+                    onOpen: props.onOpenGeneral,
+                  })
+                  : h(CollectionCard, {
                   key: item.item.id,
                   id: item.item.id,
                   name: item.item.name,

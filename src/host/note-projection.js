@@ -124,7 +124,7 @@
  *
  * @module dsh-pdf-workbench/note-projection
  */
-import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES } from './note-cards.js'
+import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES, stripGuideTextLabel, stripTitleNumberStars } from './note-cards.js'
 import { hiddenBlockIds } from './stores/notebook.js'
 
 /** The two views a notebook can be projected as. */
@@ -394,6 +394,208 @@ const SKELETON_LIMIT = 80
  * line, and a headline that wraps stops being scannable.
  */
 const CARD_NAME_LIMIT = 24
+
+/**
+ * Math-looking runs in the plain titles the chapter source carries. The OCR
+ * parser keeps Unicode φ/Φ and `_`/`^` as written, without TeX delimiters, so
+ * the note renderer would print those titles literally. These shapes are the
+ * safe, unambiguous ones seen in real titles: a function application
+ * (`φ(t,t0,x0)`, `Orb(x0)`), a subscript/superscript (`φ_t`, `x^2`), a Greek
+ * letter or run (`δ`, `δ*`), and a variable with a trailing index (`过点x0的`,
+ * `x12`). Existing delimited math is never touched.
+ */
+const TITLE_MATH_SPAN = /(\$\$[\s\S]*?\$\$|\$[^$\r\n]*?\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/gu
+const TITLE_FUNCTION_MATH = /(?<![A-Za-z0-9\p{Script=Greek}])[A-Za-z\p{Script=Greek}][A-Za-z0-9\p{Script=Greek}]*(?:_(?:\{[A-Za-z0-9\p{Script=Greek}]+\}|[A-Za-z0-9\p{Script=Greek}]+))?\([A-Za-z0-9\p{Script=Greek}_^{},.+\-*/=<>|\s]{1,40}\)/gu
+const TITLE_SCRIPT_MATH = /(?<![A-Za-z0-9\p{Script=Greek}])[A-Za-z\p{Script=Greek}][A-Za-z0-9\p{Script=Greek}]*(?:[_^](?:\{[^{}\r\n]+\}|[A-Za-z0-9\p{Script=Greek}]+|\*))+/gu
+const TITLE_GREEK_STAR = /(?<!\*)\p{Script=Greek}\*{1,2}(?!\*)/gu
+const TITLE_GREEK_MATH = /\p{Script=Greek}+/gu
+const TITLE_INDEXED_VAR = /(?<![A-Za-z0-9])[A-Za-z][0-9]+(?![A-Za-z0-9])/gu
+
+/**
+ * Unicode Greek letters → standard LaTeX control words. OCR keeps the glyph
+ * (`φ`, `Φ`, `δ`), which KaTeX would otherwise typeset as a plain variable;
+ * the canonical commands give each letter its proper math-alphabet shape and
+ * spacing (`\varphi`, `\Phi`, `\delta`, `\varepsilon`, …).
+ */
+const TITLE_GREEK_TEX = new Map([
+  ['α', '\\alpha'], ['β', '\\beta'], ['γ', '\\gamma'], ['δ', '\\delta'],
+  ['ε', '\\varepsilon'], ['ϵ', '\\epsilon'], ['ζ', '\\zeta'], ['η', '\\eta'], ['θ', '\\theta'],
+  ['ϑ', '\\vartheta'], ['ι', '\\iota'], ['κ', '\\kappa'], ['ϰ', '\\varkappa'], ['λ', '\\lambda'],
+  ['μ', '\\mu'], ['ν', '\\nu'], ['ξ', '\\xi'], ['ο', 'o'], ['π', '\\pi'],
+  ['ϖ', '\\varpi'], ['ρ', '\\rho'], ['ϱ', '\\varrho'], ['ς', '\\varsigma'], ['σ', '\\sigma'],
+  ['τ', '\\tau'], ['υ', '\\upsilon'], ['ϕ', '\\phi'], ['φ', '\\varphi'], ['χ', '\\chi'],
+  ['ψ', '\\psi'], ['ω', '\\omega'],
+  ['Γ', '\\Gamma'], ['Δ', '\\Delta'], ['Θ', '\\Theta'], ['Λ', '\\Lambda'],
+  ['Ξ', '\\Xi'], ['Π', '\\Pi'], ['Σ', '\\Sigma'], ['Υ', '\\Upsilon'],
+  ['Φ', '\\Phi'], ['Ψ', '\\Psi'], ['Ω', '\\Omega'],
+])
+
+/** Character classes for {@link titleMathToTex}. */
+const TITLE_LATIN_CHAR = /^[A-Za-z]$/u
+const TITLE_GREEK_CHAR = /^\p{Script=Greek}$/u
+const TITLE_DIGIT_CHAR = /^[0-9]$/u
+const TITLE_SCRIPT_TOKEN = /^[A-Za-z0-9\p{Script=Greek}]+/u
+
+/**
+ * Turn one bare title-math run into TeX (the body; the caller adds `$…$`).
+ *
+ * The OCR source keeps math in plain text, so wrapping `φ(t,t0,x0)` in dollars
+ * is not enough: `x0`/`t0` would print as two variables and `Orb` as three
+ * italic letters. Here Greek letters become control words, a single letter
+ * followed by digits gets a real subscript (`x0` → `x_0`, `x12` → `x_{12}`),
+ * scripts keep their meaning (`φ_t` → `\varphi_t`, `x^2`, `x^{n+1}`), and a
+ * multi-letter function name called with parentheses becomes an upright
+ * operator (`Orb(x0)` → `\operatorname{Orb}(x_0)`).
+ * @param {string} source - one match selected by a TITLE_* math pattern.
+ * @returns {string} the TeX body, without `$` delimiters.
+ */
+function titleMathToTex(source) {
+  let out = ''
+  let index = 0
+  while (index < source.length) {
+    const char = source[index]
+    // A control sequence inside a bare run stays as written.
+    if (char === '\\') {
+      const token = /^\\(?:[A-Za-z]+|.)/u.exec(source.slice(index))?.[0] ?? char
+      out += token
+      index += token.length
+      continue
+    }
+    if (TITLE_GREEK_CHAR.test(char)) {
+      out += TITLE_GREEK_TEX.get(char) ?? char
+      index += 1
+      let digitsEnd = index
+      while (digitsEnd < source.length && TITLE_DIGIT_CHAR.test(source[digitsEnd])) digitsEnd += 1
+      if (digitsEnd > index) {
+        const digits = source.slice(index, digitsEnd)
+        out += digits.length > 1 ? `_{${digits}}` : `_${digits}`
+        index = digitsEnd
+      }
+      continue
+    }
+    if (TITLE_LATIN_CHAR.test(char)) {
+      let wordEnd = index
+      while (wordEnd < source.length && TITLE_LATIN_CHAR.test(source[wordEnd])) wordEnd += 1
+      const word = source.slice(index, wordEnd)
+      let digitsEnd = wordEnd
+      while (digitsEnd < source.length && TITLE_DIGIT_CHAR.test(source[digitsEnd])) digitsEnd += 1
+      const digits = source.slice(wordEnd, digitsEnd)
+      const after = source[digitsEnd] ?? ''
+      // `Orb(x0)`, `sin^2`, `Orb_2(x)`: a name, not a product of variables, so
+      // print it upright and keep its call parentheses as math delimiters.
+      if (word.length >= 2 && (after === '(' || after === '_' || after === '^')) {
+        out += `\\operatorname{${word}}`
+        if (digits !== '') out += digits.length > 1 ? `_{${digits}}` : `_${digits}`
+        index = digitsEnd
+        continue
+      }
+      out += word
+      if (digits !== '') {
+        out += word.length === 1 ? (digits.length > 1 ? `_{${digits}}` : `_${digits}`) : digits
+      }
+      index = digitsEnd
+      continue
+    }
+    if (char === '_' || char === '^') {
+      const marker = char
+      const cursor = index + 1
+      // `x^{n+1}`: convert the group's content, keep the braces.
+      if (source[cursor] === '{') {
+        let depth = 0
+        let end = cursor
+        for (; end < source.length; end += 1) {
+          if (source[end] === '{') depth += 1
+          else if (source[end] === '}') {
+            depth -= 1
+            if (depth === 0) break
+          }
+        }
+        if (end < source.length) {
+          out += `${marker}{${titleMathToTex(source.slice(cursor + 1, end))}}`
+          index = end + 1
+          continue
+        }
+      }
+      if (cursor < source.length && TITLE_GREEK_CHAR.test(source[cursor])) {
+        out += marker + titleMathToTex(source[cursor])
+        index = cursor + 1
+        continue
+      }
+      const token = TITLE_SCRIPT_TOKEN.exec(source.slice(cursor))?.[0] ?? ''
+      if (token !== '') {
+        out += marker + (token.length > 1 ? `{${titleMathToTex(token)}}` : titleMathToTex(token))
+        index = cursor + token.length
+        continue
+      }
+      out += marker + (source[cursor] ?? '')
+      index = cursor + 1
+      continue
+    }
+    out += char
+    index += 1
+  }
+  return out
+}
+
+/**
+ * Wrap only the plain-text (non-math) pieces of a title in `$…$`.
+ * @param {string} text - a title / short name.
+ * @param {RegExp} pattern - global pattern selecting one bare math shape.
+ * @param {(match: string) => string} [toTex] - TeX body for one match; identity by default.
+ * @returns {string} the title with that token shape wrapped as inline math.
+ */
+function wrapTitleMathTokens(text, pattern, toTex = match => match) {
+  return text.split(TITLE_MATH_SPAN).map((part, index) => {
+    if (index % 2 === 1 || part === '') return part
+    pattern.lastIndex = 0
+    return part.replace(pattern, match => `$${toTex(match)}$`)
+  }).join('')
+}
+
+/**
+ * Apply a plain-text transform only outside the existing math spans.
+ * @param {string} text - title text.
+ * @param {(part: string) => string} transform - transform for prose parts.
+ * @returns {string} the mixed text.
+ */
+function transformOutsideTitleMath(text, transform) {
+  return text.split(TITLE_MATH_SPAN).map((part, index) => (index % 2 === 1 ? part : transform(part))).join('')
+}
+
+/**
+ * Drop the OCR number stars from a title without touching existing TeX:
+ * `定理 5.2** Picard…` → `定理 5.2 Picard…`. A `*` inside `$…$` (
+ * `$^{*}$6.3.3`) is kept, as is a single `*` exercise number (`习题 6*`).
+ * @param {string} text - a title, entry name or card title.
+ * @returns {string} the title with number-attached star runs removed.
+ */
+function stripTitleStarsOutsideMath(text) {
+  return transformOutsideTitleMath(text, stripTitleNumberStars)
+}
+
+/**
+ * Normalize a title for display: clean OCR number stars, then give the bare
+ * math forms the OCR source kept as plain title text real TeX (`x0` →
+ * `$x_0$`, `Orb(x0)` → `$\operatorname{Orb}(x_0)$`, `δ*` → `$\delta^{*}$`).
+ * Existing `$…$` / `$$…$$` / `\(…\)` / `\[…\]` spans are preserved verbatim,
+ * so the function is idempotent.
+ * @param {unknown} value - a title, entry name or short card name.
+ * @returns {string} the normalized label.
+ */
+function ensureTitleMathDelimiters(value) {
+  let text = typeof value === 'string' ? value : ''
+  if (text === '') return ''
+  text = stripTitleStarsOutsideMath(text)
+  text = wrapTitleMathTokens(text, TITLE_FUNCTION_MATH, titleMathToTex)
+  text = wrapTitleMathTokens(text, TITLE_SCRIPT_MATH, titleMathToTex)
+  text = wrapTitleMathTokens(text, TITLE_GREEK_STAR, match => {
+    const stars = '*'.repeat(match.length - 1)
+    return `${TITLE_GREEK_TEX.get(match[0]) ?? match[0]}^{${stars}}`
+  })
+  text = wrapTitleMathTokens(text, TITLE_GREEK_MATH, titleMathToTex)
+  text = wrapTitleMathTokens(text, TITLE_INDEXED_VAR, titleMathToTex)
+  return text
+}
 
 /**
  * The label one 条目 prints: the book's own, plus the card's short name.
@@ -1005,7 +1207,10 @@ function blockLines(block) {
   // 2026-12-14 (片 H): a `walk` block carries its steps in a ```pdfdesk-walk
   // fence the same way, and a walk written before the fence keeps its paragraphs.
   const fence = type === 'check' ? quizFenceOf(block) : type === 'walk' ? walkFenceOf(block) : ''
-  pushText(lines, fence === '' ? record.text : fence)
+  // A chapter-level guide card reaches this renderer directly (without
+  // entryCallouts' quoted-guide path), so the transport label must be removed
+  // here too. The helper is idempotent; ordinary bodies are untouched.
+  pushText(lines, fence === '' ? (type === 'guide-card' ? stripGuideTextLabel(record.text) : record.text) : fence)
   return lines.length === 0 ? null : lines
 }
 
@@ -1097,7 +1302,8 @@ function cardNameOf(block) {
   const record = /** @type {Record<string, unknown>} */ (block)
   const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
   const name = oneLine(fields.name)
-  return name.length <= CARD_NAME_LIMIT ? name : name.slice(0, CARD_NAME_LIMIT).trim()
+  const kept = name.length <= CARD_NAME_LIMIT ? name : name.slice(0, CARD_NAME_LIMIT).trim()
+  return ensureTitleMathDelimiters(kept)
 }
 
 /**
@@ -1329,7 +1535,12 @@ function sectionMetadataOf(sections, index) {
  */
 function headlineOf(label, page, pruned, tag = '') {
   const parts = []
-  const text = oneLine(label).replaceAll('[', '［').replaceAll(']', '］')
+  // Keep square brackets inside formulas (`C[G]`, matrices) intact; only prose
+  // brackets are swapped for the fullwidth pair (existing behaviour).
+  const text = transformOutsideTitleMath(
+    oneLine(ensureTitleMathDelimiters(label)),
+    part => part.replaceAll('[', '［').replaceAll(']', '］'),
+  )
   if (text !== '') parts.push(text)
   if (page > 0) parts.push(`第 ${page} 页`)
   if (tag !== '') parts.push(tag)
@@ -2029,12 +2240,19 @@ function qaTitleOf(block) {
  * Render one block as a notes callout.
  * @param {object} block - a stored block.
  * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean, address: string, known: boolean }} context - item facts.
+ * @param {boolean} [allowLinkedExercise] - let an `exercise` block with a valid
+ *   product link render as its linked card (the per-problem card path only).
  * @returns {string} the callout Markdown, or '' when the block is empty.
  */
-function renderCallout(block, context) {
+function renderCallout(block, context, allowLinkedExercise = false) {
   // Retired block types print nothing (2026-12-14): a stored derivation or
   // exercise card disappears from the page without touching the notebook.
-  if (RETIRED_TYPES.has(textOf(block.type))) return ''
+  const type = textOf(block.type)
+  if (RETIRED_TYPES.has(type) && !(allowLinkedExercise && type === 'exercise' && blockLinkOf(block) !== '')) return ''
+  // An auto-created per-problem exercise card is a 习题 callout (not the old
+  // handout 「解」): its type follows the source entry like a guide card, while
+  // its linked-product title/body still come from the exercise block below.
+  const calloutType = allowLinkedExercise && type === 'exercise' ? 'guide-card' : type
   const body = blockLines(block)
   // A companion illustration is a note-level insert, not a book passage: it
   // carries its own caption and no page mark. The body is the Markdown image
@@ -2061,7 +2279,7 @@ function renderCallout(block, context) {
     return calloutMarkdown(textOf(block.type), { ...facts, label: qaTitle, page: 0 }, body === null ? [] : body, '')
   }
   return calloutMarkdown(
-    textOf(block.type),
+    calloutType,
     title === undefined ? facts : { ...facts, label: title },
     body === null ? [] : body,
     intentLabelOf(block),
@@ -2094,9 +2312,10 @@ function renderCallout(block, context) {
  * @param {((block: object) => boolean) | null} [keep] - optional block filter;
  *   a covered exercise address prints only the reader's own blocks (see
  *   {@link keepsExerciseReaderBlock}).
+ * @param {boolean} [allowLinkedExercise] - pass through to {@link renderCallout}.
  * @returns {string[]} the callouts.
  */
-function cardCallouts(card, context, view, output, hidden, keep = null) {
+function cardCallouts(card, context, view, output, hidden, keep = null, allowLinkedExercise = false) {
   const chunks = []
   const address = context.known === true && isNoteAddress(context.address) ? context.address : ''
   const hiddenIds = hidden(card)
@@ -2106,7 +2325,7 @@ function cardCallouts(card, context, view, output, hidden, keep = null) {
     const id = blockIdOf(block)
     const isHidden = id !== '' && hiddenIds.has(id)
     if (isHidden && view === 'polished') continue
-    const chunk = renderCallout(block, context)
+    const chunk = renderCallout(block, context, allowLinkedExercise)
     if (chunk === '') continue
     chunks.push(chunk)
     if (output !== null) {
@@ -2638,7 +2857,7 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
     // own line.
     pushText(body, exampleBodyOf(guides))
   } else if (quoted.length > 0) {
-    for (const block of quoted) pushText(body, /** @type {{ text?: unknown }} */ (block).text)
+    for (const block of quoted) pushText(body, stripGuideTextLabel(/** @type {{ text?: unknown }} */ (block).text))
   } else {
     if (usedConclusion) body.push(conclusion)
     else if (statement !== '') body.push(statement)
@@ -2928,11 +3147,113 @@ function layoutCards(cards, index) {
 }
 
 /**
+ * The parsed section start pages, corrected for a section heading OCR never saw
+ * (2026-12-17, 袁荣 c06 §6.2).
+ *
+ * `sections[].page` is the page of the first line the parser accepted as the
+ * section's heading. A printed book repeats its section title in the running
+ * header of later pages; when OCR loses the page that carries the real heading,
+ * the first running-header line becomes the section start instead. Everything
+ * printed between the previous section's last text and that header page then
+ * sits before the declared start and the page-only rule hands it to the
+ * previous section: c06's 定义 6.2–6.4 and 例 6.1 on p5 were filed under §6.1
+ * because §6.2's heading (p4) came back as `（本页无文本）` and its first text
+ * was the p6 running header `§6.2 Lyapunov稳定性`.
+ *
+ * A source record carries no heading provenance, so a start is moved only when
+ * the page layout makes the lost-heading reading the plausible one:
+ *  - the previous section's records immediately before the declared start `P`
+ *    are a detached band on the single page `P-1`, carrying at least two
+ *    numbered, non-exercise records — one of them numbered as this section
+ *    (equal to, or dotted under, the section's own number: `定义 6.2` on the
+ *    band page is the section-6.2 evidence);
+ *  - at least one page with no record separates that band from the previous
+ *    section's earlier records (the lost heading page is that gap).
+ * The whole band on `P-1` then moves to this section as one page, never record
+ * by record. Sections whose stored page is already the heading page — including
+ * sections that open on the same page as the previous section's tail — keep
+ * their stored pages exactly. Exercise records (`exr`) are not evidence here:
+ * their runs already have their own inheritance rule
+ * ({@link exerciseSectionIdsOf}). Real-library scan (2026-12-17): among all
+ * stored sources only 袁荣 c06 §6.2 meets these conditions; c05 §5.2, 卓里奇
+ * c17/c18, Serre and the rest keep their existing placement.
+ * @param {object[]} theorems - source theorem records, in document order.
+ * @param {object[]} sections - source sections, any order (sorted here like the
+ *   projection's own section order).
+ * @returns {object[]} the sections in document order; corrected sections are
+ *   shallow copies, so the stored source is never mutated.
+ */
+export function effectiveSectionsOf(theorems, sections) {
+  const ordered = (Array.isArray(sections) ? sections : [])
+    .filter(isRecord)
+    .map((section, position) => ({ section, position }))
+    .sort((left, right) => {
+      const order = sectionOrder(left.section, left.position) - sectionOrder(right.section, right.position)
+      if (order !== 0) return order
+      const leftPage = pageKey(left.section.page)
+      const rightPage = pageKey(right.section.page)
+      if (leftPage === rightPage) return 0
+      return leftPage < rightPage ? -1 : 1
+    })
+    .map(item => item.section)
+  if (ordered.length < 2) return ordered
+  // Only non-exercise records are evidence: an exercise run belongs to the
+  // section its printed block opened in, and that is decided elsewhere.
+  const records = (Array.isArray(theorems) ? theorems : []).filter(record => (
+    isRecord(record) && trimOf(record.kind) !== 'exr' && pageOf(record.page) > 0
+  ))
+  /** @type {Map<string, number>} */
+  const starts = new Map()
+  for (let index = 1; index < ordered.length; index += 1) {
+    const section = ordered[index]
+    const page = pageOf(section.page)
+    const sectionNumber = trimOf(section.number)
+    const previousStart = pageOf(ordered[index - 1].page)
+    if (sectionNumber === '' || page < 2 || previousStart === 0 || previousStart >= page) continue
+    const before = records.filter(record => {
+      const recordPage = pageOf(record.page)
+      return recordPage >= previousStart && recordPage < page
+    })
+    if (before.length === 0) continue
+    const band = before.filter(record => pageOf(record.page) === page - 1)
+    if (band.length === 0) continue
+    const earlier = before.filter(record => pageOf(record.page) < page - 1)
+    if (earlier.length === 0) continue
+    const earlierLast = earlier.reduce((latest, record) => Math.max(latest, pageOf(record.page)), 0)
+    // At least one page with no record lies between the previous section's
+    // earlier content and the band: the page that should have carried the heading.
+    if (page - 1 - earlierLast < 2) continue
+    // One stray unnumbered item is not enough: a missed section opening is a
+    // run of numbered statements printed together on that page.
+    const numbered = band.filter(record => trimOf(record.number) !== '')
+    if (numbered.length < 2) continue
+    // The band must also name this section: `6.2` / `6.2.x` under §6.2. A
+    // previous section's own tail (e.g. `定理 5.2` at the end of §5.1) does not
+    // count, which is what keeps ordinary page-tails in their own section.
+    const opened = band.some(record => {
+      const number = trimOf(record.number)
+      return number === sectionNumber || number.startsWith(`${sectionNumber}.`)
+    })
+    if (!opened) continue
+    const id = trimOf(section.id)
+    if (id !== '') starts.set(id, page - 1)
+  }
+  if (starts.size === 0) return ordered
+  return ordered.map(section => {
+    const start = starts.get(trimOf(section.id))
+    return start === undefined ? section : { ...section, page: start }
+  })
+}
+
+/**
  * The source section a page belongs to: the last section starting at or before
  * the page, in section order. The parser starts a new section at its heading,
  * so this reconstructs the chapter's containment without a stored section id.
+ * Callers that start from a stored `ChapterSource` pass the sections through
+ * {@link effectiveSectionsOf} first; the corrected page corrects every page
+ * lookup made here and in {@link sectionForTheorem}.
  * @param {number} page - 1-based page, 0 when unknown.
- * @param {object[]} sections - sections sorted by `order`.
+ * @param {object[]} sections - sections sorted by `order` (effective starts).
  * @returns {object | null} the section, or null.
  */
 function sectionForPage(page, sections) {
@@ -2959,7 +3280,8 @@ function sectionForPage(page, sections) {
  * section", so the Host groups problems with the very rule this projection
  * places a theorem by, never with a second copy of it.
  * @param {object} theorem - a source theorem.
- * @param {object[]} sections - sections sorted by `order`.
+ * @param {object[]} sections - sections sorted by `order`, ideally the copies
+ *   from {@link effectiveSectionsOf} so a lost heading page is already fixed.
  * @returns {object | null} the section, or null.
  */
 export function sectionForTheorem(theorem, sections) {
@@ -3054,12 +3376,18 @@ export function exerciseSectionOf(record, sections, previous, previousSection = 
  * One pass in the source's own order, so every caller — the address ownership,
  * the node placement and the Host's exercise groups — agrees on where a printed
  * block begins and ends. See {@link exerciseSectionOf} for why a printed block
- * must not be split by the page rule.
+ * must not be split by the page rule. The section starts are normalized through
+ * {@link effectiveSectionsOf} first, so exercise groups and the projection read
+ * the same page correction for a heading OCR lost.
  * @param {object[]} theorems - the source's theorem records, in document order.
  * @param {object[]} sections - source sections in document order.
  * @returns {Map<string, string>} address → its owning section's id.
  */
 export function exerciseSectionIdsOf(theorems, sections) {
+  // Correct a heading page OCR never saw before any exercise record is placed
+  // (see {@link effectiveSectionsOf}); exercise groups and the projection must
+  // read the very same effective starts.
+  const effective = effectiveSectionsOf(theorems, sections)
   /** @type {Map<string, string>} */
   const mapped = new Map()
   let previous = null
@@ -3067,7 +3395,7 @@ export function exerciseSectionIdsOf(theorems, sections) {
   for (const record of Array.isArray(theorems) ? theorems : []) {
     if (!isRecord(record)) continue
     if (trimOf(record.kind) !== 'exr') continue
-    const section = exerciseSectionOf(record, sections, previous, previousSection)
+    const section = exerciseSectionOf(record, effective, previous, previousSection)
     previous = record
     previousSection = section
     const id = trimOf(record.id)
@@ -3242,6 +3570,31 @@ function keepsExerciseReaderBlock(block) {
 }
 
 /**
+ * Whether one problem's auto-created exercise card is the link for this product.
+ * @param {object} block - a stored block.
+ * @param {string} stem - the exercise product stem.
+ * @returns {boolean} true for the linked exercise block of this product.
+ */
+function isExerciseProductBlock(block, stem) {
+  return blockTypeOf(block) === 'exercise' && blockLinkOf(block) === stem
+}
+
+/**
+ * Whether every problem of a covered group already carries its linked card.
+ * Only then does the page switch from the legacy one-row group card to one
+ * card per problem; an older notebook without those blocks keeps its old row.
+ * @param {{ stem: string, addresses: string[] }} group - the exercise plan's group.
+ * @param {object} layout - grouped cards.
+ * @returns {boolean} true when the per-problem cards are ready.
+ */
+function exerciseCardsReady(group, layout) {
+  if (!Array.isArray(group.addresses) || group.addresses.length === 0) return false
+  return group.addresses.every(address => (layout.theorem.get(address) ?? []).some(card => (
+    orderedBlocks(card).some(block => isExerciseProductBlock(block, group.stem))
+  )))
+}
+
+/**
  * Render one covered 习题 node: the group's one row, then the reader's own
  * blocks at this address.
  *
@@ -3263,7 +3616,13 @@ function keepsExerciseReaderBlock(block) {
  */
 function renderExerciseNode(node, group, plan, index, layout, view, output, hidden) {
   const chunks = []
-  if (plan !== null && !plan.emitted.has(group.stem)) {
+  // 2026-12-17: once an exercise HTML exists, every problem has its own linked
+  // `exercise` block (written by exercise-note-cards.js). In that state the
+  // group row is replaced by one card per problem: its title, the product link
+  // and the reader's own blocks; the normal whole-card action opens the page at
+  // this address. Legacy notebooks without those blocks keep the group row.
+  const expanded = exerciseCardsReady(group, layout)
+  if (!expanded && plan !== null && !plan.emitted.has(group.stem)) {
     plan.emitted.add(group.stem)
     chunks.push(exerciseGroupMarkdown(group))
     if (output !== null) {
@@ -3284,9 +3643,28 @@ function renderExerciseNode(node, group, plan, index, layout, view, output, hidd
   const theoremEntry = entryOf(index, node.theorem.id)
   if (theoremEntry !== null) {
     for (const card of layout.theorem.get(node.theorem.id) ?? []) {
+      const context = contextOf(card, theoremEntry, view)
+      if (!expanded) {
+        chunks.push(...cardCallouts(card, context, view, output, hidden, keepsExerciseReaderBlock))
+        continue
+      }
+      const before = output === null ? 0 : output.callouts.length
       chunks.push(...cardCallouts(
-        card, contextOf(card, theoremEntry, view), view, output, hidden, keepsExerciseReaderBlock,
+        card, context, view, output, hidden,
+        block => (isExerciseProductBlock(block, group.stem) ? true : keepsExerciseReaderBlock(block)),
+        true,
       ))
+      if (output !== null) {
+        for (const item of output.callouts.slice(before)) {
+          if (item.link === '') continue
+          const block = orderedBlocks(card).find(candidate => blockIdOf(candidate) === item.block)
+          const label = oneLine(isRecord(block) ? block.title : '') || LINK_TITLE
+          output.toc.push({ kind: 'card', label, anchor: `${ADDRESS_ANCHOR_PREFIX}${node.theorem.id}` })
+          // The linked problem card has no block-level 隐藏 control (and thus
+          // no stray eye in the footer); its block stays stored for sync.
+          item.block = ''
+        }
+      }
     }
   }
   if (node.proof !== null) chunks.push(...renderProofCards(node.proof, index, layout, view, output, hidden))
@@ -3555,7 +3933,9 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
  */
 function renderUnknown(card, view, output, hidden) {
   const address = trimOf(card.address)
-  const label = trimOf(card.title) || address
+  // An unknown-address card's stored title is its own fallback label; give it
+  // the same math / OCR-star normalization as a source-owned label.
+  const label = ensureTitleMathDelimiters(trimOf(card.title)) || address
   const kind = textOf(card.kind) || cardKindOf(address) || 'guide'
   const context = {
     label,
@@ -3659,6 +4039,134 @@ function buildNodes(index, layout, exercises = null, skeleton = false) {
 }
 
 /**
+ * The section one visible card is printed under, or null for a card the page
+ * leaves unplaced (an unknown address, or a step the projection never renders).
+ *
+ * This mirrors the placement rules of {@link sectionAddresses} and the node
+ * walk: section cards stay on their own heading, theorem-family cards use the
+ * theorem's section (including the exercise-run inheritance), proof/figure/table
+ * cards follow the theorem or page they belong to. It exists only for the
+ * chapter-home counts, so a proof card — which owns no address anchor — is
+ * still counted under its theorem's section.
+ * @param {object} entry - the card's entry in the source index.
+ * @param {string} address - the card's trimmed address.
+ * @param {object[]} sections - ordered source sections.
+ * @param {Map<string, string>} exerciseSections - exercise address → section id.
+ * @returns {object | null} the owning section.
+ */
+function coverSectionOf(entry, address, sections, exerciseSections) {
+  if (entry.family === 'section') {
+    const id = trimOf(entry.record?.id)
+    return sections.find(section => trimOf(section.id) === id) ?? null
+  }
+  if (entry.family === 'theorem') {
+    if (entry.kind === 'exercise') {
+      const id = exerciseSections.get(address) ?? ''
+      return id === '' ? sectionForTheorem(entry.record, sections) : sections.find(section => trimOf(section.id) === id) ?? null
+    }
+    return sectionForTheorem(entry.record, sections)
+  }
+  if (isRecord(entry.theorem)) return sectionForTheorem(entry.theorem, sections)
+  return sectionForPage(entry.page, sections)
+}
+
+/**
+ * The chapter-home model for one already-filtered card list.
+ *
+ * Every number here is measured from the cards this projection renders: a
+ * whole card is one 张卡片, blocks never inflate the count. The full view counts
+ * a pruned card because it still prints it (marked 已剪枝); polished never sees
+ * it. Keywords and the key formula deliberately skip pruned cards even in the
+ * full view, so material the reader hid is never promoted to the cover.
+ * @param {object[]} cards - renderable cards after the view filter.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object[]} sections - ordered source sections.
+ * @param {Map<string, { anchor: string, address: string, label: string }>} sectionMeta - rendered slugs.
+ * @returns {{ totalCards: number, sections: Array<{ number: string, title: string, count: number, anchor: string }>,
+ *   keywords: string[], formula: { tex: string, name: string, source: string } | null }} the cover data.
+ */
+function chapterCoverOf(cards, index, sections, sectionMeta) {
+  const exerciseSections = exerciseSectionIdsOf(index.theorems, sections)
+  const counts = new Map()
+  let totalCards = 0
+  for (const card of cards) {
+    if (!isRecord(card)) continue
+    const address = trimOf(card.address)
+    const entry = entryOf(index, address)
+    // A step is not a note on the page at all: layoutCards drops it, so it
+    // must not be counted as a card either. Unknown cards do render (under
+    // 未归类), so they count toward the chapter total.
+    if (entry !== null && NO_CARD_FAMILIES.has(entry.family)) continue
+    totalCards += 1
+    if (entry === null) continue
+    const section = coverSectionOf(entry, address, sections, exerciseSections)
+    const id = section === null ? '' : trimOf(section.id)
+    if (id !== '') counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+
+  const coverSections = []
+  for (const section of sections) {
+    const id = trimOf(section.id)
+    const count = counts.get(id) ?? 0
+    const number = trimOf(section.number)
+    const meta = sectionMeta.get(id)
+    // Keep the source section's own title here (not the index's printed
+    // `§N …` form); normalize its bare math the same way as the index does so
+    // cover/reader labels render with KaTeX too.
+    const title = ensureTitleMathDelimiters(trimOf(section.title)) || trimOf(entryOf(index, id)?.title) || ''
+    // The parser records the chapter title itself as an unnumbered first
+    // section. It is not a 小节; list it only when cards really live there
+    // (e.g. an unnumbered introduction with notes), never as an empty row
+    // repeating the hero title.
+    if (number === '' && count === 0) continue
+    coverSections.push({
+      number,
+      title: title || number || (meta === undefined ? '' : meta.label),
+      count,
+      anchor: meta === undefined ? '' : meta.anchor,
+    })
+  }
+
+  const keywords = []
+  const seenNames = new Set()
+  for (const card of cards) {
+    if (!isRecord(card) || isPruned(card)) continue
+    const entry = entryOf(index, trimOf(card.address))
+    if (entry !== null && NO_CARD_FAMILIES.has(entry.family)) continue
+    for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+      if (!isRecord(block) || block.type !== 'guide-card' || !isRecord(block.fields)) continue
+      const name = ensureTitleMathDelimiters(oneLine(block.fields.name))
+      if (name === '' || seenNames.has(name)) continue
+      seenNames.add(name)
+      keywords.push(name)
+      if (keywords.length >= 6) break
+    }
+    if (keywords.length >= 6) break
+  }
+
+  let formula = null
+  for (const card of cards) {
+    if (!isRecord(card) || isPruned(card)) continue
+    const address = trimOf(card.address)
+    const entry = entryOf(index, address)
+    if (entry !== null && NO_CARD_FAMILIES.has(entry.family)) continue
+    for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+      if (!isRecord(block) || block.type !== 'guide-card') continue
+      const match = /\$\$([\s\S]*?)\$\$/u.exec(textOf(block.text))
+      const tex = match === null ? '' : match[1].trim()
+      if (tex === '') continue
+      const name = isRecord(block.fields) ? ensureTitleMathDelimiters(oneLine(block.fields.name)) : ''
+      const source = ensureTitleMathDelimiters(oneLine(entry === null ? card.title : entry.title))
+      formula = { tex, name, source }
+      break
+    }
+    if (formula !== null) break
+  }
+
+  return { totalCards, sections: coverSections, keywords, formula }
+}
+
+/**
  * Project one chapter's notebook as Markdown in book order, plus one anchor
  * descriptor per rendered callout.
  *
@@ -3745,9 +4253,21 @@ function buildNodes(index, layout, exercises = null, skeleton = false) {
  *   skeleton?: boolean,
  *   pendingAnswers?: Array<{ action: 'walk' | 'check', address: string }> }
  *   | 'full' | 'polished'} [options] - the view and the chapter's produced exercise pages.
+ * `cover` is the saved note page's chapter-home data (2026-12-17). It is built
+ * from the same renderable cards and the same section placement as the
+ * document, so its counts never drift from the cards the page actually shows:
+ * `totalCards` is the number of renderable cards in this view (a whole pruned
+ * card is included only in `full`), `sections` is in document order and carries
+ * the printed number, title and heading slug, `keywords` is up to six distinct
+ * `fields.name` short names in first-seen order, and `formula` is the first
+ * complete display `$$…$$` in a guide-card with its real card title and short
+ * name as provenance. Absent fields stay absent — nothing is invented. The
+ * object is `null` on the fixed empty state.
  * @returns {{ markdown: string, callouts: CalloutDescriptor[],
  *   toc: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>,
- *   sections: Array<{ anchor: string, address: string, label: string }> }}
+ *   sections: Array<{ anchor: string, address: string, label: string }>,
+ *   cover: { totalCards: number, sections: Array<{ number: string, title: string, count: number, anchor: string }>,
+ *     keywords: string[], formula: { tex: string, name: string, source: string } | null } | null }}
  *   the projection, its anchors, its TOC and every section's heading slug.
  */
 export function projectNoteDocument(notebook, source, options = {}) {
@@ -3764,6 +4284,15 @@ export function projectNoteDocument(notebook, source, options = {}) {
   // index: they are a status card, not content (2026-12-14, 片 E).
   const pending = pendingPlanOf(options)
   const index = buildNoteIndex(source)
+  // OCR title lines keep φ(t,t0,x0), φ_t, δ … as plain text. Normalize the
+  // printed index title once (never the stored source) so every consumer —
+  // Markdown headings/cards, explicit TOC, cover index, reader nav/next — sees
+  // the same delimited math.
+  for (const entry of index.byAddress.values()) {
+    if (isRecord(entry) && typeof entry.title === 'string' && entry.title !== '') {
+      entry.title = ensureTitleMathDelimiters(entry.title)
+    }
+  }
   // The page's printed words follow the book, not the UI: an English chapter
   // lists `Theorem 2.1` in its cards and its TOC, a Chinese one keeps 定理.
   localizeIndexTitles(index, noteDocumentLang(source))
@@ -3783,7 +4312,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   // An empty notebook is the fixed empty state only when the source has no
   // section to list: a chapter with sections always answers with its skeleton.
   if (cards.length === 0 && (!skeleton || index.sections.length === 0)) {
-    return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [], sections: [] }
+    return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [], sections: [], cover: null }
   }
   // A covered address is represented by its group's one row, so it must never
   // get the invisible anchor a content-less section address would receive.
@@ -3800,8 +4329,12 @@ export function projectNoteDocument(notebook, source, options = {}) {
     if (leftPage === rightPage) return 0
     return leftPage < rightPage ? -1 : 1
   })
-  const sections = orderedSections.map(item => item.section)
+  // 2026-12-17: a section heading OCR lost leaves `section.page` on the first
+  // running-header page; pull its detached page back before any caller below
+  // uses section starts (see {@link effectiveSectionsOf}).
+  const sections = effectiveSectionsOf(index.theorems, orderedSections.map(item => item.section))
   const sectionMeta = sectionMetadataOf(sections, index)
+  const cover = chapterCoverOf(cards, index, sections, sectionMeta)
 
   const { nodes } = buildNodes(index, layout, exercises.byAddress, skeleton)
   const owned = sectionAddresses(index, sections)
@@ -3872,6 +4405,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
     callouts: output.callouts,
     toc: tocEntriesOf(output.toc),
     sections: [...sectionMeta.values()],
+    cover,
   }
 }
 
@@ -3891,3 +4425,5 @@ export function projectNoteDocument(notebook, source, options = {}) {
 export function projectNoteMarkdown(notebook, source, options = {}) {
   return projectNoteDocument(notebook, source, options).markdown
 }
+
+export { ensureTitleMathDelimiters }

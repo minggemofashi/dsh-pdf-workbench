@@ -470,7 +470,40 @@ ok('the stage renders accumulated cards through note-preview',
   stageText.includes('postNotePreview(bookId, code, cards)') && stageText.includes('h(NoteViewFrame'), true)
 ok('the stage hands the shell palette to both note frames',
   stageText.includes('const dark = useThemeDark()')
-  && (stageText.match(/fill,\s*\n\s*dark,/gu) ?? []).length === 2, stageText.slice(0, 500))
+  && (stageText.match(/fill: fill \|\| fullColumn \|\| integrated,\s*\n\s*dark,/gu) ?? []).length === 2, stageText.slice(0, 500))
+ok('a ready reader-shell page is integrated in both layouts: full bleed, no old bar/footer, its own page carries the controls',
+  stageText.includes('const fullColumn = props.fullColumn === true')
+  && stageText.includes("const readerShell = page.state === 'ready' && typeof page.html === 'string'")
+  && stageText.includes("&& page.html.includes('data-pdfdesk-reader')")
+  && stageText.includes("const integrated = (readerShell || (hadShell && page.state === 'loading'))")
+  && stageText.includes("&& (mode === 'saved' || mode === 'task')")
+  && /style: integrated\s*\n\s*\? \{ \.\.\.STAGE_FILL_STYLE, gap: '0px', padding: '0px' \}/u.test(stageText)
+  && stageText.includes("integrated ? null : h('div', { className: 'md-note-stage-bar'")
+  && stageText.includes("integrated ? null : h('div', { className: 'md-settings-actions md-note-stage-footer'")
+  && stageText.includes("'data-integrated': integrated ? 'true' : undefined")
+  && !stageText.includes('const immersive = fullColumn'))
+ok('the stage syncs host controls + manage state into the page and accepts its view/gallery/process/manage intents',
+  stageText.includes("type: 'pdfdesk:note-host'") && stageText.includes('full: integrated === true,')
+  && stageText.includes('layout: fullColumn ? \'column\' : \'pane\'')
+  && stageText.includes('manage: typeof hostManage') && stageText.includes('const hostManage = {')
+  && stageText.includes("message.type === 'pdfdesk:note-view'")
+  && stageText.includes("data.type === 'pdfdesk:note-host-action'")
+  && ['organize', 'delete', 'fill-empty', 'fill-coverage', 'rebuild', 'summary-retry'].every(action => stageText.includes(`action === '${action}'`))
+  && stageText.includes('runNotebookAction(') && stageText.includes('fillEmpty()') && stageText.includes('fillCoverage()')
+  && stageText.includes('setView(message.view)') && stageText.includes('setProcessOpen(true)'))
+ok('a running task keeps the note HTML mounted and sends phase/target/progress into the page instead of replacing it',
+  stageText.includes("(mode === 'task' && page.state === 'ready')")
+  && stageText.includes("type: 'pdfdesk:note-task'")
+  && stageText.includes('scope:') && stageText.includes('sectionTitle:')
+  && stageText.includes("data.type !== 'pdfdesk:note-task-action'")
+  && stageText.includes('resumeDraft(task)'))
+ok('the immersive stage itself cannot scroll around the first-screen iframe',
+  stageText.includes("style: integrated ? { ...STAGE_BODY_STYLE, overflowY: 'hidden' } : STAGE_BODY_STYLE"))
+ok('only the single-column call site marks fullColumn; the split stage is integrated by its reader-shell page, not by fullColumn',
+  (viewText.match(/fullColumn: true/gu) ?? []).length === 0
+  && readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8').includes('fullColumn: true')
+  && readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8').includes('props.immersiveNote === true')
+  && !readFileSync(new URL('../src/client/features/workspace/split.js', import.meta.url), 'utf8').includes('fullColumn'))
 ok('the stage renders every Host status',
   ['noteStarting', 'noteWaiting', 'noteRunning', 'noteDone', 'noteFailed']
     .every(key => stageText.includes(`format('${key}')`)), true)
@@ -652,9 +685,10 @@ ok('the side row keeps the right column on the notes panel',
 // the notebook beside the document in the *other* half, while the pane's `＋`
 // menu keeps it in its own strip (the lead asked for only these two patterns
 // to follow the other-half semantics).
-ok('the page hands the reader bar the same notebook opener it gives the strip',
-  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length >= 2,
-  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length)
+ok('the tab strip keeps the beside-document opener while the reader bar enters the whole-column notes page',
+  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length >= 1
+  && paneText.includes('onOpenNotebook: () => openNotebookFull()')
+  && paneText.includes('const openNotebookFull = () =>'))
 ok('the split pane threads its opener through the side viewer',
   splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
 ok('both notebook stages read the store instead of taking task props',

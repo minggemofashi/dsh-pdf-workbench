@@ -28,7 +28,7 @@ globalThis.window = {
   clearTimeout() {},
 }
 
-const { shelfView } = await import('../src/client/features/shelf/view.js')
+const { shelfView, reorderTopOrder, displayTopOrder } = await import('../src/client/features/shelf/view.js')
 const { Shelf } = await import('../src/client/features/shelf/shelf.js')
 const { bindLocale, en, zh } = await import('../src/client/shared/locale.js')
 
@@ -126,6 +126,23 @@ const one = viewOf([{ id: 'B', title: 'B', author: '', whole: true, loose: true,
 const oneHtml = render(propsOf(one, { showWhole: true }))
 ok('a visible shelf renders its grid', oneHtml.includes('md-grid'))
 ok('the grid still ends with the import card', oneHtml.includes('md-card-add'))
+const generalHtml = render(propsOf(one, { showWhole: true, onOpenGeneral: () => {} }))
+ok('the main shelf renders the general-conversation tile with the heat-map paper cover and its chat subtitle',
+  generalHtml.includes('md-card md-gen-shelf-tile') && generalHtml.includes('md-cover') && generalHtml.includes('md-cover-rule')
+    && generalHtml.includes('通用会话') && generalHtml.includes('与书库自由聊'))
+ok('the general tile joins top-card dragging but is not a book-drop shelf or deletable collection',
+  generalHtml.includes('data-top-id="__general"') && !generalHtml.includes('data-shelf-id="__general"'))
+ok('a legacy saved top-card order places general right beside the heat map; explicit/new orders are preserved',
+  displayTopOrder(['heatmap', 'shelf-a', 'hidden']).join('|') === 'heatmap|__general|shelf-a|hidden'
+    && displayTopOrder(['shelf-a', 'heatmap', 'shelf-b']).join('|') === 'shelf-a|heatmap|__general|shelf-b'
+    && displayTopOrder(['shelf-a', 'hidden']).join('|') === '__general|shelf-a|hidden'
+    && displayTopOrder(['__general', 'heatmap', 'shelf-a']).join('|') === '__general|heatmap|shelf-a'
+    && displayTopOrder([]).length === 0)
+ok('the shared top-card reorder helper can move the general tile anywhere and preserves every other item',
+  reorderTopOrder(['heatmap', '__general', 'shelf-a'], '__general', null).join('|') === 'heatmap|shelf-a|__general'
+    && reorderTopOrder(['heatmap', '__general', 'shelf-a'], '__general', 'shelf-a').join('|') === 'heatmap|__general|shelf-a'
+    && reorderTopOrder(['heatmap', '__general', 'shelf-a'], 'shelf-a', 'heatmap').join('|') === 'shelf-a|heatmap|__general'
+    && reorderTopOrder(['heatmap', '__general', 'shelf-a'], '__general', 'heatmap').join('|') === '__general|heatmap|shelf-a')
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

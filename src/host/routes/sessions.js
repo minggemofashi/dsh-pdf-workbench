@@ -101,8 +101,12 @@ export function createSessionRoutes(context) {
             output: Math.max(0, Number(status.usage.output) || 0),
             total: Math.max(0, Number(status.usage.total) || 0),
             cacheRead: Math.max(0, Number(status.usage.cacheRead) || 0),
+            cacheWrite: Math.max(0, Number(status.usage.cacheWrite) || 0),
           }
           : null
+        const statusTurns = status !== null && status !== undefined && Number.isFinite(Number(status.turns))
+          ? Math.max(0, Math.floor(Number(status.turns)))
+          : 0
         const statusSteps = status !== null && status !== undefined && Number.isFinite(Number(status.steps))
           ? Math.max(0, Math.floor(Number(status.steps)))
           : 0
@@ -120,6 +124,7 @@ export function createSessionRoutes(context) {
             source: reading.source,
           },
           usage: statusUsage,
+          turns: statusTurns,
           steps: statusSteps,
           tokPerSec: statusRate,
         })

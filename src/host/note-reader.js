@@ -1,0 +1,1294 @@
+/**
+ * The saved note page's reading shell (2026-12-17): 一页一节 + 连读 + 目录.
+ *
+ * The approved structure proposal keeps the existing card stream inside each
+ * section and changes only how the saved document is navigated. This module is
+ * a pure post-processor for the rendered note body: it wraps each existing
+ * `<h2 id="…">` section in a chapter section, builds a directory from the same
+ * projection metadata the cover uses, adds previous/next continuation links,
+ * and ships one small in-page script for 按节 / 连读 and the narrow drawer.
+ *
+ * Nothing is regenerated or rewritten: every card, formula, action button,
+ * bridge attribute and its generated HTML stays exactly as the renderer made
+ * it. Only wrappers and new navigation chrome are added. The default is
+ * 「按节」 with the first section visible; 「连读」 shows all sections in the same
+ * continuous flow and the directory becomes an anchor list. All sections are
+ * restored for print, while the cover and the reading chrome are hidden.
+ *
+ * @module dsh-pdf-workbench/note-reader
+ */
+import { NOTE_READER_THEME_CSS } from './note-reader-theme.js'
+
+/** Small HTML escape for labels this module adds (same rule as the renderer). */
+function escapeReaderHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/gu, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char])
+}
+
+/** Decode the handful of entities a heading label can carry. */
+function decodeReaderLabel(value) {
+  return String(value ?? '')
+    .replace(/&nbsp;/gu, ' ')
+    .replace(/&lt;/gu, '<')
+    .replace(/&gt;/gu, '>')
+    .replace(/&quot;/gu, '"')
+    .replace(/&#39;/gu, "'")
+    .replace(/&amp;/gu, '&')
+}
+
+/** Plain text of one heading, dropping its action button and any markup. */
+function headingPlainText(inner) {
+  return decodeReaderLabel(String(inner ?? '')
+    .replace(/<button[\s\S]*?<\/button>/gu, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gu, ' ')
+    .replace(/<[^>]+>/gu, ' '))
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+/** A section's visible label for next/previous navigation. */
+function sectionTitleOf(entry) {
+  return entry.number === '' ? entry.title : `${entry.number} ${entry.title}`
+}
+
+/**
+ * Index the projected explicit TOC into its level-1 sections and level-2
+ * entries. The projection already balanced levels; a malformed item is skipped.
+ * @param {unknown} toc - `projected.toc`.
+ * @returns {Map<string, Array<{ label: string, anchor: string }>>} anchor → subentries.
+ */
+function readerSubtoc(toc) {
+  const groups = new Map()
+  let current = ''
+  if (!Array.isArray(toc)) return groups
+  for (const item of toc) {
+    if (item === null || typeof item !== 'object') continue
+    if (item.level === 1) {
+      current = typeof item.anchor === 'string' ? item.anchor : ''
+      if (current !== '' && !groups.has(current)) groups.set(current, [])
+      continue
+    }
+    if (item.level !== 2 || current === '') continue
+    const label = typeof item.label === 'string' ? item.label.trim() : ''
+    const anchor = typeof item.anchor === 'string' ? item.anchor : ''
+    if (label === '' || anchor === '') continue
+    const list = groups.get(current)
+    if (list !== undefined) list.push({ label, anchor })
+  }
+  return groups
+}
+
+/**
+ * The host page's overflow menu, shared by the reading bar and the cover.
+ *
+ * It lives outside both `.pdfdesk-ww` and the reading article (the cover is
+ * inserted before the article by `html-render.js`), so the one popover stays
+ * reachable on the home first-screen and on the reading view. The page script
+ * only toggles its items; every item maps to an existing host action, never a
+ * new capability. The HTML is static so the no-script page keeps readable
+ * markup and the Node tests can pin the action names.
+ * @returns {string} the menu shell; hidden until the host opens it.
+ */
+function noteHostMenuHtml() {
+  return `<div class="pdfdesk-host-menu" data-reader-host-menu role="dialog" aria-label="笔记操作" hidden>
+  <div class="pdfdesk-host-menu-head"><span class="pdfdesk-host-menu-title">笔记操作</span><button type="button" data-tip="关闭笔记操作菜单" class="pdfdesk-host-menu-close" data-reader-menu-close aria-label="关闭菜单">×</button></div>
+  <div class="pdfdesk-host-menu-group" data-host-menu-view>
+    <span class="pdfdesk-host-menu-label">笔记范围</span>
+    <div class="pdfdesk-host-menu-seg" role="group" aria-label="笔记范围">
+      <button type="button" data-tip="显示整章笔记，包括被隐藏或删除的卡片" data-reader-view="full" aria-pressed="true">全部</button>
+      <button type="button" data-tip="只显示保留下来的卡片，不显示被隐藏或删除的内容" data-reader-view="polished" aria-pressed="false">节选</button>
+    </div>
+  </div>
+  <div class="pdfdesk-host-menu-group">
+    <span class="pdfdesk-host-menu-label">页面</span>
+    <button type="button" data-tip="打开本章插图图库，集中查看插图" data-reader-menu-action="gallery" hidden>本章图库</button>
+    <button type="button" data-tip="查看本次生成的阶段、思考与工具记录" data-reader-menu-action="process" hidden disabled>生成过程</button>
+    <button type="button" data-tip="打印当前笔记（按节也会展开全部小节）" data-reader-menu-action="print">打印</button>
+  </div>
+  <div class="pdfdesk-host-menu-group">
+    <span class="pdfdesk-host-menu-label">笔记管理</span>
+    <button type="button" data-tip="整理现有卡片：卡内按类型归类、去掉重复内容，不调用模型" data-reader-menu-action="organize">整理本章笔记</button>
+    <button type="button" data-tip="为还没有正文的卡片补写内容，不生成习题" data-reader-menu-action="fill-empty" disabled>补齐空卡</button>
+    <button type="button" data-tip="只补本轮生成时遗漏的条目" data-reader-menu-action="fill-coverage" hidden>补齐缺的</button>
+    <button type="button" data-tip="重写本章已有卡片的内容，不新增未生成的条目" data-reader-menu-action="rebuild" hidden>重建</button>
+    <button type="button" data-tip="删除本章全部导读笔记卡片（答疑、习题等保留），不可撤销" class="is-danger" data-reader-menu-action="delete">删除笔记</button>
+  </div>
+  <div class="pdfdesk-host-menu-group" data-host-menu-run hidden>
+    <span class="pdfdesk-host-menu-label">本次生成</span>
+    <p class="pdfdesk-host-menu-note" data-host-warnings hidden></p>
+    <div class="pdfdesk-host-menu-usage" data-host-usage hidden></div>
+    <p class="pdfdesk-host-menu-error" data-host-error role="alert" hidden></p>
+    <p class="pdfdesk-host-menu-busy" data-host-busy role="status" hidden></p>
+  </div>
+</div>`
+}
+
+/**
+ * Wrap the existing note body in the reading shell.
+ * @param {string} bodyHtml - the rendered body after section actions and page actions were injected.
+ * @param {{ cover?: object, toc?: unknown[], sections?: unknown[] }} model - the same projection's cover data, explicit TOC and source section list.
+ * @param {(label: string) => string} [labelHtml] - safe plain-title renderer with KaTeX; defaults to HTML escaping.
+ * @returns {{ body: string, css: string, script: string } | null} the wrapped body, or null when there is no section to page.
+ */
+function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) {
+  const html = typeof bodyHtml === 'string' ? bodyHtml : ''
+  if (html === '' || html.includes('data-pdfdesk-reader')) return null
+  const renderLabel = typeof labelHtml === 'function' ? labelHtml : escapeReaderHtml
+  const cover = model !== null && typeof model === 'object' && model.cover !== null && typeof model.cover === 'object'
+    ? model.cover : {}
+  const view = model !== null && typeof model === 'object' && model.view === 'polished' ? 'polished' : 'full'
+  const rows = Array.isArray(cover.sections) ? cover.sections : []
+  const toc = Array.isArray(model.toc) ? model.toc : []
+  const sourceSections = Array.isArray(model.sections) ? model.sections : []
+  const rowByAnchor = new Map(rows.filter(row => row !== null && typeof row === 'object' && typeof row.anchor === 'string').map(row => [row.anchor, row]))
+  const sourceAnchors = new Set(sourceSections.filter(item => item !== null && typeof item === 'object' && typeof item.anchor === 'string').map(item => item.anchor))
+  const subtoc = readerSubtoc(toc)
+
+  /** Every top-level h2 heading in the note body, with its exact spans. */
+  const headings = []
+  const open = /<h2 id="([^"]+)"[^>]*>/gu
+  let match
+  while ((match = open.exec(html)) !== null) {
+    const close = html.indexOf('</h2>', open.lastIndex)
+    if (close < 0) continue
+    headings.push({
+      anchor: decodeReaderLabel(match[1]).replace(/&amp;/gu, '&'),
+      start: match.index,
+      openEnd: open.lastIndex,
+      inner: html.slice(open.lastIndex, close),
+      end: close + '</h2>'.length,
+    })
+  }
+  if (headings.length === 0) return null
+
+  const knownRows = rows.reduce((sum, row) => sum + (Number.isFinite(Number(row?.count)) ? Number(row.count) : 0), 0)
+  const extraCount = Math.max(0, (Number.isFinite(Number(cover.totalCards)) ? Number(cover.totalCards) : 0) - knownRows)
+  let extraAssigned = false
+
+  const entries = headings.map((heading, documentIndex) => {
+    const row = rowByAnchor.get(heading.anchor) ?? null
+    if (row !== null) {
+      return {
+        ...heading,
+        documentIndex,
+        aux: false,
+        number: typeof row.number === 'string' ? row.number.trim() : '',
+        title: typeof row.title === 'string' ? row.title.trim() : headingPlainText(heading.inner),
+        count: Number.isFinite(Number(row.count)) ? Number(row.count) : 0,
+      }
+    }
+    if (sourceAnchors.has(heading.anchor)) {
+      // The parser turns the chapter title itself into an unnumbered first
+      // section. With no cards it is not a 小节; it stays in the DOM (so old
+      // deep links still exist) but not in the directory or the printed flow.
+      return {
+        ...heading,
+        documentIndex,
+        aux: true,
+        number: '',
+        title: headingPlainText(heading.inner),
+        count: 0,
+      }
+    }
+    const extra = !extraAssigned ? extraCount : 0
+    extraAssigned = true
+    return {
+      ...heading,
+      documentIndex,
+      aux: false,
+      number: '',
+      title: headingPlainText(heading.inner) || '未归类',
+      count: extra,
+    }
+  })
+  const visible = entries.filter(entry => !entry.aux)
+  if (visible.length === 0) return null
+  const visibleIndex = new Map(visible.map((entry, index) => [entry, index]))
+  const preamble = html.slice(0, headings[0].start)
+  const pieces = []
+  for (let index = 0; index < headings.length; index += 1) {
+    const heading = headings[index]
+    const end = index + 1 < headings.length ? headings[index + 1].start : html.length
+    const inner = html.slice(heading.start, end).trimEnd()
+    const entry = entries[index]
+    if (entry.aux) {
+      pieces.push(`<section class="pdfdesk-reading-section is-aux" data-pdfdesk-section="${escapeReaderHtml(entry.anchor)}" aria-hidden="true" inert>\n${inner}\n</section>`)
+      continue
+    }
+    const indexVisible = visibleIndex.get(entry)
+    const current = indexVisible === 0
+    const next = indexVisible + 1 < visible.length ? visible[indexVisible + 1] : null
+    const nextHtml = next === null
+      ? `<a class="pdfdesk-reading-next pdfdesk-reading-next--end" href="#pdfdesk-cover" data-reader-action="home"><span class="pdfdesk-reading-next-label">本章读完</span><span class="pdfdesk-reading-next-go">回到卷首</span></a>`
+      : `<a class="pdfdesk-reading-next" href="#${escapeReaderHtml(next.anchor)}" data-reader-goto="${escapeReaderHtml(next.anchor)}"><span class="pdfdesk-reading-next-label">下一节 <strong>${renderLabel(sectionTitleOf(next))}</strong></span><span class="pdfdesk-reading-next-go">继续阅读</span></a>`
+    pieces.push(`<section class="pdfdesk-reading-section${current ? ' is-current' : ' is-off'}" data-pdfdesk-section="${escapeReaderHtml(entry.anchor)}" data-reader-index="${indexVisible}">\n${inner}\n${nextHtml}\n</section>`)
+  }
+
+  const items = visible.map((entry, index) => {
+    const subs = subtoc.get(entry.anchor) ?? []
+    const subHtml = subs.length === 0 ? '' : `<ol class="pdfdesk-reader-nav-sub">${subs.map(sub => `<li><button type="button" data-reader-jump="${escapeReaderHtml(sub.anchor)}">${renderLabel(sub.label)}</button></li>`).join('')}</ol>`
+    const no = entry.number === '' ? '' : `<span class="pdfdesk-reader-nav-no">§${escapeReaderHtml(entry.number)}</span>`
+    return `<li class="pdfdesk-reader-nav-item${index === 0 ? ' is-current' : ''}" data-reader-nav-index="${index}">
+      <a class="pdfdesk-reader-nav-link" href="#${escapeReaderHtml(entry.anchor)}" data-reader-goto="${escapeReaderHtml(entry.anchor)}"${index === 0 ? ' aria-current="location"' : ''}>
+        ${no}<span class="pdfdesk-reader-nav-name">${renderLabel(entry.title)}</span><span class="pdfdesk-reader-nav-count">${entry.count} 张卡片</span>
+      </a>${subHtml}
+    </li>`
+  }).join('\n')
+
+  const reading = `<div class="pdfdesk-reader" data-pdfdesk-reader data-reader-mode="section" data-reader-nav="closed" data-note-view="${view}" data-note-host="compact">
+  <div class="pdfdesk-reader-bar" data-reader-bar>
+    <div class="pdfdesk-reader-bar-left">
+      <button type="button" data-tip="打开或收起本章目录" class="pdfdesk-reader-drawer-toggle" data-reader-action="nav" aria-controls="pdfdesk-reader-nav" aria-expanded="false">目录</button>
+      <button type="button" data-tip="卷首页：回到章首封面" class="pdfdesk-reader-home" data-reader-action="home"><span aria-hidden="true">←</span> 卷首页</button>
+    </div>
+    <span class="pdfdesk-reader-position" data-reader-position aria-live="polite">第 1 / ${visible.length} 节</span>
+    <div class="pdfdesk-reader-tools">
+      <div class="pdfdesk-reader-doc" data-reader-doc-controls role="group" aria-label="笔记范围" hidden>
+        <button type="button" data-tip="显示整章笔记，包括被隐藏或删除的卡片" data-reader-view="full" aria-pressed="${view === 'full' ? 'true' : 'false'}">全部</button>
+        <button type="button" data-tip="只显示保留下来的卡片，不显示被隐藏或删除的内容" data-reader-view="polished" aria-pressed="${view === 'polished' ? 'true' : 'false'}">节选</button>
+      </div>
+      <div class="pdfdesk-reader-mode" role="group" aria-label="阅读方式">
+        <button type="button" data-tip="一次只读一节，目录跟随当前节" data-reader-mode="section" aria-pressed="true">按节</button>
+        <button type="button" data-tip="全章各节连成一篇连续滚动" data-reader-mode="flow" aria-pressed="false">连读</button>
+      </div>
+      <button type="button" class="pdfdesk-reader-menu-toggle" data-reader-menu-toggle aria-haspopup="dialog" aria-expanded="false" data-tip="打开笔记操作菜单：视图、图库、打印和管理" aria-label="笔记操作" title="笔记操作" hidden>⋯</button>
+    </div>
+  </div>
+  <div class="pdfdesk-reader-grid">
+    <aside class="pdfdesk-reader-nav" id="pdfdesk-reader-nav" data-reader-nav-panel aria-label="本章目录">
+      <div class="pdfdesk-reader-nav-head">
+        <span class="pdfdesk-reader-nav-title">本章目录</span><span class="pdfdesk-reader-nav-total">${visible.length} 节</span>
+        <button type="button" data-tip="关闭本章目录" class="pdfdesk-reader-nav-close" data-reader-action="close-nav" aria-label="关闭目录">×</button>
+      </div>
+      <p class="pdfdesk-reader-nav-hint">当前节展开小条目；其他节折叠</p>
+      <ol class="pdfdesk-reader-nav-list">
+${items}
+      </ol>
+      <p class="pdfdesk-reader-nav-foot">目录只承担定位，不抢正文注意力</p>
+    </aside>
+    <div class="pdfdesk-reader-veil" data-reader-action="close-nav" aria-hidden="true"></div>
+    <main class="pdfdesk-reader-main">
+      <div class="pdfdesk-reader-preamble">${preamble}</div>
+${pieces.join('\n')}
+    </main>
+  </div>
+</div>`
+
+  return { body: `${reading}\n`, css: `${NOTE_READER_CSS}\n${NOTE_READER_THEME_CSS}`, script: NOTE_READER_SCRIPT }
+}
+
+/**
+ * The reading page's styles. All colour comes from the note document's own
+ * `--note-*` palette (including its light and dark values); the cover's
+ * matrix colours never leak into the reading surface.
+ */
+const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-17）。 */
+.pdfdesk-doc.pdfdesk-has-reader { width: 100%; max-width: none; margin: 0; padding: 0; }
+.pdfdesk-has-reader .pdfdesk-reader { max-width: 1280px; margin: 0 auto; padding: 24px clamp(20px, 3.4vw, 48px) 96px; color: var(--note-text); }
+.pdfdesk-has-reader .pdfdesk-reader-bar { position: sticky; top: 10px; z-index: 40; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; width: 100%; max-width: 1080px; min-height: 48px; margin: 0 auto 22px; padding: 7px 10px; border: 1px solid var(--note-border); border-radius: 12px; background: var(--note-bg); box-shadow: 0 6px 22px color-mix(in srgb, var(--note-text) 7%, transparent); }
+.pdfdesk-has-reader .pdfdesk-reader-bar-left, .pdfdesk-has-reader .pdfdesk-reader-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pdfdesk-has-reader .pdfdesk-reader-tools { justify-content: flex-end; }
+.pdfdesk-has-reader .pdfdesk-reader-bar button { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; height: 32px; margin: 0; padding: 0 11px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--note-text-sub); font: inherit; font-size: 13px; font-weight: 550; line-height: 1.4; white-space: nowrap; cursor: pointer; transition: background-color .16s ease, color .16s ease, border-color .16s ease; }
+.pdfdesk-has-reader .pdfdesk-reader-bar button:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); }
+.pdfdesk-has-reader .pdfdesk-reader-home { color: var(--note-text) !important; font-weight: 650 !important; }
+.pdfdesk-has-reader .pdfdesk-reader-position { justify-self: center; color: var(--note-text-sub); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: .02em; }
+.pdfdesk-has-reader .pdfdesk-reader-mode { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--note-text) 5%, transparent); }
+.pdfdesk-has-reader .pdfdesk-reader-mode button { height: 28px; padding: 0 10px; }
+.pdfdesk-has-reader .pdfdesk-reader-mode button[aria-pressed="true"] { background: color-mix(in srgb, var(--note-link) 13%, transparent); color: var(--note-link); font-weight: 650; }
+.pdfdesk-has-reader .pdfdesk-reader-print { border-color: var(--note-border) !important; color: var(--note-text) !important; }
+.pdfdesk-has-reader .pdfdesk-reader-bar button:focus-visible, .pdfdesk-has-reader .pdfdesk-reader-nav button:focus-visible, .pdfdesk-has-reader .pdfdesk-reader-nav a:focus-visible, .pdfdesk-has-reader .pdfdesk-reading-next:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
+.pdfdesk-has-reader .pdfdesk-reader-drawer-toggle, .pdfdesk-has-reader .pdfdesk-reader-nav-close { display: none !important; }
+
+.pdfdesk-has-reader .pdfdesk-reader-grid { display: grid; grid-template-columns: minmax(236px, 288px) minmax(0, 760px); justify-content: center; align-items: start; gap: 32px; }
+.pdfdesk-has-reader .pdfdesk-reader-nav { position: sticky; top: 86px; align-self: start; max-height: calc(100vh - 110px); overflow-y: auto; padding: 20px 12px 16px; border: 1px solid var(--note-border); border-radius: 16px; background: var(--note-toc-bg); scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--note-text) 20%, transparent) transparent; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-head { display: flex; align-items: baseline; gap: 8px; padding: 0 8px; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-title { color: var(--note-heading); font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-total { margin-left: auto; color: var(--note-text-sub); font-size: 12px; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-hint { margin: 4px 8px 14px; color: var(--note-text-sub); font-size: 12px; line-height: 1.55; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-list, .pdfdesk-has-reader .pdfdesk-reader-nav-sub { list-style: none; margin: 0; padding: 0; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-item { margin: 2px 0; }
+.pdfdesk-has-reader .pdfdesk-reader-nav a { color: inherit; text-decoration: none; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-link { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; padding: 9px 8px; border-radius: 9px; color: var(--note-text); font-size: 13px; line-height: 1.45; transition: background-color .16s ease, color .16s ease; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-link:hover { background: color-mix(in srgb, var(--note-text) 6%, transparent); }
+.pdfdesk-has-reader .pdfdesk-reader-nav-no { color: var(--note-text-sub); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-name { min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-count { color: var(--note-text-sub); font-size: 11px; white-space: nowrap; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-item.is-current > .pdfdesk-reader-nav-link { background: color-mix(in srgb, var(--note-link) 11%, transparent); color: var(--note-link); box-shadow: none; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-item.is-current > .pdfdesk-reader-nav-link .pdfdesk-reader-nav-no, .pdfdesk-has-reader .pdfdesk-reader-nav-item.is-current > .pdfdesk-reader-nav-link .pdfdesk-reader-nav-count { color: color-mix(in srgb, var(--note-link) 78%, var(--note-text)); }
+.pdfdesk-has-reader .pdfdesk-reader-nav-item.is-current > .pdfdesk-reader-nav-link .pdfdesk-reader-nav-name { font-weight: 650; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-sub { margin: 1px 0 8px 17px; padding: 1px 0 1px 10px; border-left: 1px solid var(--note-border); }
+.pdfdesk-has-reader .pdfdesk-reader-nav-item:not(.is-current) .pdfdesk-reader-nav-sub, .pdfdesk-has-reader .pdfdesk-reader[data-reader-mode="flow"] .pdfdesk-reader-nav-sub { display: none; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-sub button { appearance: none; display: block; width: 100%; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--note-text-sub); font: inherit; font-size: 12px; line-height: 1.5; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.pdfdesk-has-reader .pdfdesk-reader-nav-sub button:hover { color: var(--note-text); background: color-mix(in srgb, var(--note-text) 6%, transparent); }
+.pdfdesk-has-reader .pdfdesk-reader-nav-foot { margin: 18px 8px 0; padding-top: 12px; border-top: 1px solid var(--note-border); color: var(--note-text-sub); font-size: 11px; line-height: 1.55; }
+.pdfdesk-has-reader .pdfdesk-reader-veil { display: none; }
+
+.pdfdesk-has-reader .pdfdesk-reader-main { min-width: 0; }
+.pdfdesk-has-reader .pdfdesk-reader-preamble > .pdfdesk-toc, .pdfdesk-has-reader .pdfdesk-reader-preamble > h1 { display: none; }
+.pdfdesk-has-reader .pdfdesk-reading-section.is-aux { display: none; }
+.pdfdesk-has-reader .pdfdesk-reading-section.is-off { display: none; }
+.pdfdesk-has-reader .pdfdesk-reading-section { scroll-margin-top: 92px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section > h2[id] { scroll-margin-top: 86px; }
+.pdfdesk-has-reader .pdfdesk-reading-section > h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 4px 0 22px; padding: 0 0 16px; border-bottom: 1.5px solid var(--note-heading); color: var(--note-heading); font-size: clamp(26px, 2.55vw, 36px); font-weight: 750; line-height: 1.25; letter-spacing: -.03em; }
+.pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; height: 32px; margin-left: auto; padding: 0 11px; border: 1px solid color-mix(in srgb, var(--note-link) 34%, transparent); border-radius: 8px; background: transparent; color: var(--note-link); font: inherit; font-size: 12px; font-weight: 650; letter-spacing: .01em; line-height: 1; white-space: nowrap; opacity: 1; vertical-align: middle; }
+.pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act::after { content: "生成本节"; }
+.pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act > svg { width: 14px; height: 14px; }
+.pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act:hover { background: color-mix(in srgb, var(--note-link) 10%, transparent); color: var(--note-link); opacity: 1; }
+.pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
+
+.pdfdesk-has-reader .pdfdesk-reading-next { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 28px 0 0; padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--note-link) 34%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--note-link) 7%, transparent); color: var(--note-link); text-decoration: none; line-height: 1.45; transition: background-color .16s ease, border-color .16s ease; }
+.pdfdesk-has-reader .pdfdesk-reading-next:hover { background: color-mix(in srgb, var(--note-link) 11%, transparent); border-color: color-mix(in srgb, var(--note-link) 48%, transparent); }
+.pdfdesk-has-reader .pdfdesk-reading-next-label { color: var(--note-text-sub); font-size: 12px; }
+.pdfdesk-has-reader .pdfdesk-reading-next-label strong { margin-left: 4px; color: var(--note-link); font-size: 13px; font-weight: 650; }
+.pdfdesk-has-reader .pdfdesk-reading-next-go { display: inline-flex; align-items: center; gap: 8px; color: var(--note-link); font-size: 13px; font-weight: 650; white-space: nowrap; }
+.pdfdesk-has-reader .pdfdesk-reading-next-go::after { content: "→"; font-size: 15px; line-height: 1; }
+.pdfdesk-has-reader .pdfdesk-reading-next--end .pdfdesk-reading-next-go::after { content: "↑"; }
+.pdfdesk-has-reader .pdfdesk-reader[data-reader-mode="flow"] .pdfdesk-reading-next { display: none; }
+
+/* Cards inside the reading page: lighter frames, a clear type mark, prose-first
+   spacing, and the card actions become one quiet row at the card's foot instead
+   of floating circles over the text. */
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co:not(.pdfdesk-co--anchor) {
+  margin: 16px 0; padding: 18px 20px 14px; border: 1px solid color-mix(in srgb, var(--note-text) 10%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--note-co-bg) 82%, var(--note-bg)); box-shadow: 0 1px 2px color-mix(in srgb, var(--note-text) 7%, transparent); --co-pad-y: 18px; --co-pad-x: 20px;
+}
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--details) { display: flex; flex-wrap: wrap; align-items: center; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > *:not(.pdfdesk-act-group):not(.pdfdesk-act-block):not(.pdfdesk-co-title) { flex: 1 0 100%; min-width: 0; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-co-title { display: flex; flex: 1 0 100%; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 0; margin: 0 0 12px; padding: 0 0 10px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--co-ink, var(--note-co-edge)) 18%, transparent); border-radius: 0; background: transparent; color: var(--co-ink, var(--note-co-title)); font-size: 13px; font-weight: 650; line-height: 1.45; letter-spacing: .02em; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-co-title::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--co-ink, var(--note-link)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--co-ink, var(--note-link)) 14%, transparent); }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-co-title > .pdfdesk-co-title-text { flex: 1 1 auto; min-width: 0; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > p { margin: 8px 0; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > p:first-of-type { margin-top: 0; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-math-block { margin: 12px 0; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block { position: static; top: auto; right: auto; order: 20; margin-top: 10px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; margin-left: auto; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block { display: inline-flex; align-items: center; justify-content: center; margin-left: 2px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--note-text-sub); font: inherit; font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap; opacity: .9; cursor: pointer; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act:hover, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); opacity: 1; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act:focus-visible, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act > svg, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block > svg { width: 14px; height: 14px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act::after, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block::after { content: ""; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act[data-pdfdesk-action="walk"]::after, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block[data-pdfdesk-action="walk"]::after { content: "按例子的证明"; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act[data-pdfdesk-action="check"]::after { content: "生成习题"; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act[data-pdfdesk-action="reload-card"]::after { content: "重载"; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block[data-pdfdesk-action="hide-block"]::after { content: "隐藏"; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block[data-pdfdesk-action="restore-block"]::after { content: "恢复"; }
+
+/* Examples keep their own green family and consecutive run, with the same
+   refined radius and restrained border as the other cards. */
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--example { padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--note-co-example-ink) 22%, transparent); border-left: 3px solid var(--note-co-example-ink); border-radius: 12px; background: color-mix(in srgb, var(--note-co-example-ink) 7%, var(--note-co-bg)); --co-pad-y: 14px; --co-pad-x: 16px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--example > .pdfdesk-co-title { border-bottom-color: color-mix(in srgb, var(--note-co-example-ink) 20%, transparent); }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--example > .pdfdesk-co-title::before { background: var(--note-co-example-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--note-co-example-ink) 14%, transparent); }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-example-group--first, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-example-group--mid, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-example-group--last { border-radius: 0; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-example-group--first { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-example-group--last { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-example-group--mid, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-example-group--last { margin-top: 8px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--example .pdfdesk-co-grouphead { margin-bottom: 8px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--example .pdfdesk-example-group-toggle { height: 24px; margin-left: 4px; padding: 0 8px; border-radius: 6px; font-size: 11px; line-height: 24px; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--skeleton { border-style: dashed; border-color: color-mix(in srgb, var(--note-text) 20%, transparent); background: transparent; box-shadow: none; }
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--anchor { margin: 0; padding: 0; }
+
+@media (max-width: 1080px) {
+  .pdfdesk-has-reader .pdfdesk-reader { padding: 16px 16px 72px; }
+  .pdfdesk-has-reader .pdfdesk-reader-bar { top: 8px; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; padding: 6px 8px; }
+  .pdfdesk-has-reader .pdfdesk-reader-bar { max-width: 760px; }
+  .pdfdesk-has-reader .pdfdesk-reader-home, .pdfdesk-has-reader .pdfdesk-reader-print { display: none !important; }
+  .pdfdesk-has-reader .pdfdesk-reader-drawer-toggle { display: inline-flex !important; border-color: rgba(223,255,82,.35) !important; background: rgba(241,244,231,.06); color: #f1f4e7 !important; }
+  .pdfdesk-has-reader .pdfdesk-reader-grid { grid-template-columns: minmax(0, 760px); gap: 0; }
+  .pdfdesk-has-reader .pdfdesk-reader-nav { position: fixed; z-index: 70; top: 0; bottom: 0; left: 0; width: min(88vw, 340px); height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; padding: 20px 14px 24px; border: 0; border-right: 1px solid var(--note-border); border-radius: 0; background: var(--note-bg); box-shadow: 12px 0 36px color-mix(in srgb, var(--note-text) 16%, transparent); transform: translateX(-104%); visibility: hidden; transition: transform .18s ease, visibility .18s ease; }
+  .pdfdesk-has-reader .pdfdesk-reader[data-reader-nav="open"] .pdfdesk-reader-nav { transform: translateX(0); visibility: visible; }
+  .pdfdesk-has-reader .pdfdesk-reader-nav-close { display: inline-flex !important; margin-left: 4px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--note-text-sub); font-size: 22px; line-height: 1; cursor: pointer; }
+  .pdfdesk-has-reader .pdfdesk-reader-nav-close:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); }
+  .pdfdesk-has-reader .pdfdesk-reader-veil { display: block; position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--note-heading) 34%, transparent); opacity: 0; visibility: hidden; transition: opacity .18s ease, visibility .18s ease; }
+  .pdfdesk-has-reader .pdfdesk-reader[data-reader-nav="open"] .pdfdesk-reader-veil { opacity: 1; visibility: visible; }
+}
+@media (max-width: 620px) {
+  .pdfdesk-has-reader .pdfdesk-reader { padding: 12px 12px 60px; }
+  .pdfdesk-has-reader .pdfdesk-reader-bar { position: sticky; margin-bottom: 18px; }
+  .pdfdesk-has-reader .pdfdesk-reader-bar button { height: 30px; padding: 0 8px; font-size: 12px; }
+  .pdfdesk-has-reader .pdfdesk-reader-mode { padding: 1px; }
+  .pdfdesk-has-reader .pdfdesk-reader-mode button { height: 26px; padding: 0 7px; }
+  .pdfdesk-has-reader .pdfdesk-reader-position { font-size: 11px; }
+  .pdfdesk-has-reader .pdfdesk-reading-section > h2 { margin-bottom: 16px; padding-bottom: 12px; font-size: 25px; }
+  .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act { height: 30px; padding: 0 9px; }
+  .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co:not(.pdfdesk-co--anchor) { padding: 16px 15px 12px; border-radius: 12px; }
+  .pdfdesk-has-reader .pdfdesk-reading-next { margin-top: 22px; padding: 12px 14px; gap: 8px; }
+  .pdfdesk-has-reader .pdfdesk-reading-next-label strong { display: block; margin: 2px 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdfdesk-has-reader .pdfdesk-reader *, .pdfdesk-has-reader .pdfdesk-reading-next { transition-duration: .01ms !important; }
+}
+@media print {
+  .pdfdesk-doc.pdfdesk-has-reader { width: auto !important; max-width: none !important; padding: 0 !important; }
+  .pdfdesk-has-reader .pdfdesk-reader { max-width: none !important; margin: 0 !important; padding: 0 !important; }
+  .pdfdesk-has-reader .pdfdesk-reader-bar, .pdfdesk-has-reader .pdfdesk-reader-nav, .pdfdesk-has-reader .pdfdesk-reader-veil, .pdfdesk-has-reader .pdfdesk-reading-next, .pdfdesk-has-reader .pdfdesk-reading-next--end { display: none !important; }
+  .pdfdesk-has-reader .pdfdesk-reader-grid { display: block !important; }
+  .pdfdesk-has-reader .pdfdesk-reading-section.is-off { display: block !important; }
+  .pdfdesk-has-reader .pdfdesk-reading-section.is-aux { display: none !important; }
+  .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act { display: none !important; }
+  .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block { display: none !important; }
+}
+`
+
+/**
+ * The tiny in-page controller for the reading shell. It only reads/writes this
+ * page's own DOM and `window.name` (best effort, to keep the section/mode
+ * across the host's 全部/节选 reload); it sends no messages and performs no
+ * network access or storage access. Links keep their real hrefs for no-JS use.
+ */
+const NOTE_READER_SCRIPT = `(function () {
+  'use strict';
+  var html = document.documentElement;
+  /* Hover/focus explanations for the note page's controls. One fixed layer
+     attached to <body> so the overflow menu and card frames never clip it;
+     every label comes from data-tip and is written with textContent. */
+  var TIP_ID = 'pdfdesk-hover-tip';
+  var TIP_GAP = 8;
+  var ACTION_TIPS = {
+    walk: '用例子里的思路一步步写出这个条目的证明',
+    check: '就这个条目生成几道新习题检验理解',
+    'reload-card': '只重新生成这一张卡，不重跑整节',
+    'hide-block': '隐藏这一块，可在“全部”视图恢复',
+    'restore-block': '恢复显示这一块',
+    'answer-again': '重新生成这张卡的回答',
+    'exercise-solve': '选择题目让 AI 生成解答',
+    'generate-section': '生成或重新生成本节内容',
+    'hide-example-group': '隐藏这一组例子（全部条目），可在“全部”视图恢复',
+    'restore-example-group': '恢复显示这一组例子',
+    'ext-math-figure-open': '在插图面板中打开这张插图',
+    'open-chat': '跳到这条回答在对话里的位置',
+    'open-exercise': '打开这道习题的习题页'
+  };
+  var hoverTip = document.createElement('div');
+  hoverTip.className = 'pdfdesk-hover-tip';
+  hoverTip.id = TIP_ID;
+  hoverTip.setAttribute('role', 'tooltip');
+  hoverTip.hidden = true;
+  document.body.appendChild(hoverTip);
+  var tipTarget = null;
+  var tipOldDescribedBy = '';
+  function actionTipFor(node) {
+    var action = node.getAttribute('data-pdfdesk-action') || '';
+    if (action === 'toggle-example-group') {
+      return String(node.textContent || '').indexOf('全部展开') !== -1
+        ? '展开这一组全部例子' : '收起这一组全部例子';
+    }
+    return ACTION_TIPS[action] || '';
+  }
+  function tipTextOf(node) {
+    if (node === null || node === undefined || typeof node.getAttribute !== 'function') return '';
+    var action = node.getAttribute('data-pdfdesk-action');
+    if (action === 'toggle-example-group') return actionTipFor(node);
+    var text = node.getAttribute('data-tip');
+    return typeof text === 'string' ? text : '';
+  }
+  function tipNodeAt(target) {
+    if (target === null || target === undefined || typeof target.closest !== 'function') return null;
+    var node = target.closest('[data-tip]');
+    return node !== null && tipTextOf(node) !== '' ? node : null;
+  }
+  function hideTip() {
+    if (tipTarget !== null) {
+      if (tipOldDescribedBy === '') tipTarget.removeAttribute('aria-describedby');
+      else tipTarget.setAttribute('aria-describedby', tipOldDescribedBy);
+      tipTarget = null;
+      tipOldDescribedBy = '';
+    }
+    if (hoverTip.hidden !== true) {
+      hoverTip.hidden = true;
+      hoverTip.textContent = '';
+    }
+  }
+  function placeTip(node, inMenu) {
+    var rect = node.getBoundingClientRect();
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    var width = hoverTip.offsetWidth;
+    var height = hoverTip.offsetHeight;
+    var left = rect.left + ((rect.width - width) / 2);
+    var top = rect.top - height - TIP_GAP;
+    if (inMenu) {
+      var beside = rect.left - width - TIP_GAP;
+      if (beside >= TIP_GAP) {
+        left = beside;
+        top = rect.top + ((rect.height - height) / 2);
+      } else {
+        left = rect.left + ((rect.width - width) / 2);
+      }
+    }
+    if (top < TIP_GAP) top = rect.bottom + TIP_GAP;
+    if (top + height > vh - TIP_GAP) top = vh - height - TIP_GAP;
+    if (top < TIP_GAP) top = TIP_GAP;
+    if (left < TIP_GAP) left = TIP_GAP;
+    if (left + width > vw - TIP_GAP) left = vw - width - TIP_GAP;
+    if (left < TIP_GAP) left = TIP_GAP;
+    hoverTip.style.left = Math.round(left) + 'px';
+    hoverTip.style.top = Math.round(top) + 'px';
+  }
+  function showTip(node) {
+    if (node === null || node === undefined || typeof node.getAttribute !== 'function') return;
+    var text = tipTextOf(node);
+    if (text === '') { hideTip(); return; }
+    if (tipTarget === node && hoverTip.hidden !== true) return;
+    if (tipTarget !== null) hideTip();
+    tipTarget = node;
+    tipOldDescribedBy = node.getAttribute('aria-describedby') || '';
+    // A native title would double the explanation late; aria-label keeps the
+    // accessible name. The tooltip itself is the description while it shows.
+    if (node.getAttribute('title') !== null) node.removeAttribute('title');
+    hoverTip.textContent = text;
+    hoverTip.hidden = false;
+    node.setAttribute('aria-describedby', TIP_ID);
+    placeTip(node, typeof node.closest === 'function' && node.closest('.pdfdesk-host-menu') !== null);
+  }
+  function applyActionTips() {
+    var actions = Array.prototype.slice.call(document.querySelectorAll('button[data-pdfdesk-action], a[data-pdfdesk-action]'));
+    for (var index = 0; index < actions.length; index += 1) {
+      var node = actions[index];
+      if (node.getAttribute('data-tip') === null) {
+        var text = actionTipFor(node);
+        if (text !== '') node.setAttribute('data-tip', text);
+      }
+      if (node.getAttribute('data-tip') !== null && node.getAttribute('title') !== null) node.removeAttribute('title');
+    }
+    var tipped = Array.prototype.slice.call(document.querySelectorAll('[data-tip]'));
+    for (var t = 0; t < tipped.length; t += 1) {
+      if (tipped[t].getAttribute('title') !== null) tipped[t].removeAttribute('title');
+    }
+  }
+  document.addEventListener('pointermove', function (event) {
+    if (event.pointerType === 'touch') return;
+    var node = tipNodeAt(event.target);
+    if (node === null && typeof document.elementFromPoint === 'function'
+      && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+      // Disabled buttons swallow pointer events in some engines; the hit test
+      // still finds them, so a disabled menu item keeps its explanation.
+      node = tipNodeAt(document.elementFromPoint(event.clientX, event.clientY));
+    }
+    if (node === null) hideTip();
+    else showTip(node);
+  }, { passive: true });
+  document.addEventListener('focusin', function (event) {
+    var node = tipNodeAt(event.target);
+    if (node === null) hideTip();
+    else showTip(node);
+  });
+  document.addEventListener('focusout', hideTip);
+  document.addEventListener('click', hideTip, true);
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') hideTip();
+  }, true);
+  window.addEventListener('scroll', hideTip, true);
+  window.addEventListener('resize', hideTip);
+  window.addEventListener('blur', hideTip);
+  if (document.documentElement !== null) document.documentElement.addEventListener('pointerleave', hideTip);
+  var root = document.querySelector('[data-pdfdesk-reader]');
+  if (root === null) return;
+  var sections = Array.prototype.slice.call(root.querySelectorAll('.pdfdesk-reading-section:not(.is-aux)'));
+  if (sections.length === 0) return;
+  var nav = root.querySelector('[data-reader-nav-panel]');
+  var navToggle = root.querySelector('[data-reader-action="nav"]');
+  var navItems = Array.prototype.slice.call(root.querySelectorAll('.pdfdesk-reader-nav-item'));
+  var modeButtons = Array.prototype.slice.call(root.querySelectorAll('[data-reader-mode]'));
+  var viewButtons = Array.prototype.slice.call(document.querySelectorAll('[data-reader-view]'));
+  var docControls = root.querySelector('[data-reader-doc-controls]');
+  var menu = document.querySelector('[data-reader-host-menu]');
+  var menuToggles = Array.prototype.slice.call(document.querySelectorAll('[data-reader-menu-toggle]'));
+  var position = root.querySelector('[data-reader-position]');
+  var bar = root.querySelector('[data-reader-bar]');
+  var narrow = null;
+  try { narrow = window.matchMedia('(max-width: 1080px)'); } catch (error) {}
+  function isNarrow() { return narrow !== null && narrow.matches === true; }
+  var view = 'home';
+  var current = 0;
+  var mode = 'section';
+  var positions = {};
+  var ticking = false;
+  var taskUi = null;
+  var taskCard = null;
+  var taskParts = null;
+  var CARD_ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+  var JUMP_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7"></path><path d="M8 7h9v9"></path></svg>';
+
+  function anchorOf(section) { return section.getAttribute('data-pdfdesk-section') || ''; }
+  function indexOfAnchor(anchor) {
+    for (var index = 0; index < sections.length; index += 1) {
+      if (anchorOf(sections[index]) === anchor) return index;
+    }
+    return -1;
+  }
+  function signature() { return mode + '|' + anchorOf(sections[current]); }
+  function recordPosition() {
+    var top = Math.max(0, Math.round(window.scrollY || 0));
+    positions[signature()] = top;
+  }
+  function saveState() {
+    try {
+      var payload = { view: view, current: anchorOf(sections[current]), mode: mode, positions: positions, scroll: Math.max(0, Math.round(window.scrollY || 0)) };
+      window.name = 'pdfdesk-reader-v2|' + encodeURIComponent(JSON.stringify(payload));
+      notifyPlace(payload);
+    } catch (error) {}
+  }
+  function saveInitialState() {
+    try {
+      window.name = 'pdfdesk-reader-v2|' + encodeURIComponent(JSON.stringify({ view: view, current: anchorOf(sections[current]), mode: mode, positions: positions, scroll: Math.max(0, Math.round(window.scrollY || 0)) }));
+    } catch (error) {}
+  }
+  function notifyPlace(payload) {
+    if (window.parent === window) return;
+    try { window.parent.postMessage({ type: 'pdfdesk:note-place', state: payload }, '*'); } catch (error) {}
+  }
+  function setPositions(raw) {
+    if (raw === null || typeof raw !== 'object') return;
+    var kept = 0;
+    for (var key in raw) {
+      if (!Object.prototype.hasOwnProperty.call(raw, key) || kept >= 64) continue;
+      var value = raw[key];
+      if (typeof value === 'number' && isFinite(value) && value >= 0) {
+        positions[key] = value;
+        kept += 1;
+      }
+    }
+  }
+  function applyRememberedPlace(place) {
+    if (place === null || typeof place !== 'object') return false;
+    var wantedMode = place.mode === 'flow' ? 'flow' : 'section';
+    var index = indexOfAnchor(typeof place.current === 'string' ? place.current : '');
+    positions = {};
+    setPositions(place.positions);
+    mode = wantedMode;
+    current = index >= 0 ? index : 0;
+    view = place.view === 'read' ? 'read' : 'home';
+    html.setAttribute('data-pdfdesk-note-view', view);
+    render();
+    setNav(false);
+    if (view === 'read') {
+      var y = Number(place.scroll);
+      if (!isFinite(y) || y < 0) y = positions[signature()] || 0;
+      window.requestAnimationFrame(function () { window.scrollTo(0, y); });
+    } else {
+      window.scrollTo(0, 0);
+    }
+    return true;
+  }
+  function restoreState() {
+    var value = '';
+    try { value = String(window.name || ''); } catch (error) {}
+    if (value.indexOf('pdfdesk-reader-v2|') !== 0) return false;
+    try {
+      var parsed = JSON.parse(decodeURIComponent(value.slice('pdfdesk-reader-v2|'.length)));
+      if (parsed === null || typeof parsed !== 'object') return false;
+      mode = parsed.mode === 'flow' ? 'flow' : 'section';
+      var index = indexOfAnchor(typeof parsed.current === 'string' ? parsed.current : '');
+      if (index >= 0) current = index;
+      if (parsed.positions !== null && typeof parsed.positions === 'object') {
+        for (var key in parsed.positions) {
+          if (!Object.prototype.hasOwnProperty.call(parsed.positions, key)) continue;
+          var valueAtKey = parsed.positions[key];
+          if (typeof valueAtKey === 'number' && isFinite(valueAtKey) && valueAtKey >= 0) positions[key] = valueAtKey;
+        }
+      }
+      view = parsed.view === 'read' ? 'read' : 'home';
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+  function setNav(open) {
+    root.setAttribute('data-reader-nav', open ? 'open' : 'closed');
+    if (navToggle !== null) navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (nav !== null) {
+      if (isNarrow() && !open) { nav.setAttribute('inert', ''); nav.setAttribute('aria-hidden', 'true'); }
+      else { nav.removeAttribute('inert'); nav.removeAttribute('aria-hidden'); }
+    }
+  }
+  function render() {
+    for (var index = 0; index < sections.length; index += 1) {
+      var off = mode === 'section' && index !== current;
+      sections[index].classList.toggle('is-off', off);
+      if (off) { sections[index].setAttribute('inert', ''); sections[index].setAttribute('aria-hidden', 'true'); }
+      else { sections[index].removeAttribute('inert'); sections[index].removeAttribute('aria-hidden'); }
+    }
+    root.setAttribute('data-reader-mode', mode);
+    for (var m = 0; m < modeButtons.length; m += 1) {
+      modeButtons[m].setAttribute('aria-pressed', modeButtons[m].getAttribute('data-reader-mode') === mode ? 'true' : 'false');
+    }
+    for (var n = 0; n < navItems.length; n += 1) {
+      var active = n === current;
+      navItems[n].classList.toggle('is-current', active);
+      var link = navItems[n].querySelector('.pdfdesk-reader-nav-link');
+      if (link !== null) {
+        if (active) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      }
+    }
+    if (position !== null) position.textContent = '第 ' + (current + 1) + ' / ' + sections.length + ' 节';
+  }
+  function setHidden(node, hidden) {
+    if (node === null || node === undefined) return;
+    if (hidden) node.setAttribute('hidden', '');
+    else node.removeAttribute('hidden');
+  }
+  function menuItem(action) {
+    return document.querySelector('[data-reader-menu-action="' + action + '"]');
+  }
+  function closeMenus() {
+    hideTip();
+    if (menu !== null) menu.setAttribute('hidden', '');
+    for (var i = 0; i < menuToggles.length; i += 1) menuToggles[i].setAttribute('aria-expanded', 'false');
+  }
+  function openMenu(trigger) {
+    if (menu === null) return;
+    menu.removeAttribute('hidden');
+    for (var i = 0; i < menuToggles.length; i += 1) menuToggles[i].setAttribute('aria-expanded', 'true');
+    if (trigger !== null && trigger !== undefined) trigger.setAttribute('aria-expanded', 'true');
+  }
+  function toggleMenu(trigger) {
+    if (menu === null) return;
+    if (menu.hasAttribute('hidden')) openMenu(trigger);
+    else closeMenus();
+  }
+  function setViewPressed(next) {
+    for (var index = 0; index < viewButtons.length; index += 1) {
+      viewButtons[index].setAttribute('aria-pressed', viewButtons[index].getAttribute('data-reader-view') === next ? 'true' : 'false');
+    }
+  }
+  function renderUsage(usage) {
+    var box = document.querySelector('[data-host-usage]');
+    if (box === null) return false;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (usage === null || usage === undefined || typeof usage !== 'object' || usage.state === 'idle') {
+      setHidden(box, true);
+      return false;
+    }
+    setHidden(box, false);
+    if (usage.state === 'ready') {
+      var details = document.createElement('details');
+      var summary = document.createElement('summary');
+      summary.textContent = '使用总结';
+      details.appendChild(summary);
+      var text = document.createElement('p');
+      text.textContent = typeof usage.text === 'string' ? usage.text : '';
+      details.appendChild(text);
+      box.appendChild(details);
+    } else {
+      var line = document.createElement('p');
+      var code = typeof usage.code === 'string' && usage.code !== '' ? '（' + usage.code + '）' : '';
+      line.textContent = usage.state === 'loading' ? '正在读取使用总结…'
+        : usage.state === 'empty' ? '本次没有总结'
+          : usage.state === 'error' ? '使用总结失败' + code : '使用总结读取失败';
+      box.appendChild(line);
+      if (usage.state === 'error' || usage.state === 'failed') {
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.setAttribute('data-reader-menu-action', 'summary-retry');
+        retry.setAttribute('data-tip', '重新发起上次的生成请求（沿用相同范围）');
+        retry.textContent = '重试';
+        box.appendChild(retry);
+      }
+    }
+    return true;
+  }
+  function applyManage(manage) {
+    var m = manage !== null && manage !== undefined && typeof manage === 'object' ? manage : {};
+    var live = m.live === true;
+    var busy = typeof m.busy === 'string' ? m.busy : '';
+    var hasCards = m.hasCards !== false;
+    var organize = menuItem('organize');
+    var deleteButton = menuItem('delete');
+    var fillEmpty = menuItem('fill-empty');
+    var fillCoverage = menuItem('fill-coverage');
+    var rebuild = menuItem('rebuild');
+    var error = document.querySelector('[data-host-error]');
+    var warnings = document.querySelector('[data-host-warnings]');
+    var busyLine = document.querySelector('[data-host-busy]');
+    if (organize !== null) organize.disabled = live || busy !== '';
+    if (deleteButton !== null) deleteButton.disabled = live || busy !== '';
+    if (fillEmpty !== null) fillEmpty.disabled = live || busy !== '' || m.fillEmptyReady !== true;
+    if (rebuild !== null) {
+      setHidden(rebuild, !hasCards);
+      rebuild.disabled = live || busy !== '' || m.canRestart !== true;
+    }
+    var coverage = m.coverage !== null && m.coverage !== undefined && typeof m.coverage === 'object' && Number(m.coverage.missing) > 0 ? m.coverage : null;
+    if (fillCoverage !== null) {
+      setHidden(fillCoverage, coverage === null || live);
+      fillCoverage.disabled = busy !== '' || live || m.filling === true;
+      fillCoverage.textContent = coverage === null ? '补齐缺的' : '补齐缺的（缺 ' + Number(coverage.missing) + ' 个）';
+    }
+    var warningText = typeof m.warningsText === 'string' ? m.warningsText : '';
+    if (warnings !== null) {
+      warnings.textContent = warningText;
+      setHidden(warnings, warningText === '');
+    }
+    var hasUsage = renderUsage(m.usage);
+    var errorText = typeof m.error === 'string' ? m.error : '';
+    if (error !== null) {
+      error.textContent = errorText;
+      setHidden(error, errorText === '');
+    }
+    var busyText = '';
+    if (busy !== '') {
+      busyText = busy === 'organize' ? '正在整理本章笔记…'
+        : busy === 'delete' ? '正在删除本章笔记…'
+          : busy === 'fill-empty' ? '正在补齐空卡…'
+            : busy === 'fill-coverage' ? '正在补齐缺的…'
+              : busy === 'rebuild' ? '正在重建…' : '';
+    }
+    if (busyLine !== null) {
+      busyLine.textContent = busyText;
+      setHidden(busyLine, busyText === '');
+    }
+    var runGroup = document.querySelector('[data-host-menu-run]');
+    if (runGroup !== null) setHidden(runGroup, warningText === '' && !hasUsage && errorText === '' && busyText === '');
+  }
+  function applyHostState(data) {
+    var full = data.full === true;
+    root.setAttribute('data-note-host', full ? 'full' : 'compact');
+    if (docControls !== null) {
+      if (full) docControls.removeAttribute('hidden');
+      else docControls.setAttribute('hidden', '');
+    }
+    var menuGallery = menuItem('gallery');
+    if (menuGallery !== null) {
+      if (full && data.figureAddon === true) menuGallery.removeAttribute('hidden');
+      else menuGallery.setAttribute('hidden', '');
+    }
+    var menuProcess = menuItem('process');
+    if (menuProcess !== null) {
+      if (full) {
+        menuProcess.removeAttribute('hidden');
+        menuProcess.disabled = data.processReady !== true;
+      } else {
+        menuProcess.setAttribute('hidden', '');
+        menuProcess.disabled = true;
+      }
+    }
+    for (var t = 0; t < menuToggles.length; t += 1) setHidden(menuToggles[t], !full);
+    if (!full) closeMenus();
+    applyManage(data.manage);
+  }
+  function revealView() {
+    html.setAttribute('data-pdfdesk-note-view', view);
+    render();
+    setNav(false);
+  }
+  function showHome() {
+    if (view === 'read') recordPosition();
+    view = 'home';
+    revealView();
+    window.scrollTo(0, 0);
+    saveState();
+  }
+  function showRead(index, restore) {
+    if (index < 0 || index >= sections.length) return;
+    current = index;
+    view = 'read';
+    revealView();
+    var heading = sections[current].querySelector('h2') || sections[current];
+    var saved = positions[signature()];
+    if (restore && typeof saved === 'number' && isFinite(saved)) window.scrollTo(0, saved);
+    else heading.scrollIntoView({ block: 'start' });
+    recordPosition();
+    saveState();
+  }
+  function animateArrival(index) {
+    if (mode !== 'section') return;
+    var section = sections[index];
+    if (section === null || section === undefined) return;
+    section.classList.remove('is-arriving');
+    void section.offsetWidth;
+    section.classList.add('is-arriving');
+    window.setTimeout(function () { section.classList.remove('is-arriving'); }, 240);
+  }
+  function go(index, restore) {
+    if (index < 0 || index >= sections.length) return;
+    var entering = view !== 'read';
+    showRead(index, restore === true);
+    if (entering || mode === 'section') animateArrival(index);
+  }
+  function setMode(next) {
+    var wanted = next === 'flow' ? 'flow' : 'section';
+    if (wanted === mode) return;
+    var before = sections[current].getBoundingClientRect().top;
+    mode = wanted;
+    render();
+    var after = sections[current].getBoundingClientRect().top;
+    window.scrollBy(0, after - before);
+    recordPosition();
+    saveState();
+  }
+  function activeFromViewport() {
+    var line = (bar === null ? 0 : bar.getBoundingClientRect().bottom) + 28;
+    var active = 0;
+    for (var index = 0; index < sections.length; index += 1) {
+      if (sections[index].getBoundingClientRect().top <= line) active = index;
+      else break;
+    }
+    return active;
+  }
+  function jumpToAddress(id) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id)) return;
+    var node = document.getElementById(id);
+    if (node === null) return;
+    setNav(false);
+    node.scrollIntoView({ block: 'center' });
+  }
+  function chooseView(next) {
+    if (next !== 'full' && next !== 'polished') return;
+    root.setAttribute('data-note-view', next);
+    setViewPressed(next);
+    if (window.parent !== window) {
+      try { window.parent.postMessage({ type: 'pdfdesk:note-view', view: next }, '*'); } catch (error) {}
+    }
+  }
+  function postHostAction(action) {
+    if (window.parent === window) return;
+    try { window.parent.postMessage({ type: 'pdfdesk:note-host-action', action: action }, '*'); } catch (error) {}
+  }
+  function ensureTaskCard() {
+    if (taskCard !== null) return;
+    taskCard = document.createElement('section');
+    taskCard.className = 'pdfdesk-generation';
+    taskCard.setAttribute('data-reader-generation', '');
+    taskCard.setAttribute('role', 'status');
+    taskCard.setAttribute('aria-live', 'polite');
+    taskCard.hidden = true;
+    taskCard.innerHTML = '<div class="pdfdesk-generation-head"><strong data-task-title></strong><span data-task-elapsed></span></div><p class="pdfdesk-generation-progress" data-task-progress></p><p class="pdfdesk-generation-error" data-task-error hidden></p><div class="pdfdesk-generation-actions"><button type="button" data-tip="停止本次生成；已收下的草稿会保留" data-reader-task-action="stop">停止生成笔记</button><button type="button" data-tip="重试本次生成（有草稿时从已有草稿继续）" data-reader-task-action="retry" hidden>重试</button><button type="button" data-tip="查看本次生成的阶段、思考与工具记录" data-reader-task-action="process" hidden>生成过程</button></div>';
+    taskParts = {
+      title: taskCard.querySelector('[data-task-title]'),
+      elapsed: taskCard.querySelector('[data-task-elapsed]'),
+      progress: taskCard.querySelector('[data-task-progress]'),
+      error: taskCard.querySelector('[data-task-error]'),
+      stop: taskCard.querySelector('[data-reader-task-action="stop"]'),
+      retry: taskCard.querySelector('[data-reader-task-action="retry"]'),
+      process: taskCard.querySelector('[data-reader-task-action="process"]'),
+    };
+    document.body.appendChild(taskCard);
+  }
+  function renderTaskUi() {
+    ensureTaskCard();
+    var task = taskUi;
+    for (var s = 0; s < sections.length; s += 1) {
+      sections[s].classList.remove('is-generating');
+      sections[s].removeAttribute('data-generating-note');
+    }
+    for (var n = 0; n < navItems.length; n += 1) navItems[n].classList.remove('is-generating');
+    if (task === null || task === undefined || typeof task !== 'object'
+      || task.state === 'idle' || task.state === 'done') {
+      taskCard.hidden = true;
+      return;
+    }
+    var phase = task.state;
+    var scope = task.scope === 'section' ? 'section' : 'full';
+    var target = -1;
+    if (scope === 'section') {
+      var wanted = typeof task.sectionTitle === 'string' ? task.sectionTitle : '';
+      for (var i = 0; i < sections.length; i += 1) {
+        var heading = sections[i].querySelector('h2');
+        if (heading !== null && wanted !== '' && heading.textContent.indexOf(wanted) !== -1) { target = i; break; }
+      }
+      if (target >= 0) {
+        sections[target].classList.add('is-generating');
+        sections[target].setAttribute('data-generating-note', phase);
+        if (navItems[target] !== undefined) navItems[target].classList.add('is-generating');
+      }
+    }
+    var verb = phase === 'waiting' ? '排队等待中…'
+      : phase === 'failed' || task.error !== '' && phase === 'failed' ? '生成失败'
+        : phase === 'cancelled' ? '已停止生成'
+          : phase === 'starting' ? '正在准备生成…' : '正在生成笔记…';
+    var title = scope === 'section'
+      ? (target >= 0 ? sections[target].querySelector('h2').textContent.trim() : (task.sectionTitle || '这一节')) + ' · ' + verb
+      : verb;
+    taskParts.title.textContent = title;
+    taskParts.elapsed.textContent = Number(task.elapsed) > 0 ? '已用时 ' + Number(task.elapsed) + ' 秒' : '';
+    var progress = task.progress !== null && typeof task.progress === 'object' ? task.progress : null;
+    taskParts.progress.textContent = progress !== null && Number(progress.chars) > 0
+      ? '已接收 ' + Number(progress.chars) + ' 字 / ' + Number(progress.lines || 0) + ' 行' : '';
+    taskParts.progress.hidden = taskParts.progress.textContent === '';
+    var message = typeof task.error === 'string' && task.error !== '' ? task.error : (typeof task.message === 'string' ? task.message : '');
+    taskParts.error.textContent = message;
+    taskParts.error.hidden = message === '';
+    taskParts.stop.hidden = task.canStop !== true;
+    taskParts.retry.hidden = task.canRetry !== true;
+    taskParts.retry.textContent = task.resumable === true && Number(task.draftCount) > 0 ? '继续已有草稿' : '重试';
+    taskParts.process.hidden = task.processReady !== true;
+    taskCard.hidden = false;
+  }
+  function applyTaskUi(data) {
+    taskUi = data !== null && typeof data === 'object' ? data : null;
+    renderTaskUi();
+  }
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    var button = target.closest('[data-reader-task-action]');
+    if (button === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    var action = button.getAttribute('data-reader-task-action') || '';
+    if (action === 'process') postHostAction('process');
+    else if (window.parent !== window) {
+      try { window.parent.postMessage({ type: 'pdfdesk:note-task-action', action: action }, '*'); } catch (error) {}
+    }
+  });
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    var toggle = target.closest('[data-reader-menu-toggle]');
+    if (toggle !== null) {
+      event.preventDefault();
+      toggleMenu(toggle);
+      return;
+    }
+    var closeButton = target.closest('[data-reader-menu-close]');
+    if (closeButton !== null) {
+      event.preventDefault();
+      closeMenus();
+      return;
+    }
+    var viewButton = target.closest('[data-reader-view]');
+    if (viewButton !== null) {
+      event.preventDefault();
+      chooseView(viewButton.getAttribute('data-reader-view') || '');
+      closeMenus();
+      return;
+    }
+    var menuAction = target.closest('[data-reader-menu-action]');
+    if (menuAction !== null) {
+      event.preventDefault();
+      if (menuAction.disabled === true) return;
+      var action = menuAction.getAttribute('data-reader-menu-action') || '';
+      if (action === 'print') {
+        closeMenus();
+        window.print();
+        return;
+      }
+      if (action === 'gallery' || action === 'process') {
+        closeMenus();
+        postHostAction(action);
+        return;
+      }
+      if (action === 'organize' || action === 'delete') {
+        // Keep the menu open so a failed write/delete can show its line here;
+        // a success reloads the page and drops the menu with it.
+        postHostAction(action);
+        return;
+      }
+      if (action === 'fill-empty' || action === 'fill-coverage' || action === 'rebuild' || action === 'summary-retry') {
+        closeMenus();
+        postHostAction(action);
+        return;
+      }
+      return;
+    }
+    if (menu !== null && !menu.hasAttribute('hidden') && target.closest('[data-reader-host-menu]') === null) closeMenus();
+  });
+  function makeCardFooter(card) {
+    var footer = document.createElement('div');
+    footer.className = 'pdfdesk-card-actions';
+    var nodes = Array.prototype.slice.call(card.querySelectorAll('.pdfdesk-act-group, .pdfdesk-act-block, .pdfdesk-chat-jump'));
+    nodes = nodes.filter(function (node) {
+      if (node.closest('.pdfdesk-co') !== card) return false;
+      for (var index = 0; index < nodes.length; index += 1) {
+        if (nodes[index] !== node && nodes[index].contains(node)) return false;
+      }
+      return true;
+    });
+    for (var index = 0; index < nodes.length; index += 1) footer.appendChild(nodes[index]);
+    var rows = Array.prototype.slice.call(card.querySelectorAll(':scope > .pdfdesk-co-chat-row'));
+    for (var rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      if (rows[rowIndex].children.length === 0) rows[rowIndex].parentNode.removeChild(rows[rowIndex]);
+    }
+    var address = card.getAttribute('data-pdfdesk-address') || '';
+    if (CARD_ADDRESS.test(address)) {
+      var jump = document.createElement('button');
+      jump.type = 'button';
+      jump.className = 'pdfdesk-jump-card';
+      jump.setAttribute('data-reader-jump-card', '');
+      jump.setAttribute('title', '在左侧打开原文 PDF');
+      jump.setAttribute('aria-label', '跳转原文');
+      jump.setAttribute('data-tip', '跳转到这条笔记对应的 PDF 原文');
+      jump.innerHTML = JUMP_ICON + '<span>跳转原文</span>';
+      footer.appendChild(jump);
+    }
+    if (footer.children.length === 0) return;
+    function placeFooter() {
+      var summary = card.tagName === 'DETAILS' ? card.querySelector(':scope > summary.pdfdesk-co-title') : null;
+      if (card.tagName === 'DETAILS' && card.open !== true && summary !== null) summary.appendChild(footer);
+      else card.appendChild(footer);
+    }
+    placeFooter();
+    if (card.tagName === 'DETAILS') card.addEventListener('toggle', placeFooter);
+  }
+  function prepareCards() {
+    var cards = Array.prototype.slice.call(document.querySelectorAll('.pdfdesk-co:not(.pdfdesk-co--anchor)'));
+    for (var index = 0; index < cards.length; index += 1) {
+      if (cards[index].getAttribute('data-reader-actions-ready') === 'true') continue;
+      cards[index].setAttribute('data-reader-actions-ready', 'true');
+      makeCardFooter(cards[index]);
+    }
+  }
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    var jumpButton = target.closest('[data-reader-jump-card]');
+    if (jumpButton !== null) {
+      event.preventDefault();
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+      else if (typeof event.stopPropagation === 'function') event.stopPropagation();
+      var owner = jumpButton.closest('.pdfdesk-co');
+      var address = owner === null ? '' : String(owner.getAttribute('data-pdfdesk-address') || '');
+      if (!CARD_ADDRESS.test(address)) return;
+      jumpButton.classList.remove('is-jumping');
+      void jumpButton.offsetWidth;
+      jumpButton.classList.add('is-jumping');
+      window.setTimeout(function () { jumpButton.classList.remove('is-jumping'); }, 260);
+      if (window.parent !== window) {
+        try { window.parent.postMessage({ type: 'pdfdesk:open-address', address: address }, '*'); } catch (error) {}
+      }
+      return;
+    }
+    var title = target.closest('.pdfdesk-co-title');
+    if (title === null || title.closest('.pdfdesk-co') === null) return;
+    // A button or link inside the title row does its own job: the bridge
+    // handles the action and the 全部展开 pill folds its run. Never fold the
+    // card for them.
+    if (target.closest('[data-pdfdesk-action], a[href^="#addr-"]') !== null) return;
+    var summary = title.tagName === 'SUMMARY' ? title : title.closest('summary');
+    var fold = summary === null ? null : summary.parentElement;
+    if (summary !== null && fold !== null && fold.tagName === 'DETAILS'
+      && fold.classList.contains('pdfdesk-co')) {
+      // This capture listener stops the click before it reaches the summary.
+      // That keeps the bridge from reporting an original-page jump, but it
+      // also cut off the browser's own summary activation (example cards never
+      // opened). Toggle the card here instead; the toggle event moves the
+      // action rail and ::details-content animates the reveal.
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
+      fold.open = fold.open !== true;
+      return;
+    }
+    // A plain (non-details) card title folds nothing; the original-page jump
+    // now lives on the explicit SVG+text button, so keep the bridge quiet.
+    if (typeof event.stopPropagation === 'function') event.stopPropagation();
+  }, true);
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    var goto = target.closest('[data-reader-goto]');
+    if (goto !== null) {
+      event.preventDefault();
+      var anchor = goto.getAttribute('data-reader-goto') || '';
+      go(indexOfAnchor(anchor), view !== 'read');
+      return;
+    }
+    if (!root.contains(target)) return;
+    var jump = target.closest('[data-reader-jump]');
+    if (jump !== null) {
+      event.preventDefault();
+      jumpToAddress(jump.getAttribute('data-reader-jump') || '');
+      return;
+    }
+    var action = target.closest('[data-reader-action]');
+    if (action === null) return;
+    var name = action.getAttribute('data-reader-action');
+    if (name === 'nav') { event.preventDefault(); setNav(root.getAttribute('data-reader-nav') !== 'open'); return; }
+    if (name === 'close-nav') { setNav(false); return; }
+    if (name === 'home') { event.preventDefault(); showHome(); return; }
+    if (name === 'print') { event.preventDefault(); window.print(); return; }
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    if (menu !== null && !menu.hasAttribute('hidden')) { closeMenus(); return; }
+    if (root.getAttribute('data-reader-nav') === 'open') setNav(false);
+  });
+  root.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    var hostAction = target.closest('[data-reader-host-action]');
+    if (hostAction !== null) {
+      event.preventDefault();
+      if (hostAction.disabled === true) return;
+      postHostAction(hostAction.getAttribute('data-reader-host-action') || '');
+      return;
+    }
+    var button = target.closest('button[data-reader-mode]');
+    if (button === null) return;
+    event.preventDefault();
+    setMode(button.getAttribute('data-reader-mode'));
+  });
+  window.addEventListener('scroll', function () {
+    if (view !== 'read' || ticking) return;
+    ticking = true;
+    window.requestAnimationFrame(function () {
+      ticking = false;
+      if (view !== 'read') return;
+      if (mode === 'flow') {
+        var next = activeFromViewport();
+        if (next !== current) { current = next; render(); }
+      }
+      recordPosition();
+      saveState();
+    });
+  }, { passive: true });
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
+    var data = event.data;
+    if (data === null || typeof data !== 'object') return;
+    if (data.type === 'pdfdesk:note-host') {
+      applyHostState(data);
+      return;
+    }
+    if (data.type === 'pdfdesk:note-task') {
+      applyTaskUi(data.task);
+      return;
+    }
+    if (data.type === 'pdfdesk:note-place-restore') {
+      applyRememberedPlace(data.state);
+      return;
+    }
+    if (data.type === 'pdfdesk:restore-scroll') {
+      window.setTimeout(function () {
+        if (view !== 'read') { window.scrollTo(0, 0); return; }
+        var saved = positions[signature()];
+        if (typeof saved === 'number' && isFinite(saved)) window.scrollTo(0, saved);
+      }, 0);
+    }
+  });
+  try {
+    if (narrow !== null && typeof narrow.addEventListener === 'function') {
+      narrow.addEventListener('change', function () { setNav(false); });
+    }
+  } catch (error) {}
+  prepareCards();
+  applyActionTips();
+  restoreState();
+  var hash = '';
+  try { hash = decodeURIComponent((window.location.hash || '').replace(/^#/, '')); } catch (error) {}
+  if (hash !== '' && hash !== 'pdfdesk-cover') {
+    var hashed = indexOfAnchor(hash);
+    if (hashed >= 0) { current = hashed; view = 'read'; }
+  }
+  html.setAttribute('data-pdfdesk-note-view', view);
+  setViewPressed(root.getAttribute('data-note-view') || 'full');
+  setNav(false);
+  render();
+  if (view === 'read') {
+    var initial = sections[current].querySelector('h2') || sections[current];
+    var initialSaved = positions[signature()];
+    window.requestAnimationFrame(function () {
+      if (typeof initialSaved === 'number' && isFinite(initialSaved)) window.scrollTo(0, initialSaved);
+      else initial.scrollIntoView({ block: 'start' });
+    });
+  } else {
+    window.scrollTo(0, 0);
+  }
+  // Do not announce the initial home fallback: a fresh iframe that replaced a
+  // split pane must wait for the parent's remembered place, not overwrite it.
+  saveInitialState();
+  root.setAttribute('data-reader-ready', 'true');
+})();
+`
+
+export { decorateNoteReader, noteHostMenuHtml, NOTE_READER_CSS, NOTE_READER_SCRIPT, readerSubtoc }

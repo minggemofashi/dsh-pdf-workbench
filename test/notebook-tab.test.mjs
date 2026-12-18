@@ -236,7 +236,7 @@ ok('the other pane\'s notebook does not change the document hand-over',
     return target !== null && target.name === '' && target.bookId === 'book' && target.page === 33
   })(), true)
 ok('the exit skips a notebook or html page instead of falling back to the PDF beside it',
-  /if \(tab\.kind === 'notebook' \|\| tab\.kind === 'html'\) return null/u.test(splitText), true)
+  /if \(tab\.kind === 'notebook' \|\| tab\.kind === 'html' \|\| tab\.kind === 'chat' \|\| tab\.kind === 'blank'\) return null/u.test(splitText), true)
 
 /* -------------------------------------------------------- 4. the label -- */
 
@@ -435,9 +435,10 @@ ok('the reader pane keeps no second notes-open state: the lit tab is the only tr
   && /const \[exercisePicker, setExercisePicker\] = useState\(null\)/u.test(paneText)
   && /const \[scaffoldTask, setScaffoldTask\] = useState\(null\)/u.test(paneText),
   (paneText.match(/useState\([^)]*\)/gu) ?? []).slice(0, 4))
-ok('the 100% strip and reader bar still hand the notebook the other half',
-  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length === 2,
-  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length)
+ok('the 100% strip still hands the notebook the other half while the reader bar opens the full-column page',
+  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length === 1
+  && (paneText.match(/onOpenNotebook: \(\) => openNotebookFull\(\)/gu) ?? []).length === 1,
+  (paneText.match(/onOpenNotebook: [^\n]+/gu) ?? []))
 ok('the entry keeps the read document in the focused half before the split',
   /if \(chapter\.layout === LAYOUT_SINGLE\) \{[\s\S]{0,500}placeTabActions\(chapter, key, tab, focus\)/u.test(paneText), true)
 ok('the entry lights the notebook tab in the named pane',
@@ -475,8 +476,8 @@ ok('the strip follows a real document jump but not a pane switch',
 
 ok('the reader draws the notebook instead of the document stages',
   /const noteStage = props\.notebook === null \|\| props\.notebook === undefined \? null : props\.notebook/u.test(readerText)
-  && /noteStage === null && htmlStage === null\s*\n\s*\? cover && translatedDoc === null/u.test(readerText)
-  && /: noteStage \?\? htmlStage,/u.test(readerText), true)
+  && /noteStage === null && htmlStage === null && chatStage === null && blankStage === null\s*\n\s*\? cover && translatedDoc === null/u.test(readerText)
+  && /: noteStage \?\? htmlStage \?\? chatStage \?\? blankStage,/u.test(readerText), true)
 ok('the top-bar entry asks the page for the tab and shows its state',
   /onOpen: props\.onOpenNotebook,\s*\n\s*active: noteStage !== null,/u.test(readerText), true)
 ok('the reader stage is the same sandboxed frame', readerText.includes("from '../notes/view.js'"), true)
@@ -492,8 +493,14 @@ ok('a pane tab draws the notebook stage and not the viewer',
   // 2026-12-13: the pane also warms the notebook page before a card click asks
   // for it (`fetchNoteHtml`), so the same import carries the stage and the read.
   && /import \{ NoteViewStage, fetchNoteHtml \} from '\.\.\/notes\/view\.js'/u.test(splitText), true)
-ok('the pane menu row opens the notebook in this same pane',
+// User 2026-12-17 10:2x: the split `＋` → 笔记 used to jump to the main column
+// (openNotebookPage → setLayout single). It is again the pane's own opener:
+// `openNotebook(index)` lights the notebook tab in the clicked pane and the
+// chapter stays split, its PDF preserved beside the notebook.
+ok('the pane ＋ menu row opens the notebook in its own pane and keeps the split',
   /onNotebook: \(\) => props\.onOpenNotebook\(props\.index\)/u.test(splitText)
+  && /const openNotebook = useCallback\(index => \{[\s\S]{0,160}notebookOpenActions\(chapter, key, index\)/u.test(splitText)
+  && !splitText.includes('onOpenNotebookPage') && !splitText.includes('openNotebookPage')
   && /format\('noteGroup'\)/u.test(splitText), true)
 
 ok('a pane\'s notes row hands the entry a tab opener',

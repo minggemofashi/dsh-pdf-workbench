@@ -70,6 +70,46 @@ import { trace } from '../../shared/trace.js'
     }
 
     /**
+     * Subscribe to the durable native pin order. General conversations use the
+     * same pin set as the DSH sidebar so pinned state stays shared.
+     * @returns {Set<string>} pinned session ids (newest pin first in the service).
+     */
+    function usePinnedIds() {
+      const read = () => {
+        const service = workspacesService()
+        if (service === null || service.list === undefined) return NO_IDS
+        return new Set(service.list.getSnapshot().pinnedSessionIds ?? [])
+      }
+      const [ids, setIds] = useState(read)
+      useEffect(() => {
+        let cancelled = false
+        let unsubscribe = null
+        let timer = null
+        let attempts = 0
+        const attach = () => {
+          if (cancelled) return
+          const service = workspacesService()
+          if (service === null || service.list === undefined) {
+            attempts += 1
+            if (attempts <= 20) timer = setTimeout(attach, 500)
+            return
+          }
+          setIds(new Set(service.list.getSnapshot().pinnedSessionIds ?? []))
+          unsubscribe = service.list.subscribe(() => {
+            setIds(new Set(service.list.getSnapshot().pinnedSessionIds ?? []))
+          })
+        }
+        attach()
+        return () => {
+          cancelled = true
+          if (timer !== null) clearTimeout(timer)
+          if (unsubscribe !== null) unsubscribe()
+        }
+      }, [])
+      return ids
+    }
+
+    /**
      * Open a Session in the host Conversation, leaving the workbench. An empty
      * or malformed id is refused here: handing it to the host would reveal
      * whatever conversation is current, which reads as "an unrelated session".
@@ -184,6 +224,7 @@ export {
   NO_IDS,
   workspacesService,
   useArchivedIds,
+  usePinnedIds,
   openHostSession,
   pendingDeskOpen,
   deskOpenListeners,

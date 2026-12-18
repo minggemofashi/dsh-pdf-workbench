@@ -2832,6 +2832,10 @@ ok('a rerun fills missing classes without duplicating the first block',
     walk.prompt.includes('pdfdesk-walk') && walk.prompt.includes('只输出一段围栏')
     && walk.prompt.includes('围栏外不要写任何字')
     && !walk.prompt.includes('只写一段连续的文字'), walk.prompt.slice(0, 900))
+  ok('the walk prompt uses the textbook proof as the skeleton and forbids tools or a fresh proof',
+    walk.prompt.includes('书本证明') && walk.prompt.includes('以它为骨架')
+    && walk.prompt.includes('不要重新证明') && walk.prompt.includes('不需要调用任何工具')
+    && walk.prompt.includes('原文已经完整给出'), walk.prompt.slice(0, 900))
   ok('the walk prompt fixes the steps schema: 3–5 steps, a ≤12-char title and a 1–3 sentence body',
     walk.prompt.includes('"steps"') && walk.prompt.includes('"title"') && walk.prompt.includes('"body"')
     && walk.prompt.includes('3–5 步') && walk.prompt.includes('≤12 字')

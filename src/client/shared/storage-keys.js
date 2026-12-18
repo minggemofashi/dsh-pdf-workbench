@@ -96,6 +96,13 @@
     const HOST_SESSION_KEY = 'pdfdesk:ai-session-host'
 
     /**
+     * The Workspace last selected on the general-conversation store page.
+     * A plain Workspace id; absent means the user still has to choose.
+     * @type {string}
+     */
+    const GENERAL_WORKSPACE_KEY = 'pdfdesk:general-workspace'
+
+    /**
      * One book's reader pane width, JSON; the suffix is the book id.
      * @type {string}
      */
@@ -290,6 +297,13 @@
     const SIDE_TOOLBAR_KEY = 'pdfdesk:side-toolbar'
 
     /**
+     * Whether reading downward may hide the plugin's top chrome automatically
+     * (`'1'` | `'0'`, default on). The settings reading tab owns the switch.
+     * @type {string}
+     */
+    const CHROME_AUTO_HIDE_KEY = 'pdfdesk:chrome-auto-hide'
+
+    /**
      * How many days the trash keeps a dropped book.
      * @type {string}
      */
@@ -362,6 +376,7 @@ export {
   WHOLE_ALWAYS_PREFIX,
   SHELF_ADD_PDF_PREFIX,
   HOST_SESSION_KEY,
+  GENERAL_WORKSPACE_KEY,
   WIDTH_PREFIX,
   MODE_KEY,
   CHAT_DRAFT_STORAGE,
@@ -400,6 +415,7 @@ export {
   ENV_ONBOARDED_KEY,
   DIAG_KEY,
   SIDE_TOOLBAR_KEY,
+  CHROME_AUTO_HIDE_KEY,
   STORAGE_KEEP_DAYS_KEY,
   COVERS_KEY,
   OUTPUT_MODE_KEY,

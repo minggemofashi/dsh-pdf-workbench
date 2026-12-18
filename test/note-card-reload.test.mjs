@@ -835,9 +835,10 @@ try {
       { attrs, inner: match?.[2]?.slice(0, 120) })
 
     const bridgeScript = (() => {
-      const open = html.lastIndexOf('<script>')
-      const close = html.lastIndexOf('</script>')
-      return open < 0 || close < open ? '' : html.slice(open + '<script>'.length, close)
+      for (const match of html.matchAll(/<script>\n([\s\S]*?)<\/script>/gu)) {
+        if (match[1].includes("'pdfdesk:open-address'")) return match[1]
+      }
+      return ''
     })()
 
     /**

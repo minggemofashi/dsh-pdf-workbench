@@ -1,16 +1,16 @@
 [
   "assets/screenshot-home.jpg",
   "assets/screenshot-hero.jpg",
+  "assets/screenshot-guide.jpg",
   "assets/screenshot-reader.jpg",
-  "assets/screenshot-reader-dark.jpg",
+  "assets/screenshot-reading-focus.jpg",
+  "assets/screenshot-translation.jpg",
   "assets/screenshot-whiteboard.jpg",
-  "assets/screenshot-quiz.jpg",
+  "assets/screenshot-note-reader.jpg",
   "assets/screenshot-qa-chat.jpg",
-  "assets/screenshot-notes-qa.jpg",
-  "assets/screenshot-exercise.jpg",
-  "assets/screenshot-exercise-question.jpg",
-  "assets/screenshot-exercise-breakdown.jpg",
-  "assets/screenshot-exercise-notes.jpg",
-  "assets/screenshot-shelf.jpg",
-  "assets/screenshot-illustration.jpg"
+  "assets/screenshot-general-list.jpg",
+  "assets/screenshot-general-chat.jpg",
+  "assets/screenshot-general-html.jpg",
+  "assets/screenshot-illustration.jpg",
+  "assets/screenshot-heatmap.jpg"
 ]

@@ -12,7 +12,7 @@ import { request } from '../../shared/api.js'
 import { PAPER_MODE_EVENT } from '../../shared/events.js'
 import { format, translate } from '../../shared/locale.js'
 import { useCallback, useEffect, useState } from '../../shared/react.js'
-import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
+import { CHROME_AUTO_HIDE_KEY, IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
 
     /** The optional handwriting face is installed on demand, not shipped. */
     const XIAOLAI_STYLE_ID = 'pdfdesk-xiaolai-face'
@@ -316,6 +316,91 @@ import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY
       }
     }
 
+    /**
+     * Same-window listeners for the auto-hide switch. The workbench hook and
+     * the settings row read the same stored value, so flipping the switch
+     * applies immediately without closing Settings or restarting DSH.
+     */
+    const chromeAutoHideListeners = new Set()
+
+    /**
+     * Whether reading downward should fold the plugin chrome. A fresh profile
+     * keeps the existing behavior (on); only an explicit `'0'` switches it off.
+     * @returns {boolean} the remembered choice.
+     */
+    function readChromeAutoHideEnabled() {
+      try {
+        const raw = window.localStorage.getItem(CHROME_AUTO_HIDE_KEY)
+        return raw === null ? true : raw === '1'
+      } catch {
+        return true
+      }
+    }
+
+    /**
+     * Remember the auto-hide choice and update every mounted consumer in this
+     * window. The value is local to this device; a storage failure must not
+     * break the already-visible settings toggle.
+     * @param {boolean} enabled - whether scrolling may auto-hide the chrome.
+     * @returns {boolean} the normalized value written.
+     */
+    function writeChromeAutoHideEnabled(enabled) {
+      const next = enabled === true
+      try {
+        window.localStorage.setItem(CHROME_AUTO_HIDE_KEY, next ? '1' : '0')
+      } catch {
+        // storage unavailable: this visit still follows the chosen value
+      }
+      for (const listener of [...chromeAutoHideListeners]) {
+        try {
+          listener(next)
+        } catch {
+          // a stale subscriber must not stop the others or the write
+        }
+      }
+      return next
+    }
+
+    /**
+     * @param {(enabled: boolean) => void} listener - called when this window writes the switch.
+     * @returns {() => void} unsubscribe.
+     */
+    function subscribeChromeAutoHideEnabled(listener) {
+      if (typeof listener !== 'function') return () => {}
+      chromeAutoHideListeners.add(listener)
+      return () => {
+        chromeAutoHideListeners.delete(listener)
+      }
+    }
+
+    /**
+     * The reactive settings value: same-window broadcasts update the dialog and
+     * workbench immediately; another window's `storage` event re-reads it.
+     * @returns {{enabled: boolean, setEnabled: (enabled: boolean) => boolean}} state and writer.
+     */
+    function useChromeAutoHideChoice() {
+      const [enabled, setEnabled] = useState(readChromeAutoHideEnabled)
+      useEffect(() => {
+        const onStorage = event => {
+          if (event !== null && event !== undefined && event.key !== null && event.key !== CHROME_AUTO_HIDE_KEY) return
+          setEnabled(readChromeAutoHideEnabled())
+        }
+        const unsubscribe = subscribeChromeAutoHideEnabled(setEnabled)
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('storage', onStorage)
+        }
+        setEnabled(readChromeAutoHideEnabled())
+        return () => {
+          unsubscribe()
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('storage', onStorage)
+          }
+        }
+      }, [])
+      const setChoice = useCallback(next => writeChromeAutoHideEnabled(next), [])
+      return { enabled, setEnabled: setChoice }
+    }
+
     /** Where "invert paper" lives: `auto` follows the DSH colour scheme. */
     const PAPER_MODES = ['auto', 'on', 'off']
 
@@ -585,4 +670,8 @@ export {
   OUTPUT_MODES,
   readOutputMode,
   writeOutputMode,
+  readChromeAutoHideEnabled,
+  writeChromeAutoHideEnabled,
+  subscribeChromeAutoHideEnabled,
+  useChromeAutoHideChoice,
 }

@@ -255,10 +255,9 @@ const revealBlock = readerText.slice(
   readerText.indexOf('const revealChat = () => {'),
   readerText.indexOf('revealChatNow.current = revealChat'),
 )
-ok('a chapter that already holds a chat tab lights that tab and its half',
+ok('a chapter that already holds a chat tab lights that tab in its pane without forcing a split',
   /dispatchWorkspace\(\{ type: 'activateTab', chapter: key, pane, index: found \}\)/u.test(revealBlock)
-  && /dispatchWorkspace\(\{ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT \}\)/u.test(revealBlock)
-  && revealBlock.indexOf("type: 'activateTab'") < revealBlock.indexOf("type: 'setLayout'"))
+  && !/type: 'setLayout'/u.test(revealBlock))
 ok('a chapter with no chat tab opens it through the one 开始聊天 entry',
   /openChat\(\)/u.test(revealBlock)
   && revealBlock.indexOf('openChat()') > revealBlock.indexOf('found < 0'))

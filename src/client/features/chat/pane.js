@@ -56,6 +56,7 @@ import {
   stripAttachmentContext,
 } from './attachment-model.js'
 import { ComposerAttachments, MessageAttachmentQuote, QuotePickButton } from './attachments.js'
+import { useVoiceDictation } from './voice-input.js'
 import {
   QA_SLOT,
   appendQuestionText,
@@ -64,7 +65,7 @@ import {
 import { bookSessionGroups } from './session-groups.js'
 import { ChatSessionPanel } from './session-panel.js'
 import { ChatStatusBar, chatStatusData } from './status-bar.js'
-import { chatMessageNodes } from './message.js'
+import { chatHasFileCard, chatMessageNodes } from './message.js'
 import {
   isLongformDetailRequest,
   longformConfirmSend,
@@ -1191,6 +1192,20 @@ import {
       }
     }
 
+    /**
+     * The real chapter number for FLUX's blue index block.
+     *
+     * Chapter codes are the host's own stable keys (c18, c05, ...). Show the
+     * digits they already carry; never invent a chapter ordinal for an
+     * unnumbered key.
+     * @param {unknown} code - the chapter code.
+     * @returns {string} the last digit run, or an em dash for an unnumbered key.
+     */
+    function chatChapterNumber(code) {
+      const match = /(\d+)(?!.*\d)/u.exec(typeof code === 'string' ? code : '')
+      return match === null ? '—' : match[1]
+    }
+
     /** The target that always exists: this chapter's own PDF. */
     const CHAPTER_TARGET = { kind: 'reader', name: '' }
 
@@ -1660,12 +1675,16 @@ import {
      * zero-size container during the first paint) falls back to the maximum.
      * @param {number} containerHeight - the chat pane's height.
      * @param {number} wanted - the height the pointer asked for, in px.
+     * @param {number} [reserve] - bottom composer room already included in
+     *   `containerHeight`; defaults to the legacy `CHAT_LOG_MIN_COMPOSER`.
      * @returns {number} the clamped, integer height in px.
      */
-    function chatLogBounds(containerHeight, wanted) {
+    function chatLogBounds(containerHeight, wanted, reserve = CHAT_LOG_MIN_COMPOSER) {
       const container = Number(containerHeight)
+      const bottom = Number.isFinite(Number(reserve)) && Number(reserve) >= 0
+        ? Number(reserve) : CHAT_LOG_MIN_COMPOSER
       const max = Number.isFinite(container) && container > 0
-        ? Math.max(CHAT_LOG_MIN_HEIGHT, Math.round(container - CHAT_LOG_MIN_COMPOSER))
+        ? Math.max(CHAT_LOG_MIN_HEIGHT, Math.round(container - bottom))
         : CHAT_LOG_MIN_HEIGHT
       const number = Number(wanted)
       const target = Number.isFinite(number) ? number : max
@@ -1920,7 +1939,7 @@ import {
       position: 'absolute',
       left: 0,
       right: 0,
-      bottom: '-4px',
+      bottom: '0px',
       height: '8px',
       zIndex: 1,
       cursor: 'row-resize',
@@ -2054,27 +2073,26 @@ import {
         })
         : []), [rich, visible, props.katex, props.products, props.onOpenFile, props.onOpenPage, props.openLabel])
       if (!rich) {
-        return h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, visible)
+        return h('div', { className: 'md-flux-copy md-flux-streaming-text' }, visible)
       }
       return h('div', {
-        style: {
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '6px',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-        },
+        className: 'md-flux-copy',
       }, nodes)
     }
 
     /**
-     * One message row: avatar plus bubble. The assistant row reads left to
-     * right; the user row reverses so the avatar sits on the right. A streaming
-     * row keeps a trailing elapsed-seconds note (the same copy as the pending
-     * row), so the stopwatch survives the first chunk. `children` is only for
-     * the fixed prefix placeholder, which needs the custom bubble body plus the
-     * OCR progress line.
-     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, onOpenPage?: Function, openLabel?: string, attachments?: Array<object>, onOpenAttachment?: Function, userAvatarUrl?: string, onUserAvatarError?: (url: string) => void, children?: any }} props - the row; `onOpenPage` jumps the chapter reader to a PDF page and `userAvatarUrl` is the account picture the user marker shows.
+     * One FLUX message row. The assistant is a ledger entry, not a
+     * bubble: a numbered rail plus the real message text. The user message is
+     * the one filled block (brand blue, top-right cut). A streaming row keeps a
+     * trailing elapsed-seconds note so the stopwatch survives the first chunk;
+     * `children` is only for local cues (prefix / guard / pending), whose real
+     * copy and controls still render without a rail.
+     *
+     * FLUX has no assistant shells and no avatars. The row is a ledger entry:
+     * a numbered rail and the real message text. A user message is the one
+     * filled block (brand blue, top-right cut). `code` is supplied only for
+     * real history; local guard / prefix cues stay outside the numbering.
+     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, onOpenPage?: Function, openLabel?: string, attachments?: Array<object>, onOpenAttachment?: Function, children?: any, code?: string, answer?: boolean, delay?: string }} props - the row; `code` is the real message ordinal, `answer` marks a settled row with a real product/card, and `delay` is its entrance offset.
      * @returns {import('react').ReactElement} the row.
      */
     function ChatBubble(props) {
@@ -2096,11 +2114,16 @@ import {
       const quote = user && attachments.length > 0
         ? h(MessageAttachmentQuote, { attachments, onOpen: props.onOpenAttachment })
         : null
+      const code = typeof props.code === 'string' ? props.code : ''
+      const answer = !user && !streaming && props.answer === true
+      const classes = ['md-flux-msg', user ? 'is-user' : 'is-assistant', 'is-entering']
+      if (code === '') classes.push('is-cue')
+      if (answer) classes.push('is-answer')
+      if (streaming) classes.push('is-streaming')
       const bubble = h('div', {
-        style: quote === null
-          ? (user ? BUBBLE_USER_STYLE : BUBBLE_STYLE)
-          : { ...(user ? BUBBLE_USER_STYLE : BUBBLE_STYLE), maxWidth: '100%' },
+        className: 'md-flux-bubble',
       },
+        answer ? h('span', { className: 'md-flux-done', 'aria-hidden': 'true' }, '✓') : null,
         props.children === undefined
           ? h(ChatMessageBody, {
             text: props.text,
@@ -2116,16 +2139,22 @@ import {
           ? h('span', { style: emptyStreaming ? undefined : MUTED_STYLE },
             `${typeof props.text === 'string' && props.text.trim() !== '' ? ' ' : ''}${elapsed}`)
           : null)
-      return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
-        h(ChatAvatar, {
-          role: props.role,
-          mode: props.mode,
-          avatarUrl: props.userAvatarUrl,
-          onAvatarError: props.onUserAvatarError,
-        }),
+      const body = h('div', { className: 'md-flux-body' },
         quote === null
           ? bubble
-          : h('div', { style: MESSAGE_ATTACHMENT_COLUMN_STYLE }, quote, bubble))
+          : h('div', { className: 'md-flux-user-stack' }, quote, bubble))
+      const rail = code === ''
+        ? null
+        : h('div', { className: 'md-flux-rail' },
+          h('span', { className: 'md-flux-code' }, code),
+          h('span', { className: 'md-flux-rail-line', 'aria-hidden': 'true' }))
+      return h('div', {
+        className: classes.join(' '),
+        style: { '--flux-delay': typeof props.delay === 'string' && props.delay !== '' ? props.delay : '0ms' },
+      },
+        user ? null : rail,
+        body,
+        user ? rail : null)
     }
 
     /**
@@ -2214,9 +2243,13 @@ import {
       const seconds = typeof props.seconds === 'number' && Number.isFinite(props.seconds)
         ? Math.max(0, Math.floor(props.seconds))
         : 0
-      return h('li', { 'data-pending': 'true', 'data-role': 'assistant' },
+      return h('li', { className: 'md-flux-entry', 'data-pending': 'true', 'data-role': 'assistant' },
         h(ChatBubble, { role: 'assistant', mode: props.mode },
-          h('span', null, format('chatGeneratingElapsed', { seconds }))))
+          h('span', { className: 'md-flux-typing' },
+            h('span', { className: 'md-flux-typing-dot', 'aria-hidden': 'true' }),
+            h('span', { className: 'md-flux-typing-dot', 'aria-hidden': 'true' }),
+            h('span', { className: 'md-flux-typing-dot', 'aria-hidden': 'true' }),
+            h('span', { className: 'md-flux-typing-label' }, format('chatGeneratingElapsed', { seconds })))))
     }
 
     /* ------------------------------------------------ concepts (B8) -- */
@@ -2230,7 +2263,6 @@ import {
       flexDirection: 'column',
       alignItems: 'flex-start',
       gap: '6px',
-      paddingLeft: '47px',
       maxWidth: '100%',
       boxSizing: 'border-box',
     }
@@ -2245,7 +2277,6 @@ import {
       flexDirection: 'column',
       alignItems: 'flex-start',
       gap: '6px',
-      paddingLeft: '47px',
       maxWidth: '100%',
       boxSizing: 'border-box',
     }
@@ -3012,7 +3043,7 @@ import {
       // has been clicked, the menu paints on <body> with fixed coordinates.
       const menu = open && menuAt !== null
         ? createPortal(h('div', {
-          className: 'md-pane-menu md-chat-model-menu',
+          className: 'md-pane-menu md-chat-model-menu md-flux-model-menu',
           role: 'listbox',
           'aria-label': format('chatModel'),
           style: {
@@ -3039,7 +3070,7 @@ import {
         h('button', {
           ref: chipRef,
           type: 'button',
-          className: 'md-chat-chip md-chat-chip-select',
+          className: 'md-chat-chip md-chat-chip-select md-flux-chip',
           title: format('chatModel'),
           'aria-label': format('chatModel'),
           'aria-haspopup': 'listbox',
@@ -3344,6 +3375,7 @@ import {
       // until the next drag re-clamps it. Nothing is written to storage.
       const logRef = useRef(null)
       const dragRef = useRef(null)
+      const composerRef = useRef(null)
       const [logHeight, setLogHeight] = useState(null)
       const mounted = useRef(true)
       const sendingRef = useRef(false)
@@ -4220,6 +4252,15 @@ import {
         writeDrafts(chatChapter.bookId, chatChapter.code, next)
         setDrafts(previous => ({ ...previous, [key]: next }))
       }
+      // Official speech dictation for every plugin chat composer: the same
+      // microphone inserts editable text into this slot's draft and never
+      // submits it. It is absent unless the official voice bundle is ready.
+      const dictation = useVoiceDictation({
+        inputRef,
+        value: draft,
+        onChange: value => writeDraft(activeSlot, value),
+        scopeKey: `${chatKey}|${activeSlot}`,
+      })
 
       // One read per chapter and mount. A chapter already typed in this mount
       // (or text typed while the read was in flight) is never replaced by what
@@ -4315,11 +4356,17 @@ import {
         event.preventDefault()
         const box = node.getBoundingClientRect()
         const frame = container.getBoundingClientRect()
-        // The pane's padding, header rows and the gaps above the region are
-        // already spent; the split only owns what is left below the region's
-        // top edge, minus one gap and the pane's bottom padding.
+        // The index rail, thread head, notices and gaps above the region are
+        // already spent. FLUX's composer contains the tool row, attachments,
+        // the real textarea and telemetry, so reserve its live rendered height
+        // instead of the old fixed 140px allowance.
         const above = Math.max(0, Math.round(box.top - frame.top))
-        const available = Math.max(CHAT_LOG_MIN_HEIGHT, Math.round(frame.height - above - 16))
+        const composerNode = composerRef.current
+        const composerHeight = composerNode !== null && composerNode !== undefined
+          && typeof composerNode.getBoundingClientRect === 'function'
+          ? Math.ceil(composerNode.getBoundingClientRect().height)
+          : CHAT_LOG_MIN_COMPOSER
+        const available = Math.max(CHAT_LOG_MIN_HEIGHT, Math.floor(frame.height - above - composerHeight))
         const previous = typeof document !== 'undefined' && document.body !== null && document.body !== undefined
           ? document.body.style.userSelect
           : ''
@@ -4333,7 +4380,11 @@ import {
         if (typeof document !== 'undefined' && document.body !== null && document.body !== undefined) {
           document.body.style.userSelect = 'none'
         }
-        setLogHeight(chatLogBounds(available, box.height))
+        // `available` already excludes the live composer height in FLUX (the
+        // measured composer includes its own bottom padding). Reserving the
+        // legacy 140px a second time capped the log below its starting height,
+        // so dragging up could never return the handle to its original bottom.
+        setLogHeight(chatLogBounds(available, box.height, 0))
         if (typeof event.currentTarget.setPointerCapture === 'function') {
           try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* pointer already gone */ }
         }
@@ -4343,7 +4394,7 @@ import {
         if (drag === null || event === null || event === undefined) return
         if (event.pointerId !== drag.pointerId) return
         setLogHeight(chatLogBounds(drag.containerHeight,
-          chatLogDragHeight(drag.startHeight, drag.startY, event.clientY)))
+          chatLogDragHeight(drag.startHeight, drag.startY, event.clientY), 0))
       }
       const endLogDrag = event => {
         const drag = dragRef.current
@@ -5092,72 +5143,94 @@ import {
         ? face.lastAgentError
         : ''
 
-      // The chapter switcher lists the chapter PDFs the panes have open; the
-      // current chapter stays listed even when the layout has not caught up.
+      // FLUX's index rail is fed only by real workspace data: the chapter code
+      // supplies the blue number, the chapter title is the heading, and the
+      // chapter / target / session controls keep their existing verbs.
       const chapterOptions = chatChapterOptions(props.openChapters, chatChapter, baseChapter)
-      const head = h('div', { style: HEAD_STYLE },
-        h('div', { style: BAR_STYLE },
-          h('strong', { style: TITLE_STYLE }, format('chatTabLabel')),
-          chapterOptions.length === 0
-            ? null
-            : h('label', { style: BAR_STYLE },
-              h('span', { style: MUTED_STYLE }, format('chatChapter')),
-              h('select', {
-                className: 'md-settings-input',
-                'aria-label': format('chatChapter'),
-                title: format('chatChapter'),
-                value: `${chatChapter.bookId}|${chatChapter.code}`,
-                style: { maxWidth: '180px', minWidth: 0 },
-                onChange: event => {
-                  const chosen = chapterOptions.find(item => `${item.bookId}|${item.code}` === event.target.value)
-                  if (chosen === undefined) return
-                  // A manual switch spends any pending panel-pick pass.
-                  pickedChapterRef.current = null
-                  setChatChapter({ ...chosen })
-                  setTargetKey(chatTargetKey(chapterTarget(chosen.bookId, chosen.code)))
-                },
-              }, chapterOptions.map(item => h('option', {
-                key: `${item.bookId}|${item.code}`,
-                value: `${item.bookId}|${item.code}`,
-              }, item.title)))),
-          h('label', { style: BAR_STYLE },
-            h('span', { style: MUTED_STYLE }, format('chatTarget')),
-            h('select', {
-              className: 'md-settings-input',
-              'aria-label': format('chatTarget'),
-              title: format('chatTarget'),
-              value: chatTargetKey(target),
-              style: { maxWidth: '180px', minWidth: 0 },
-              onChange: event => setTargetKey(event.target.value),
-            }, targets.map(item => h('option', {
-              key: chatTargetKey(item),
-              value: chatTargetKey(item),
-            }, chatTargetLabel(item)))))))
-
-      // C4: the session panel's entry row. The old native select only listed the
-      // active slot's sessions of one chapter; one button now opens the book's
-      // whole chapter → mode tree, with the current conversation named beside it.
-      const sessionSwitcher = h('div', { style: BAR_STYLE },
-        h('button', {
-          type: 'button',
-          className: 'md-btn md-btn-small md-btn-ghost',
-          title: format('chatSelectSession'),
-          'aria-label': format('chatSelectSession'),
-          'aria-expanded': sessionPanelOpen ? 'true' : 'false',
-          onClick: () => setSessionPanelOpen(true),
-        }, format('chatSelectSession')),
-        currentSessionTitle === '' ? null : h('span', {
-          style: SESSION_TITLE_STYLE,
-          title: currentSessionTitle,
-        }, currentSessionTitle),
-        rows.length === 0
-          ? h('span', { style: MUTED_STYLE }, format('chatNoSessions', { mode: format(slotSpec.labelKey) }))
-          : null)
-
-      // boss 2026-12-12: head + switcher are one band whose bottom edge lands on
-      // the other pane's 93px toolbar line (CHAT_BAND_STYLE). The rows keep
-      // their own DOM; only the wrapper is new.
-      const chatBand = h('div', { className: 'md-chat-band', style: CHAT_BAND_STYLE }, head, sessionSwitcher)
+      const chapterTitle = typeof chatChapter.title === 'string' && chatChapter.title !== ''
+        ? chatChapter.title
+        : (typeof chatChapter.code === 'string' && chatChapter.code !== '' ? chatChapter.code : format('chatTabLabel'))
+      const chapterNum = chatChapterNumber(chatChapter.code)
+      const knownBookTitle = chatKey === `${props.bookId}|${props.code}` && typeof props.bookTitle === 'string'
+        ? props.bookTitle.trim()
+        : ''
+      const chapterPicker = chapterOptions.length === 0
+        ? h('span', { className: 'md-flux-select-wrap' },
+          h('span', { className: 'md-flux-static-value', title: chapterTitle }, chapterTitle))
+        : h('span', { className: 'md-flux-select-wrap' },
+          h('select', {
+            className: 'md-flux-select',
+            'aria-label': format('chatChapter'),
+            title: format('chatChapter'),
+            value: `${chatChapter.bookId}|${chatChapter.code}`,
+            onChange: event => {
+              const chosen = chapterOptions.find(item => `${item.bookId}|${item.code}` === event.target.value)
+              if (chosen === undefined) return
+              // A manual switch spends any pending panel-pick pass.
+              pickedChapterRef.current = null
+              setChatChapter({ ...chosen })
+              setTargetKey(chatTargetKey(chapterTarget(chosen.bookId, chosen.code)))
+            },
+          }, chapterOptions.map(item => h('option', {
+            key: `${item.bookId}|${item.code}`,
+            value: `${item.bookId}|${item.code}`,
+          }, item.title))),
+          h('span', { className: 'md-flux-caret', 'aria-hidden': 'true' }, '▾'))
+      const chapterField = h('label', { className: 'md-flux-field md-flux-chapter-field' },
+        h('span', { className: 'md-flux-field-label' },
+          format('chatChapter'),
+          h('b', { 'aria-hidden': 'true' }, 'CHAPTER')),
+        chapterPicker)
+      const referenceField = h('label', { className: 'md-flux-field md-flux-reference-field' },
+        h('span', { className: 'md-flux-field-label' },
+          format('chatTarget'),
+          h('b', { 'aria-hidden': 'true' }, 'REFERENCE')),
+        h('span', { className: 'md-flux-select-wrap' },
+          h('select', {
+            className: 'md-flux-select',
+            'aria-label': format('chatTarget'),
+            title: format('chatTarget'),
+            value: chatTargetKey(target),
+            onChange: event => setTargetKey(event.target.value),
+          }, targets.map(item => h('option', {
+            key: chatTargetKey(item),
+            value: chatTargetKey(item),
+          }, chatTargetLabel(item)))),
+          h('span', { className: 'md-flux-caret', 'aria-hidden': 'true' }, '▾')))
+      const sessionShown = currentSessionTitle !== ''
+        ? currentSessionTitle
+        : (rows.length === 0
+          ? format('chatNoSessions', { mode: format(slotSpec.labelKey) })
+          : format('chatSelectSession'))
+      const sessionControlLabel = currentSessionTitle === ''
+        ? format('chatSelectSession')
+        : `${format('chatSelectSession')}: ${currentSessionTitle}`
+      const sessionField = h('button', {
+        type: 'button',
+        className: 'md-flux-session-field',
+        title: sessionControlLabel,
+        'aria-label': sessionControlLabel,
+        'aria-expanded': sessionPanelOpen ? 'true' : 'false',
+        onClick: () => setSessionPanelOpen(true),
+      },
+        h('span', { className: 'md-flux-field-label' },
+          format('chatSelectSession'),
+          h('b', { 'aria-hidden': 'true' }, 'SESSION')),
+        h('span', { className: 'md-flux-session-line' },
+          h('span', { className: 'md-flux-session-name', title: sessionShown }, sessionShown),
+          h('span', { className: 'md-flux-session-caret', 'aria-hidden': 'true' }, '▾')))
+      const contextBar = h('div', { className: 'md-flux-context' },
+        h('div', { className: 'md-flux-index', 'aria-hidden': 'true' },
+          h('strong', null, chapterNum),
+          h('small', null, 'CHAPTER')),
+        h('div', { className: 'md-flux-fields' }, chapterField, referenceField),
+        sessionField)
+      const threadHead = h('div', { className: 'md-flux-thread' },
+        h('div', { className: 'md-flux-thread-copy' },
+          h('p', { className: 'md-flux-kicker', title: knownBookTitle === '' ? undefined : knownBookTitle },
+            knownBookTitle === '' ? format('chatTabLabel') : knownBookTitle),
+          h('h1', { className: 'md-flux-title', title: chapterTitle }, chapterTitle)),
+        h('span', { className: 'md-flux-mode-tag' }, format(slotSpec.labelKey)))
 
       // C3: one status line: this turn's steps and rate, the session's token
       // total and cache share, and the context ring. The old title/运行中 row is
@@ -5167,6 +5240,7 @@ import {
         running,
         labels: {
           steps: format('chatStatusSteps'),
+          counts: format('chatStatusCounts'),
           tokens: format('chatStatusTokens'),
           cache: format('chatStatusCache'),
           context: format('chatStatusContext'),
@@ -5213,23 +5287,25 @@ import {
         ? h('li', {
           'data-prefix': prefixAction,
           'data-role': 'assistant',
-          style: view.messages.length === 0 ? PREFIX_CTA_CENTER_STYLE : PREFIX_CTA_ROW_STYLE,
+          className: view.messages.length === 0
+            ? 'md-flux-entry md-flux-prefix is-center'
+            : 'md-flux-entry md-flux-prefix',
         },
-          h('div', { style: PREFIX_CTA_STYLE },
-            h('strong', { style: PREFIX_CTA_TITLE_STYLE }, format('chatPrefixCtaTitle')),
-            h('p', { style: PREFIX_CTA_HINT_STYLE }, format('chatPrefixMissing')),
-            h('p', { style: PREFIX_CTA_COST_STYLE }, format('prefixWaitHint')),
+          h('div', { className: 'md-flux-prefix-card' },
+            h('strong', null, format('chatPrefixCtaTitle')),
+            h('p', null, format('chatPrefixMissing')),
+            h('p', null, format('prefixWaitHint')),
             prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
               ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
               : null,
             prefixAction === 'retry'
-              ? h('div', { role: 'status', style: ERROR_STYLE }, format('chatPrefixFailed', {
+              ? h('div', { role: 'status', className: 'md-flux-notice is-error' }, format('chatPrefixFailed', {
                 message: prefix.failure !== null && prefix.failure !== undefined && prefix.failure.message !== undefined
                   ? String(prefix.failure.message)
                   : '',
               }))
               : null,
-            h('button', { ...prefixButtonProps, className: 'md-btn md-btn-small md-btn-primary' }, prefixButtonLabel)))
+            h('button', { ...prefixButtonProps, className: 'md-btn md-btn-small md-btn-primary md-flux-prefix-submit' }, prefixButtonLabel)))
         : null
 
       // The prefix gate's other half: a ready chapter whose slot still has no
@@ -5452,8 +5528,17 @@ import {
         }
       }
 
+      // FLUX staggers only the batch already present when this conversation
+      // first paints. A freshly sent question or a reply that lands later
+      // enters immediately, however long the history is.
+      const fluxBootRef = useRef({ key: '', keys: null })
+      if (fluxBootRef.current.key !== scrollKey) fluxBootRef.current = { key: scrollKey, keys: null }
+      if (fluxBootRef.current.keys === null && view.messages.length > 0) {
+        fluxBootRef.current.keys = new Set(view.messages.map(item => String(item.key)))
+      }
+      const fluxBootKeys = fluxBootRef.current.keys
       const messageList = h('ul', {
-        style: LIST_STYLE,
+        className: 'md-flux-stream',
         ref: listRef,
         onScroll: event => {
           const node = event.currentTarget
@@ -5469,8 +5554,8 @@ import {
         prefixMessage,
         prefixCta,
         view.messages.length === 0 && pendingMessage === null && localCues !== true
-          ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
-          : view.messages.map(message => {
+          ? h('li', { className: 'md-flux-entry md-flux-empty' }, format('sideSessionsEmpty'))
+          : view.messages.map((message, messageIndex) => {
             const card = answerCards.get(String(message.key)) ?? null
             // N7b/B5: the compact generate/load entry. It sits before the
             // existing income row. Two ways in, no page-number guessing: a
@@ -5487,7 +5572,11 @@ import {
             // The address a locate-inserted answer only learns in the notebook:
             // exact stored-answer match, one hit only (no guessing).
             const linkedAnswer = linkedAnswerBlock(notebook, message.text)
-            const cardRow = (activeSlot === 'qa' && card !== null) || turnAddress !== ''
+            const hasCardRow = (activeSlot === 'qa' && card !== null) || turnAddress !== ''
+            const hasExerciseRow = turnLink !== '' && activeSlot === chatSlotOf('exercise')
+            const answer = message.role === 'assistant' && message.streaming !== true
+              && (hasCardRow || hasExerciseRow || chatHasFileCard(message.text, products))
+            const cardRow = hasCardRow
               ? h(ChatAnswerCard, {
                 key: `answer-card:${answerCardKey(effectiveId, message.key)}`,
                 conversationId: effectiveId,
@@ -5507,7 +5596,7 @@ import {
             // style, but only in the 习题 slot and only when the turn's act named
             // a page (宁缺勿错: a guessed stem would link the card to the wrong
             // document, and a 答疑 按例子证明 turn is not an exercise task).
-            const exerciseRow = turnLink === '' || activeSlot !== chatSlotOf('exercise')
+            const exerciseRow = !hasExerciseRow
               ? null
               : h(ChatAnswerExercise, {
                 key: `answer-exercise:${answerCardKey(effectiveId, message.key)}`,
@@ -5574,10 +5663,29 @@ import {
                 const cardAddress = card !== null && typeof card.address === 'string' ? card.address.trim() : ''
                 return cardAddress !== '' ? cardAddress : (linkedAnswer === null ? '' : linkedAnswer.address)
               })()
+            const incomeRow = card === null || notebook === null
+              ? null
+              : h(ChatIncome, {
+                key: `income:${scrollKey}`,
+                bookId: chatChapter.bookId,
+                code: chatChapter.code,
+                card,
+                notebook,
+                onRefresh: refreshNotebook,
+                onNoteWritten: markNoteWritten,
+              })
+            const messageCode = `${message.role === 'user' ? 'YOU' : 'F'} / ${String(messageIndex + 1).padStart(2, '0')}`
+            const messageDelay = fluxBootKeys !== null && fluxBootKeys.has(String(message.key))
+              ? (['60ms', '210ms', '380ms', '600ms'][messageIndex] ?? '0ms')
+              : '0ms'
+            const hasExtras = exerciseRow !== null || solutionsRow !== null || cardRow !== null
+              || incomeRow !== null || conceptRow !== null
             return h('li', {
               key: message.key,
+              className: 'md-flux-entry',
               'data-role': message.role,
               'data-address': messageAddress,
+              style: { '--flux-delay': messageDelay },
             },
               h(ChatBubble, {
                 role: message.role,
@@ -5592,24 +5700,18 @@ import {
                 openLabel: format('artifactOpen'),
                 attachments: message.attachments,
                 onOpenAttachment: openAttachment,
-                userAvatarUrl: avatarUrl,
-                onUserAvatarError: avatarFailed,
+                code: messageCode,
+                answer,
+                delay: messageDelay,
               }),
-              exerciseRow,
-              solutionsRow,
-              cardRow,
-              card === null || notebook === null
-                ? null
-                : h(ChatIncome, {
-                  key: `income:${scrollKey}`,
-                  bookId: chatChapter.bookId,
-                  code: chatChapter.code,
-                  card,
-                  notebook,
-                  onRefresh: refreshNotebook,
-                  onNoteWritten: markNoteWritten,
-                }),
-              conceptRow)
+              hasExtras
+                ? h('div', { className: 'md-flux-extras' },
+                  exerciseRow,
+                  solutionsRow,
+                  cardRow,
+                  incomeRow,
+                  conceptRow)
+                : null)
           }),
         guardMessage,
         exercisePreset,
@@ -5619,16 +5721,14 @@ import {
       // composer. Its top hairline separates it from the header rows; the
       // bottom one is the drag handle that trades height with the composer.
       const chatLog = h('div', {
-        className: 'md-chat-log',
+        className: 'md-chat-log md-flux-log',
         ref: logRef,
         'data-resized': logHeight === null ? 'false' : 'true',
-        style: logHeight === null
-          ? LOG_STYLE
-          : { ...LOG_STYLE, flex: '0 0 auto', height: `${logHeight}px` },
+        style: logHeight === null ? undefined : { flex: '0 0 auto', height: `${logHeight}px` },
       },
         messageList,
         h('div', {
-          className: 'md-chat-log-resize',
+          className: 'md-chat-log-resize md-flux-log-resize',
           role: 'separator',
           'aria-orientation': 'horizontal',
           tabIndex: -1,
@@ -5684,7 +5784,7 @@ import {
         ? null
         : h('button', {
           type: 'button',
-          className: 'md-chat-chip',
+          className: 'md-chat-chip md-flux-chip',
           title: format('chatChooseWorkspace'),
           'aria-label': format('chatChooseWorkspace'),
           onClick: () => {
@@ -5703,7 +5803,7 @@ import {
       const newSessionButton = prefixAction === 'none'
         ? h('button', {
           type: 'button',
-          className: 'md-chat-chip',
+          className: 'md-chat-chip md-flux-chip',
           title: format('chatNewSession'),
           'aria-label': format('chatNewSession'),
           disabled: prefix.building === true || sending === true || running || newSessionReady !== true,
@@ -5719,13 +5819,13 @@ import {
       // tool row (rendered below, above the textarea), not between the header
       // and the messages. One KitSelect replaces the old four-button switch;
       // `data-slot` on the root still names the active conversation.
-      const slotSwitch = h('div', { style: BAR_STYLE },
-        h('span', { style: MUTED_STYLE }, format('chatChooseMode')),
+      const slotSwitch = h('div', { className: 'md-flux-tools' },
+        h('span', { className: 'md-flux-tools-label' }, format('chatChooseMode')),
         h(KitSelect, {
           value: activeSlot,
           label: format('chatChooseMode'),
           options: CHAT_SLOTS.map(item => ({ value: item.mode, label: format(item.labelKey) })),
-          className: 'md-chat-mode-select',
+          className: 'md-chat-mode-select md-flux-mode-select',
           onChange: value => setSlot(chatSlotOf(value)),
         }),
         newSessionButton,
@@ -5740,18 +5840,18 @@ import {
         : sending === true
           ? h('button', {
             type: 'button',
-            className: 'md-btn md-btn-small',
+            className: 'md-btn md-btn-small md-flux-send',
             disabled: true,
           }, format('chatSending'))
           : running
             ? h('button', {
               type: 'button',
-              className: 'md-btn md-btn-small',
+              className: 'md-btn md-btn-small md-flux-send md-flux-stop',
               onClick: () => { void stopRun() },
             }, format('chatStop'))
             : h('button', {
               type: 'button',
-              className: 'md-btn md-btn-small md-chat-send',
+              className: 'md-btn md-btn-small md-chat-send md-flux-send',
               disabled: face === null || draft.trim() === '',
               onClick: () => { void sendDraft() },
             }, format('chatSend'))
@@ -5821,7 +5921,8 @@ import {
         }), document.body)
 
       const composer = h('div', {
-        style: COMPOSER_STYLE,
+        className: 'md-flux-composer',
+        ref: composerRef,
         // The whole composer answers the right click, but only when the box is
         // empty and nothing is selected: with text or a selection the host's
         // own copy/paste menu must open instead (see `composerContextMenu`).
@@ -5834,35 +5935,37 @@ import {
           }, at => setComposerMenu(at))
         },
       },
-        slotSwitch,
-        attachmentRow,
-        h('textarea', {
-          className: 'md-settings-input',
-          ref: inputRef,
-          value: draft,
-          rows: 2,
-          // boss 2026-12-13: the hint sentence was noise in a narrow pane; the
-          // box shows the caret alone. The full instruction stays in the
-          // tooltip and the accessible name (no locale change).
-          placeholder: '',
-          title: format('chatInputHint'),
-          'aria-label': format('chatInputHint'),
-          style: INPUT_STYLE,
-          onChange: event => {
-            const value = event.target.value
-            writeDraft(activeSlot, value)
-          },
-          onKeyDown: event => {
-            if (event.key !== 'Enter' || event.shiftKey === true) return
-            const native = event.nativeEvent
-            if (native !== null && native !== undefined && native.isComposing === true) return
-            event.preventDefault()
-            void sendDraft()
-          },
-        }),
-        h('div', { style: BOTTOM_BAR_STYLE },
-          h('div', { style: BOTTOM_STATUS_STYLE }, status),
-          h('div', { style: BOTTOM_ACTIONS_STYLE }, sendAction)),
+        h('div', { className: 'md-flux-composer-inner' },
+          slotSwitch,
+          dictation.row,
+          attachmentRow,
+          h('div', { className: 'md-flux-box' },
+            h('textarea', {
+              className: 'md-settings-input md-flux-input',
+              ref: inputRef,
+              value: draft,
+              rows: 2,
+              // boss 2026-12-13: the hint sentence was noise in a narrow pane;
+              // the box shows the caret alone. The full instruction stays in
+              // the tooltip and the accessible name (no locale change).
+              placeholder: '',
+              title: format('chatInputHint'),
+              'aria-label': format('chatInputHint'),
+              onChange: event => {
+                const value = event.target.value
+                writeDraft(activeSlot, value)
+              },
+              onKeyDown: event => {
+                if (event.key !== 'Enter' || event.shiftKey === true) return
+                const native = event.nativeEvent
+                if (native !== null && native !== undefined && native.isComposing === true) return
+                event.preventDefault()
+                void sendDraft()
+              },
+            }),
+            dictation.trigger,
+            sendAction),
+          status),
         composerMenuView)
 
       // C4: the overlay is the pane's last child, so it paints over the
@@ -5891,16 +5994,17 @@ import {
         onClose: () => setSessionPanelOpen(false),
       })
 
-      return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
-        chatBand,
+      return h('div', { className: 'md-chat-pane md-flux', 'data-slot': activeSlot },
+        contextBar,
+        threadHead,
         // B7: why a queued 拆解/检验 act has not been answered yet, when nothing
         // else on screen says it (an unchosen workspace).
-        actNotice === '' ? null : h('div', { style: MUTED_STYLE, role: 'status', 'data-act-notice': 'true' }, actNotice),
-        shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
-        shownSendError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatSendFailed', { message: shownSendError })),
-        scaffoldNotice === '' ? null : h('div', { style: ERROR_STYLE, role: 'status', 'data-scaffold-notice': 'true' }, scaffoldNotice),
-        agentError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, agentError),
-        view.hasMore ? h('div', { style: MUTED_STYLE }, format('chatLoadOlder')) : null,
+        actNotice === '' ? null : h('div', { className: 'md-flux-notice', role: 'status', 'data-act-notice': 'true' }, actNotice),
+        shownOpenError === '' ? null : h('div', { className: 'md-flux-notice is-error', role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
+        shownSendError === '' ? null : h('div', { className: 'md-flux-notice is-error', role: 'status' }, format('chatSendFailed', { message: shownSendError })),
+        scaffoldNotice === '' ? null : h('div', { className: 'md-flux-notice is-error', role: 'status', 'data-scaffold-notice': 'true' }, scaffoldNotice),
+        agentError === '' ? null : h('div', { className: 'md-flux-notice is-error', role: 'status' }, agentError),
+        view.hasMore ? h('div', { className: 'md-flux-more' }, format('chatLoadOlder')) : null,
         chatLog,
         composer,
         quotePickView,
@@ -5930,6 +6034,7 @@ export {
   ARTIFACT_MENU_LIMIT,
   chatChapterOptions,
   chatChapterFallback,
+  chatChapterNumber,
   chatTargetKey,
   chatTargetsOf,
   chatArtifactRows,

@@ -153,15 +153,16 @@ ok('the header computes its options with chatChapterOptions and the current chap
   headBlock.includes('chatChapterOptions(props.openChapters, chatChapter, baseChapter)'), headBlock.slice(0, 240))
 ok('the dropdown is labelled with the chatChapter key',
   (headBlock.match(/format\(\u0027chatChapter\u0027\)/gu) ?? []).length === 3, headBlock.slice(0, 360))
-ok('the dropdown uses the settings input style',
-  /className: \u0027md-settings-input\u0027/u.test(headBlock))
+ok('the dropdown uses the FLUX rail select style',
+  /className: \u0027md-flux-select\u0027/u.test(headBlock))
 ok('the dropdown value is the chapter key, not an index',
   headBlock.includes('value: `${chatChapter.bookId}|${chatChapter.code}`'))
 ok('the chapter label and select sit before the target chip',
   headBlock.indexOf("format('chatChapter')") >= 0
   && headBlock.indexOf("format('chatChapter')") < headBlock.indexOf("format('chatTarget')"), headBlock)
 ok('the select renders only when there is at least one option',
-  /chapterOptions\.length === 0[\s\S]{0,40}\? null/u.test(headBlock))
+  /const chapterPicker = chapterOptions\.length === 0\s*\n\s*\? h\('span', \{ className: 'md-flux-select-wrap' \}/u.test(headBlock)
+  && /h\('span', \{ className: 'md-flux-static-value', title: chapterTitle \}, chapterTitle\)\)[\s\S]{0,90}: h\('span', \{ className: 'md-flux-select-wrap' \},\s*\n\s*h\('select'/u.test(headBlock))
 ok('a pick is found by its chapter key and becomes the conversation chapter',
   /const chosen = chapterOptions\.find\(/u.test(headBlock)
   && /setChatChapter\(\{ \.\.\.chosen \}\)/u.test(headBlock))

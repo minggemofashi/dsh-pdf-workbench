@@ -79,7 +79,7 @@ import {
   validateNoteCards, validateNotePatch,
 } from './note-cards.js'
 import { readNoteLog, writeNoteLog } from './note-log.js'
-import { projectNoteMarkdown } from './note-projection.js'
+import { effectiveSectionsOf, projectNoteMarkdown } from './note-projection.js'
 import { ocrAllowFor, ocrPaths, readOcrAllow } from './ocr.js'
 import { maskIncompletePages } from './reading-units.js'
 import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
@@ -1111,6 +1111,9 @@ export function answerTaskPrompt(input) {
     .filter(part => typeof part === 'string' && part !== '')
     .join(' · ')
   const walk = [
+    '先在已提供的本章原文里找到这条定理自己的书本证明，以它为骨架；不要重新证明、不要另找证明或自创思路，不需要调用任何工具读取文件或联网。',
+    '把这份书本证明逐拍换成卡片里例子的具体对象、数或矩阵：每一步先写出例子里的实际计算/验算，同时保留书本该步为什么成立的理由。可以合并相邻小步，但不要跳过关键转折。',
+    '原文已经完整给出；直接按「找到书本证明 → 用例子逐拍验证 → 回到一般结论」写完，不要检索、不要等待工具返回。',
     '只输出一段围栏，围栏外不要写任何字；围栏的语言名逐字写 pdfdesk-walk，围栏里是一个 JSON 对象：',
     '```pdfdesk-walk',
     '{"steps":[{"title":"算出 α","body":"…"},{"title":"定界","body":"…"}]}',
@@ -1118,7 +1121,7 @@ export function answerTaskPrompt(input) {
     'steps 里放 3–5 步，按先后顺序排；每步的 title ≤12 字（这一步在做什么），body 写 1–3 句。',
     '全部 body 的中文字数合计 ≤200 字（公式不计）；写成答疑那种短句、口语，每句自足——单独读那一句就知道它在说什么、为什么成立，不写「由上式」「同理」这类要回看的空话。',
     '一条链——从这个例子里的对象出发，一步接一步推下去，每一步只用前面已经得到的东西；不跳步，不另起一条支线。',
-    '把例子算到底——真的代进去、真的验算，写出具体的集合、数或矩阵，不要停在「可以看出」。',
+    '把例子算到底——沿着书本证明的步骤真的代进去、真的验算，写出具体的集合、数或矩阵，不要停在「可以看出」。',
     '最后一步回到一般情形——说明这个例子里走的每一步，对任意满足条件的情形同样成立。',
     'body 里的公式用 `$…$`（行内）或 `$$…$$`（独立式子），不要把整句包进公式。',
     '围栏外不要写解释，不要写卡片，也不要写文件。',
@@ -1828,8 +1831,8 @@ function noteProcessTool(task, key, name, argumentText) {
 
 /**
  * Whether this session is the live hidden branch of one generation task.
- * The registry's `when` hook calls this for every agent step; a non-note
- * session must pay only a Map lookup.
+ * The per-Agent tool visibility refresh calls this on Agent/state changes; a
+ * non-note session must pay only a Map lookup.
  * @param {string} sessionId - the calling agent's session.
  * @returns {boolean} true while this session may submit note cards.
  */
@@ -2945,10 +2948,11 @@ async function runTask(task) {
     // before the first token so the tab already says 「已接收 0 字 / 0 行」.
     task.state = 'running'
     task.progress = noteProgress('', task.stagedCards.length)
-    // `note_cards_put` is inherited by every branch, but its `when` hook only
-    // admits this live generation session. Bind before the turn so an immediate
-    // first tool call cannot race the registration.
+    // `note_cards_put` is granted per Agent only while this live generation
+    // session may submit. Bind, notify the registry and await it before the
+    // turn so an immediate first tool call cannot race the grant.
     noteSessionTasks.set(sessionId, task.id)
+    if (typeof services.toolVisibilityChanged === 'function') await services.toolVisibilityChanged(sessionId)
     // DSH publishes live text only as process-local frames: a step's text is
     // not in the session log until the step settles. Accumulate the current
     // attempt here, so the one-second poll never re-reads a growing log per
@@ -3232,6 +3236,9 @@ async function runTask(task) {
     task.agent = null
     task.cancelSignal = null
     if (sessionId !== '' && noteSessionTasks.get(sessionId) === task.id) noteSessionTasks.delete(sessionId)
+    if (typeof services.toolVisibilityChanged === 'function') {
+      try { await services.toolVisibilityChanged(sessionId) } catch {}
+    }
     if (typeof unwatchStream === 'function') {
       try {
         unwatchStream()
@@ -4231,6 +4238,11 @@ export function cancelNoteTask(taskId) {
   task.cancelRequested = true
   task.cancelAt = Date.now()
   task.error = null
+  if (typeof task.services?.toolVisibilityChanged === 'function') {
+    // Do not let a later step keep seeing note_cards_put after the user stops
+    // this generation. The registry update itself is synchronous.
+    void Promise.resolve(task.services.toolVisibilityChanged(task.sessionId)).catch(() => {})
+  }
   // Stop the run's wait for the turn now. The turn is asked to abort below, and
   // the ending's archive (`stopActivity: true`) is what makes sure it does not
   // outlive the task; a slow or silent `whenIdle` must not become the 15-minute
@@ -4796,10 +4808,18 @@ async function beginNoteTask(input) {
   if (scope === 'section') {
     const found = findNoteSection(prepared.source, input.section)
     if (found.ok !== true) return found
-    const sections = Array.isArray(prepared.source.sections) ? prepared.source.sections : []
+    // 2026-12-17: the page window follows the same effective section starts the
+    // note page projects with. A heading page OCR lost leaves the stored
+    // `page` on the first running-header page (袁荣 c06 §6.2: 6 instead of 5);
+    // without this a §6.1 run would keep pulling p5's 定义 6.2–6.4 into its
+    // prompt and a §6.2 run would never see them. See `effectiveSectionsOf`.
+    const sections = effectiveSectionsOf(prepared.source.theorems, prepared.source.sections)
     const sectionPages = sections.map(section => Math.round(Number(section.page)) || 0)
     const lastPage = Math.max(pageCountOf(chosen.text), ...sectionPages, 1)
-    const range = noteSectionRange(sections, found.section, lastPage)
+    // `findNoteSection` returns the stored row; `noteSectionRange` reads the
+    // passed section's own `page`, so hand it the effective copy (same id).
+    const targetSection = sections.find(section => section.id === found.section.id) ?? found.section
+    const range = noteSectionRange(sections, targetSection, lastPage)
     target = {
       id: found.section.id,
       number: typeof found.section.number === 'string' ? found.section.number : '',

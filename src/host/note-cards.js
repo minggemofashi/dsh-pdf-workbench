@@ -404,14 +404,26 @@ function theoremCardKind(theorem) {
 }
 
 /**
+ * Drop the OCR star run that can follow a printed number: `5.2**` → `5.2`,
+ * `定理 5.2** Picard…` → `定理 5.2 Picard…`. Only two or more `*` attached to
+ * a digit are removed, so a single `*` exercise number (`习题 6*`) and a TeX
+ * superscript (`$^{*}$6.3.3`, `$A^{**}$`) stay as written.
+ * @param {unknown} value - a printed label, number or title.
+ * @returns {string} the label without its number-attached star run.
+ */
+export function stripTitleNumberStars(value) {
+  return textOf(value).replace(/(\d)\*{2,}(?![\p{L}\p{N}*])/gu, '$1')
+}
+
+/**
  * A theorem's printed label: `定理 2.1 基本定理`, number/title optional.
  * @param {object} theorem - a source theorem.
  * @returns {string} the label.
  */
 function theoremLabel(theorem) {
   const kind = THEOREM_LABELS.get(theorem.kind) ?? ''
-  const number = trimOf(theorem.number)
-  const title = trimOf(theorem.title)
+  const number = stripTitleNumberStars(trimOf(theorem.number))
+  const title = stripTitleNumberStars(trimOf(theorem.title))
   const head = [kind, number].filter(part => part !== '').join(' ')
   if (title === '') return head
   return head === '' ? title : `${head} ${title}`
@@ -423,8 +435,8 @@ function theoremLabel(theorem) {
  * @returns {string} the label.
  */
 function sectionLabel(section) {
-  const number = trimOf(section.number)
-  const title = trimOf(section.title)
+  const number = stripTitleNumberStars(trimOf(section.number))
+  const title = stripTitleNumberStars(trimOf(section.title))
   const head = number === '' ? '' : `§${number}`
   if (head === '') return title
   return title === '' ? head : `${head} ${title}`
@@ -462,8 +474,8 @@ function stepLabel(step, theorem) {
  * @returns {string} the label.
  */
 function figureLabel(record, family) {
-  const number = trimOf(record.number) || trimOf(record.label)
-  const title = trimOf(record.title) || trimOf(record.caption)
+  const number = stripTitleNumberStars(trimOf(record.number) || trimOf(record.label))
+  const title = stripTitleNumberStars(trimOf(record.title) || trimOf(record.caption))
   const head = number === '' ? family : `${family} ${number}`
   if (title === '') return head
   return head === '' ? title : `${head} ${title}`
@@ -906,6 +918,25 @@ export function parseNoteJsonl(text) {
  *   {@link QA_FIELD_KEYS}.
  * @returns {{ block?: object, code?: string }} the block or the error code.
  */
+/**
+ * Models occasionally wrap the content in its JSON field name (`text：…`, or
+ * bold `**text：** …`) even though the field was already nested under `text`.
+ * That is transport decoration, never part of the book quote; strip it for new
+ * and already-saved guide cards alike.
+ * @param {unknown} value - raw block text.
+ * @returns {string} the text without a leading `text:` label.
+ */
+export function stripGuideTextLabel(value) {
+  if (typeof value !== 'string') return ''
+  let text = value
+  let previous = ''
+  while (text !== previous) {
+    previous = text
+    text = text.replace(/^\s*(?:\*\*|__)?\s*text\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*/iu, '')
+  }
+  return text
+}
+
 function readBlock(value, limits, options = {}) {
   if (!isRecord(value)) return { code: 'bad-block' }
   const record = /** @type {Record<string, unknown>} */ (value)
@@ -923,7 +954,10 @@ function readBlock(value, limits, options = {}) {
   if (record.text !== undefined) {
     if (typeof record.text !== 'string') return { code: 'bad-text' }
     if (record.text.length > limits.maxText) return { code: 'text-too-long' }
-    if (record.text.trim() !== '') block.text = record.text
+    if (record.text.trim() !== '') {
+      block.text = type === 'guide-card' || type === 'guide-derivation'
+        ? stripGuideTextLabel(record.text) : record.text
+    }
   }
   // The client's 「加载习题」 writes an `exercise` block that carries only the
   // product it opens (`{ type, title, link }`, no text). The notebook store has

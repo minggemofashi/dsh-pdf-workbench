@@ -24,34 +24,38 @@ import { h, useEffect } from '../../shared/react.js'
     // uses: no new palette, no new stylesheet rule.
     const PANEL_STYLE = {
       position: 'absolute',
-      inset: 0,
+      inset: '8px',
       zIndex: 70,
       display: 'flex',
       flexDirection: 'column',
-      gap: '8px',
+      gap: '10px',
       boxSizing: 'border-box',
-      padding: '12px',
+      padding: '16px',
       overflow: 'hidden',
-      borderRadius: '12px',
-      border: '1px solid var(--pdf-border)',
-      background: 'var(--pdf-bg)',
-      color: 'var(--pdf-text)',
-      boxShadow: 'var(--pdf-shadow, var(--dsw-elevation-soft))',
+      borderRadius: '3px',
+      border: '1.5px solid var(--flux-ink)',
+      background: 'var(--flux-surface)',
+      color: 'var(--flux-ink)',
+      boxShadow: '5px 5px 0 var(--flux-blue)',
       fontSize: '13px',
+      fontFamily: 'var(--flux-sans)',
     }
     const HEADER_STYLE = {
       display: 'flex',
       alignItems: 'center',
-      gap: '8px',
+      gap: '10px',
       flex: '0 0 auto',
       minWidth: 0,
+      paddingBottom: '9px',
+      borderBottom: '1px solid var(--flux-line)',
     }
     const TITLE_STYLE = {
       flex: '1 1 auto',
       minWidth: 0,
-      fontSize: '15px',
-      fontWeight: 600,
-      lineHeight: 1.4,
+      fontSize: '18px',
+      fontWeight: 800,
+      letterSpacing: '-.02em',
+      lineHeight: 1.35,
       whiteSpace: 'nowrap',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
@@ -66,7 +70,7 @@ import { h, useEffect } from '../../shared/react.js'
     const BODY_STYLE = {
       display: 'flex',
       flexDirection: 'column',
-      gap: '12px',
+      gap: '15px',
       flex: '1 1 auto',
       minHeight: 0,
       overflowY: 'auto',
@@ -74,15 +78,16 @@ import { h, useEffect } from '../../shared/react.js'
     const CHAPTER_STYLE = {
       display: 'flex',
       flexDirection: 'column',
-      gap: '4px',
+      gap: '6px',
       minWidth: 0,
+      paddingTop: '2px',
     }
     const CHAPTER_TITLE_STYLE = {
       margin: 0,
       fontSize: '13px',
-      fontWeight: 600,
+      fontWeight: 750,
       lineHeight: 1.5,
-      color: 'var(--pdf-text)',
+      color: 'var(--flux-ink)',
     }
     const MODE_STYLE = {
       display: 'flex',
@@ -92,10 +97,12 @@ import { h, useEffect } from '../../shared/react.js'
     }
     const MODE_TITLE_STYLE = {
       margin: 0,
-      fontSize: '12px',
-      fontWeight: 600,
+      fontFamily: 'var(--flux-mono)',
+      fontSize: '8.5px',
+      fontWeight: 700,
       lineHeight: 1.5,
-      color: 'var(--pdf-text-sub)',
+      letterSpacing: '.06em',
+      color: 'var(--flux-blue-dark)',
     }
     const ROWS_STYLE = {
       listStyle: 'none',
@@ -103,7 +110,7 @@ import { h, useEffect } from '../../shared/react.js'
       padding: 0,
       display: 'flex',
       flexDirection: 'column',
-      gap: '4px',
+      gap: '3px',
     }
     const ITEM_STYLE = {
       margin: 0,
@@ -116,19 +123,20 @@ import { h, useEffect } from '../../shared/react.js'
       alignItems: 'center',
       gap: '8px',
       width: '100%',
-      minHeight: '36px',
+      minHeight: '34px',
       boxSizing: 'border-box',
       padding: '4px 8px',
       border: 0,
-      borderRadius: '6px',
-      color: 'inherit',
+      borderRadius: '2px',
+      color: 'var(--flux-ink-2)',
       font: 'inherit',
       textAlign: 'left',
       cursor: 'pointer',
     }
     const CURRENT_ROW_STYLE = {
       ...ROW_STYLE,
-      background: 'var(--pdf-bg-sub)',
+      background: 'var(--flux-blue-wash)',
+      color: 'var(--flux-blue-dark)',
     }
     const ROW_NAME_STYLE = {
       flex: '1 1 auto',
@@ -141,16 +149,16 @@ import { h, useEffect } from '../../shared/react.js'
     }
     const META_STYLE = {
       flex: '0 0 auto',
-      fontSize: '12px',
+      fontSize: '11px',
       lineHeight: 1.5,
-      color: 'var(--pdf-text-sub)',
+      color: 'var(--flux-muted)',
     }
     const DOT_STYLE = {
       flex: '0 0 auto',
       width: '6px',
       height: '6px',
       borderRadius: '50%',
-      background: 'var(--pdf-accent)',
+      background: 'var(--flux-blue)',
     }
     const EMPTY_STYLE = {
       display: 'flex',
@@ -158,7 +166,7 @@ import { h, useEffect } from '../../shared/react.js'
       justifyContent: 'center',
       flex: '1 1 auto',
       padding: '24px',
-      color: 'var(--pdf-text-sub)',
+      color: 'var(--flux-muted)',
       fontSize: '13px',
       textAlign: 'center',
     }

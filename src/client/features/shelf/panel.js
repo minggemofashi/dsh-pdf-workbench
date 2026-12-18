@@ -26,6 +26,7 @@ import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY } fr
      * @param {*} deps.addPdfOff - the shelves whose add-PDF card is switched off.
      * @param {*} deps.book - the open book (`null` on the shelf).
      * @param {*} deps.books - every book in the library.
+     * @param {*} deps.commit - rewrites the workbench position and writes it.
      * @param {*} deps.group - the shelf being shown (`null` = main).
      * @param {*} deps.groupRef - ref mirroring `group`.
      * @param {*} deps.readerRef - ref mirroring the reader state.
@@ -44,13 +45,13 @@ import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY } fr
      * @param {*} deps.setShowLoose - the "un-named splits" switch.
      * @param {*} deps.setShowWhole - the "whole books" switch.
      * @param {*} deps.setWholeAlways - the pinned whole forms.
-     * @param {*} deps.setWork - rewrites the workbench position.
      * @param {*} deps.shelfGroups - the shelf document (`{ hidden, shelves, main }`).
      * @param {*} deps.shelfName - the shelf-name dialog value (read side).
      * @param {*} deps.showLoose - read side of the "un-named splits" switch.
      * @param {*} deps.showNotice - the transient notice line.
      * @param {*} deps.showWhole - read side of the "whole books" switch.
      * @param {*} deps.wholeAlways - the pinned whole forms (read side).
+     * @param {*} deps.work - the workbench position (view/book/chapter).
      * @returns {object} the shelf verbs and derived values the page still reads.
      */
     export function useShelfPanel(deps) {
@@ -59,6 +60,7 @@ import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY } fr
         addPdfOff,
         book,
         books,
+        commit,
         group,
         groupRef,
         readerRef,
@@ -77,13 +79,13 @@ import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY } fr
         setShowLoose,
         setShowWhole,
         setWholeAlways,
-        setWork,
         shelfGroups,
         shelfName,
         showLoose,
         showNotice,
         showWhole,
         wholeAlways,
+        work,
       } = deps
 
       /**
@@ -140,13 +142,11 @@ import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY } fr
         setReader(null)
         readerRef.current = null
         setPreview(null)
-        setWork(previous => previous === null ? previous : {
-          ...previous,
-          view: 'shelf',
-          bookId: null,
-          activeChapter: null,
-        })
-      }, [])
+        // Write the view too (commit = setWork + save): a bare setWork leaves
+        // the stored view on the book page for the next bootstrap.
+        if (work === null) return
+        commit({ ...work, view: 'shelf', bookId: null, activeChapter: null })
+      }, [commit, work])
 
       const createShelf = useCallback(() => {
         const title = String(shelfName ?? '').trim()
@@ -327,13 +327,12 @@ import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY } fr
         setGroup(null)
         setSelected(new Set())
         setCreateError(null)
-        setWork(previous => previous === null ? previous : {
-          ...previous,
-          view: 'shelf',
-          bookId: null,
-          activeChapter: null,
-        })
-      }, [])
+        // Persist the same way `commit` does (setWork + save): the reader save
+        // effect only runs when `reader` changes, so a bare setWork left the
+        // stored view on the book page and the next bootstrap reopened it.
+        if (work === null) return
+        commit({ ...work, view: 'shelf', bookId: null, activeChapter: null })
+      }, [commit, work])
 
       return {
         addSelectedToShelf,

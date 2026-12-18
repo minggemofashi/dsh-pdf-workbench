@@ -612,6 +612,26 @@ function readProduct(dir, stem) {
     && normalizeSolutionBody('解（ii）：按定义。') === '按定义。'
     && normalizeSolutionBody('先用归纳法。') === '先用归纳法。',
     normalizeSolutionBody('**解**：按定义，$a=b$。'))
+  // 2026-12-17: legacy handouts write `**解.**` / `**解**` / `**分析**` (with or
+  // without punctuation), and the shared renderer folds every one of those lead
+  // words. All must lose only the label at the head of the answer; `**解**释`
+  // is prose, not a label.
+  ok('legacy 解. / 解 / 分析 / 证明 labels are stripped, a bold word inside prose is not',
+    normalizeSolutionBody('**解.** 在 $R$ 上取 Picard 序列。') === '在 $R$ 上取 Picard 序列。'
+    && normalizeSolutionBody('**解** 取坐标轴。') === '取坐标轴。'
+    && normalizeSolutionBody('**解：** 由定义。') === '由定义。'
+    && normalizeSolutionBody('**解（ii）**：按定义。') === '按定义。'
+    && normalizeSolutionBody('**分析** 导线作整体平动。') === '导线作整体平动。'
+    && normalizeSolutionBody('**证明**\n\n由归纳法。') === '由归纳法。'
+    && normalizeSolutionBody('解. 由公式得。') === '由公式得。'
+    && normalizeSolutionBody('**解**释一下。') === '**解**释一下。',
+    JSON.stringify([
+      normalizeSolutionBody('**解.** 在 $R$ 上取 Picard 序列。'),
+      normalizeSolutionBody('**解** 取坐标轴。'),
+      normalizeSolutionBody('**解：** 由定义。'),
+      normalizeSolutionBody('**分析** 导线作整体平动。'),
+      normalizeSolutionBody('**解**释一下。'),
+    ]))
 }
 
 /* ---------------------------------------------------------------- routes -- */

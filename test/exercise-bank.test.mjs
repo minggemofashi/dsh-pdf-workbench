@@ -207,6 +207,237 @@ ok('a printed page-number line inside a question is dropped at render time, neve
   && !bankDataOf(pageMarkerHtml).questions[0].actText.includes('454'),
   bankDataOf(pageMarkerHtml).questions[0].actText)
 
+/* ---------------------------------------- legacy bold-lead exercise pages -- */
+// 2026-12-17: real old 袁荣 第五章 习题五 解答 pages use no `::: stmt` / `::: prf`
+// boxes at all: `**题.** ★★★☆☆ …` is the problem and `**解.** …` is the answer
+// (38/38 questions on the reported page). The bank must split them so the answer
+// lands in the 解答 panel, and the five-slot stars move from the statement to the
+// header/home payload. The fixture below is that shape with a catalog that has
+// no stars; the `::: stmt/prf` path must not regress and marker-less old drafts
+// must keep the old statement fallback.
+const LEGACY_MARKDOWN = [
+  '## 5.1.1 存在区间与第三次近似解', '',
+  '**题.** ★★☆☆☆ 在矩形区域上考虑方程。', '',
+  '**解.** 在 $R$ 上取 Picard 序列。', '',
+  '## 5.1.2 二阶方程的第二次近似解', '',
+  '**题.** ★★★☆☆ 求第二次近似解。', '',
+  '**解.** 令 $y_1=y$，化为方程组。', '',
+  '## 5.1.3 高阶方程的解数', '',
+  '**题.** ★★★☆☆ 设 $a,b$ 为常数，讨论解数。', '',
+  '**解.** 右端连续可微，故解唯一。', '',
+].join('\n')
+const LEGACY_OPTIONS = {
+  title: '书 · 第五章 · 习题五', assetDir: '', scaffolds: [],
+  headingAnchors: ['thm-exr-1', 'thm-exr-2', 'thm-exr-3'].map((address, index) => ({ headingIndex: index, address })),
+  catalog: { items: [], galaxy: { seed: 'legacyseed12345678', layoutCount: 3 } },
+  pageStem: '书 第五章 习题五 解答', bookTitle: '书', chapterTitle: '第五章', groupLabel: '习题五',
+}
+const legacyHtml = await renderExerciseBankHtml(LEGACY_MARKDOWN, LEGACY_OPTIONS)
+const legacyBody = bodyOf(legacyHtml).split('<script')[0]
+const legacyPayload = bankDataOf(legacyHtml)
+const bankArticles = html => [...html.matchAll(/<article class="bank-question"[^>]*data-bank-question="(\d+)"[^>]*>[\s\S]*?<\/article>/gu)].map(match => match[0])
+const statementHtmlOf = article => {
+  const marker = article.indexOf('bank-statement-prose')
+  return marker < 0 ? '' : article.slice(article.indexOf('>', marker) + 1, article.indexOf('</section>', marker))
+}
+const answerHtmlOf = article => {
+  const marker = article.indexOf('bank-proof-prose')
+  return marker < 0 ? '' : article.slice(marker, article.indexOf('</section>', marker))
+}
+const legacyArticles = bankArticles(legacyHtml)
+const legacyStatements = legacyArticles.map(statementHtmlOf)
+const legacyAnswers = legacyArticles.map(answerHtmlOf)
+ok('a legacy **题.** + **解.** page is split into statement and answer, every answer solved',
+  legacyPayload.questions.length === 3
+  && legacyPayload.questions.every(question => question.solved === true)
+  && legacyPayload.questions.map(question => question.title).join('|') === '5.1.1 存在区间与第三次近似解|5.1.2 二阶方程的第二次近似解|5.1.3 高阶方程的解数'
+  && legacyPayload.questions.map(question => question.number).join(',') === '01,02,03'
+  && legacyArticles.length === 3
+  && (legacyBody.match(/data-bank-tab="answer" data-bank-present="true"/gu) ?? []).length === 3
+  && (legacyBody.match(/class="bank-panel bank-panel-answer"[^>]*data-bank-existing="true"/gu) ?? []).length === 3,
+  legacyPayload.questions.map(question => question.solved))
+ok('the legacy statement keeps 题. and the problem, and holds no answer, star or fold',
+  legacyStatements.length === 3
+  && legacyStatements[0].includes('<strong>题.</strong>')
+  && legacyStatements[0].includes('在矩形区域上考虑方程')
+  && legacyStatements[1].includes('求第二次近似解')
+  && legacyStatements[2].includes('设')
+  && legacyStatements.every((html, index) => !html.includes(['Picard', '化为方程组', '连续可微'][index]))
+  && legacyStatements.every(html => !html.includes('pdfdesk-ex--sol') && !html.includes('<details') && !html.includes('★'))
+  && !/<summary[^>]*>\s*解\.?\s*<\/summary>/u.test(legacyStatements.join('\n')),
+  legacyStatements.map(html => html.slice(0, 100)))
+ok('the answer panel shows the whole legacy answer as prose, without a second 解. fold',
+  legacyAnswers.length === 3
+  && legacyAnswers[0].includes('Picard') && legacyAnswers[1].includes('化为方程组') && legacyAnswers[2].includes('右端连续可微，故解唯一')
+  && legacyAnswers.every(html => !html.includes('<details') && !html.includes('pdfdesk-ex--sol') && !html.includes('<summary'))
+  && legacyAnswers.every(html => !html.includes('bank-empty') && !html.includes('解答待生成'))
+  && !/<summary[^>]*>\s*解\.?\s*<\/summary>/u.test(legacyAnswers.join('\n')),
+  legacyAnswers.map(html => html.slice(0, 100)))
+ok('legacy five-slot stars move from the statement to the question header and home payload',
+  legacyPayload.questions.map(question => question.stars).join(',') === '★★☆☆☆,★★★☆☆,★★★☆☆'
+  && legacyPayload.questions.every(question => !question.actText.includes('★') && !question.actText.includes('**解.**'))
+  && legacyPayload.questions[0].actText === '**题.** 在矩形区域上考虑方程。'
+  && legacyBody.includes('<span class="bank-qstars">★★☆☆☆</span>')
+  && (legacyBody.match(/<span class="bank-qstars">★★★☆☆<\/span>/gu) ?? []).length === 2
+  && legacyBody.includes('aria-label="第 1 题，5.1.1 存在区间与第三次近似解，★★☆☆☆，已生成解答"'),
+  legacyPayload.questions.map(question => question.stars))
+
+// A real catalog rating wins over the star label printed in a legacy statement.
+const overrideHtml = await renderExerciseBankHtml(LEGACY_MARKDOWN.split('## 5.1.2')[0], {
+  ...LEGACY_OPTIONS,
+  headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+  catalog: { items: [{ address: 'thm-exr-1', shortTitle: '目录给的标题', stars: 5, tags: [] }], galaxy: { seed: 'legacyseed12345678', layoutCount: 1 } },
+})
+const overridePayload = bankDataOf(overrideHtml)
+const overrideArticle = bankArticles(overrideHtml)[0] ?? ''
+ok('catalog stars take priority over the legacy five-slot label, which is still removed from the statement',
+  overridePayload.questions[0].stars === '★★★★★'
+  && overridePayload.questions[0].title === '目录给的标题'
+  && overrideArticle.includes('<span class="bank-qstars">★★★★★</span>')
+  && !statementHtmlOf(overrideArticle).includes('★')
+  && statementHtmlOf(overrideArticle).includes('在矩形区域上考虑方程'),
+  { stars: overridePayload.questions[0].stars, title: overridePayload.questions[0].title })
+
+// 基础物理下 c22 shape: **题目** is the problem, **分析**/**解**/**答**/**讨论**
+// belong to the answer. 分析 is a plan, not part of the question, so it starts
+// the answer; the panel renders all parts as ordinary bold paragraphs (no folds).
+const PHYSICS_MARKDOWN = [
+  '## 22-8 折线导体的动生电动势', '',
+  '**题目** 两段导线成 30° 角，求电势差。', '',
+  '**分析** 各点速度相同。', '',
+  '**解** 取坐标轴。', '',
+  '**答** $U=1.9\\times10^{-3}$ V。', '',
+  '**讨论** 只有竖直投影有贡献。', '',
+].join('\n')
+const physicsHtml = await renderExerciseBankHtml(PHYSICS_MARKDOWN, {
+  ...LEGACY_OPTIONS, headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], catalog: null,
+})
+const physicsPayload = bankDataOf(physicsHtml)
+const physicsArticle = bankArticles(physicsHtml)[0] ?? ''
+const physicsStatement = statementHtmlOf(physicsArticle)
+const physicsAnswer = answerHtmlOf(physicsArticle)
+ok('a **题目**/**分析**/**解**/**答** legacy page puts 分析 onward in the answer, fully visible',
+  physicsPayload.questions[0].solved === true && physicsPayload.questions[0].stars === '暂无星级'
+  && physicsStatement.includes('两段导线成') && !physicsStatement.includes('各点速度相同')
+  && !physicsStatement.includes('取坐标轴') && !physicsStatement.includes('只有竖直投影')
+  && !physicsStatement.includes('<details') && !physicsStatement.includes('pdfdesk-ex--sol')
+  && physicsAnswer.includes('各点速度相同') && physicsAnswer.includes('取坐标轴')
+  && physicsAnswer.includes('只有竖直投影') && physicsAnswer.includes('<strong>解</strong>')
+  && !physicsAnswer.includes('<details') && !physicsAnswer.includes('pdfdesk-ex--sol')
+  && !physicsAnswer.includes('两段导线成'),
+  { statement: physicsStatement.slice(0, 120), answer: physicsAnswer.slice(0, 160) })
+
+// Common legacy label spellings: bold without punctuation, punctuation inside
+// the bold run, and a plain `解.` line.
+const VARIANT_MARKDOWN = [
+  '## 题一', '', '**题.** 求 $x$。', '', '**解** 由定义得。', '',
+  '## 题二', '', '**题.** 求 $y$。', '', '**解：** 由对称性得。', '',
+  '## 题三', '', '**题.** 求 $z$。', '', '解. 由公式得。', '',
+].join('\n')
+const variantHtml = await renderExerciseBankHtml(VARIANT_MARKDOWN, {
+  ...LEGACY_OPTIONS,
+  headingAnchors: ['题一', '题二', '题三'].map((_, index) => ({ headingIndex: index, address: `thm-exr-${index + 1}` })),
+  catalog: null,
+})
+const variantPayload = bankDataOf(variantHtml)
+const variantArticles = bankArticles(variantHtml)
+ok('**解**, **解：** and plain 解. label variants all split and strip their label',
+  variantPayload.questions.every(question => question.solved === true)
+  && variantArticles.length === 3
+  && variantArticles.every((article, index) => statementHtmlOf(article).includes(['求', '求', '求'][index])
+    && !statementHtmlOf(article).includes('<details'))
+  && variantArticles[0].includes('由定义得') && variantArticles[1].includes('由对称性得') && variantArticles[2].includes('由公式得')
+  && variantArticles.every(article => !answerHtmlOf(article).includes('<details')
+    && !answerHtmlOf(article).includes('<summary') && !answerHtmlOf(article).includes('pdfdesk-ex--sol')),
+  variantPayload.questions.map(question => question.solved))
+
+// A **解.** marker with nothing after it is not a real answer: solved stays false.
+const emptyLegacyHtml = await renderExerciseBankHtml('## 第 1 题\n\n**题.** ★★☆☆☆ 只有题目。\n\n**解.**\n', {
+  ...LEGACY_OPTIONS, headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], catalog: null,
+})
+ok('a legacy answer marker with no answer text is not counted as solved',
+  bankDataOf(emptyLegacyHtml).questions[0].solved === false
+  && emptyLegacyHtml.includes('data-bank-tab="answer" data-bank-present="false"')
+  && statementHtmlOf(bankArticles(emptyLegacyHtml)[0] ?? '').includes('只有题目')
+  && !emptyLegacyHtml.includes('略'), 'empty legacy answer')
+
+// Stars are metadata even before an answer exists: a legacy page whose 解.
+// marker is absent/empty still moves the five-slot label to the header, while
+// remaining unsolved and keeping the problem in the statement.
+const starsNoAnswerHtml = await renderExerciseBankHtml('## 第 1 题\n\n**题.** ★★★★☆ 只有题目的星标。\n', {
+  ...LEGACY_OPTIONS, headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], catalog: null,
+})
+const starsNoAnswerPayload = bankDataOf(starsNoAnswerHtml)
+const starsNoAnswerArticle = bankArticles(starsNoAnswerHtml)[0] ?? ''
+ok('legacy five-slot stars are read even when the page has no answer marker yet',
+  starsNoAnswerPayload.questions[0].solved === false
+  && starsNoAnswerPayload.questions[0].stars === '★★★★☆'
+  && starsNoAnswerArticle.includes('<span class="bank-qstars">★★★★☆</span>')
+  && statementHtmlOf(starsNoAnswerArticle).includes('只有题目的星标')
+  && !statementHtmlOf(starsNoAnswerArticle).includes('★'),
+  { stars: starsNoAnswerPayload.questions[0].stars, solved: starsNoAnswerPayload.questions[0].solved })
+
+// New `::: stmt` / `::: prf` pages keep their box path, including a `**解.**`
+// label inside the proof box (stripped, never turned into a nested fold).
+const boxedHtml = await renderExerciseBankHtml([
+  '## 第 1 题', '', '::: stmt', '盒子题干，求 $x$。', ':::', '',
+  '::: prf', '**解.** 由新格式直接给出。', ':::', '',
+].join('\n'), { ...LEGACY_OPTIONS, headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], catalog: null })
+const boxedPayload = bankDataOf(boxedHtml)
+const boxedArticle = bankArticles(boxedHtml)[0] ?? ''
+ok('the new ::: stmt/prf path is not affected by legacy splitting and still strips a 解. label',
+  boxedPayload.questions[0].solved === true
+  && statementHtmlOf(boxedArticle).includes('盒子题干') && !statementHtmlOf(boxedArticle).includes('由新格式')
+  && answerHtmlOf(boxedArticle).includes('由新格式直接给出') && !answerHtmlOf(boxedArticle).includes('<details')
+  && !answerHtmlOf(boxedArticle).includes('<summary') && !answerHtmlOf(boxedArticle).includes('pdfdesk-ex--sol'),
+  { statement: statementHtmlOf(boxedArticle).slice(0, 120), answer: answerHtmlOf(boxedArticle).slice(0, 120) })
+
+// Marker-less old drafts stay on the old fallback: whole body as the statement,
+// never an invented answer or star. This covers the real Serre c07 shape and the
+// 代数学基础 c02 shape (a `**题位**` + `**证明**` page with no per-problem `**题.**`).
+const markerlessHtml = await renderExerciseBankHtml('## 7.1 诱导表示的推广\n\n设群同态，证明下列公式。\n\n证明。\n\n由同构直接得到。\n', {
+  ...LEGACY_OPTIONS, headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], catalog: null,
+})
+const markerlessArticle = bankArticles(markerlessHtml)[0] ?? ''
+ok('a marker-less old draft keeps the fallback statement and never invents an answer or stars',
+  bankDataOf(markerlessHtml).questions[0].solved === false
+  && bankDataOf(markerlessHtml).questions[0].stars === '暂无星级'
+  && markerlessHtml.includes('data-bank-tab="answer" data-bank-present="false"')
+  && statementHtmlOf(markerlessArticle).includes('设群同态') && statementHtmlOf(markerlessArticle).includes('由同构直接得到')
+  && answerHtmlOf(markerlessArticle) === ''
+  && !markerlessHtml.includes('data-bank-existing="true"'),
+  { statement: statementHtmlOf(markerlessArticle).slice(0, 120) })
+
+const proofLeadHtml = await renderExerciseBankHtml([
+  '## 习题一 解答', '', '**题位**：书页 50。', '',
+  '### 1 特征 $p$ 域的 Frobenius 公式', '', '设 $F$ 是域，证明公式。', '',
+  '**证明**', '', '由二项式定理。', '',
+].join('\n'), { ...LEGACY_OPTIONS, headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], catalog: null })
+const proofLeadPayload = bankDataOf(proofLeadHtml)
+const proofLeadArticle = bankArticles(proofLeadHtml)[0] ?? ''
+ok('a **题位** + **证明** page without per-problem 题. markers is not mistaken for a legacy split',
+  proofLeadPayload.questions[0].solved === false
+  && proofLeadHtml.includes('data-bank-tab="answer" data-bank-present="false"')
+  && statementHtmlOf(proofLeadArticle).includes('设') && statementHtmlOf(proofLeadArticle).includes('由二项式定理')
+  && answerHtmlOf(proofLeadArticle) === '',
+  { solved: proofLeadPayload.questions[0].solved })
+
+// Several `**题.**` blocks inside one `##` is not one question: splitting at the
+// first 解. would put the remaining problems inside question 1's answer, so the
+// whole-section fallback stays instead.
+const multiStemHtml = await renderExerciseBankHtml([
+  '## 习题五', '', '**题.** 第一题。', '', '**解.** 第一解。', '',
+  '**题.** 第二题。', '', '**解.** 第二解。', '',
+].join('\n'), { ...LEGACY_OPTIONS, headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], catalog: null })
+const multiStemPayload = bankDataOf(multiStemHtml)
+ok('a section holding several **题.** blocks keeps the old whole-section fallback',
+  multiStemPayload.questions.length === 1
+  && multiStemPayload.questions[0].solved === false
+  && multiStemHtml.includes('data-bank-tab="answer" data-bank-present="false"')
+  && statementHtmlOf(bankArticles(multiStemHtml)[0] ?? '').includes('第一题')
+  && statementHtmlOf(bankArticles(multiStemHtml)[0] ?? '').includes('第二解'),
+  { solved: multiStemPayload.questions[0].solved })
+
 /* ------------------------------------------------------------- print/JS -- */
 ok('print CSS hides the star-map home, bounty, arrival and reader chrome; all/current rules exist',
   BANK_CSS.includes('@media print') && BANK_CSS.includes('.bank-home, .bank-bounty, .bank-arrival, .bank-toc')
@@ -219,6 +450,9 @@ ok('the print buttons drive all/current modes, open all answers for all, and hid
   && BANK_SCRIPT.includes("root.setAttribute('data-print', 'current')")
   && BANK_SCRIPT.includes("root.setAttribute('data-print-tab', state.tab === '' ? 'statement' : state.tab)")
   && BANK_SCRIPT.includes('window.addEventListener(\'beforeprint\'') && BANK_SCRIPT.includes('window.addEventListener(\'afterprint\', clearPrint)'))
+ok('print leaves its print-only state set until afterprint instead of clearing it synchronously',
+  BANK_SCRIPT.includes('window.focus(); window.print();')
+  && !BANK_SCRIPT.includes('if (typeof window.print === \'function\') window.print();'))
 ok('saving a bank view reports home/question/tab plus pending auto-before signatures to the parent',
   BANK_SCRIPT.includes("type: 'pdfdesk:bank-view'") && BANK_SCRIPT.includes("message.type === 'pdfdesk:restore-bank-view'")
   && BANK_SCRIPT.includes('beforeSame: state.pendingAutoBefore') && BANK_SCRIPT.includes('beforeSteps: state.pendingAutoBefore')

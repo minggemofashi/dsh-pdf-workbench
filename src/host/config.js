@@ -89,6 +89,10 @@ function textField(source, key) {
  * @property {string} pressurePath - `pressure.json`.
  * @property {string} shelvesPath - `shelves.json`.
  * @property {string} librariesPath - `libraries.json`.
+ * @property {string} generalPath - `general/sessions.json` (plugin-owned general conversations).
+ * @property {string} generalAttachmentsDir - per-Session files under `general/attachments/`.
+ * @property {string} generalAttachmentSettingsPath - `general/attachment-settings.json` (shared attachment root).
+ * @property {string} generalDocumentsPath - `general/documents.json` (question-HTML documents and per-Session mode).
  */
 
 /**
@@ -131,5 +135,9 @@ export function resolveConfig(rawConfig) {
     pressurePath: join(dataDir, 'pressure.json'),
     shelvesPath: join(dataDir, 'shelves.json'),
     librariesPath: join(dataDir, 'libraries.json'),
+    generalPath: join(dataDir, 'general', 'sessions.json'),
+    generalAttachmentsDir: join(dataDir, 'general', 'attachments'),
+    generalAttachmentSettingsPath: join(dataDir, 'general', 'attachment-settings.json'),
+    generalDocumentsPath: join(dataDir, 'general', 'documents.json'),
   }
 }

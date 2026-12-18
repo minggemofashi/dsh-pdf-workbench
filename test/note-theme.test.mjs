@@ -290,7 +290,8 @@ ok('the floating panel reads the palette and hands it to its frame',
   && /frameRef: frame,\s*\n\s*dark,/u.test(panelViewText), panelViewText.slice(0, 400))
 ok('the stage reads the palette and hands it to both of its frames',
   /const dark = useThemeDark\(\)/u.test(stageText)
-  && (stageText.match(/fill,\s*\n\s*dark,/gu) ?? []).length === 2, stageText.slice(0, 500))
+  && (stageText.match(/fill: [^\n]+,\s*\n\s*dark,/gu) ?? []).length === 2,
+  (stageText.match(/fill: [^\n]+,\s*\n\s*dark,/gu) ?? []).slice(0, 3))
 ok('the live preview frame stamps the page with the shell palette',
   panelText.includes("from '../../shared/theme.js'")
   && panelText.includes("srcDoc: withDocumentTheme(typeof props.html === 'string' ? props.html : '', props.dark === true)")

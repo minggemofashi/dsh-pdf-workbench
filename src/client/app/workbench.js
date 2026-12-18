@@ -1,9 +1,13 @@
+import React from 'react'
 import { DialogsPane } from './panes/dialogs.js'
 import { ReaderPane } from './panes/reader.js'
 import { ShelfPane } from './panes/shelf.js'
 import { NOTICE_MS, SAVE_DELAY_MS, useWorkbench } from './use-workbench.js'
 import { CSS } from './theme.js'
 import { PageBoundary } from './boundary.js'
+import { useChromeAutoHide } from './chrome-autohide.js'
+import { GeneralPane } from '../features/general/pane.js'
+import { useGeneralNav } from '../features/general/state.js'
 import { h } from '../shared/react.js'
 
 /**
@@ -30,20 +34,26 @@ import { h } from '../shared/react.js'
         preview,
         rootRef,
       } = useWorkbench()
+      useChromeAutoHide(rootRef)
+      const general = useGeneralNav()
+      const generalOpen = general.view !== 'closed'
 
-      return h('div', { className: 'md-root', 'data-preview': preview === null ? undefined : 'open', ref: rootRef },
+      return h('div', { className: 'md-root', 'data-preview': preview === null ? undefined : 'open', 'data-general-open': generalOpen ? 'true' : undefined, ref: rootRef },
         h('style', null, CSS),
-        h('input', {
-          type: 'file', multiple: true, ref: importInput,
-          style: { display: 'none' }, onChange: importFiles,
-        }),
-        h('input', {
-          type: 'file', accept: '.pdf,.zip,.lnk,application/pdf,application/zip', ref: pdfInput,
-          style: { display: 'none' }, onChange: importPdfFile,
-        }),
-        h(ShelfPane, paneProps),
-        h(DialogsPane, paneProps),
-        h(ReaderPane, paneProps),
+        generalOpen
+          ? h(GeneralPane, { ...paneProps, general })
+          : h(React.Fragment, null,
+            h('input', {
+              type: 'file', multiple: true, ref: importInput,
+              style: { display: 'none' }, onChange: importFiles,
+            }),
+            h('input', {
+              type: 'file', accept: '.pdf,.zip,.lnk,application/pdf,application/zip', ref: pdfInput,
+              style: { display: 'none' }, onChange: importPdfFile,
+            }),
+            h(ShelfPane, paneProps),
+            h(DialogsPane, paneProps),
+            h(ReaderPane, paneProps)),
       )
     }
 

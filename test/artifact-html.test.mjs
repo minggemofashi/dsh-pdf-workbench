@@ -150,15 +150,16 @@ try {
   ok('the generated document references no network resource',
     !/(?:src|url\()https?:/u.test(first.body.toString('utf8')))
   ok('the generated document ships the fixed iframe bridge next to the print helper',
-    (first.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
+    (first.body.toString('utf8').match(/<script>/gu) ?? []).length === 3
     && first.body.toString('utf8').includes("'pdfdesk:open-address'")
-    && first.body.toString('utf8').includes("'pdfdesk:focus-address'"))
+    && first.body.toString('utf8').includes("'pdfdesk:focus-address'")
+    && first.body.toString('utf8').includes("'pdfdesk-inner-scroll'"))
 
   const metaPath = join(chapterDir, '笔记.html.meta.json')
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-  firstMeta.format === 1 && firstMeta.renderer === 22 && typeof firstMeta.generatedAt === 'number')
+  firstMeta.format === 1 && firstMeta.renderer === 24 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -241,9 +242,10 @@ try {
   /* -------------------------------------------------- renderer version -- */
   // A sidecar from an older renderer still proves the page is ours, so the
   // document is rendered again with the current renderer instead of being
-  // served as-is (the Markdown did not move at all here). Version 4 is the
-  // renderer before the `\(…\)`/`\[…\]` normalization, so this also pins the
-  // deliberate bump that re-renders every old document.
+  // served as-is (the Markdown did not move at all here). Version 22 is the
+  // renderer before the 2026-12-17 legacy-exercise split, so this also pins
+  // the deliberate bump that re-renders every old exercise document on open;
+  // the same branch covers any earlier renderer (e.g. 4).
   const legacyMd = join(chapterDir, '旧版.md')
   await writeFile(legacyMd, '# 旧版\n\n新版渲染器生成的内容。\n', 'utf8')
   const legacyInfo = await stat(legacyMd)
@@ -251,7 +253,7 @@ try {
   await writeFile(join(chapterDir, '旧版.html.meta.json'), `${JSON.stringify({
     format: 1,
     source: { size: legacyInfo.size, mtimeMs: Math.round(legacyInfo.mtimeMs) },
-    renderer: 4,
+    renderer: 22,
     generatedAt: 1,
   }, null, 2)}\n`, 'utf8')
   const upgraded = await requestHtml({ name: '旧版.md' })
@@ -262,10 +264,10 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-  upgradedMeta.renderer === 22 && upgradedMeta.generatedAt > 1,
+  upgradedMeta.renderer === 24 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
-    (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
+    (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 3
     && upgraded.body.toString('utf8').includes("'pdfdesk:open-address'"))
 
   /* ------------------------------------------------- .markdown fallback -- */
@@ -371,7 +373,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-  anchoredExerciseMeta.renderer === 22 && anchoredExerciseMeta.catalog !== null)
+  anchoredExerciseMeta.renderer === 24 && anchoredExerciseMeta.catalog !== null)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)

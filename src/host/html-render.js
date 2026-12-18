@@ -58,6 +58,7 @@ import vm from 'node:vm'
 
 import { isNoteAddress } from './note-cards.js'
 import { normalizeMathDelimiters } from './domain/math-delimiters.js'
+import { decorateNoteReader } from './note-reader.js'
 
 export { normalizeMathDelimiters }
 
@@ -686,6 +687,82 @@ const BRIDGE_SCRIPT = `(function () {
     if (now - selectionSentAt < SELECT_GAP) return;
     selectionSentAt = now;
     window.parent.postMessage({ type: SELECT_TYPE, text: text, address: selectionAddress(selection) }, '*');
+  });
+})();
+`
+
+/**
+ * Geometry-only inner-scroll reporter for the auto-hiding workbench chrome.
+ *
+ * Shipped only beside the fixed bridge of a note / produced page. The frame is
+ * sandboxed without same-origin, so the parent cannot listen to its scroll
+ * events directly. This script reports only `{ source, top, atTop, delta }` —
+ * no selected text, addresses, titles or document contents — to its parent.
+ * `delta: 0` marks a baseline/restored position (and the short startup quiet
+ * window), so restoring a saved reading place never counts as a downward
+ * gesture; the next real scroll carries the actual delta.
+ */
+const INNER_SCROLL_SCRIPT = `(function () {
+  var parentWindow = window.parent;
+  if (parentWindow === null || parentWindow === undefined || parentWindow === window
+    || typeof parentWindow.postMessage !== 'function') return;
+  var SOURCE = 'pdfdesk-inner-scroll';
+  var DISTANCE = 4;
+  function clock() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now() : Date.now();
+  }
+  function scrollRoot() {
+    var element = document.scrollingElement;
+    if (element !== null && element !== undefined) return element;
+    element = document.documentElement;
+    if (element !== null && element !== undefined) return element;
+    return document.body === undefined ? null : document.body;
+  }
+  function topNow() {
+    var root = scrollRoot();
+    var top = root === null || root === undefined ? 0 : Number(root.scrollTop);
+    return isFinite(top) && top > 0 ? Math.round(top * 100) / 100 : 0;
+  }
+  function report(top, delta) {
+    try {
+      parentWindow.postMessage({
+        source: SOURCE,
+        top: top,
+        atTop: top <= DISTANCE,
+        delta: delta
+      }, '*');
+    } catch (error) {}
+  }
+  var lastTop = topNow();
+  var queued = false;
+  // Initial placement and the parent's saved-place restore are not reading
+  // gestures. The baseline still lets the parent ignore an inactive top frame.
+  var quietUntil = clock() + 420;
+  report(lastTop, 0);
+  function send() {
+    queued = false;
+    var top = topNow();
+    var raw = Math.round((top - lastTop) * 100) / 100;
+    if (raw === 0) return;
+    lastTop = top;
+    report(top, clock() < quietUntil ? 0 : raw);
+  }
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(function () { send(); });
+    } else {
+      window.setTimeout(send, 0);
+    }
+  }
+  window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (data === null || typeof data !== 'object') return;
+    if (data.type !== 'pdfdesk:restore-scroll' && data.type !== 'pdfdesk:note-place-restore') return;
+    quietUntil = Math.max(quietUntil, clock() + 300);
   });
 })();
 `
@@ -3308,6 +3385,9 @@ function reloadCardButton(anchor) {
  * @returns {string} the button row HTML, or '' when the entry gets none.
  */
 function noteActionButton(callout, anchor, env) {
+  // A linked exercise card is a jump card for the product (or its own problem).
+  // It keeps only the explicit 跳转原文 footer action; no entry pair/reload.
+  if (callout.style.slug === 'exercise' && anchor.link !== '') return ''
   // A 待写 skeleton row is not an entry yet: the two actions would start a round
   // about text nobody has written, so they stay off until the section is written.
   if (anchor.anchorId !== true || anchor.skeleton === true || !ACT_CALLOUT_SLUGS.has(callout.style.slug)) return ''
@@ -3315,7 +3395,12 @@ function noteActionButton(callout, anchor, env) {
     && Array.isArray(env.pdfdesk.entryActions)
     ? env.pdfdesk.entryActions
     : []
-  const buttons = [...ENTRY_ACTIONS, ...extra].map(act => actButtonHtml(act, anchor.address, ''))
+  // A definition has no proof to walk through by example. It still keeps
+  // 检验理解; only the 按例子的证明 button is absent.
+  const entryActions = callout.style.slug === 'definition'
+    ? ENTRY_ACTIONS.filter(act => act.action !== BRIDGE_ACTION_WALK)
+    : ENTRY_ACTIONS
+  const buttons = [...entryActions, ...extra].map(act => actButtonHtml(act, anchor.address, ''))
   // Only a row built from exactly one guide card can be reloaded in place: its
   // block id is the one the Host keeps while swapping the content, and a row
   // without one (only 答疑/习题/插图, or several guide cards merged) has no
@@ -3549,10 +3634,11 @@ const EXERCISE_SOLVE_TEXT = '习题'
  * A 习题 callout is a group row whether the notebook linked it, whether it is
  * still 待写, or whether it has no product at all: the circle is the way into a
  * chat round that writes that group's answers, and it has to be there before the
- * page exists — the Host builds the page's skeleton on that press (`ensure`). So
- * the rule is the callout's type plus a real P4 address, never `link` — `link`
- * only decides whether the whole card opens a product (`linkCardAttributes`). A
- * 待写 row of another type (定理/定义) is not an exercise group and still gets no
+ * page exists — the Host builds the page's skeleton on that press (`ensure`).
+ * Once an exercise HTML exists the card already carries `link` and opens the
+ * product (or its own problem), so the 生成解答 circle is dropped: 2026-12-17
+ * confirmed only that button is removed from exercise cards; every other entry
+ * action is unchanged. A 待写 row of another type (定理/定义) still gets no
  * circle.
  *
  * The press names the card by its address (the card's own action is
@@ -3571,7 +3657,7 @@ const EXERCISE_SOLVE_TEXT = '习题'
  * @returns {string} the button HTML, or '' for a callout that is not an exercise group row.
  */
 function exerciseSolveButton(callout, anchor) {
-  if (callout.style.slug !== 'exercise' || anchor.address === '') return ''
+  if (callout.style.slug !== 'exercise' || anchor.address === '' || anchor.link !== '') return ''
   const text = typeof anchor.label === 'string' && anchor.label !== '' ? anchor.label : EXERCISE_SOLVE_TEXT
   const exercises = typeof anchor.exercises === 'string' ? anchor.exercises : ''
   const scope = exercises === '' || !EXERCISE_LIST.test(exercises)
@@ -3905,6 +3991,10 @@ function trimBodyEdges(children) {
  * @returns {void}
  */
 function exerciseCoreRule(state) {
+  // A legacy exercise page that split its answer into the 解答 panel already
+  // owns the frame: its own `**分析**` / `**解**` / `**答**` sub-labels must stay
+  // ordinary bold paragraphs there, not become nested folds.
+  if (state.env?.pdfdesk?.exerciseLeads === false) return
   const tokens = state.tokens
   /** @type {Map<number, object>} bare solution paragraphs that may fold blocks. */
   const blockLeads = new Map()
@@ -5041,31 +5131,39 @@ function parseFontFace(body) {
  * The vendor sheet is inlined after `DOCUMENT_CSS`, and its scoped `.katex`
  * rule has the same specificity as one written up there — so a `font-size` in
  * `DOCUMENT_CSS` loses to KaTeX's own `font` shorthand (1.21em) and the formulas
- * stay a step larger than the text. These two rules follow the vendor sheet, so
- * they win by order.
+ * stay a step larger than the text. These rules follow the vendor sheet, so
+ * they win by order. Letter-spacing and text-shadow are reset too: title
+ * containers legitimately set tracking/shadows for their prose, but those
+ * inherited values must not deform KaTeX's own glyph spacing.
  *
  * Inline math is body-sized (1em) with KaTeX's own 1.2 line-height, so a plain
  * symbol never changes the line box around it. Display math carries no margin of
  * its own: `.pdfdesk-math-block` already owns the paragraph rhythm, so a `$$…$$`
  * block no longer adds a second em above and below.
  */
-const KATEX_OVERRIDE_CSS = `.pdfdesk-doc .katex { font-size: 1em; line-height: 1.2; }
-.pdfdesk-doc .katex-display { margin: 0; }`
+const KATEX_OVERRIDE_CSS = `.pdfdesk-doc .katex { font-size: 1em; line-height: 1.2; letter-spacing: normal; text-shadow: none; }
+.pdfdesk-doc .katex-display { margin: 0; }
+.pdfdesk-ww .katex { letter-spacing: normal; text-shadow: none; }`
 
 /**
  * Build the scoped KaTeX stylesheet with the used fonts inlined.
  * @param {string} body - rendered body HTML, used to detect the font families.
  * @param {boolean} inlineFonts - when false, ship the rules without `@font-face`.
+ * @param {string[]} [extraScopes] - additional ancestor scopes for the same
+ *   KaTeX rules (the saved note page's cover renders math outside `.pdfdesk-doc`).
  * @returns {Promise<string>} CSS safe to embed in `<style>`.
  */
-async function katexStylesheet(body, inlineFonts) {
+async function katexStylesheet(body, inlineFonts, extraScopes = []) {
   const css = await readFile(KATEX_CSS_FILE, 'utf8')
   const faces = []
   for (const match of css.matchAll(FONT_FACE)) {
     const face = parseFontFace(match[1])
     if (face !== null) faces.push(face)
   }
-  const scoped = scopeCss(css.replace(FONT_FACE, ''), '.pdfdesk-doc')
+  const plainCss = css.replace(FONT_FACE, '')
+  const scopes = ['.pdfdesk-doc', ...(Array.isArray(extraScopes) ? extraScopes : [])]
+    .filter((scope, index, list) => typeof scope === 'string' && scope.startsWith('.') && list.indexOf(scope) === index)
+  const scoped = scopes.map(scope => scopeCss(plainCss, scope)).join('\n')
   if (!inlineFonts) return `${scoped}\n${KATEX_OVERRIDE_CSS}`
   const selection = fontUsage(body)
   const rules = []
@@ -5627,6 +5725,16 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act.pdfdesk-act-reload[data-pdfdesk-busy="true"] > svg {
     animation: none; }
 }
+/* The reading shell moves the entry actions into .pdfdesk-card-actions; keep
+   the busy ring visible for that footer too (2026-12-17). */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-card-actions .pdfdesk-act.pdfdesk-act-reload:disabled {
+  opacity: .62; cursor: default; }
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-card-actions .pdfdesk-act.pdfdesk-act-reload[data-pdfdesk-busy="true"] > svg {
+  animation: pdfdesk-reload-turn .9s linear infinite; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) {
+  .pdfdesk-doc .pdfdesk-co > .pdfdesk-card-actions .pdfdesk-act.pdfdesk-act-reload[data-pdfdesk-busy="true"] > svg {
+    animation: none; }
+}
 /* Companion-owned page actions are ordinary text buttons at the top of a note
    page; they use the same bridge contract as every other in-page action. */
 .pdfdesk-doc .pdfdesk-ext-bar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
@@ -6055,7 +6163,7 @@ const STARS_CSS = `/* Difficulty stars: the ★/☆ run that opens a ::: stmt bo
  * @param {string} title - document title.
  * @param {string} body - rendered body HTML (TOC included).
  * @param {string} mathCss - scoped KaTeX CSS, or '' when the page has no math.
- * @param {{ bridge?: boolean, scaffolds?: boolean, stars?: boolean, note?: boolean, extraCss?: string, extraScript?: string, articleClass?: string, articleAttributes?: string, bodyClass?: string }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; `stars: true` adds the difficulty-badge stylesheet; `note: true` marks the article as a note page, which is what the framed-card rules of `DOCUMENT_CSS` are scoped to; `extraCss`/`extraScript`/`articleClass`/`articleAttributes`/`bodyClass` let the exercise-bank document add its own fixed assets without changing any other page; every other caller (notably the print page) keeps the single print script and the old stylesheet.
+ * @param {{ bridge?: boolean, scaffolds?: boolean, stars?: boolean, note?: boolean, beforeArticle?: string, extraCss?: string, extraScript?: string, articleClass?: string, articleAttributes?: string, bodyClass?: string }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; `stars: true` adds the difficulty-badge stylesheet; `note: true` marks the article as a note page, which is what the framed-card rules of `DOCUMENT_CSS` are scoped to; `beforeArticle` inserts the saved note page's chapter cover between `<body>` and the article (nothing else uses it); `extraCss`/`extraScript`/`articleClass`/`articleAttributes`/`bodyClass` let the exercise-bank document add its own fixed assets without changing any other page; every other caller (notably the print page) keeps the single print script and the old stylesheet.
  * @returns {string} a complete HTML document.
  */
 function documentHtml(title, body, mathCss, options = {}) {
@@ -6068,7 +6176,9 @@ function documentHtml(title, body, mathCss, options = {}) {
     ? `<script>\n${options.extraScript}\n</script>\n`
     : ''
   const scripts = `<script>\n${PRINT_SCRIPT}</script>\n${quizScript}`
-    + (options.bridge === true ? `<script>\n${BRIDGE_SCRIPT}</script>\n` : '')
+    + (options.bridge === true
+      ? `<script>\n${BRIDGE_SCRIPT}</script>\n<script>\n${INNER_SCROLL_SCRIPT}</script>\n`
+      : '')
     + extraScript
   // The extras join into one line so a page without any keeps the exact bytes
   // it had: `DOCUMENT_CSS` + one newline + `''` + one newline.
@@ -6086,6 +6196,9 @@ function documentHtml(title, body, mathCss, options = {}) {
   const articleAttributes = typeof options.articleAttributes === 'string' && options.articleAttributes !== ''
     ? ` ${options.articleAttributes}`
     : ''
+  const beforeArticle = typeof options.beforeArticle === 'string' && options.beforeArticle !== ''
+    ? `${options.beforeArticle}\n`
+    : ''
   return `<!doctype html>
 <html lang="zh">
 <head>
@@ -6099,7 +6212,7 @@ ${extraCss}
 </style>
 </head>
 ${bodyTag}
-<article class="${articleClass}"${articleAttributes}>
+${beforeArticle}<article class="${articleClass}"${articleAttributes}>
 ${body}
 </article>
 ${scripts}</body>
@@ -6245,12 +6358,12 @@ function prepareDocumentSource(markdown) {
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>, tocOpen?: boolean,
- *   actions?: boolean, pageStem?: string }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC, whether that TOC starts shown, whether to render the box action buttons and the product stem this page is.
+ *   actions?: boolean, pageStem?: string, exerciseLeads?: boolean }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC, whether that TOC starts shown, whether to render the box action buttons, the product stem this page is, and whether bold 题/解 lead words become exercise cards/folds (default true; a legacy answer already placed in its own panel passes false).
  * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }>, scaffolded: number }>} rendered fragment, its anchors, and how many break-down regions it carries.
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
   const md = getMarkdown()
-  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean, pageStem: string, chatStack: string[] } }} */
+  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean, pageStem: string, exerciseLeads: boolean, chatStack: string[] } }} */
   const env = {
     pdfdesk: {
       images: new Map(),
@@ -6263,6 +6376,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       headingAnchors: new Map(),
       actions: options.actions === true,
       pageStem: typeof options.pageStem === 'string' && LINK_STEM.test(options.pageStem) ? options.pageStem : '',
+      exerciseLeads: options.exerciseLeads !== false,
       chatStack: [],
       entryActions: Array.isArray(options.entryActions) ? options.entryActions : [],
     },
@@ -6333,7 +6447,9 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  *   sectionActions?: Array<{ anchor: string, address: string, label: string }>,
  *   pageAction?: { action: string, label: string, pages?: number[], busy?: boolean }
  *     | Array<{ action: string, label: string, pages?: number[], busy?: boolean }>,
- *   bridge?: boolean, note?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, the per-section 生成本节 buttons, whether to ship the fixed iframe bridge, whether the article is a note page and the product stem this page is.
+ *   bridge?: boolean, note?: boolean, pageStem?: string,
+ *   coverHtml?: string, coverCss?: string,
+ *   noteReader?: { cover?: object, toc?: unknown[], sections?: unknown[] } }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, the per-section 生成本节 buttons, whether to ship the fixed iframe bridge, whether the article is a note page, the product stem this page is, the saved note page's chapter cover markup plus its scoped stylesheet, and the saved page's section-paged reading model (wraps sections, adds the directory/按节/连读 shell, and appends its scoped CSS and fixed script). The cover is prepended before the article; without it every byte of the old output is unchanged.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -6349,12 +6465,18 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     pageStem: options.pageStem,
     entryActions: options.entryActions,
   })
-  const body = (options.bridge === true ? extensionPageActionsHtml(options.extensionPageActions) : '')
+  let body = (options.bridge === true ? extensionPageActionsHtml(options.extensionPageActions) : '')
     + injectSectionActions(fragment.body, options.sectionActions)
     + (options.bridge === true ? pageActionHtml(options.pageAction) : '')
-  const hasMath = body.includes('class="katex')
+  const coverHtml = typeof options.coverHtml === 'string' ? options.coverHtml : ''
+  const coverCss = typeof options.coverCss === 'string' ? options.coverCss : ''
+  const reader = options.noteReader !== undefined && options.noteReader !== null && typeof options.noteReader === 'object'
+    ? decorateNoteReader(body, options.noteReader, renderTocLabel)
+    : null
+  if (reader !== null) body = reader.body
+  const hasMath = `${coverHtml}\n${body}`.includes('class="katex')
   const mathCss = hasMath
-    ? await katexStylesheet(body, options.inlineFonts !== false)
+    ? await katexStylesheet(`${coverHtml}\n${body}`, options.inlineFonts !== false, coverHtml.includes('class="katex') ? ['.pdfdesk-ww'] : [])
     : ''
   return documentHtml(title, body, mathCss, {
     bridge: options.bridge === true,
@@ -6363,6 +6485,10 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     // Same rule as the math stylesheet: the badge's rules ship only into a page
     // that draws one, so a rating-free product keeps its old bytes.
     stars: body.includes('class="pdfdesk-stars"'),
+    beforeArticle: coverHtml,
+    extraCss: [coverCss, reader === null ? '' : reader.css].filter(part => part !== '').join('\n'),
+    extraScript: reader === null ? '' : reader.script,
+    articleClass: reader === null ? '' : 'pdfdesk-has-reader',
   })
 }
 
@@ -6375,4 +6501,5 @@ export {
   escapeAttr,
   escapeHtml,
   katexStylesheet,
+  renderTocLabel,
 }

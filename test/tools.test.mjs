@@ -13,6 +13,8 @@ import { readFileSync } from 'node:fs'
 
 import { ARTICLE_TOOL_NAME } from '../src/host/article-tool.js'
 import { CONCEPT_TOOL_NAME } from '../src/host/concept-tool.js'
+import { GENERAL_ATTACHMENT_TOOL_NAME } from '../src/host/general-attachment-tool.js'
+import { GENERAL_LIBRARY_TOOL_NAME } from '../src/host/general-library-tool.js'
 import { NOTE_CARD_TOOL_NAME } from '../src/host/note-card-tool.js'
 import { PAGE_TOOL_NAME } from '../src/host/page-tool.js'
 import { createTextTools, FIND_TOOL_NAME, INDEX_TOOL_NAME, TEXT_TOOL_NAME } from '../src/host/text-tool.js'
@@ -33,7 +35,7 @@ function ok(name, condition, detail) {
 }
 
 /** The names and order `host-test` prints, frozen as the model-facing contract. */
-const EXPECTED = ['pdf_page', 'pdf_text', 'pdf_find', 'chapter_index', 'article_pdf', 'concept_mark', 'note_cards_put']
+const EXPECTED = ['pdf_page', 'pdf_text', 'pdf_find', 'chapter_index', 'article_pdf', 'concept_mark', 'note_cards_put', 'general_library_read', 'general_attachment_read']
 
 ok('the registry is a frozen, non-empty list',
   Array.isArray(TOOLS) && TOOLS.length > 0 && Object.isFrozen(TOOLS) && TOOLS.every(Object.isFrozen))
@@ -49,13 +51,13 @@ ok('the table uses each module\'s own name constant',
   && TOOL_NAMES[3] === INDEX_TOOL_NAME
   && TOOL_NAMES[4] === ARTICLE_TOOL_NAME
   && TOOL_NAMES[5] === CONCEPT_TOOL_NAME
-  && TOOL_NAMES[6] === NOTE_CARD_TOOL_NAME)
+  && TOOL_NAMES[6] === NOTE_CARD_TOOL_NAME
+  && TOOL_NAMES[7] === GENERAL_LIBRARY_TOOL_NAME
+  && TOOL_NAMES[8] === GENERAL_ATTACHMENT_TOOL_NAME)
 
-// DSH resolves every registration's `when` once per step (`dsh-tools` resolve()).
-// `index.js` passes `when: async context => tool.applies(context.agent.id)`, so a
-// tool definition without its own `applies` throws there and fails the whole step
-// with TOOL_ACTIVATION_FAILED — that is how `pdf_text`/`pdf_find` broke: the
-// predicate sat on the createTextTools() wrapper instead of on both tools.
+// Each definition still carries its own `applies` predicate. The official
+// AgentToolRegistry adapter reads it per Agent; DSH 0.3's single-argument
+// register(tool) does not interpret an applies/when property at all.
 const textTools = createTextTools({
   config: { toolsDir: '' },
   // `applies` asks the locator for the chapter and compares against null, so the
@@ -77,6 +79,12 @@ ok('index.js registers by iterating the registry', index.includes('for (const en
 ok('index.js no longer spells a per-tool effect string',
   !index.includes("'pdfdesk: pdf_page tool'") && !index.includes("'pdfdesk: concept_mark tool'"))
 ok('the registry is imported by index.js', index.includes("from './src/host/tools.js'"))
+ok('index.js uses the per-Agent registry shape accepted by ctx.tools.include()',
+  index.includes('new AgentGrantRegistry()') && !index.includes("@deepseek-ai/dsh-tools/pipeline"))
+ok('index.js registers definitions in the scoped registry and includes it',
+  index.includes('scoped.register(tool)') && index.includes('toolRegistry.include(scoped)'))
+ok('index.js passes no ignored visibility object to register()',
+  !index.includes('register(tool, {') && !index.includes('when: async context'))
 
 // Negative control: dropping a row from a copy of the table must fail the
 // frozen-contract check, which is what makes the list a guard.

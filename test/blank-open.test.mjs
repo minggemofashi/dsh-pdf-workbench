@@ -1,6 +1,8 @@
 /**
- * New blank from the reader toolbar: the sheet opens in the split's right pane
- * (P1.5b), creating the chapter's first sheet only when it has none.
+ * New blank from the reader toolbar: the sheet opens in the single main column
+ * (2026-12-17, replacing the old split-right-pane placement), creating the
+ * chapter's first sheet only when it has none. The same inline BlankPane fills
+ * the main-column stage and hides the hidden PDF's own top bar.
  *
  *   node test/blank-open.test.mjs
  *
@@ -25,6 +27,7 @@ function ok(name, condition, detail) {
 }
 
 const reader = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
+const pane = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
 const start = reader.indexOf('const newBlankHere = useCallback')
 const end = reader.indexOf('const planeBoundsLayer', start)
 const body = start < 0 || end < 0 ? '' : reader.slice(start, end)
@@ -35,6 +38,23 @@ ok('the old undeclared page identifier is gone',
   !body.includes('requestDeskOpen(bookId, code, page, id)'))
 ok('the callback re-creates when the reader page changes',
   body.includes('[reader.bookId, reader.code, reader.page, notifyBlank]'))
+ok('the reader pane mounts the real inline BlankPane when the lit tab is blank',
+  pane.includes("import { BlankPane } from '../../features/blanks/blanks.js'")
+  && /const blankActive = litTab !== undefined && litTab !== null && litTab\.kind === 'blank'/u.test(pane)
+  && /const blankChapter = blankActive \? chapterOwnerOf\(litTab\) : null/u.test(pane)
+  && /const blankStage = blankActive\s*\n\s*\? h\(BlankPane, \{/u.test(pane)
+  && /bookId: blankChapter === null \? bookId : blankChapter\.bookId/u.test(pane)
+  && /code: blankChapter === null \? code : blankChapter\.code/u.test(pane)
+  && /\n\s*blankStage,/u.test(pane))
+ok('ReaderView accepts blankStage as a main-column stage and hides the PDF top bar for it',
+  /blankStage\?: import\('react'\)\.ReactNode/u.test(reader)
+  && reader.includes('const hasBlankStage = props.blankStage !== null && props.blankStage !== undefined')
+  && reader.includes('const hideTopBar = hasHtmlStage || hasBlankStage || props.immersiveNote === true')
+  && reader.includes('const blankStage = props.blankStage === null || props.blankStage === undefined ? null : props.blankStage')
+  && reader.includes("'data-blank-stage': blankStage === null ? undefined : 'true'"))
+ok('the blank stage replaces the PDF stage and stays in the main render priority',
+  reader.includes('noteStage === null && htmlStage === null && chatStage === null && blankStage === null')
+  && reader.includes(': noteStage ?? htmlStage ?? chatStage ?? blankStage,'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

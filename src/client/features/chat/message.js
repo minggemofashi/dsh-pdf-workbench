@@ -144,6 +144,22 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
       return null
     }
 
+    /**
+     * Whether a settled assistant text really renders a produced-file card.
+     *
+     * The answer treatment is earned by the same whitelist as the card itself:
+     * a path the host did not list stays plain text and cannot turn a row into
+     * an answer.
+     * @param {unknown} text - the message text.
+     * @param {Array<{ name?: string }>} products - this chapter's produced files.
+     * @returns {boolean} true when at least one block resolves to a real product.
+     */
+    function chatHasFileCard(text, products) {
+      const blocks = chatMessageBlocks(typeof text === 'string' ? text : '')
+      return blocks.some(block => block.kind === 'file'
+        && chatFileProduct(block.reference, products) !== null)
+    }
+
     /** Split one pipe-table row into trimmed cells. */
     function chatTableRow(line) {
       let text = String(line ?? '').trim()
@@ -439,37 +455,25 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
       return h('button', {
         key,
         type: 'button',
-        className: 'md-btn md-chat-file',
+        className: 'md-btn md-chat-file md-flux-artifact',
         'data-chat-file': product.name,
         title: label === '' ? product.name : `${label}：${product.name}`,
         'aria-label': label === '' ? product.name : `${label}：${product.name}`,
-        style: {
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          width: '100%',
-          boxSizing: 'border-box',
-          padding: '8px',
-          textAlign: 'left',
-          cursor: 'pointer',
-        },
         onClick: () => {
           if (onOpen !== null) onOpen(product)
         },
       },
-        h('span', { className: 'md-file-kind', 'aria-hidden': 'true', style: { minWidth: '34px' } }, chatFileBadge(product.name)),
-        h('span', {
-          style: {
-            flex: '1 1 auto',
-            minWidth: 0,
-            overflowWrap: 'anywhere',
-            fontSize: '13px',
-            lineHeight: '1.5',
-          },
-        }, product.name),
-        label === '' ? null : h('span', {
-          style: { flex: '0 0 auto', color: 'var(--pdf-text-sub)', fontSize: '12px' },
-        }, label))
+        h('span', { className: 'md-flux-artifact-type', 'aria-hidden': 'true' },
+          h('small', null, 'FILE'),
+          h('strong', null, chatFileBadge(product.name))),
+        h('span', { className: 'md-flux-artifact-info' },
+          h('span', { className: 'md-flux-artifact-kicker', 'aria-hidden': 'true' }, 'OUTPUT / ANSWER FILE'),
+          h('span', { className: 'md-flux-artifact-name' }, product.name)),
+        label === ''
+          ? null
+          : h('span', { className: 'md-flux-artifact-action' },
+            label,
+            h('span', { className: 'md-flux-artifact-arrow', 'aria-hidden': 'true' }, '↗')))
     }
 
     /** Render one block descriptor as a React element. */
@@ -560,6 +564,7 @@ export {
   chatFileBadge,
   chatFileProduct,
   chatFileReference,
+  chatHasFileCard,
   chatInlineNodes,
   chatInlineParts,
   chatMessageBlocks,

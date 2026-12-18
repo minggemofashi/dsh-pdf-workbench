@@ -5,6 +5,9 @@
  * @module dsh-pdf-workbench/client/app/theme
  */
 
+import { FLUX_CHAT_CSS } from '../features/chat/flux-style.js'
+import { GENERAL_CHAT_CSS } from '../features/general/style.js'
+
     const CSS = `
 /* Excalidraw's hand-drawn text face (SIL OFL 1.1, see vendor/fonts/excalifont/OFL.txt).
    Served by the Host, split into the same unicode-range subsets as upstream. */
@@ -898,6 +901,12 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    opens behind the tab strip (same z-index, later sibling wins). */
 .md-reader-bar { z-index: 42; }
 .md-reader-subbar { z-index: 41; }
+/* 2026-12-17: the main reader's top-bar fold is the same 160ms transform-only
+   FLIP as the pane toolbar (reader.js owns the WAAPI keyframes). The root is
+   clipped only while [data-bar-motion] so the bar can slide out of the top
+   while every in-flow row below travels with it; at rest nothing is cut. */
+.md-reader[data-bar-motion] { overflow: hidden; }
+.md-reader[data-bar-motion] > .md-reader-bar { pointer-events: none; will-change: transform; }
 /* Workspace tabs (1.2): one chrome row between the top bar and the tool row.
    It never takes part in the page's scrolling plane; a long tab list and the
    trailing plus scroll sideways together inside this row. */
@@ -1615,6 +1624,14 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-side:hover .md-side-handle, .md-side-handle:focus-visible { opacity: 1; }
 .md-side:hover .md-side-quick, .md-side-quick:focus-visible { opacity: 1; }
 .md-side[data-toolbar='hidden'] .md-side-body .md-reader-stage { padding-top: 32px; }
+/* 2026-12-17: the pane toolbar's 160ms fold/unfold is a transform-only FLIP
+   (side.js owns the WAAPI keyframes). The bar is an absolute overlay and the
+   body translates with it only while [data-motion]; clipping the root here
+   lets the page below cover the moving bar without permanently cutting the
+   group popovers or the notes panel, which are anchored below the bar. */
+.md-side[data-motion] { overflow: hidden; }
+.md-side[data-motion] .md-side-bar,
+.md-side[data-motion] .md-side-body { pointer-events: none; will-change: transform; }
 .md-side-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 /* Horizontal padding must stay in step with the width minus twenty in
    SidePdfView's measurement; the stable gutter keeps that measurement from
@@ -3298,7 +3315,64 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
 .md-note-process-review-answer { max-height: 160px; overflow: auto; padding: 8px 12px; border-left: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .md-note-process-review-error { margin: 0; color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); font-size: 12px; line-height: 1.6; }
 @media (max-width: 640px) { .md-note-process-backdrop { padding: 8px; } .md-note-process-dialog { max-height: calc(100vh - 16px); } .md-note-process-foot { max-height: 50vh; } }
-`
+
+/* 2026-12-17: plugin-only top chrome can be auto-hidden while a PDF stage is
+   scrolled down. Only these existing chrome rows animate; the document, the
+   floating annotation rail and every host surface stay outside this rule.
+   interpolate-size lets height animate to/from its intrinsic size, so no
+   guessed max-height delays the last few pixels of the fold. */
+.md-root :is(.md-reader-bar, .md-reader-subbar, .md-workspace-tabrow, .md-split-bar, .md-split-tabs, .md-side-bar, .md-blank-rail) {
+  box-sizing: border-box;
+  interpolate-size: allow-keywords;
+  transition:
+    height 240ms cubic-bezier(.22,.8,.24,1),
+    padding-top 240ms cubic-bezier(.22,.8,.24,1),
+    padding-bottom 240ms cubic-bezier(.22,.8,.24,1),
+    opacity 200ms ease,
+    transform 240ms cubic-bezier(.22,.8,.24,1),
+    border-bottom-color 180ms ease,
+    border-bottom-width 180ms ease;
+}
+.md-root[data-chrome-collapsed="true"] :is(.md-reader-bar, .md-reader-subbar, .md-workspace-tabrow, .md-split-bar, .md-split-tabs, .md-side-bar, .md-blank-rail) {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+  border-bottom-color: transparent !important;
+  border-bottom-width: 0 !important;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+}
+/* The whiteboard rail sits in a gapped column; fold that gap with it so the
+   canvas really reaches the top instead of leaving an 8px empty strip. */
+.md-root .md-blank-body {
+  transition: row-gap 240ms cubic-bezier(.22,.8,.24,1);
+}
+.md-root[data-chrome-collapsed="true"] .md-blank-body { row-gap: 0 !important; }
+/* A tiny top-centre mark says the chrome is still available by hovering or
+   scrolling up. It is a pseudo-element, not a new DOM node. */
+.md-root[data-chrome-collapsed="true"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 46;
+  width: 32px;
+  height: 3px;
+  border-radius: 0 0 2px 2px;
+  background: color-mix(in srgb, var(--pdf-text-sub, var(--dsw-alias-label-secondary)) 46%, transparent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-root :is(.md-reader-bar, .md-reader-subbar, .md-workspace-tabrow, .md-split-bar, .md-split-tabs, .md-side-bar, .md-blank-rail) {
+    transition: none !important;
+  }
+  .md-root .md-blank-body { transition: none !important; }
+}
+` + FLUX_CHAT_CSS + GENERAL_CHAT_CSS
 
 export {
   CSS,

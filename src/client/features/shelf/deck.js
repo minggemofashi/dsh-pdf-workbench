@@ -306,6 +306,13 @@ import { SplitStart } from '../split/start.js'
           typeof props.onReload === 'function'
             ? h('button', { type: 'button', className: 'md-deck-topbtn', onClick: props.onReload }, format('refresh'))
             : null,
+          typeof props.onFeedback === 'function'
+            ? h('button', {
+              type: 'button', className: 'md-deck-topbtn',
+              title: format('feedbackHint'),
+              onClick: props.onFeedback,
+            }, format('feedbackHome'))
+            : null,
           h('span', { className: 'md-deck-meta' },
             h('span', { className: 'md-deck-meta-name' }, format('librariesTitle')),
             h('span', { className: 'md-deck-meta-no' }, '01 / 02'))),

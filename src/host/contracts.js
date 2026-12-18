@@ -89,6 +89,7 @@ const LIBRARY_FREE = new Set([
 export function isLibraryFreePath(path) {
   return LIBRARY_FREE.has(path)
     || path.startsWith(`${PREFIX}/libraries`)
+    || path.startsWith(`${PREFIX}/general/`)
     || path.startsWith(`${PREFIX}/vendor/`)
 }
 

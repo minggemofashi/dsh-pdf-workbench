@@ -193,6 +193,101 @@ ok('the floating form survives for a note with no control',
 ok('the close button is unchanged (the dismissal stays one handler)',
   reader.includes('onClick: dismissNote'))
 
+/* ------------------------------------ 5. the top-bar 160ms fold (2026-12-17) -- */
+// The main PDF toolbar used to disappear by toggling display:none, so the tab
+// strip and the whole document jumped with it. It now folds like the pane
+// toolbar: a short transform-only FLIP, same endpoint-committed layout, and the
+// toggle (which lives in the tab strip, outside the bar) stays usable.
+
+const barMotionAt = reader.indexOf('// 2026-12-17: the top-bar fold')
+const barMotionEnd = barMotionAt < 0 ? -1 : reader.indexOf('// The tool panel is a popover now', barMotionAt)
+const barMotion = barMotionAt < 0 || barMotionEnd < 0 ? '' : reader.slice(barMotionAt, barMotionEnd)
+const barToggleAt = reader.indexOf('const toggleBar = () => {')
+const barToggleEnd = barToggleAt < 0 ? -1 : reader.indexOf('// 2026-12-14: the review panel', barToggleAt)
+const barToggle = barToggleAt < 0 || barToggleEnd < 0 ? '' : reader.slice(barToggleAt, barToggleEnd)
+const barSyncAt = reader.indexOf('useLayoutEffect(() => {\n        setBarMotion(null)')
+const barSyncEnd = barSyncAt < 0 ? -1 : reader.indexOf('const toggleBar = () => {', barSyncAt)
+const barSync = barSyncAt < 0 || barSyncEnd < 0 ? '' : reader.slice(barSyncAt, barSyncEnd)
+const barOpenAt = reader.indexOf("className: 'md-reader-bar'")
+const barOpenEnd = barOpenAt < 0 ? -1 : reader.indexOf('h(KitButton, {', barOpenAt)
+const barOpenBlock = barOpenAt < 0 || barOpenEnd < 0 ? '' : reader.slice(barOpenAt, barOpenEnd)
+const barMotionCssAt = theme.indexOf('/* 2026-12-17: the main reader\'s top-bar fold')
+const barMotionCssEnd = barMotionCssAt < 0 ? -1 : theme.indexOf('/* Workspace tabs (1.2)', barMotionCssAt)
+const barMotionCss = barMotionCssAt < 0 || barMotionCssEnd < 0
+  ? ''
+  : theme.slice(barMotionCssAt, barMotionCssEnd).replace(/\/\*[\s\S]*?\*\//gu, '')
+
+ok('the main PDF toolbar folds with a 160ms transform-only FLIP', (() => {
+  const duration = /const READER_BAR_MOTION_MS = (\d+)/u.exec(reader)
+  return /const READER_BAR_MOTION_MS = 160\b/u.test(reader)
+    && /const READER_BAR_EASING = 'cubic-bezier\(\.22, \.61, \.36, 1\)'/u.test(reader)
+    && duration !== null && Number(duration[1]) > 0 && Number(duration[1]) <= 200
+    && barMotion.includes('bar.animate([')
+    && (barMotion.match(/translate3d\(0, \$\{fromBar\}px, 0\)/gu) ?? []).length === 1
+    && (barMotion.match(/translate3d\(0, \$\{toBar\}px, 0\)/gu) ?? []).length === 1
+    && (barMotion.match(/translate3d\(0, \$\{fromContent\}px, 0\)/gu) ?? []).length === 1
+    && (barMotion.match(/translate3d\(0, \$\{toContent\}px, 0\)/gu) ?? []).length === 1
+    && barMotion.includes('nodes.map(node => node.animate([')
+    && /const options = \{ duration: READER_BAR_MOTION_MS, easing: READER_BAR_EASING, fill: 'both' \}/u.test(barMotion)
+    && /motion\.timer = window\.setTimeout\(settle, READER_BAR_MOTION_MS \+ 80\)/u.test(barMotion)
+    && /Promise\.all\(motion\.animations\.map\(animation => animation\.finished\)\)\.then\(settle, \(\) => \{\}\)/u.test(barMotion)
+    && !/grid-template-rows|requestAnimationFrame|setInterval/u.test(barMotion)
+})(), true)
+ok('only the bar and normal-flow rows move; overlays stay anchored', (() => {
+  return barMotion.includes('for (let sibling = bar.nextElementSibling; sibling !== null; sibling = sibling.nextElementSibling) {')
+    && barMotion.includes("try { position = window.getComputedStyle(sibling).position } catch { position = '' }")
+    && /if \(position !== 'absolute' && position !== 'fixed'\) nodes\.push\(sibling\)/u.test(barMotion)
+    && barMotion.includes('const nodes = []')
+})(), true)
+ok('the folding bar is an inert overlay and the tab toggle stays usable', (() => {
+  // The bar is still rendered unconditionally in its old DOM spot; it is only
+  // lifted to an overlay while moving, and hides with display:none at rest.
+  return barOpenBlock !== ''
+    && /inert: barOpen && barMotion === null \? undefined : ''/u.test(barOpenBlock)
+    && /style: barMotion === null\s*\n\s*\? \(barOpen \? undefined : \{ display: 'none' \}\)\s*\n\s*: \{ position: 'absolute', top: 0, left: 0, right: 0 \}/u.test(barOpenBlock)
+    && /'data-bar-motion': barMotion === null \? undefined : barMotion/u.test(reader)
+    && /\.md-reader\[data-bar-motion\] \{ overflow: hidden; \}/u.test(barMotionCss)
+    && /\.md-reader\[data-bar-motion\] > \.md-reader-bar \{ pointer-events: none; will-change: transform; \}/u.test(barMotionCss)
+    && !/transition|animation|height|grid-template-rows/u.test(barMotionCss)
+    // The toggle is inside .md-workspace-tabrow (after the bar, before the tool
+    // row) and the motion CSS never disables the tab strip's pointer events.
+    && (() => {
+      const toggleAt = reader.indexOf("className: 'md-btn md-btn-small md-btn-ghost md-reader-bar-toggle'")
+      const tabrowAt = reader.indexOf("className: 'md-workspace-tabrow'")
+      const subbarAt = reader.indexOf("className: 'md-reader-subbar'")
+      return toggleAt > tabrowAt && toggleAt > barOpenAt && toggleAt < subbarAt
+        && !/md-workspace-tabrow|md-reader-bar-toggle/u.test(barMotionCss)
+    })()
+})(), true)
+ok('reduced motion commits the toolbar without starting the FLIP', (() => {
+  return /function prefersReducedMotion\(\)[\s\S]{0,400}window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)/u.test(reader)
+    && /if \(prefersReducedMotion\(\)\) \{\s*\n\s*setBarMotion\(null\)\s*\n\s*return\s*\n\s*\}/u.test(barToggle)
+    && barToggle.indexOf('setBarOpen(next)') > 0
+    && barToggle.indexOf('prefersReducedMotion()') < barToggle.indexOf("setBarMotion(next ? 'opening' : 'closing')")
+    && !/setTimeout|\.animate\(/u.test(barToggle)
+})(), true)
+ok('tab switches sync the bar immediately and cancel any fold in flight', (() => {
+  return barSync !== ''
+    && /useLayoutEffect\(\(\) => \{\s*\n\s*setBarMotion\(null\)\s*\n\s*setBarOpen\(!hideTopBar\)\s*\n\s*if \(hideTopBar\) setToolsOpen\(false\)\s*\n\s*\}, \[hideTopBar\]\)/u.test(reader)
+    && !/opening|closing|animate|setTimeout/u.test(barSync)
+    && /if \(barMotion === null\) \{\s*\n\s*cancelMotion\(\)\s*\n\s*return undefined\s*\n\s*\}/u.test(barMotion)
+    && /if \(bar === null \|\| root === null\) \{[\s\S]{0,260}setBarMotion\(null\)/u.test(barMotion)
+    && /\}, \[barMotion, barOpen\]\)/u.test(barMotion)
+})(), true)
+ok('the fold cancels its timer and animations, and reverses from the current frame', (() => {
+  const cleanupAt = barMotion.lastIndexOf('return () => {')
+  const cleanup = cleanupAt < 0 ? '' : barMotion.slice(cleanupAt)
+  return /const cancelMotion = \(\) => \{[\s\S]{0,400}window\.clearTimeout\(motion\.timer\)[\s\S]{0,300}animation\.cancel\(\)/u.test(barMotion)
+    && /let disposed = false[\s\S]{0,300}if \(disposed\) return/u.test(barMotion)
+    && cleanup.includes('disposed = true')
+    && /motion\.resume = \{\s*\n\s*bar: bar\.getBoundingClientRect\(\)\.top - rootTop,\s*\n\s*content: nodes\[0\]\.getBoundingClientRect\(\)\.top - rootTop,/u.test(cleanup)
+    && cleanup.includes('cancelMotion()')
+    && /const resume = motion\.resume\s*\n\s*motion\.resume = null/u.test(barMotion)
+    && /const fromBar = resume !== null \? resume\.bar : \(opening \? -barHeight : 0\)/u.test(barMotion)
+    && /const fromContent = resume !== null \? resume\.content : \(opening \? 0 : barHeight\)/u.test(barMotion)
+    && (barMotion.match(/setTimeout/gu) ?? []).length === 1
+})(), true)
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`READER POLISH FAILED (${failures})`)

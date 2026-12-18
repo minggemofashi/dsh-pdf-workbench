@@ -133,10 +133,11 @@ ok('the page hands the opener to the book sheet',
 const openerBody = /const openChapterNotebook = useCallback\(chapter => \{([\s\S]*?)\n      \}, \[book, openReader, reader\]\)/u.exec(pageText)
 ok('the page owns one notebook opener', openerBody !== null, pageText.includes('openChapterNotebook'))
 const opener = openerBody === null ? '' : openerBody[1]
-ok('the opener moves the layout through the reader\'s own actions',
-  /notebookOpenActions\(live, key, live\.focus === 1 \? 0 : 1\)/u.test(opener), opener.slice(0, 400))
-ok('the document keeps the focused half before the notebook opens',
-  /placeTabActions\(live, key, tab, live\.focus === 1 \? 1 : 0\)/u.test(opener), opener.slice(0, 600))
+ok('the chapter-page opener lights the notebook in the focused pane',
+  /dispatchWorkspace\(\{ type: 'openTab', chapter: key, pane: live\.focus === 1 \? 1 : 0, tab: \{ kind: 'notebook' \} \}\)/u.test(opener), opener.slice(0, 500))
+ok('the chapter-page opener enters the full column instead of splitting',
+  /dispatchWorkspace\(\{ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE \}\)/u.test(opener)
+  && !opener.includes('notebookOpenActions('), opener.slice(0, 700))
 ok('a reader already on the chapter is left alone',
   /if \(showing\) return/u.test(opener), opener.slice(0, 800))
 ok('otherwise the chapter is opened first, like a product row',

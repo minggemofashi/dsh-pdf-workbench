@@ -53,7 +53,7 @@ import { noteNeedsRearm } from '../../shared/notice-dismiss.js'
 import { recordNotice } from '../../shared/notices.js'
 import { PaperInvertProvider } from '../../shared/paper.js'
 import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
-import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { h, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { NOTE_CLOSED_PREFIX, TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, readTranslateMode, writeTranslateMode } from '../../shared/storage-keys.js'
 import { bumpViewer, readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
@@ -69,6 +69,25 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       return format('paperInvertAuto')
     }
 
+    // 2026-12-17: the main PDF toolbar folds with the same short, compositor-
+    // only FLIP as the pane toolbar (side.js): 160ms, under the design system's
+    // 200ms cap. Only transform moves; the real layout switches at the two
+    // endpoints so nothing jumps when the animation lands.
+    const READER_BAR_MOTION_MS = 160
+    const READER_BAR_EASING = 'cubic-bezier(.22, .61, .36, 1)'
+
+    /**
+     * Whether the OS asks for reduced motion. The fold is skipped in JS rather
+     * than merely shortened in CSS: no timer or animation should hold the bar in
+     * its transient state.
+     * @returns {boolean} true when the toolbar should switch immediately.
+     */
+    function prefersReducedMotion() {
+      return typeof window !== 'undefined' && window !== null
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+    }
+
     /**
      * The full-page PDF reader: one page or a continuous column, page
      * navigation, zoom, reading-mode switch, and the chapter's New actions
@@ -77,7 +96,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * are rendered by the page and placed here; the reader does not own them.
      * `notebook` (B1) is the saved-notes stage the page derives from the layout;
      * while it is handed in it stands in for the document's stages.
-     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, figureAddon?: boolean, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode, htmlStage?: import('react').ReactNode,
+     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, figureAddon?: boolean, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode, htmlStage?: import('react').ReactNode, chatStage?: import('react').ReactNode, blankStage?: import('react').ReactNode,
      *   railSide?: 'left' | 'right', roughness?: number, wholeBook?: boolean,
      *   chapterPages?: string, onAddress?: Function,
      *   canExport?: boolean, canTranslate?: boolean, fitMode?: boolean, translateModel?: object,
@@ -118,18 +137,44 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const [spaceHeld, setSpaceHeld] = useState(false)
       const [toolsOpen, setToolsOpen] = useState(false)
       const hasHtmlStage = props.htmlStage !== null && props.htmlStage !== undefined
+      const hasBlankStage = props.blankStage !== null && props.blankStage !== undefined
+      const hideTopBar = hasHtmlStage || hasBlankStage || props.immersiveNote === true
       // 2026-12-16: a produced HTML page is the whole page being read; the
       // PDF toolbar above it would only talk about a hidden document. Fold
       // the top bar for HTML, show it again for every other tab. The tab row
       // carries the toggle so it can always be brought back.
-      const [barOpen, setBarOpen] = useState(!hasHtmlStage)
-      useEffect(() => {
-        setBarOpen(!hasHtmlStage)
-        if (hasHtmlStage) setToolsOpen(false)
-      }, [hasHtmlStage])
+      // 2026-12-17: the full-column notebook page does the same: its own bar
+      // owns 全部/节选, 图库, 生成过程, 按节/连读 and 打印.
+      // `barOpen` is the target state (the toggle label and aria-expanded flip at
+      // press time); `barMotion` is non-null only while the 160ms fold runs.
+      const [barOpen, setBarOpen] = useState(!hideTopBar)
+      const [barMotion, setBarMotion] = useState(null)
+      // One move owns its timer, animations and the frame a reversal resumes
+      // from. A ref keeps them out of render without scheduling a frame per tick.
+      const barMotionRef = useRef({ timer: 0, animations: [], resume: null })
+      // A tab switch (HTML stage / full-column notebook) is not a fold gesture:
+      // commit the bar in the same pre-paint layout as the stage that replaces
+      // the document, cancel any move in flight, and never slide a stale PDF
+      // toolbar across the new page. Taking the effect as a layout effect keeps
+      // the old toolbar from painting once for the switch.
+      useLayoutEffect(() => {
+        setBarMotion(null)
+        setBarOpen(!hideTopBar)
+        if (hideTopBar) setToolsOpen(false)
+      }, [hideTopBar])
       const toggleBar = () => {
+        const next = !barOpen
         if (barOpen) setToolsOpen(false)
-        setBarOpen(!barOpen)
+        setBarOpen(next)
+        // Reduced motion commits the endpoint at once: no WAAPI animation, no
+        // timer, no transient inert frame.
+        if (prefersReducedMotion()) {
+          setBarMotion(null)
+          return
+        }
+        // A press while the previous move is still running flips the direction;
+        // the layout effect measures the current frame and reverses from there.
+        setBarMotion(next ? 'opening' : 'closing')
       }
       // 2026-12-14: the review panel the tool row's 笔记 block opens. The block
       // owns it, like the side toolbar's notes row owns its own, so the panel
@@ -169,6 +214,119 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         measure()
         return () => observer.disconnect()
       }, [props.paneRef, toolsOpen, hasTabs, barOpen])
+
+      // 2026-12-17: the top-bar fold is a compositor-only FLIP in the same
+      // motion language as the pane toolbar (side.js). While data-bar-motion is
+      // set, .md-reader-bar is lifted out of the flow as an absolute overlay and
+      // every in-flow row after it (the tab strip with its toggle, the tool row,
+      // status notes, the PDF/notebook/HTML stage) travels by the bar's height
+      // with one transform. The real layout switches at the two endpoints, where
+      // the offsets equal the settled geometry, so nothing jumps. The tab strip
+      // is one of those rows and never goes inert: its toggle stays visible and
+      // pressable, and a press mid-flight reverses the FLIP from the frame it is
+      // on instead of stacking a second animation.
+      useLayoutEffect(() => {
+        const motion = barMotionRef.current
+        const bar = barRef.current
+        const root = bar === null || bar === undefined ? null : bar.parentElement
+        const opening = barMotion === 'opening'
+        const resume = motion.resume
+        motion.resume = null
+
+        const cancelMotion = () => {
+          if (motion.timer !== 0) {
+            window.clearTimeout(motion.timer)
+            motion.timer = 0
+          }
+          for (const animation of motion.animations) {
+            try { animation.cancel() } catch {}
+          }
+          motion.animations = []
+        }
+        if (barMotion === null) {
+          cancelMotion()
+          return undefined
+        }
+        if (bar === null || root === null) {
+          // Never leave the transient data attribute or inert state behind when
+          // there is no node to animate.
+          cancelMotion()
+          setBarMotion(null)
+          return undefined
+        }
+        let barHeight = 0
+        try { barHeight = bar.getBoundingClientRect().height } catch { barHeight = 0 }
+        if (barHeight <= 0 || typeof bar.animate !== 'function') {
+          // No layout to measure (or WAAPI unavailable): commit at once rather
+          // than leave the bar inert and absolute.
+          setBarMotion(null)
+          return undefined
+        }
+        // Only normal-flow rows move with the bar; absolutely positioned
+        // overlays (edge rail, HUD, selection panel) keep their own anchoring.
+        const nodes = []
+        for (let sibling = bar.nextElementSibling; sibling !== null; sibling = sibling.nextElementSibling) {
+          let position = ''
+          try { position = window.getComputedStyle(sibling).position } catch { position = '' }
+          if (position !== 'absolute' && position !== 'fixed') nodes.push(sibling)
+        }
+        // A reversal starts where the bar and rows are (the previous cleanup
+        // stored the frame it was on); a fresh move starts at the settled
+        // endpoint it is leaving.
+        const fromBar = resume !== null ? resume.bar : (opening ? -barHeight : 0)
+        const fromContent = resume !== null ? resume.content : (opening ? 0 : barHeight)
+        const toBar = opening ? 0 : -barHeight
+        const toContent = opening ? barHeight : 0
+        const options = { duration: READER_BAR_MOTION_MS, easing: READER_BAR_EASING, fill: 'both' }
+        let disposed = false
+        const settle = () => {
+          if (disposed) return
+          disposed = true
+          setBarMotion(null)
+        }
+        try {
+          const barAnimation = bar.animate([
+            { transform: `translate3d(0, ${fromBar}px, 0)` },
+            { transform: `translate3d(0, ${toBar}px, 0)` },
+          ], options)
+          motion.animations.push(barAnimation)
+          const rowAnimations = nodes.map(node => node.animate([
+            { transform: `translate3d(0, ${fromContent}px, 0)` },
+            { transform: `translate3d(0, ${toContent}px, 0)` },
+          ], options))
+          motion.animations.push(...rowAnimations)
+          // `finished` settles a normal run; the timer is the fallback for a
+          // hidden tab or a rejected promise. Reversal, tab switch, reduced
+          // motion and unmount all cancel both via the cleanup below, so no
+          // transient fill or timer survives.
+          motion.timer = window.setTimeout(settle, READER_BAR_MOTION_MS + 80)
+          Promise.all(motion.animations.map(animation => animation.finished)).then(settle, () => {})
+        } catch {
+          cancelMotion()
+          setBarMotion(null)
+          return undefined
+        }
+        return () => {
+          disposed = true
+          // Remember the painted frame before canceling: a press during the
+          // 160ms picks these offsets up in the next effect run and reverses
+          // from exactly here.
+          if (nodes.length > 0 && root.isConnected !== false) {
+            try {
+              const rootTop = root.getBoundingClientRect().top
+              motion.resume = {
+                bar: bar.getBoundingClientRect().top - rootTop,
+                content: nodes[0].getBoundingClientRect().top - rootTop,
+              }
+            } catch {
+              motion.resume = null
+            }
+          } else {
+            motion.resume = null
+          }
+          cancelMotion()
+        }
+      }, [barMotion, barOpen])
 
       // The tool panel is a popover now, not a second row: one press outside it,
       // or Escape, puts it away. Escape is stopped here so the same press does
@@ -3125,17 +3283,29 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // 100% column too. Like the notebook stage it replaces the document's
       // stages while the reader behind it keeps its page, zoom and ink.
       const htmlStage = props.htmlStage === null || props.htmlStage === undefined ? null : props.htmlStage
+      // FLUX (2026-12-17): a lit chat tab is a first-class main-column stage
+      // too. It replaces the PDF stage while staying inside the reader shell,
+      // so the tab strip and view switch remain available above it.
+      const chatStage = props.chatStage === null || props.chatStage === undefined ? null : props.chatStage
+      // A worksheet fills the main column from its own inline stage; its own
+      // rail replaces the PDF tool row exactly like the notebook's own bar.
+      const blankStage = props.blankStage === null || props.blankStage === undefined ? null : props.blankStage
       const planeBoundsLayer = h(PlaneBounds, { margins: planeMargins, onExpand: expandPlane })
       const readerPane = h(PaperInvertProvider, { value: inverted }, h('section', {
         className: 'md-reader',
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': `${format('openPdf')}：${label}`,
+        'aria-label': chatStage === null ? `${format('openPdf')}：${label}` : pageTitle,
         'data-phase': reader.phase,
         'data-mode': reader.mode,
         'data-rail': railSide,
         'data-paper': inverted ? 'invert' : undefined,
         'data-enh': enhActive(enhance) ? enhance : undefined,
+        // Set only while the top bar's FLIP is in flight: theme.js then clips
+        // the root and keeps the moving bar out of reach of the pointer.
+        'data-bar-motion': barMotion === null ? undefined : barMotion,
+        'data-chat-stage': chatStage === null ? undefined : 'true',
+        'data-blank-stage': blankStage === null ? undefined : 'true',
         tabIndex: -1,
         ref: props.paneRef,
         onPointerMove: onRailPointer,
@@ -3146,7 +3316,20 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         },
       },
         h(EnhanceDefs, { key: 'enh-defs' }),
-        h('div', { className: 'md-reader-bar', ref: barRef, style: barOpen ? undefined : { display: 'none' } },
+        h('div', {
+          className: 'md-reader-bar',
+          ref: barRef,
+          // Moving or closed, the bar takes no focus or click. At rest it stays
+          // mounted (display:none when closed) so its controls keep their DOM
+          // order and React state, exactly like before the fold was animated.
+          inert: barOpen && barMotion === null ? undefined : '',
+          // During the 160ms the bar is an overlay at the top so the rows
+          // below can close the gap by transform; at either endpoint it returns
+          // to its normal-flow spot (open) or stays hidden (closed).
+          style: barMotion === null
+            ? (barOpen ? undefined : { display: 'none' })
+            : { position: 'absolute', top: 0, left: 0, right: 0 },
+        },
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-icon-btn md-reader-shelf',
             title: format('readerShelfHint'), 'aria-label': format('readerShelf'),
@@ -3587,7 +3770,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         // document. When the page hands its stage in, that stage takes the
         // document's place; the reader's own document, its page and its ink
         // wait untouched behind the tab.
-        noteStage === null && htmlStage === null
+        noteStage === null && htmlStage === null && chatStage === null && blankStage === null
           ? cover && translatedDoc === null
             ? h('div', { className: 'md-reader-stage' },
               h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
@@ -3672,7 +3855,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   }),
                   overlayPage: inkPage,
                 })
-          : noteStage ?? htmlStage,
+          : noteStage ?? htmlStage ?? chatStage ?? blankStage,
         diag
           ? h(DiagPanel, {
             lines: [

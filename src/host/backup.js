@@ -25,7 +25,7 @@ export const BACKUP_FORMAT = 1
 export const MAX_BACKUP_ENTRY_BYTES = 512 * 1024 * 1024
 
 /** Plugin-state files that travel with a backup (never credentials). */
-export const PLUGIN_STATE_FILES = ['libraries.json', 'state.json', 'pending.json', 'links.json', 'pressure.json', 'shelves.json', 'qa-persona.md', 'typeset.json']
+export const PLUGIN_STATE_FILES = ['libraries.json', 'state.json', 'pending.json', 'links.json', 'pressure.json', 'shelves.json', 'qa-persona.md', 'typeset.json', 'general/documents.json', 'general/sessions.json']
 
 /**
  * Copy one path when it exists.
@@ -179,6 +179,21 @@ export async function collectBackup(options) {
     for (const name of PLUGIN_STATE_FILES) {
       if (await copyIfExists(join(dataDir, name), join(root, 'plugin-state', name))) any = true
     }
+    // General-chat attachments are a shared plugin-state folder, not per-book
+    // data. The active root may have been moved in settings; archive its
+    // contents under the canonical folder so a restore on another machine
+    // finds them. The absolute root setting itself is deliberately not
+    // restored (it would point at the old machine's disk).
+    let generalAttachmentsRoot = join(dataDir, 'general', 'attachments')
+    try {
+      const settings = JSON.parse(await readFile(join(dataDir, 'general', 'attachment-settings.json'), 'utf8'))
+      if (settings !== null && typeof settings === 'object' && typeof settings.root === 'string' && settings.root !== '') {
+        generalAttachmentsRoot = settings.root
+      }
+    } catch {
+      // No settings file (or an unreadable one): keep the default root.
+    }
+    if (await copyIfExists(generalAttachmentsRoot, join(root, 'plugin-state', 'general', 'attachments'))) any = true
     included.pluginState = any
     if (any) copied.push('plugin-state')
   }

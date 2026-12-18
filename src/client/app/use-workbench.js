@@ -8,6 +8,7 @@
 import { BookSheet } from '../features/env/diagnostics.js'
 import { buildSessionIndex, productProvenance, sameDirectory } from '../features/sessions/index.js'
 import { ENDPOINT, errorText, request } from '../shared/api.js'
+import { openFeedbackIssue } from '../shared/feedback.js'
 import { format, useT } from '../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../shared/react.js'
 import { KitButton } from '../shared/kit.js'
@@ -32,10 +33,11 @@ import { useReaderPanel } from '../features/reader/panel.js'
 import { useSessionFactory } from '../features/sessions/create.js'
 import { useSessionNavigation } from '../features/sessions/navigation.js'
 import { useSessionPanel } from '../features/sessions/panel.js'
+import { openGeneral } from '../features/general/state.js'
 import { useShelfPanel } from '../features/shelf/panel.js'
 import { useUpdateCenter } from '../features/settings/update.js'
 import { viewerBus } from '../shared/viewer-bus.js'
-import { LAYOUT_SINGLE, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../features/workspace/layout.js'
+import { LAYOUT_SINGLE, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey } from '../features/workspace/layout.js'
 import { setSettingsHandler } from './settings-request.js'
 
     /** How long a reading position may sit before it is written. */
@@ -790,6 +792,7 @@ import { setSettingsHandler } from './settings-request.js'
         addPdfOff,
         book,
         books,
+        commit,
         group,
         groupRef,
         readerRef,
@@ -808,13 +811,13 @@ import { setSettingsHandler } from './settings-request.js'
         setShowLoose,
         setShowWhole,
         setWholeAlways,
-        setWork,
         shelfGroups,
         shelfName,
         showLoose,
         showNotice,
         showWhole,
         wholeAlways,
+        work,
       })
 
       const busy = phase === 'loading'
@@ -894,12 +897,12 @@ import { setSettingsHandler } from './settings-request.js'
        * 2026-12-13 — boss: 「笔记也是一种产物」, so the row lives in the list and
        * opens the same tab the reader's 查看笔记 does).
        *
-       * The workspace store owns the tab, so the move is `notebookOpenActions`,
-       * the one the reader's own `openNotebook` wraps: keep the document in the
-       * half that takes the focus, light the notebook in the other one (boss
-       * 2026-12-11 17:5x: beside the document, never in its place). Only the
-       * layout record changes here; the reader is opened only when it is not
-       * already on this chapter, so a page, zoom and ink in progress stay put.
+       * 2026-12-17: this chapter-page entry opens the notebook in the whole
+       * main column (the same rule a produced HTML exercise page uses), instead
+       * of a second half beside the PDF. Other notebook entries (reader bar,
+       * split `＋`) keep their beside-the-document behavior. The reader is
+       * opened only when it is not already on this chapter, so page/zoom/ink
+       * in progress stay put.
        * @param {object} chapter - catalog chapter row.
        * @returns {void}
        */
@@ -910,13 +913,13 @@ import { setSettingsHandler } from './settings-request.js'
         const key = layoutKey(bookId, chapter.code)
         const live = chapterLayout(getWorkspace(), key)
         const showing = reader !== null && reader !== undefined && reader.bookId === bookId && reader.code === chapter.code
-        // The single column draws one half: place the document being read in
-        // the focused half first, exactly as the reader's opener does.
-        if (live.layout === LAYOUT_SINGLE) {
-          const tab = layoutTabOfDocument(showing ? { name: reader.name, variant: reader.variant } : {})
-          for (const action of placeTabActions(live, key, tab, live.focus === 1 ? 1 : 0)) dispatchWorkspace(action)
-        }
-        for (const action of notebookOpenActions(live, key, live.focus === 1 ? 0 : 1)) dispatchWorkspace(action)
+        // 2026-12-17: the chapter page's 「打开笔记」 is the one entry that
+        // enters the full-column first-screen page (the exercise page's rule),
+        // not a second half beside the PDF. The tab strip still switches back
+        // to the chapter PDF; the reader bar / split `＋` entries keep their
+        // beside-the-document behavior.
+        dispatchWorkspace({ type: 'openTab', chapter: key, pane: live.focus === 1 ? 1 : 0, tab: { kind: 'notebook' } })
+        dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
         if (showing) return
         openReader({
           bookId,
@@ -1261,6 +1264,7 @@ import { setSettingsHandler } from './settings-request.js'
         archiveSessionRow,
         book,
         catalog,
+        commit,
         createError,
         creatingRef,
         ensureWorkspaceTarget,
@@ -1282,8 +1286,8 @@ import { setSettingsHandler } from './settings-request.js'
         setReader,
         setSelected,
         settlePending,
-        setWork,
         showNotice,
+        work,
       })
 
       const registerRef = useCallback((id, node) => {
@@ -1456,6 +1460,7 @@ import { setSettingsHandler } from './settings-request.js'
           onCopyPrompt: copyAiPrompt,
           onSettings: () => setSettingsOpen(true),
           onReload: reload,
+          onFeedback: () => openFeedbackIssue(catalog === null ? '' : String(catalog.version ?? '')),
           libraryDir: library === null ? (catalog === null ? '' : catalog.libraryDir) : library.libraryDir,
         })
       } else if (blockingError !== '') {
@@ -1557,6 +1562,7 @@ import { setSettingsHandler } from './settings-request.js'
           registerRef,
           onOpenGroup: openGroup,
           onOpenHeatmap: () => setHeatmapOpen(true),
+          onOpenGeneral: openGeneral,
           onReorderDrop: handleReorderDrop,
           topOrder: shelfTop,
           showHeatmap: shelfHeatmap,

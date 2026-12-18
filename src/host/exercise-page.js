@@ -437,32 +437,63 @@ function withoutBoxWrapper(body) {
 }
 
 /**
- * Drop the `解：` label a model puts at the head of its own answer.
+ * The lead words the shared renderer treats as a solution label. This mirrors
+ * the solution side of `EXERCISE_LEADS` in `html-render.js`, so stripping one
+ * here and folding one there stay the same vocabulary.
+ */
+const SOLUTION_LABEL_WORDS = '解答|答案|分析|证明|提示|讨论|解|答'
+/** An optional sub-part name after the lead word, such as `解（ii）`. */
+const SOLUTION_LABEL_PART = '(?:（[^（）]{0,12}）|\\([^()]{0,12}\\))?'
+
+/**
+ * Remove one leading solution label from a single line.
  *
- * The page already prints the answer inside a `证明` box, so an answer that opens
- * with `**解**：` (or `解：`, `解:`, a bare `解` line) would read as「证明 → 解」
- * twice — the handout renderer turns such a label into a second folded 解 row
- * (2026-12-14, seen on the real 习题一 page). Only the **first** line is touched:
- * a `解（ii）：` that names a sub-part keeps its words, it only loses the marker.
+ * Handles the bold legacy labels real handouts use (`**解.** 在…`,
+ * `**解**：…`, `**解：**`, `**分析** 导线…`, `**证明**`) as well as the older
+ * plain `解：` / `解.` / `解（ii）：`. A bold run only counts as a label when it
+ * ends at punctuation, whitespace or the end of the line, so `**解**释…` stays
+ * prose. Returns `null` when the line does not open with a label.
+ * @param {string} line - trimmed first line of an answer.
+ * @returns {string | null} the line after the label, or `null`.
+ */
+function stripLeadingSolutionLabel(line) {
+  const bold = new RegExp(`^\\*\\*\\s*(?:${SOLUTION_LABEL_WORDS})\\s*${SOLUTION_LABEL_PART}\\s*([.．:：]?)\\s*\\*\\*([.．:：]?)`, 'u').exec(line)
+  if (bold !== null) {
+    const after = line.slice(bold[0].length)
+    if (bold[1] !== '' || bold[2] !== '' || after === '' || /^\s/u.test(after)) return after.trim()
+  }
+  const bare = new RegExp(`^(?:${SOLUTION_LABEL_WORDS})\\s*${SOLUTION_LABEL_PART}\\s*[.．:：]\\s*`, 'u').exec(line)
+  if (bare !== null) return line.slice(bare[0].length).trim()
+  return null
+}
+
+/**
+ * Drop the `解：` / `**解.**` label a handout or model puts at the head of an
+ * answer.
+ *
+ * The bank/fragments already print the answer inside their own `解答` / `证明`
+ * frame, so an answer that opens with `**解**：` or `**解.**` (or `解：`, `解:`,
+ * a bare `解` line) would read as「解答 → 解」twice — the handout renderer turns
+ * such a label into a second folded 解 row (2026-12-14, seen on the real 习题一
+ * page and again on the legacy 袁荣 习题五 page on 2026-12-17). Only the
+ * **first** line is touched: a `解（ii）：` that names a sub-part keeps its words,
+ * it only loses the marker. The other solution lead words (`分析`, `证明`, `答`…)
+ * are the same label family and lose only the label word too, so a legacy
+ * multi-part answer shows its analysis and answer text instead of nested folds.
  * @param {string} body - one answer.
- * @returns {string} the answer without its own 解 label.
+ * @returns {string} the answer without its own leading solution label.
  */
 function withoutSolutionLabel(body) {
   const lines = String(body ?? '').replace(/\r\n?/gu, '\n').split('\n')
   const { start, end } = spanOf(lines)
   if (start > end) return ''
-  const first = lines[start].trim()
+  const rest = stripLeadingSolutionLabel(lines[start].trim())
+  if (rest === null) return lines.slice(start, end + 1).join('\n').trim()
   // A bare label line is the whole marker.
-  if (/^(?:\*\*)?解(?:\*\*)?\s*[：:]\s*$/u.test(first)) return lines.slice(start + 1, end + 1).join('\n').trim()
-  const labelled = /^(\*\*)?解\s*(（[^（）]{0,12}）|\([^()]{0,12}\))?\s*(\*\*)?\s*[：:]\s*/u.exec(first)
-  if (labelled !== null) {
-    const rest = first.slice(labelled[0].length).trim()
-    if (rest === '') return lines.slice(start + 1, end + 1).join('\n').trim()
-    const next = lines.slice(start, end + 1)
-    next[0] = rest
-    return next.join('\n').trim()
-  }
-  return lines.slice(start, end + 1).join('\n').trim()
+  if (rest === '') return lines.slice(start + 1, end + 1).join('\n').trim()
+  const next = lines.slice(start, end + 1)
+  next[0] = rest
+  return next.join('\n').trim()
 }
 
 /**

@@ -6,9 +6,9 @@
  * The pure normalizer is checked against a real `GET /pdfdesk/context` payload
  * and against its own output (the hook passes normalized data back in). The
  * ring geometry is checked at 0 / 0.5 / 1 and with out-of-range input. The
- * server render pins the three blocks, the aria label, the SVG tokens and the
- * absence of a turn count. `chatContextQuery` pins the one route the hook asks
- * for.
+ * server render pins the three blocks, the aria label, the whole-session
+ * turns/steps text and the progress bar. `chatContextQuery` pins the one route
+ * the hook asks for.
  */
 import { readFileSync } from 'node:fs'
 
@@ -40,17 +40,18 @@ const payload = {
   ok: true,
   sessionId: 's-1',
   context: { tokens: 35000, window: 100000, ratio: 0.35, source: 'live' },
-  usage: { input: 1000, output: 100, total: 10000, cacheRead: 850 },
+  usage: { input: 1000, output: 100, total: 10000, cacheRead: 850, cacheWrite: 0 },
+  turns: 2,
   steps: 4,
   tokPerSec: 12.34,
 }
 const view = chatStatusData(payload)
 ok('context ratio/tokens/window are read from the context block',
   view.ratio === 0.35 && view.tokens === 35000 && view.window === 100000, view)
-ok('usage is normalized to input/output/total/cacheRead',
+ok('usage is normalized to input/output/total/cacheRead/cacheWrite',
   view.usage?.input === 1000 && view.usage?.output === 100 && view.usage?.total === 10000
-  && view.usage?.cacheRead === 850, view.usage)
-ok('steps and tokPerSec pass through', view.steps === 4 && view.tokPerSec === 12.34, view)
+  && view.usage?.cacheRead === 850 && view.usage?.cacheWrite === 0, view.usage)
+ok('turns, steps and tokPerSec pass through', view.turns === 2 && view.steps === 4 && view.tokPerSec === 12.34, view)
 ok('cacheHit is the input-side cache share', close(view.cacheHit, 850 / 1850), view.cacheHit)
 ok('source is preserved', view.source === 'live', view.source)
 
@@ -64,7 +65,7 @@ ok('a missing ratio is derived from tokens / window',
 const empty = chatStatusData(null)
 ok('a missing payload is all zeroes and nulls',
   empty.ratio === 0 && empty.tokens === 0 && empty.window === 0 && empty.usage === null
-  && empty.steps === 0 && empty.tokPerSec === null && empty.cacheHit === null && empty.source === '', empty)
+  && empty.turns === 0 && empty.steps === 0 && empty.tokPerSec === null && empty.cacheHit === null && empty.source === '', empty)
 ok('no usage means no cache hit',
   chatStatusData({ context: null, usage: null }).cacheHit === null)
 ok('a fully cached input side is 100%',
@@ -73,11 +74,14 @@ ok('an input side with no cache read is 0%',
   chatStatusData({ context: null, usage: { input: 500, output: 7, total: 507, cacheRead: 0 } }).cacheHit === 0)
 ok('a mixed input side uses cacheRead / (input + cacheRead)',
   close(chatStatusData({ context: null, usage: { input: 750, output: 1, total: 1001, cacheRead: 250 } }).cacheHit, 0.25))
+ok('cache writes join the input-side denominator',
+  close(chatStatusData({ context: null, usage: { input: 400, output: 1, total: 1001, cacheRead: 250, cacheWrite: 350 } }).cacheHit, 0.25))
 ok('an empty input side is unknown',
   chatStatusData({ context: null, usage: { input: 0, output: 7, total: 7, cacheRead: 0 } }).cacheHit === null)
 ok('negative usage fields are clamped to 0',
-  chatStatusData({ context: null, usage: { input: -5, output: -1, total: -9, cacheRead: -2 } }).usage?.total === 0)
-ok('a fractional step count floors', chatStatusData({ context: null, steps: 3.9 }).steps === 3)
+  chatStatusData({ context: null, usage: { input: -5, output: -1, total: -9, cacheRead: -2, cacheWrite: -3 } }).usage?.total === 0)
+ok('a fractional turn and step count floors', chatStatusData({ context: null, turns: 2.9, steps: 3.9 }).turns === 2
+  && chatStatusData({ context: null, turns: 2.9, steps: 3.9 }).steps === 3)
 ok('a negative rate degrades to null', chatStatusData({ context: null, tokPerSec: -1 }).tokPerSec === null)
 
 /* -------------------------------------------------------------- geometry -- */
@@ -115,35 +119,39 @@ try {
 }
 if (renderToStaticMarkup !== null) {
   const { createElement } = await import('react')
-  const labels = { steps: '步数', tokens: '总 tok', cache: '缓存命中', context: '上下文' }
+  const labels = { steps: '步数', counts: '{turns} 轮 {steps} 步', tokens: '总 tok', cache: '缓存命中', context: '上下文' }
   const html = renderToStaticMarkup(createElement(ChatStatusBar, { data: view, running: false, labels }))
-  ok('the bar renders its one row and three blocks',
-    html.includes('class="md-chat-status"') && html.includes('data-block="steps"')
+  ok('the bar renders its one FLUX telemetry row and three blocks',
+    html.includes('class="md-chat-status md-flux-telemetry"') && html.includes('data-block="steps"')
     && html.includes('data-block="tokens"') && html.includes('data-block="context"')
     && html.indexOf('data-block="steps"') < html.indexOf('data-block="tokens"')
     && html.indexOf('data-block="tokens"') < html.indexOf('data-block="context"'), html.slice(0, 500))
-  ok('block one shows steps and the token rate',
-    html.includes('步数 4') && html.includes('12.3 tok/s'), html.slice(0, 500))
+  ok('block one is just the counts and the token rate, with no steps prefix',
+    html.includes('data-block="steps"><strong>2 轮 4 步</strong>') && html.includes('>12 tok/s</strong>')
+    && !html.includes('<small>步数</small>'), html.slice(0, 500))
   ok('block two shows the compact total and the cache hit',
-    html.includes('总 tok 10k') && html.includes('缓存命中 46%'), html.slice(0, 700))
-  ok('block three shows the ring percentage and its aria label',
-    html.includes('35%') && html.includes('aria-label="上下文 35%"'), html.slice(0, 900))
-  ok('the ring is a 20x20 SVG with the two theme tokens',
-    html.includes('viewBox="0 0 20 20"') && html.includes('stroke="var(--pdf-border)"')
-    && html.includes('stroke="var(--pdf-accent)"') && html.includes('stroke-dasharray='), html.slice(0, 900))
-  ok('no turn count is rendered', !html.includes('轮') && !html.includes('turn'), html.slice(0, 900))
+    html.includes('<small>总 tok</small><strong>10k</strong>')
+    && html.includes('<small>缓存命中</small><strong>46%</strong>'), html.slice(0, 700))
+  ok('block three is a real progress bar with the context percentage and aria value',
+    html.includes('role="progressbar"') && html.includes('35%')
+    && html.includes('aria-label="上下文 35%"') && html.includes('aria-valuenow="35"')
+    && html.includes('style="width:35%"'), html.slice(0, 1000))
+  ok('the old circular SVG ring is gone',
+    !html.includes('<svg') && !html.includes('<circle'), html.slice(0, 900))
+  ok('block one shows the whole-session turns and steps together', html.includes('<strong>2 轮 4 步</strong>'), html.slice(0, 900))
   ok('an idle bar marks itself not running', html.includes('data-running="false"'), html)
 
   const running = renderToStaticMarkup(createElement(ChatStatusBar, { data: payload, running: true, labels }))
   ok('a running bar marks itself and shows the accent dot',
-    running.includes('data-running="true"') && running.includes('background:var(--pdf-accent)')
-    && running.includes('border-radius:50%'), running.slice(0, 500))
+    running.includes('data-running="true"') && running.includes('class="md-flux-running-dot"'), running.slice(0, 500))
   ok('a raw route payload renders through the same normalizer',
-    running.includes('总 tok 10k') && running.includes('缓存命中 46%') && running.includes('35%'), running.slice(0, 800))
+    running.includes('<strong>10k</strong>') && running.includes('<strong>46%</strong>')
+    && running.includes('aria-valuenow="35"'), running.slice(0, 800))
 
   const bare = renderToStaticMarkup(createElement(ChatStatusBar, {}))
   ok('a bare render uses fallback labels and does not throw',
-    bare.includes('Steps') && bare.includes('Total tok') && bare.includes('Context'), bare)
+    bare.includes('0 turns 0 steps') && bare.includes('Total tok') && bare.includes('Context')
+    && !bare.includes('<small>Steps</small>'), bare)
 }
 
 console.log(`\n${checks} checks`)

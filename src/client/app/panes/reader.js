@@ -7,11 +7,12 @@
 import { ReaderView } from '../../features/reader/reader.js'
 import { useSplitPaneShortcutScope } from '../../features/reader/panel.js'
 import { ArtifactHtmlStage, SplitWorkspace, bilingualActions, chapterHasNotebook, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chapterOwnerOf, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, openChapterOptions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, tabDisplayOf, useChapterLayout } from '../../features/workspace/tabs.js'
 import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js'
 import { artifactScaffoldName } from '../../features/chat/card.js'
-import { htmlActKindOf, htmlActRequest } from '../../features/chat/pane.js'
+import { ChatPane, htmlActKindOf, htmlActRequest } from '../../features/chat/pane.js'
+import { BlankPane } from '../../features/blanks/blanks.js'
 import { ScaffoldProcessDialog } from '../../features/exercise/scaffold-panel.js'
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
@@ -206,13 +207,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
        * @param {number} page - the chapter page.
        * @returns {void}
        */
-      const openAtPage = useCallback(page => {
+      const openAtPage = useCallback((page, forcedPane) => {
         const current = readerNow.current
         if (current === null || current === undefined) return
         const wanted = Math.round(Number(page))
         if (!Number.isFinite(wanted) || wanted < 1) return
         const live = chapterNow.current
-        const targetPane = live.focus === 1 ? 1 : 0
+        const targetPane = forcedPane === 0 || forcedPane === 1 ? forcedPane : (live.focus === 1 ? 1 : 0)
         dispatchWorkspace({ type: 'openTab', chapter: key, pane: targetPane, tab: { kind: 'reader' } })
         openReader({
           bookId: current.bookId,
@@ -223,6 +224,22 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           page: wanted,
         })
       }, [key, openReader])
+
+      /**
+       * A note card's explicit 跳转原文: the original PDF goes to the left pane
+       * and the notebook stays on the right, both visible. The normal open flow
+       * from the chapter page deliberately uses the whole column instead; only
+       * this in-note jump enters the split.
+       * @param {number} page - the resolved 1-based source page.
+       * @returns {void}
+       */
+      const openNoteBesidePage = useCallback(page => {
+        const live = chapterLayout(getWorkspace(), key)
+        for (const action of placeTabActions(live, key, { kind: 'notebook' }, 1)) dispatchWorkspace(action)
+        const withNotebook = chapterLayout(getWorkspace(), key)
+        for (const action of placeTabActions(withNotebook, key, { kind: 'reader' }, 0)) dispatchWorkspace(action)
+        openAtPage(page, 0)
+      }, [key, openAtPage])
 
       /**
        * N6b-3 in the 100% column: a note page reports a clicked address, and
@@ -314,7 +331,8 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             fail('address is not in this chapter source')
             return
           }
-          openAtPage(page)
+          if (kind === 'note') openNoteBesidePage(page)
+          else openAtPage(page)
         }
         const cached = readCachedChapterSource(clickedBook, clickedCode)
         if (cached !== null) {
@@ -323,13 +341,57 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         }
         notify(ADDRESS_LOCATING)
         void readChapterSource(clickedBook, clickedCode).then(apply).catch(() => fail('source read failed'))
-      }, [book, openAtPage, showNotice])
+      }, [book, openAtPage, openNoteBesidePage, showNotice])
 
       // ArtifactHtmlStage hands the sender slot first (its split-pane shape);
       // the single column has no pane index and reads the same chapter anyway.
       const htmlOpenAddress = useCallback((paneIndex, address, kind, targetBook, targetCode) => {
         openNoteAddress(address, kind, targetBook, targetCode)
       }, [openNoteAddress])
+
+      // FLUX chat in the single main column: the same chat pane as the split,
+      // with the page derived from the one artifacts map and its reader links
+      // routed through the single-column PDF opener. Cross-chapter picks stay
+      // local to the chat (the cross-chapter opener is intentionally absent
+      // here: the main column has no second pane to open that chapter PDF into).
+      const singleChatProductsFor = useCallback((targetBook, targetCode) => {
+        if (artifacts === null || artifacts === undefined) return []
+        return chatProducts(artifacts[layoutKey(targetBook, targetCode)])
+      }, [artifacts])
+      const openSingleChatPage = useCallback((page, targetBook, targetCode, targetTitle) => {
+        const wanted = Math.round(Number(page))
+        if (!Number.isFinite(wanted) || wanted < 1) return
+        const current = readerNow.current
+        if (current === null || current === undefined) return
+        const nextBook = typeof targetBook === 'string' && targetBook !== '' ? targetBook : current.bookId
+        const nextCode = typeof targetCode === 'string' && targetCode !== '' ? targetCode : current.code
+        if (nextBook === current.bookId && nextCode === current.code) {
+          openAtPage(wanted)
+          return
+        }
+        if (nextBook !== current.bookId) return
+        const rows = book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : []
+        const row = rows.find(item => item !== null && typeof item === 'object'
+          && String(item.code) === String(nextCode))
+        if (row === undefined) return
+        const hasFile = (typeof row.file === 'string' && row.file !== '')
+          || (typeof row.pdfPath === 'string' && row.pdfPath !== '')
+        if (!hasFile) return
+        const nextKey = layoutKey(nextBook, nextCode)
+        for (const action of chapterOpenActions(chapterLayout(getWorkspace(), nextKey), nextKey, { kind: 'reader' })) {
+          dispatchWorkspace(action)
+        }
+        openReader({
+          bookId: nextBook,
+          code: nextCode,
+          title: typeof targetTitle === 'string' && targetTitle !== ''
+            ? targetTitle
+            : (typeof row.title === 'string' && row.title !== '' ? row.title : nextCode),
+          bookTitle: current.bookTitle,
+          fileName: typeof row.file === 'string' ? row.file : '',
+          page: wanted,
+        })
+      }, [book, openAtPage, openReader])
 
       /**
        * Open the 习题 picker for one press (2026-12-14, T-111).
@@ -806,6 +868,17 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // The notes page is one per chapter: light the copy that is already
           // open, and only a chapter without one opens it in the other half.
           const openAt = paneHolding('notebook')
+          if (action === 'generate-section' && openAt >= 0) {
+            // A generation press never splits the page: keep whichever pane
+            // already owns the notebook exactly where it is.
+            requestFrameFocus('note', bookId, code, address)
+            return true
+          }
+          if (action === 'generate-section') {
+            openNotebookFull()
+            requestFrameFocus('note', bookId, code, address)
+            return true
+          }
           const pane = openAt >= 0 ? openAt : opposite(focusedPane)
           for (const step of notebookOpenActions(live, key, pane)) dispatchWorkspace(step)
           requestFrameFocus('note', bookId, code, address)
@@ -1209,13 +1282,15 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
         if (mode === LAYOUT_SPLIT) {
-          // A lit HTML page is what the single column shows (2026-12-16): the
-          // split picture places that visible page, not the PDF hidden behind it.
+          // A lit notebook/HTML/chat/blank stage is what the single column
+          // shows: the split picture places that visible stage, not the PDF
+          // hidden behind it.
           const shown = chapter.panes[chapter.focus === 1 ? 1 : 0]
           const shownTab = shown !== undefined && Array.isArray(shown.tabs) ? shown.tabs[shown.active] : undefined
-          const tab = shownTab !== undefined && shownTab !== null && shownTab.kind === 'html'
-            && typeof shownTab.name === 'string'
-            ? { kind: 'html', name: shownTab.name }
+          const tab = shownTab !== undefined && shownTab !== null
+            && (shownTab.kind === 'html' && typeof shownTab.name === 'string'
+              || shownTab.kind === 'notebook' || shownTab.kind === 'chat' || shownTab.kind === 'blank')
+            ? shownTab
             : layoutTabOfDocument({ name: reader.name, variant: reader.variant })
           for (const action of placeTabActions(chapter, key, tab, pane)) dispatchWorkspace(action)
           return
@@ -1242,40 +1317,26 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       }
 
       /**
-       * The 100% entry to the chapter's chat (P3): the document the reader is
-       * showing stays in the left pane, the chat opens in the right one and
-       * takes the focus, and the chapter switches to the split. The actions
-       * come from the store snapshot; this only hands them over. Boss
-       * 2026-12-10 12:2x: this is the reader's single `开始聊天` entry, which
-       * replaced the four New buttons.
+       * The main-column `聊天` entry (2026-12-17): unlike the split pane's own
+       * `＋ → 聊天`, the reader's entry lights the chapter's chat in the main
+       * column and keeps the single layout. The existing one-copy rule means
+       * a chat already open elsewhere is focused rather than duplicated.
        * @returns {void}
        */
       const openChat = () => {
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
-        // A lit HTML page is the document on screen (2026-12-16): keep it in
-        // the left pane when the chat opens beside it, like the reader's PDF.
-        const shown = chapter.panes[chapter.focus === 1 ? 1 : 0]
-        const shownTab = shown !== undefined && Array.isArray(shown.tabs) ? shown.tabs[shown.active] : undefined
-        const tab = shownTab !== undefined && shownTab !== null && shownTab.kind === 'html'
-          && typeof shownTab.name === 'string'
-          ? { kind: 'html', name: shownTab.name }
-          : layoutTabOfDocument({ name: reader.name, variant: reader.variant })
-        for (const action of chatOpenActions(chapter, key, tab)) dispatchWorkspace(action)
+        for (const action of chatOpenActions(chapter, key)) dispatchWorkspace(action)
       }
 
       /**
-       * Make this chapter's chat the visible half (B7, 2026-12-13).
+       * Make this chapter's chat visible for a queued 给简单题 act (B7,
+       * 2026-12-13; main-column entry 2026-12-17).
        *
-       * The queued 给简单题 act needs a chat pane to land in, and that pane only
-       * mounts while its tab is the lit tab of its half. So: a chapter that
-       * already holds a chat tab lights that tab and its half (the split is the
-       * layout that draws it, so the single column has to enter it too), and a
-       * chapter without one goes through the existing `开始聊天` opening —
-       * document in one half, chat in the other, focus on the chat. The live
-       * chapter and document are the ones this render holds: the entry is
-       * re-made and re-assigned on every render, and only the once-registered
-       * listener reads it through the ref.
+       * An existing chat tab is activated wherever it lives; in the single
+       * layout that lights it in the main column, while an already-split
+       * workspace keeps both panes. A chapter without a chat tab uses the
+       * main-column `openChat` entry, which inserts it and returns to single.
        * @returns {void}
        */
       const revealChat = () => {
@@ -1288,10 +1349,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           if (slot === null || typeof slot !== 'object' || !Array.isArray(slot.tabs)) continue
           const found = slot.tabs.findIndex(tab => tab !== null && typeof tab === 'object' && tab.kind === 'chat')
           if (found < 0) continue
-          // `activateTab` lights the tab and its half in one step; the layout
-          // action is free when the chapter is already split.
+          // `activateTab` lights the tab and its pane in one step. In the
+          // single layout that pane is the main column; keep a live split as-is.
           dispatchWorkspace({ type: 'activateTab', chapter: key, pane, index: found })
-          dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
           return
         }
         openChat()
@@ -1322,6 +1382,20 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           for (const action of placeTabActions(chapter, key, tab, focus)) dispatchWorkspace(action)
         }
         for (const action of notebookOpenActions(chapter, key, pane)) dispatchWorkspace(action)
+      }
+      // The reader toolbar's note entry (and a generated-from-nothing section)
+      // enters the new full-column note page directly; no automatic split.
+      const openNotebookFull = () => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        const live = chapterLayout(getWorkspace(), key)
+        dispatchWorkspace({
+          type: 'openTab',
+          chapter: key,
+          pane: live.focus === 1 ? 1 : 0,
+          tab: { kind: 'notebook' },
+        })
+        dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
       }
 
       /**
@@ -1366,6 +1440,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           bookId,
           code,
           fill: false,
+          // The single-column notebook is the full-column first-screen page:
+          // no stage bar or padding around it; its own top bar owns controls.
+          fullColumn: true,
           active: true,
           figureAddon,
           // N6b-3: the single column has no second pane, so the click goes to
@@ -1389,6 +1466,52 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           notebookOpen: chapterHasNotebook(chapter),
           onHtmlAction: dispatchHtmlAction,
           onOpenAddress: htmlOpenAddress,
+        })
+        : null
+      // FLUX (2026-12-17): the same chat pane is now the 100% stage when its
+      // tab is lit. The PDF stays behind it; the view switch and tab strip
+      // still belong to ReaderView. All data comes from the page's existing
+      // session/artifact functions, so no chat state is duplicated here.
+      const chatActive = litTab !== undefined && litTab !== null && litTab.kind === 'chat'
+      const chatStage = chatActive
+        ? h(ChatPane, {
+          key: `chat-main|${bookId}|${code}`,
+          bookId,
+          code,
+          title: reader.title,
+          bookTitle: reader.bookTitle,
+          products: singleChatProductsFor(bookId, code),
+          sessionRecords,
+          onCreateChatSession: paneProps.createChatSession,
+          onCreateChatPrefix: paneProps.createChatPrefix,
+          openChapters: openChapterOptions(chapter, { bookId, code, title: reader.title }),
+          productsFor: singleChatProductsFor,
+          loadArtifacts,
+          aiCatalog: paneProps.aiCatalog,
+          sessionModel: paneProps.sessionModel,
+          sessionModelPinned: paneProps.sessionModelPinned,
+          onChooseSessionModel: paneProps.onChooseSessionModel,
+          workspaceTarget: paneProps.workspaceTarget,
+          workspaceLabel: paneProps.workspaceLabel,
+          onChooseWorkspace: paneProps.onChooseWorkspace,
+          bookChapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],
+          onArtifactWritten: markArtifactWritten,
+          onNoteWritten: markNoteWritten,
+          paneIndex: chapter.focus === 1 ? 1 : 0,
+          onOpenAddress: htmlOpenAddress,
+          onOpenPage: openSingleChatPage,
+        })
+        : null
+      // A worksheet is also a first-class main-column stage (2026-12-17).
+      // BlankPane already renders an inline `.md-blank-inline` with its own
+      // toolbar and fills the remaining column like the chat stage.
+      const blankActive = litTab !== undefined && litTab !== null && litTab.kind === 'blank'
+      const blankChapter = blankActive ? chapterOwnerOf(litTab) : null
+      const blankStage = blankActive
+        ? h(BlankPane, {
+          key: `blank-main|${blankChapter === null ? bookId : blankChapter.bookId}|${blankChapter === null ? code : blankChapter.code}`,
+          bookId: blankChapter === null ? bookId : blankChapter.bookId,
+          code: blankChapter === null ? code : blankChapter.code,
         })
         : null
 
@@ -1487,11 +1610,17 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // B1: the notebook stage takes the document's place while its tab is
           // lit; the reader keeps its own document behind it.
           notebook,
+          // The notebook's first-screen / reading page owns the column while
+          // its tab is lit: fold the PDF page/zoom bar exactly like the HTML
+          // exercise page. Reader-bar and split entries keep their old forms.
+          immersiveNote: notebookActive,
           htmlStage,
+          chatStage,
+          blankStage,
           // B2: the 100% bar's 生成本章笔记 uses the same opener, so the entry
           // opens/focuses the notebook beside the document instead of mounting
           // the N2c panel; the other half keeps the PDF being read.
-          onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 0 : 1),
+          onOpenNotebook: () => openNotebookFull(),
           figureAddon,
           onBilingual: openBilingual,
           onStartChat: openChat,

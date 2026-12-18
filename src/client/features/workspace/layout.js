@@ -211,14 +211,31 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
-     * The store actions that open the chapter's blank sheet as a split tab
-     * (P1.5b, 2026-12-09). A blank tab names the chapter, not one file: the
-     * contract carries no id, and the pane always shows the newest sheet.
-     *
-     * The sheet belongs in the right pane and the chapter switches to the split
-     * layout. A blank tab the left pane is still holding is closed first,
-     * because the store keeps one copy of a content per chapter and would
-     * otherwise focus the left pane instead of opening the right one.
+     * Put one tab in the single main column: the focused pane receives it and
+     * the chapter leaves the split. `openTab` owns the one-copy rule, so an
+     * existing copy in either pane is lit in place instead of duplicated.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {{ kind: string, name?: string }} tab - the tab to show in main.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function mainTabActions(chapter, key, tab) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const source = validTab(tab)
+      if (source === null) return []
+      const pane = chapter.focus === 1 ? 1 : 0
+      return [
+        { type: 'openTab', chapter: key, pane, tab: source },
+        { type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE },
+      ]
+    }
+
+    /**
+     * The store actions that open the chapter's blank sheet in the main column.
+     * A blank tab names the chapter, not one file: the contract carries no id,
+     * and the stage always shows the newest sheet. An existing copy in either
+     * pane is lit in place; a new one joins the focused pane and the chapter
+     * returns to the single layout so the sheet fills the main column.
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
      * @param {{ bookId?: string, code?: string, title?: string }} [owner] - another chapter's worksheet (2026-12-16); omitted opens this record's own blank.
@@ -232,19 +249,7 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       const tab = owned
         ? { kind: 'blank', bookId: owner.bookId, code: owner.code, ...(typeof owner.title === 'string' && owner.title !== '' ? { title: owner.title } : {}) }
         : { kind: 'blank' }
-      const id = layoutTabId(tab)
-      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
-      const left = panes[0] ?? { tabs: [], active: 0 }
-      const actions = []
-      const leftBlank = left.tabs.findIndex(candidate => candidate !== null && typeof candidate === 'object'
-        && candidate.kind === 'blank' && layoutTabId(candidate) === id)
-      if (leftBlank >= 0) actions.push({ type: 'closeTab', chapter: key, pane: 0, index: leftBlank })
-      actions.push({ type: 'openTab', chapter: key, pane: 1, tab })
-      // The openTab may be a no-op when the right pane already had the blank tab
-      // lit; focusing it anyway makes the sheet the one that receives input.
-      actions.push({ type: 'focusPane', chapter: key, pane: 1 })
-      actions.push({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
-      return actions
+      return mainTabActions(chapter, key, tab)
     }
 
     /**
@@ -365,30 +370,18 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
-     * The store actions behind the 100% column's `聊天` entry (P3, 2026-12-10).
-     *
-     * Boss's pick: from the single-column reader, the chapter's chat opens as a
-     * normal tab in the right pane, the document being read stays in the left
-     * one, and the focus follows the chat. The chat obeys the store's one-copy
-     * rule, so a copy the left pane still holds is moved to the right, and one
-     * the right pane already has is only focused.
-     *
-     * Both placements read the same chapter snapshot. The first list only
-     * appends to the left pane or re-lights a tab already there, so the chat's
-     * index in that pane cannot move under the second list's close. The second
-     * placement ends on `focusPane 1`; the explicit focus keeps that outcome
-     * even if `placeTabActions` changes.
+     * The store actions behind the main column's `聊天` entry (2026-12-17):
+     * chat is a first-class main-column stage like the notebook and produced
+     * HTML. A chapter's chat opens in the focused pane and the layout becomes
+     * single; an existing copy in either pane is lit in place under the
+     * store's one-copy rule. Split-pane `＋ → 聊天` keeps its own pane-local
+     * `placeTabActions` path and is not routed through here.
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
-     * @param {{ kind: string, name?: string } | null | undefined} tab - the document the reader shows.
      * @returns {object[]} actions, in the order they must be dispatched.
      */
-    function chatOpenActions(chapter, key, tab) {
-      if (key === '' || chapter === null || typeof chapter !== 'object') return []
-      const actions = placeTabActions(chapter, key, tab, 0)
-      actions.push(...placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, 1))
-      actions.push({ type: 'focusPane', chapter: key, pane: 1 })
-      return actions
+    function chatOpenActions(chapter, key) {
+      return mainTabActions(chapter, key, { kind: 'chat', name: 'chat' })
     }
 
     /**

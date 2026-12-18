@@ -153,6 +153,129 @@ function withoutLegacyStars(text) {
   return String(text ?? '').replace(/^\s*[★☆]{5}(?:\s+|$)/u, '').trim()
 }
 
+/* ------------------------------------------------- legacy lead-word pages -- */
+
+/**
+ * The bold lead words a legacy exercise page (one written before the
+ * `::: stmt` / `::: prf` boxes) uses for its problem and its answer.
+ *
+ * `题` / `题目` open the statement (`**题.** ★★★☆☆ …`); `解` / `解答` / `答` /
+ * `答案` open an answer. `分析` / `证明` / `提示` / `讨论` only count after an
+ * explicit 题/题目 lead: a bare `**证明**` can also be the instruction of a
+ * proof question, and a marker-less old page (e.g. one `##` holding many
+ * `###` problems) must keep the old fallback instead of being guessed at.
+ */
+const LEGACY_STEM_WORDS = new Set(['题', '题目'])
+const LEGACY_SOLUTION_WORDS = new Set(['解', '解答', '答', '答案'])
+const LEGACY_AMBIGUOUS_SOLUTION_WORDS = new Set(['分析', '证明', '提示', '讨论'])
+
+/**
+ * Classify one line as a legacy exercise lead, if it is one.
+ *
+ * Bold leads may carry their punctuation inside or outside the strong run
+ * (`**解.**`, `**解**：`, `**解：**`, `**分析**`); a plain lead must be followed
+ * by `.` / `．` / `:` / `：` (`解.`, `解：`) so a sentence merely starting with 解
+ * is not one. A parenthetical sub-part (`解（ii）`) is allowed and ignored.
+ * @param {string} line - one Markdown line.
+ * @returns {{ role: 'stem' | 'solution', strong: boolean } | null} the lead, or null.
+ */
+function legacyLeadOf(line) {
+  const bold = /^ {0,3}\*\*([^*\n]{1,12})\*\*/u.exec(line)
+  if (bold !== null) {
+    const word = bold[1].trim()
+      .replace(/[.．:：]+$/u, '')
+      .replace(/\s*[（(][^（）()]{0,12}[）)]\s*$/u, '')
+      .trim()
+    if (LEGACY_STEM_WORDS.has(word)) return { role: 'stem', strong: true }
+    if (LEGACY_SOLUTION_WORDS.has(word)) return { role: 'solution', strong: true }
+    if (LEGACY_AMBIGUOUS_SOLUTION_WORDS.has(word)) return { role: 'solution', strong: false }
+    return null
+  }
+  const bare = /^ {0,3}(解答|答案|分析|证明|提示|讨论|解|答)\s*[.．:：]/u.exec(line)
+  if (bare !== null) {
+    if (LEGACY_SOLUTION_WORDS.has(bare[1])) return { role: 'solution', strong: true }
+    if (LEGACY_AMBIGUOUS_SOLUTION_WORDS.has(bare[1])) return { role: 'solution', strong: false }
+  }
+  return null
+}
+
+/**
+ * Split one legacy section into its problem and its answer at the first
+ * line-start solution lead.
+ *
+ * Returns null for a page without a usable marker (or one whose first content
+ * line is already a solution lead), so the existing fallback — the whole body
+ * as the statement and no answer — is left exactly as it was. Fenced code is
+ * ignored, like {@link sectionsOf}.
+ * @param {string} body - section Markdown.
+ * @returns {{ statement: string, solution: string } | null} the split, or null.
+ */
+function legacyExerciseOf(body) {
+  const lines = String(body ?? '').replace(/\r\n?/gu, '\n').split('\n')
+  /** Line indexes outside fenced code, like {@link sectionsOf} counts them. */
+  const indexes = []
+  let fence = ''
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)
+    if (marker !== null) {
+      if (fence === '') fence = marker[1][0]
+      else if (marker[1][0] === fence && line.replace(marker[0], '').trim() === '') fence = ''
+      continue
+    }
+    if (fence === '') indexes.push(index)
+  }
+  // One `##` must be one problem: several 题/题目 leads mean a multi-problem
+  // section (the 代数学基础 c02 shape); splitting at the first 解. would file
+  // the remaining problems under question 1, so keep the old fallback instead.
+  if (indexes.filter(index => legacyLeadOf(lines[index])?.role === 'stem').length > 1) return null
+  let stemSeen = false
+  let contentSeen = false
+  for (const index of indexes) {
+    const line = lines[index]
+    const lead = legacyLeadOf(line)
+    if (lead === null) {
+      if (line.trim() !== '') contentSeen = true
+      continue
+    }
+    if (lead.role === 'stem') {
+      stemSeen = true
+      contentSeen = true
+      continue
+    }
+    if (!contentSeen) continue
+    if (!lead.strong && !stemSeen) continue
+    const statement = lines.slice(0, index).join('\n').trim()
+    const solution = lines.slice(index).join('\n').trim()
+    if (statement === '' || solution === '') return null
+    return { statement, solution }
+  }
+  return null
+}
+
+/**
+ * Read the five-slot stars a legacy statement opens with (`**题.** ★★★☆☆ …`,
+ * or a bare `★★★☆☆ …` at the very start) and remove them from the statement so
+ * the header's `.bank-qstars` owns them instead of the statement prose. Only
+ * exactly five ★/☆ slots with 1–5 filled stars count; a star run elsewhere in
+ * the problem is left alone. The 题 label itself stays where the handout printed it.
+ * @param {string} statement - statement Markdown (after page-marker removal).
+ * @returns {{ stars: number, markdown: string } | null} the rating and the
+ *   statement without its star run, or null when there is no such label.
+ */
+function legacyStarsOf(statement) {
+  const text = String(statement ?? '')
+  const prefixed = /^ {0,3}(\*\*\s*(?:题目|题)\s*[.．:：]?\s*\*\*\s*[.．:：]?\s*)([★☆]{5})(?=\s|$)/u.exec(text)
+  const leading = prefixed === null ? /^([★☆]{5})(?=\s|$)/u.exec(text) : null
+  const run = prefixed !== null ? prefixed[2] : (leading !== null ? leading[1] : null)
+  if (run === null) return null
+  const stars = Array.from(run).filter(char => char === '★').length
+  if (stars < 1 || stars > 5) return null
+  const prefix = prefixed !== null ? prefixed[1] : ''
+  const rest = text.slice((prefixed !== null ? prefixed[0] : leading[0]).length).replace(/^\s+/u, '')
+  return { stars, markdown: `${prefix}${rest}`.trim() }
+}
+
 /**
  * Drop a printed page-number line copied out of the textbook, such as
  * `· 454 ·`. It is a running header, not part of the question or its proof.
@@ -178,17 +301,18 @@ function fallbackStatementOf(body) {
     if (/^ {0,3}:::/u.test(line)) break
     out.push(line)
   }
-  return withoutLegacyStars(out.join('\n').trim())
+  return out.join('\n').trim()
 }
 
 /**
  * Render one Markdown body with the same renderer used everywhere else.
  * @param {string} markdown - body Markdown.
  * @param {string} assetDir - image base directory.
+ * @param {object} [extra] - additional renderer options (e.g. `exerciseLeads`).
  * @returns {Promise<string>} fragment HTML.
  */
-async function fragmentOf(markdown, assetDir) {
-  const fragment = await renderMarkdownFragment(markdown, { assetDir, tocEntries: [] })
+async function fragmentOf(markdown, assetDir, extra = {}) {
+  const fragment = await renderMarkdownFragment(markdown, { assetDir, tocEntries: [], ...extra })
   return fragment.body
 }
 
@@ -312,14 +436,31 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
     const ordinal = index + 1
     const stmtRaw = boxBodyOf(section.body, 'stmt')
     const proofRaw = boxBodyOf(section.body, 'prf')
-    const statementMarkdown = withoutLegacyStars(withoutPageMarkers(stmtRaw !== '' ? stmtRaw : fallbackStatementOf(section.body)))
-    const solutionMarkdown = normalizeSolutionBody(withoutPageMarkers(proofRaw))
+    // Legacy pages (pre-`::: stmt` / `::: prf`) write the problem and answer as
+    // bold lead paragraphs: `**题.** ★★★☆☆ …` followed by `**解.** …`, or
+    // `**题目**` followed by `**分析**` / `**解**` / `**答**`. Split them so the
+    // answer lands in its own 解答 panel instead of the statement. Pages that
+    // use boxes keep the box path, and a marker-less old page keeps the old
+    // fallback untouched.
+    const legacyLayout = stmtRaw === '' && proofRaw === ''
+    const legacy = legacyLayout ? legacyExerciseOf(section.body) : null
+    const statementSource = legacy !== null ? legacy.statement : (stmtRaw !== '' ? stmtRaw : fallbackStatementOf(section.body))
+    // A legacy statement's printed five-slot stars are metadata, not prose, even
+    // on a page whose answer marker is missing or empty; the catalog rating, when
+    // present, wins below and the legacy count is only the fallback.
+    const legacyStar = legacyLayout ? legacyStarsOf(withoutPageMarkers(statementSource)) : null
+    const statementMarkdown = withoutLegacyStars(legacyStar === null ? withoutPageMarkers(statementSource) : legacyStar.markdown)
+    const solutionMarkdown = normalizeSolutionBody(withoutPageMarkers(legacy !== null ? legacy.solution : proofRaw))
     const solved = solutionMarkdown !== '' && solutionMarkdown !== PENDING_SOLUTION_TEXT
     const item = catalogItems.get(address) ?? {}
     const shortTitle = typeof item.shortTitle === 'string' ? item.shortTitle.trim() : ''
     const legacyTitle = genericHeadingOf(section.heading, ordinal) ? '' : section.heading.trim()
     const title = shortTitle !== '' ? shortTitle : (legacyTitle !== '' ? legacyTitle : '题目信息待生成')
-    const stars = Number.isInteger(item.stars) && item.stars >= 1 && item.stars <= 5 ? item.stars : 0
+    const catalogStars = Number.isInteger(item.stars) && item.stars >= 1 && item.stars <= 5 ? item.stars : 0
+    // A catalog rating wins; only a legacy statement's own five-slot label fills
+    // a gap, so a page with no catalog metadata still gets the stars its
+    // handout printed instead of 「暂无星级」.
+    const stars = catalogStars > 0 ? catalogStars : (legacyStar === null ? 0 : legacyStar.stars)
     const tags = Array.isArray(item.tags) ? item.tags.slice(0, CATALOG_TAGS_MAX).filter(tag => typeof tag === 'string' && tag.trim() !== '') : []
     const summary = typeof item.summary === 'string' && item.summary.trim() !== '' ? item.summary.trim() : '题目信息待生成'
     const scaffoldMap = scaffoldByHeading.get(headingIndex) ?? new Map()
@@ -335,7 +476,7 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
     if (scaffold.steps !== null) statusItems.push({ label: '有按逻辑拆解', on: true })
     questions.push({
       headingIndex, address, index, ordinal, title, shortTitle, stars, tags, summary,
-      statementMarkdown, solutionMarkdown, solved, scaffold, statusItems,
+      statementMarkdown, solutionMarkdown, solved, legacySolution: legacy !== null, scaffold, statusItems,
     })
   }
   if (questions.length === 0) return ''
@@ -437,7 +578,13 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
     const statementHtml = question.statementMarkdown === ''
       ? '<p>（题干为空）</p>'
       : await fragmentOf(question.statementMarkdown, assetDir)
-    const solutionHtml = question.solved ? await fragmentOf(question.solutionMarkdown, assetDir) : ''
+    // A legacy answer is already inside its own 解答 panel, so its remaining
+    // `**解**` / `**答**` / `**分析**` sub-labels stay bold paragraphs there
+    // instead of turning into nested folds (the statement still uses the default
+    // lead-word rendering).
+    const solutionHtml = question.solved
+      ? await fragmentOf(question.solutionMarkdown, assetDir, question.legacySolution ? { exerciseLeads: false } : {})
+      : ''
     const tagMarkup = question.tags.map(tag => `<span class="bank-qtag">${escapeHtml(tag)}</span>`).join('')
     const tabsHtml = [
       { tab: 'answer', label: '解答', present: question.solved },

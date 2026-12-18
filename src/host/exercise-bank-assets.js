@@ -1246,14 +1246,16 @@ export const BANK_SCRIPT = String.raw`(function () {
     }
     root.setAttribute('data-print', 'current');
     root.setAttribute('data-print-tab', state.tab === '' ? 'statement' : state.tab);
-    if (typeof window.print === 'function') window.print();
-    clearPrint();
+    if (typeof window.print === 'function') {
+      try { window.focus(); window.print(); } catch (error) { clearPrint(); }
+    }
   }
   function printAll() {
     root.setAttribute('data-print', 'all');
     root.setAttribute('data-print-tab', 'all');
-    if (typeof window.print === 'function') window.print();
-    clearPrint();
+    if (typeof window.print === 'function') {
+      try { window.focus(); window.print(); } catch (error) { clearPrint(); }
+    }
   }
   function clearPrint() {
     root.setAttribute('data-print', '');

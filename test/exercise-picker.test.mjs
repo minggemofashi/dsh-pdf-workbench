@@ -158,6 +158,151 @@ ok('the panel typesets each formula with the reader’s own KaTeX',
   && /void loadKatex\(\)/u.test(pickerText)
   && /overlayMathNode\(katex, segment\.value, false, /u.test(pickerText))
 
+/* ------------------- real c06 习题二 statements (2026-12-17) ------------- */
+// Verbatim `statement` values from .pdfdesk/source/袁荣常微分方程/c06.json
+// (group s-6.2, 习题二). thm-exr-1/2/3 carry \(...\), thm-exr-5 has $$…$$ with a
+// TeX `\right.` period that used to end the excerpt inside the formula.
+const REAL_EXR_ONE = "从定义出发, 研究方程  \\( x' = 1 + t - x \\)  满足条件  \\( x(0) = 0 \\)  的解的稳定性."
+const REAL_EXR_TWO = "试确定下列方程的平衡点, 并判断其稳定性:\n(1) \\(\\frac{\\mathrm{d}x}{\\mathrm{d}t} = x(x - 1)(x - 2);\\)\n(2) \\(\\frac{\\mathrm{d}x}{\\mathrm{d}t} = (x - 1)(\\mathrm{e}^x - 1)\\);\n(3) \\(\\frac{\\mathrm{d}x}{\\mathrm{d}t} = Ax + Bx^2\\) ，其中 \\(A > 0, B > 0\\) 是常数."
+const REAL_EXR_THREE = "讨论下列方程组零解的稳定性:\n(1) \\(\\frac{\\mathrm{d}x}{\\mathrm{d}t} = -2x + y + x^2\\mathrm{e}^x,\\quad \\frac{\\mathrm{d}y}{\\mathrm{d}t} = x - y + x^3 y;\\)\n(2) \\(\\frac{\\mathrm{d}x}{\\mathrm{d}t} = \\sin (x + y),\\quad \\frac{\\mathrm{d}y}{\\mathrm{d}t} = -\\ln (1 + y);\\)\n(3) \\(\\frac{\\mathrm{d}x}{\\mathrm{d}t} = -3x + y + x^2\\sin y,\\quad \\frac{\\mathrm{d}y}{\\mathrm{d}t} = -2x - 3y + y^2\\mathrm{e}^x.\\)"
+const REAL_EXR_FIVE = "求下列方程组的平衡点，并研究其稳定性：\n(1)\n$$ \\left\\{\\begin{aligned}\\frac{\\mathrm{d}x}{\\mathrm{d}t}&=-y+(x-1)^{3},\\\\ \\frac{\\mathrm{d}y}{\\mathrm{d}t}&=x-1+y^{3};\\end{aligned}\\right. $$\n(2)\n$$ \\left\\{\\begin{aligned}\\frac{\\mathrm{d}x}{\\mathrm{d}t}&=y-x^{2}-x,\\\\ \\frac{\\mathrm{d}y}{\\mathrm{d}t}&=3x-x^{2}-y.\\end{aligned}\\right. $$"
+
+const rawTextOf = parts => parts.filter(segment => segment.type === 'text').map(segment => segment.value).join('')
+const mathOf = parts => parts.filter(segment => segment.type === 'math').map(segment => segment.value)
+const hasRawDelimiter = parts => parts.some(segment => segment.type === 'text'
+  && /\\\(|\\\)|\\\[|\\\]|\$\$/u.test(segment.value))
+
+const exrOne = pickerExcerptSegments(REAL_EXR_ONE)
+ok('real thm-exr-1: \\(...\\) becomes inline math and prose carries no delimiter',
+  exrOne.length === 5
+  && exrOne[1].type === 'math' && exrOne[1].value === "x' = 1 + t - x" && exrOne[1].display === false
+  && exrOne[3].type === 'math' && exrOne[3].value === 'x(0) = 0'
+  && !hasRawDelimiter(exrOne),
+  exrOne)
+ok('real thm-exr-1: the plain excerpt agrees and uses the canonical $…$ form',
+  pickerExcerptOf(REAL_EXR_ONE) === "从定义出发, 研究方程 $x' = 1 + t - x$ 满足条件 $x(0) = 0$ 的解的稳定性.")
+
+const exrTwo = pickerExcerptSegments(REAL_EXR_TWO)
+ok('real thm-exr-2: \\(...\\) fractions become math, never raw text',
+  mathOf(exrTwo).length === 2
+  && mathOf(exrTwo)[0] === '\\frac{\\mathrm{d}x}{\\mathrm{d}t} = x(x - 1)(x - 2);'
+  && mathOf(exrTwo)[1] === '\\frac{\\mathrm{d}x}{\\mathrm{d}t} = (x - 1)(\\mathrm{e}^x - 1)'
+  && exrTwo[exrTwo.length - 1].type === 'text' && exrTwo[exrTwo.length - 1].value === ';'
+  && !hasRawDelimiter(exrTwo),
+  exrTwo)
+
+const exrThree = pickerExcerptSegments(REAL_EXR_THREE)
+ok('real thm-exr-3: three \\(...\\) systems are kept whole as three math segments',
+  mathOf(exrThree).length === 3
+  && mathOf(exrThree).every(value => value.startsWith('\\frac{\\mathrm{d}x}{\\mathrm{d}t}'))
+  && !hasRawDelimiter(exrThree),
+  exrThree)
+
+const exrFive = pickerExcerptSegments(REAL_EXR_FIVE)
+ok('real thm-exr-5: a TeX \\right. period inside $$…$$ no longer cuts the formula',
+  mathOf(exrFive).length === 2
+  && exrFive.filter(segment => segment.type === 'math').every(segment => segment.display === true
+    && segment.value.includes('\\begin{aligned}') && segment.value.endsWith('\\right.'))
+  && !rawTextOf(exrFive).includes('\\right')
+  && !hasRawDelimiter(exrFive),
+  exrFive)
+ok('real thm-exr-5: both display formulas stay whole in the plain excerpt',
+  (() => {
+    const text = pickerExcerptOf(REAL_EXR_FIVE)
+    return (text.match(/\$\$/gu) ?? []).length === 4
+      && text.includes('$$\\left\\{\\begin{aligned}')
+      && text.includes('\\end{aligned}\\right.$$')
+  })(),
+  pickerExcerptOf(REAL_EXR_FIVE))
+
+/* ------------------------ delimiters and formula punctuation ------------- */
+const bracketDisplay = '研究方程组\n\\[\n\\frac{\\mathrm{d}x}{\\mathrm{d}t}=x, \\quad \\frac{\\mathrm{d}y}{\\mathrm{d}t}=y\n\\] 的稳定性.'
+const bracketParts = pickerExcerptSegments(bracketDisplay)
+ok('\\(\\[…\\]\\) display math is normalised and kept whole',
+  bracketParts.some(segment => segment.type === 'math' && segment.display === true
+    && segment.value === '\\frac{\\mathrm{d}x}{\\mathrm{d}t}=x, \\quad \\frac{\\mathrm{d}y}{\\mathrm{d}t}=y')
+  && !hasRawDelimiter(bracketParts)
+  && pickerExcerptOf(bracketDisplay) === '研究方程组 $$\\frac{\\mathrm{d}x}{\\mathrm{d}t}=x, \\quad \\frac{\\mathrm{d}y}{\\mathrm{d}t}=y$$ 的稳定性.',
+  bracketParts)
+
+const punctuationParts = pickerExcerptSegments('求 $$\\frac{dx}{dt}=x;\\quad \\frac{dy}{dt}=y.$$ 的平衡点. 再看下一句。')
+ok('a semicolon and a period inside $$…$$ do not end the sentence',
+  punctuationParts.length === 3
+  && punctuationParts[1].type === 'math' && punctuationParts[1].display === true
+  && punctuationParts[1].value === '\\frac{dx}{dt}=x;\\quad \\frac{dy}{dt}=y.'
+  && punctuationParts[2].value === ' 的平衡点.',
+  punctuationParts)
+ok('a decimal point inside inline math does not end the sentence',
+  (() => {
+    const parts = pickerExcerptSegments('设 $x=0.5$ 为参数，研究稳定性. 下一句。')
+    return parts.some(segment => segment.type === 'math' && segment.value === 'x=0.5')
+      && parts[parts.length - 1].type === 'text' && parts[parts.length - 1].value === ' 为参数，研究稳定性.'
+      && !hasRawDelimiter(parts)
+  })())
+ok('a period inside \\(...\\) does not end the sentence',
+  (() => {
+    const parts = pickerExcerptSegments('设 \\(\\lim_{x\\to 0} f(x) = 0.\\) 则结论成立。')
+    return mathOf(parts).length === 1 && mathOf(parts)[0] === '\\lim_{x\\to 0} f(x) = 0.'
+      && parts[parts.length - 1].value === ' 则结论成立。'
+  })())
+
+/* ----------------------------- lookahead boundary ------------------------ */
+const gluedParts = pickerExcerptSegments('结论.$$x$$ 后文。')
+ok('a period immediately before a formula is not a sentence end (lookahead)',
+  gluedParts.length === 3 && gluedParts[0].type === 'text' && gluedParts[0].value === '结论.'
+  && gluedParts[1].type === 'math' && gluedParts[1].value === 'x' && gluedParts[1].display === true
+  && gluedParts[2].value === ' 后文。',
+  gluedParts)
+ok('a period followed by a space is still a sentence end',
+  (() => {
+    const parts = pickerExcerptSegments('结论. 后文。')
+    return parts.length === 1 && parts[0].type === 'text' && parts[0].value === '结论.'
+  })())
+
+/* ------------------------------ prose ceiling ---------------------------- */
+const withinBudget = `开头${'字'.repeat(20)} $\\sum_{k=1}^{n} k$ ${'字'.repeat(40)}。`
+const withinParts = pickerExcerptSegments(withinBudget)
+ok('a formula inside the prose budget is kept whole when the prose is cut later',
+  withinParts.some(segment => segment.type === 'math' && segment.value === '\\sum_{k=1}^{n} k')
+  && !rawTextOf(withinParts).includes('\\sum') && !rawTextOf(withinParts).includes('$')
+  && withinParts[withinParts.length - 1].value === '…'
+  && Array.from(rawTextOf(withinParts).replace(/…$/u, '')).length === PICKER_STATEMENT_MAX,
+  withinParts)
+ok('a formula the prose ceiling never reaches is dropped whole, never split',
+  (() => {
+    const parts = pickerExcerptSegments(`开头${'字'.repeat(60)} $\\sum_{k=1}^{n} k$ 结尾。`)
+    return parts.every(segment => segment.type === 'text')
+      && !parts.some(segment => segment.value.includes('\\sum') || segment.value.includes('$'))
+      && parts[parts.length - 1].value === '…'
+  })())
+ok('an escaped backslash before ( stays prose and is not a math delimiter',
+  (() => {
+    const parts = pickerExcerptSegments('代码里的 \\\\( 不是公式，继续正文.')
+    return parts.length === 1 && parts[0].type === 'text'
+      && parts[0].value === '代码里的 \\\\( 不是公式，继续正文.'
+  })())
+ok('a host row from 习题二 carries the same normalised segments',
+  (() => {
+    const row = pickerRowsOf({ problems: [{ address: 'thm-exr-5', statement: REAL_EXR_FIVE }] }).rows[0]
+    return !hasRawDelimiter(row.segments) && mathOf(row.segments).length === 2
+      && row.statement.includes('$$\\left\\{\\begin{aligned}')
+  })())
+
+/* ------------------------ picker normalisation wiring -------------------- */
+ok('the picker normalises LaTeX-style delimiters through the shared pure helper',
+  /import \{ normalizeMathDelimiters \} from '\.\.\/\.\.\/\.\.\/host\/domain\/math-delimiters\.js'/u.test(pickerText)
+  && /function pickerStatementOf\(value\)/u.test(pickerText)
+  && /normalizeMathDelimiters\(value\.replace/u.test(pickerText)
+  && /textOf\(normalizeMathDelimiters\(value\.replace/u.test(pickerText))
+ok('the sentence scan only runs on prose spans (math spans bypass it)',
+  /pickerSentenceEndIn\(text, span\.start, span\.start \+ part\.length\)/u.test(pickerText)
+  && /const boundary = span\.math/u.test(pickerText))
+ok('the plain excerpt is derived from the same segment core',
+  /function pickerExcerptOf\(value, limit\) \{\s*return pickerExcerptSegments\(value, limit\)/u.test(pickerText))
+ok('the statement is never injected as HTML; formulas keep overlayMathNode',
+  /overlayMathNode\(katex, segment\.value, false, /u.test(pickerText)
+  && !pickerText.includes('dangerouslySetInnerHTML'))
+
 /* ------------------------------------------------------ page numbers ----- */
 ok('a numeric page survives, a numeric string is read, junk is 0',
   pickerPageOf(12) === 12 && pickerPageOf('12') === 12

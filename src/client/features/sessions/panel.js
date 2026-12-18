@@ -19,6 +19,8 @@ import { trace } from '../../shared/trace.js'
      * The split/session housekeeping verbs.
      *
      * @param {object} deps - the page's handles.
+     * @param {*} deps.commit - rewrites the workbench position and writes it.
+     * @param {*} deps.work - the workbench position (view/book/chapter).
      * @returns {object} `startSplitSession`, `backToLibraries`,
      *   `readerNewSession`, `retryRename` and `cleanupNow`.
      */
@@ -27,6 +29,7 @@ import { trace } from '../../shared/trace.js'
         archiveSessionRow,
         book,
         catalog,
+        commit,
         createError,
         creatingRef,
         ensureWorkspaceTarget,
@@ -48,8 +51,8 @@ import { trace } from '../../shared/trace.js'
         setReader,
         setSelected,
         settlePending,
-        setWork,
         showNotice,
+        work,
       } = deps
 
       const startSplitSession = useCallback(async () => {
@@ -122,8 +125,14 @@ import { trace } from '../../shared/trace.js'
         setGroup(null)
         setSelected(new Set())
         pendingFocus.current = ''
-        setWork(previous => previous === null ? previous : { ...previous, view: 'libraries', bookId: null, activeChapter: null })
-      }, [])
+        // A view change must be written, not only remembered: a bare setWork
+        // leaves the stored `view` on the old value, and the reader's save
+        // effect (features/reader/panel) only runs when `reader` changes — so
+        // with the reader already closed nothing persisted the list view and
+        // the next bootstrap reopened the previous book page instead.
+        if (work === null) return
+        commit({ ...work, view: 'libraries', bookId: null, activeChapter: null })
+      }, [commit, work])
 
       /** The reader's three New buttons: continue or start, then leave for it. */
       const readerNewSession = useCallback((mode, forceNew, tier) => {

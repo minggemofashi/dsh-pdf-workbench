@@ -885,7 +885,12 @@ ok('the pending row feeds seconds to the new locale key as plain children',
   (() => {
     const row = ChatPendingBubble({ seconds: 7, mode: 'qa' })
     const body = row.props.children.props.children
-    return body.type === 'span' && body.props.children === format('chatGeneratingElapsed', { seconds: 7 })
+    const parts = Array.isArray(body.props.children) ? body.props.children : []
+    const label = parts[3]
+    return body.type === 'span' && body.props.className === 'md-flux-typing'
+      && parts.length === 4
+      && label !== null && label !== undefined && label.props.className === 'md-flux-typing-label'
+      && label.props.children === format('chatGeneratingElapsed', { seconds: 7 })
       && row.props.children.props.text === undefined
   })(), ChatPendingBubble({ seconds: 7, mode: 'qa' }).props.children.props.children)
 
@@ -931,10 +936,10 @@ ok('the mode picker is one KitSelect in the composer above the textarea, not a b
   /import \{[^}]*KitSelect[^}]*\} from '\.\.\/\.\.\/shared\/kit\.js'/u.test(paneText)
   && /h\(KitSelect, \{[\s\S]{0,220}value: activeSlot,/u.test(paneText)
   && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
-  // boss 2026-12-13: the composer root took the right-click menu, so the style
-  // is no longer the only prop; the order (picker, chips, box) still holds.
-  && /const composer = h\('div', \{\s*style: COMPOSER_STYLE,/u.test(paneText)
-  && /const composer = h\('div', \{[\s\S]{0,1200}slotSwitch,\s*attachmentRow,\s*h\('textarea'/u.test(paneText)
+  // FLUX: the composer root is class-based; the order (tools, optional voice
+  // capture row, attachments, box, real telemetry) still holds.
+  && /const composer = h\('div', \{\s*className: 'md-flux-composer',/u.test(paneText)
+  && /const composer = h\('div', \{[\s\S]{0,1600}slotSwitch,\s*dictation\.row,\s*attachmentRow,\s*h\('div', \{ className: 'md-flux-box' \},\s*h\('textarea'/u.test(paneText)
   && !/'aria-pressed': item\.mode === activeSlot/u.test(paneText), paneText.slice(0, 200))
 ok('the picker offers only the two chat slots through CHAT_SLOTS and the choose-mode key',
   /options: CHAT_SLOTS\.map\(item => \(\{ value: item\.mode, label: format\(item\.labelKey\) \}\)\)/u.test(paneText)
@@ -949,7 +954,7 @@ ok('the user row is mirrored and both bubbles cap at 78%',
   /MESSAGE_ROW_USER_STYLE = \{ \.\.\.MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' \}/u.test(paneText)
   && /maxWidth: '78%'/u.test(paneText))
 ok('the message list keeps one data-role li, its quote address and a ChatBubble inside',
-  /h\('li', \{\s*key: message\.key,\s*'data-role': message\.role,\s*'data-address': messageAddress,\s*\},[\s\S]{0,120}h\(ChatBubble,/u.test(paneText))
+  /h\('li', \{\s*key: message\.key,\s*className: 'md-flux-entry',\s*'data-role': message\.role,\s*'data-address': messageAddress,\s*style: \{ '--flux-delay': messageDelay \},\s*\},[\s\S]{0,180}h\(ChatBubble,/u.test(paneText))
 // T-20261211-14: this old assertion was tightened, not relaxed: the fixed
 // placeholder must now also hand the slot it is shown in to the bubble, so its
 // marker is the current mode's face (the previous form pinned `{ role:
@@ -958,8 +963,10 @@ ok('the fixed prefix placeholder uses the assistant bubble and keeps its attribu
   /h\('li', \{ 'data-prefix': prefixAction, 'data-role': 'assistant' \},[\s\S]{0,120}h\(ChatBubble, \{ role: 'assistant', mode: activeSlot \}/u.test(paneText))
 ok('the message list hands the active slot to every bubble',
   /h\(ChatBubble, \{\s*role: message\.role,\s*mode: activeSlot,/u.test(paneText))
-ok('the bubble forwards its mode and the account picture to the marker',
-  /h\(ChatAvatar, \{\s*role: props\.role,\s*mode: props\.mode,\s*avatarUrl: props\.userAvatarUrl,\s*onAvatarError: props\.onUserAvatarError,/u.test(paneText))
+ok('the FLUX bubble renders its numbered rail itself and never renders an avatar',
+  /const rail = code === ''/u.test(paneText)
+  && /h\('span', \{ className: 'md-flux-code' \}, code\)/u.test(paneText)
+  && !/h\(ChatAvatar, \{[\s\S]{0,160}props\.userAvatarUrl/u.test(paneText))
 ok('the marker no longer renders a vendored picture by default',
   !/src: chatAvatarSrc\(props\.mode\)/u.test(paneText)
   && !/h\('img', \{[\s\S]{0,200}vendor\/chat/u.test(paneText))
@@ -1017,7 +1024,8 @@ ok('the pane list reads the page records instead of a synthetic index',
   /Array\.isArray\(props\.sessionRecords\)/u.test(paneText)
   && /chapterSessionOptions\(records, chatChapter\.bookId, chatChapter\.code\)/u.test(paneText)
   && !/useSessionList/u.test(paneText) && !/sessionRecords\(/u.test(paneText)
-  && !/props\.bookTitle/u.test(paneText), paneText.slice(0, 300))
+  && /const knownBookTitle = chatKey === `\$\{props\.bookId\}\|\$\{props\.code\}`/u.test(paneText),
+  paneText.slice(0, 300))
 // The chat create verb is the page's (no native open, no jump) and it asks
 // createSession for all four switches this slice adds.
 ok('the page exposes a chat create verb with inline prefix, OCR and no fallback',
@@ -1155,10 +1163,10 @@ ok('另起 is offered only once the slot has a conversation and creates fresh',
 // before the model/workspace chips. The bottom line carries only the status
 // bar and the send/stop action.
 ok('the composer tool row carries the mode picker, 另起 and both chips',
-  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}newSessionButton,\s*modelChip,\s*workspaceChip\)/u.test(paneText))
-ok('the composer bottom line carries only the status bar and the send/stop action',
-  /BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,160}BOTTOM_ACTIONS_STYLE \}, sendAction\)\)/u.test(paneText)
-  && !/BOTTOM_ACTIONS_STYLE \},[\s\S]{0,80}newSessionButton/u.test(paneText))
+  /const slotSwitch = h\('div', \{ className: 'md-flux-tools' \},[\s\S]{0,1000}newSessionButton,\s*modelChip,\s*workspaceChip\)/u.test(paneText))
+ok('the composer keeps send/stop inside the FLUX box and real telemetry below it, without 另起',
+  /const composer = h\('div', \{[\s\S]{0,230}className: 'md-flux-composer'[\s\S]{0,1100}h\('div', \{ className: 'md-flux-box' \},[\s\S]{0,1800}sendAction\),\s*status\)/u.test(paneText)
+  && !/md-flux-box[\s\S]{0,2000}newSessionButton/u.test(paneText))
 
 /* ------------------------------- pending row wiring (boss 11:5x) -- */
 const sendBlock = paneText.slice(
@@ -1215,11 +1223,11 @@ const pendingListBlock = paneText.slice(
   paneText.indexOf('// boss 2026-12-11 08:2x: the messages are one bordered region'),
 )
 ok('the pending row is the last list child, after the mapped messages',
-  pendingListBlock.indexOf('view.messages.map(message =>') >= 0
-  && pendingListBlock.indexOf('view.messages.map(message =>') < pendingListBlock.indexOf('pendingMessage)')
+  pendingListBlock.indexOf('view.messages.map((message, messageIndex) =>') >= 0
+  && pendingListBlock.indexOf('view.messages.map((message, messageIndex) =>') < pendingListBlock.indexOf('pendingMessage)')
   && /messages\.length === 0 && pendingMessage === null[\s\S]{0,120}sideSessionsEmpty/u.test(pendingListBlock))
 ok('the pending row is plain text: a bubble child, not a Markdown text prop',
-  /h\('span', null, format\('chatGeneratingElapsed', \{ seconds \}\)\)/u.test(paneText))
+  /h\('span', \{ className: 'md-flux-typing-label' \}, format\('chatGeneratingElapsed', \{ seconds \}\)\)/u.test(paneText))
 ok('an empty live row uses the pending row\'s bubble type instead of the muted inline note',
   /const emptyStreaming = streaming && \(typeof props\.text !== 'string' \|\| props\.text\.trim\(\) === ''\)/u.test(paneText)
   && /style: emptyStreaming \? undefined : MUTED_STYLE/u.test(paneText))
@@ -1275,16 +1283,16 @@ ok('an unknown stopwatch is null, not 0',
 ok('a streaming row with no known start paints no false 0 秒',
   (() => {
     const row = ChatBubble({ role: 'assistant', text: '答案', streaming: true })
-    const parts = row.props.children[1].props.children
-    return Array.isArray(parts) && parts[1] === null
-  })(), ChatBubble({ role: 'assistant', text: '答案', streaming: true }).props.children[1].props.children)
+    const parts = row.props.children[1].props.children.props.children
+    return Array.isArray(parts) && parts[2] === null
+  })(), ChatBubble({ role: 'assistant', text: '答案', streaming: true }).props.children[1].props.children.props.children)
 ok('a known start still paints the streaming stopwatch',
   (() => {
     const row = ChatBubble({ role: 'assistant', text: '答案', streaming: true, seconds: 3 })
-    const parts = row.props.children[1].props.children
-    return Array.isArray(parts) && parts[1] !== null
-      && parts[1].props.children === ` ${format('chatGeneratingElapsed', { seconds: 3 })}`
-  })(), ChatBubble({ role: 'assistant', text: '答案', streaming: true, seconds: 3 }).props.children[1].props.children)
+    const parts = row.props.children[1].props.children.props.children
+    return Array.isArray(parts) && parts[2] !== null
+      && parts[2].props.children === ` ${format('chatGeneratingElapsed', { seconds: 3 })}`
+  })(), ChatBubble({ role: 'assistant', text: '答案', streaming: true, seconds: 3 }).props.children[1].props.children.props.children)
 
 /* --------------------------------------- artifact bubble wiring (12-13) -- */
 // The trigger is the composer's right click (not an artifact row): the menu is
@@ -1367,8 +1375,8 @@ ok('the status hook reads again when the conversation\'s last row changes',
 ok('the status bar replaces the old title/running row',
   /h\(ChatStatusBar, \{\s*data: chatStatus,\s*running,\s*labels: \{/u.test(paneText)
   && !/statusRunning/u.test(paneText) && !/statusTitle/u.test(paneText))
-ok('the status bar gets the four localised labels',
-  [['steps', 'chatStatusSteps'], ['tokens', 'chatStatusTokens'], ['cache', 'chatStatusCache'], ['context', 'chatStatusContext']]
+ok('the status bar gets the five localised labels',
+  [['steps', 'chatStatusSteps'], ['counts', 'chatStatusCounts'], ['tokens', 'chatStatusTokens'], ['cache', 'chatStatusCache'], ['context', 'chatStatusContext']]
     .every(([slot, key]) => paneText.includes(`${slot}: format(\u0027${key}\u0027)`)))
 ok('the pane owns the panel open/query state and groups the whole book',
   /const \[sessionPanelOpen, setSessionPanelOpen\] = useState\(false\)/u.test(paneText)
@@ -1517,9 +1525,9 @@ ok('the pane reads the account picture once per mount and never stores it',
   paneText.includes("request('GET', 'avatar')")
   && /const \[avatarUrl, setAvatarUrl\] = useState\(''\)/u.test(paneText)
   && !/localStorage\s*\./u.test(paneText))
-ok('a broken account picture drops the URL so the 「我」 tile returns',
-  /const avatarFailed = useCallback\(\(\) => \{ setAvatarUrl\(''\) \}, \[\]\)/u.test(paneText)
-  && /onUserAvatarError: avatarFailed/u.test(paneText))
+ok('the FLUX message rows no longer forward the optional account picture',
+  !/h\(ChatBubble,[\s\S]{0,700}userAvatarUrl/u.test(paneText)
+  && !/h\(ChatBubble,[\s\S]{0,700}onUserAvatarError/u.test(paneText))
 
 /* --------------------------------------------------------------- render -- */
 // The whole point of this slice: no switch, no console step. A server render
@@ -1544,9 +1552,12 @@ if (renderToStaticMarkup !== null) {
       products: [{ name: 'c.pdf' }],
     }))
     ok('the chat tab renders with no storage flag',
-      html.includes('class="md-chat-pane"') && !html.includes('data-readonly'), html.slice(0, 240))
-    ok('the chat tab shows its title and the target chip',
-      html.includes('chatTabLabel') && html.includes('chatTarget') && html.includes('chatTargetChapter'), html.slice(0, 400))
+      html.includes('class="md-chat-pane md-flux"') && !html.includes('data-readonly'), html.slice(0, 240))
+    ok('the FLUX rail shows the real chapter number, title and target control',
+      html.includes('md-flux-index') && html.includes('<strong>01</strong>')
+      && html.includes('代数学基础') && html.includes('第一章')
+      && html.includes('chatTarget') && html.includes('chatTargetChapter')
+      && !html.includes('习题二') && !html.includes('第 1 题'), html.slice(0, 900))
     ok('the target chip lists a produced PDF that is not open',
       html.includes('value="book-1|c01|note|c.pdf"') && html.includes('>c</option>'), html.slice(0, 500))
     // S4: an HTML product is a target too; the chip drops the extension and the
@@ -1585,7 +1596,7 @@ if (renderToStaticMarkup !== null) {
     // C3: the status line renders before any read lands (zeroes and dashes).
     ok('the status bar renders on the first paint',
       html.includes('md-chat-status') && html.includes('data-block="steps"')
-      && html.includes('chatStatusSteps') && html.includes('chatStatusTokens')
+      && html.includes('chatStatusCounts') && html.includes('chatStatusTokens')
       && html.includes('chatStatusCache') && html.includes('chatStatusContext'), html.slice(0, 900))
     // C4: the entry row is a button; the overlay itself stays closed.
     ok('the session entry row shows the choose-session button closed',
@@ -1698,26 +1709,40 @@ if (renderToStaticMarkup !== null) {
         && userWithMode.includes('border-radius:8px')
         && userWithMode.includes('background:var(--pdf-text-sub, var(--dsw-alias-label-secondary))')
         && userWithMode.includes('title="我"') && userWithMode.includes('>我</span>'), userWithMode)
-      // The same conversation repainted in another slot: only the initial changes.
+      // FLUX rows carry no avatar; the slot is named by the pane's real mode
+      // tag, not painted into every historical message.
       const bubbleQa = renderToStaticMarkup(createElement(ChatBubble, {
         role: 'assistant', mode: 'qa', text: '同一段答案', streaming: false,
       }))
       const bubbleGeneral = renderToStaticMarkup(createElement(ChatBubble, {
         role: 'assistant', mode: 'general', text: '同一段答案', streaming: false,
       }))
-      ok('switching the mode repaints an already rendered message with the new face',
-        bubbleQa.includes('/pdfdesk/vendor/chat/qa.png')
-        && bubbleGeneral.includes('/pdfdesk/vendor/chat/general.png')
+      ok('FLUX assistant rows are avatar-free and keep the same real text in both slots',
+        bubbleQa.includes('md-flux-msg is-assistant') && bubbleGeneral.includes('md-flux-msg is-assistant')
+        && !bubbleQa.includes('<img') && !bubbleGeneral.includes('<img')
         && bubbleQa.includes('同一段答案') && bubbleGeneral.includes('同一段答案'),
         [bubbleQa.slice(0, 400), bubbleGeneral.slice(0, 400)])
-      ok('the user bubble row is mirrored with a 39px tile and a 78% bubble',
-        userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:8px')
-        && userRow.includes('max-width:78%') && userRow.includes('你好')
-        && /<span aria-hidden="true" title="我"[^>]*>我<\/span>/u.test(userRow), userRow)
-      ok('the assistant bubble is a bordered surface bubble with the streaming stopwatch',
-        assistantRow.includes('background:var(--pdf-surface)')
-        && assistantRow.includes('border:1px solid var(--pdf-border)')
+      ok('the FLUX user row is a filled cut-corner block with no tile',
+        userRow.includes('md-flux-msg is-user') && userRow.includes('md-flux-bubble')
+        && userRow.includes('md-flux-copy') && userRow.includes('你好')
+        && !userRow.includes('<img') && !userRow.includes('title="我"'), userRow)
+      ok('the FLUX assistant bubble has no surface shell and keeps the streaming stopwatch',
+        assistantRow.includes('md-flux-msg is-assistant') && assistantRow.includes('md-flux-bubble')
+        && !assistantRow.includes('background:var(--pdf-surface)')
+        && !assistantRow.includes('border:1px solid var(--pdf-border)')
         && assistantRow.includes('答案') && assistantRow.includes(format('chatGeneratingElapsed', { seconds: 0 })), assistantRow)
+      const numberedUser = renderToStaticMarkup(createElement(ChatBubble, {
+        role: 'user', code: 'YOU / 02', delay: '210ms', text: '问',
+      }))
+      const answerRow = renderToStaticMarkup(createElement(ChatBubble, {
+        role: 'assistant', code: 'F / 03', answer: true, delay: '0ms', text: '答',
+      }))
+      ok('a real history row gets its order-based rail code and the FLUX delay',
+        numberedUser.includes('YOU / 02') && numberedUser.includes('--flux-delay:210ms')
+        && !numberedUser.includes('is-answer'), numberedUser)
+      ok('a settled row backed by a real product/card gets the check and answer modifier',
+        answerRow.includes('F / 03') && answerRow.includes('is-answer')
+        && answerRow.includes('md-flux-done') && /●?✓|>✓</u.test(answerRow), answerRow)
       // A remount that cannot adopt a running turn has no start to show; a
       // false 「0 秒」 would read as if the answer had just begun.
       ok('a streaming bubble without a known start renders no stopwatch',

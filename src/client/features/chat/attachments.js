@@ -129,9 +129,9 @@ import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSumm
     const QUOTE_BODY_STYLE = {
       marginTop: '4px',
       padding: '6px 8px',
-      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
-      borderRadius: '8px',
-      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
+      border: '1px solid var(--flux-line, var(--pdf-border, var(--dsw-alias-border-l2)))',
+      borderRadius: '2px',
+      background: 'var(--flux-surface, var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)))',
       whiteSpace: 'pre-wrap',
       wordBreak: 'break-word',
       fontSize: '12px',
@@ -217,7 +217,7 @@ import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSumm
       }, [props])
       if (typeof document === 'undefined') return null
       return createPortal(h('div', {
-        className: 'md-pane-menu md-chat-model-menu md-chat-attachment-menu',
+        className: 'md-pane-menu md-chat-model-menu md-chat-attachment-menu md-flux-portal-menu',
         ref: node,
         role: 'dialog',
         'aria-label': props.attachment.label,
@@ -293,7 +293,7 @@ import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSumm
           ? { attachment, left, bottom: Math.max(8, window.innerHeight - rect.top + 6) }
           : { attachment, left, top: rect.bottom + 6 })
       }
-      const row = h('div', { className: 'md-chat-attachments', style: ROW_STYLE, role: 'list' },
+      const row = h('div', { className: 'md-chat-attachments md-flux-attachments', style: ROW_STYLE, role: 'list' },
         overflow.left
           ? h('button', {
             type: 'button',
@@ -330,7 +330,7 @@ import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSumm
             onClick: () => scrollBy(1),
           }, '›')
           : null)
-      return h('div', { style: { minWidth: 0 } },
+      return h('div', { className: 'md-flux-attachments-wrap', style: { minWidth: 0 } },
         row,
         open === null
           ? null
@@ -355,7 +355,7 @@ import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSumm
       const attachments = attachmentsOf(props.attachments)
       if (attachments.length === 0) return null
       const summary = attachmentSummary(attachments)
-      return h('details', { className: 'md-chat-attachment-quote', style: QUOTE_STYLE, 'data-attachment-quote': 'true' },
+      return h('details', { className: 'md-chat-attachment-quote md-flux-quote', style: QUOTE_STYLE, 'data-attachment-quote': 'true' },
         h('summary', { style: QUOTE_SUMMARY_STYLE, title: summary }, summary),
         h('div', { style: QUOTE_BODY_STYLE }, attachments.map(item => {
           const row = attachmentQuoteRow(item)

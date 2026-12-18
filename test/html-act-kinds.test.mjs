@@ -176,18 +176,21 @@ const noteHtml = await renderMarkdownHtml(noteSource, { title: '笔记', callout
 const noteBody = article(noteHtml)
 const noteButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([\s\S]*?)<\/button>/gu)]
   .map(match => ({ attrs: match[1], html: match[2] }))
-// N1a: an entry (its skeleton row) offers both actions at once, in document
-// order — 定理 1.1, 定义 1.2, then the folded 例 1.3. The proof card between
-// them carries its address but no row.
-const noteEntries = ['thm-thm-1.1', 'thm-def-1.2', 'thm-eg-1.3']
-const noteActs = ['walk', 'check']
+// Theorem and example entries offer both actions; a definition has no proof to
+// walk by example, so it keeps only 生成习题. The proof card between them
+// carries its address but no row.
+const noteEntries = [
+  { address: 'thm-thm-1.1', actions: ['walk', 'check'] },
+  { address: 'thm-def-1.2', actions: ['check'] },
+  { address: 'thm-eg-1.3', actions: ['walk', 'check'] },
+]
+const expectedNoteButtons = noteEntries.flatMap(entry => entry.actions.map(action => ({ address: entry.address, action })))
 // 2026-12-13: the pair is drawn as 15px circle icons; `title`/`aria-label` keep
 // the whole action, so the act never depends on a picture being understood.
-ok('every addressed entry row carries 按例子的证明 + 生成习题 as 15px circles',
-  noteButtons.length === noteEntries.length * noteActs.length
+ok('addressed theorem/example rows carry both actions and a definition only 生成习题, all as 15px circles',
+  noteButtons.length === expectedNoteButtons.length
   && noteButtons.every((button, index) => {
-    const action = noteActs[index % noteActs.length]
-    const address = noteEntries[Math.floor(index / noteActs.length)]
+    const { action, address } = expectedNoteButtons[index]
     const label = action === 'walk' ? '按例子的证明' : '生成习题'
     return button.attrs.includes(`data-pdfdesk-action="${action}"`)
       && button.attrs.includes(`data-pdfdesk-address="${address}"`)
@@ -200,18 +203,23 @@ ok('every addressed entry row carries 按例子的证明 + 生成习题 as 15px 
   noteButtons)
 const noteGroups = [...noteBody.matchAll(/<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/gu)]
   .map(match => match[1])
-ok('each entry row groups exactly its two circles, never a 拆解 action',
+ok('each entry row groups exactly its own circles, and a definition has no 按例子的证明, never a 拆解 action',
   noteGroups.length === noteEntries.length
-  && noteGroups.every(group => (group.match(/class="pdfdesk-act"/gu) ?? []).length === 2
-    && group.includes('data-pdfdesk-action="walk"')
-    && group.includes('data-pdfdesk-action="check"')
-    && !group.includes('scaffold')
-    && (group.match(/<svg width="15" height="15"/gu) ?? []).length === 2
-    && !group.includes('<img')),
+  && noteGroups.every((group, index) => {
+    const wanted = noteEntries[index].actions
+    return (group.match(/class="pdfdesk-act"/gu) ?? []).length === wanted.length
+      && wanted.every(action => group.includes(`data-pdfdesk-action="${action}"`))
+      && (wanted.includes('walk') === group.includes('data-pdfdesk-action="walk"'))
+      && !group.includes('scaffold')
+      && (group.match(/<svg width="15" height="15"/gu) ?? []).length === wanted.length
+      && !group.includes('<img')
+  }),
   noteGroups)
-ok('a definition card offers the same pair as a theorem card (no per-kind split)',
-  noteButtons.some(button => button.attrs.includes('data-pdfdesk-address="thm-def-1.2"')
+ok('a definition card has no 按例子的证明 button while a theorem card keeps it',
+  !noteButtons.some(button => button.attrs.includes('data-pdfdesk-address="thm-def-1.2"')
     && button.attrs.includes('data-pdfdesk-action="walk"'))
+  && noteButtons.some(button => button.attrs.includes('data-pdfdesk-address="thm-def-1.2"')
+    && button.attrs.includes('data-pdfdesk-action="check"'))
   && noteButtons.some(button => button.attrs.includes('data-pdfdesk-address="thm-thm-1.1"')
     && button.attrs.includes('data-pdfdesk-action="walk"')))
 const noteProofAt = noteBody.indexOf('pdfdesk-co--proof')

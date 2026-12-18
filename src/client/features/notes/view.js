@@ -16,7 +16,7 @@
  * is deliberately memory-only (one reader visit is enough).
  * @module dsh-pdf-workbench/client/features/notes/view
  */
-import { errorText, requestRaw } from '../../shared/api.js'
+import { errorText, request, requestRaw } from '../../shared/api.js'
 import { EXTENSION_ACTION_EVENT, NOTEBOOK_CHANGED_EVENT } from '../../shared/events.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
@@ -24,7 +24,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
 import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import { readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, restoreScrollPosition, scrollMemoryKey, addQuoteToChat } from '../workspace/address-bridge.js'
 import { QuotePickButton } from '../chat/attachments.js'
-import { NoteCoverageLine, NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteCoverageFill, noteTaskFailureText, noteUsageOf } from './panel.js'
+import { NoteCoverageLine, NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteCoverageFill, noteCoverageOf, noteCoverageText, noteTaskFailureText, noteUsageOf } from './panel.js'
 import { NoteProcessDialog } from './process.js'
 import {
   cancelNoteTask,
@@ -56,8 +56,48 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
     /** Each retry covers the Host's 20 s summary call; the rest is slack. */
     const NOTE_USAGE_RETRIES = 20
 
+    /** The notebook manage verbs (organize / reset-guide) are one read-merge-write. */
+    const NOTE_MANAGE_TIMEOUT_MS = 20000
+
     /** Successful pages, one per `book|code|view`; `forgetNoteHtml` empties a chapter. */
     const noteHtmlCache = new Map()
+
+    /**
+     * Each chapter's last saved-note reader place, for the life of this client
+     * module. The sandboxed page cannot read storage and a new iframe has a
+     * fresh window.name: when leaving the full-column note for the split
+     * (jump to PDF) or another conversation and coming back, the page is
+     * rebuilt and asks the parent for this place so it resumes the reading
+     * view instead of falling back to the first-screen page.
+     */
+    const noteReaderPlaces = new Map()
+
+    function rememberNoteReaderPlace(bookId, code, state) {
+      if (bookId === '' || code === '' || state === null || typeof state !== 'object') return
+      const view = state.view === 'read' ? 'read' : 'home'
+      const current = typeof state.current === 'string' ? state.current.slice(0, 240) : ''
+      const mode = state.mode === 'flow' ? 'flow' : 'section'
+      const positions = {}
+      let kept = 0
+      if (state.positions !== null && typeof state.positions === 'object') {
+        for (const key of Object.keys(state.positions)) {
+          if (kept >= 64 || key.length > 280) continue
+          const value = Number(state.positions[key])
+          if (Number.isFinite(value) && value >= 0) {
+            positions[key] = Math.round(value)
+            kept += 1
+          }
+        }
+      }
+      const rawScroll = Number(state.scroll)
+      const scroll = Number.isFinite(rawScroll) && rawScroll >= 0 ? Math.round(rawScroll) : 0
+      noteReaderPlaces.set(`${bookId}|${code}`, { view, current, mode, positions, scroll })
+    }
+
+    function readNoteReaderPlace(bookId, code) {
+      const place = noteReaderPlaces.get(`${bookId}|${code}`)
+      return place === undefined ? null : place
+    }
 
     /**
      * The reads still in flight, one per cache key: `{ promise }`. Two callers
@@ -895,6 +935,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const bookId = textOf(props.bookId)
       const code = textOf(props.code)
       const fill = props.fill === true
+      const fullColumn = props.fullColumn === true
       const active = props.active !== false
       const figureAddon = props.figureAddon === true
       const [view, setView] = useState('full')
@@ -915,6 +956,14 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const [processOpen, setProcessOpen] = useState(false)
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
+      // The host-page overflow menu's own manage verbs (organize / delete):
+      // one at a time, with the failure sentence shown inside that menu.
+      const [actionBusy, setActionBusy] = useState('')
+      const [actionError, setActionError] = useState('')
+      // Remember that this stage last showed a reader-shell page, so a view
+      // switch or a write-triggered re-read can keep the host chrome hidden
+      // while its replacement loads instead of flashing the old bars.
+      const [hadShell, setHadShell] = useState(false)
       // Whether this chapter's notebook already holds a card. 「重建」 is the
       // only footer action that means "generate again", and an empty chapter has
       // nothing to rebuild: pressing it there re-read the page and did nothing
@@ -980,6 +1029,33 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       }, [])
 
       /**
+       * Tell the saved note page whether it owns the whole column and which
+       * host controls are live. The page's own top bar shows 全部/节选, 本章图库
+       * and 生成过程 only in that full-column state.
+       * @param {*} win - the note iframe's contentWindow.
+       * @returns {void}
+       */
+      const postReaderHost = win => {
+        if (win === null || win === undefined || typeof win.postMessage !== 'function') return
+        try {
+          win.postMessage({
+            type: 'pdfdesk:note-host',
+            // "full" now means the note page owns its chrome (both the full
+            // column and an integrated split pane); compact remains the old
+            // host-chrome fallback.
+            full: integrated === true,
+            layout: fullColumn ? 'column' : 'pane',
+            figureAddon,
+            processReady: task !== null && task !== undefined
+              && task.process !== null && task.process !== undefined && typeof task.process === 'object',
+            manage: typeof hostManage === 'object' && hostManage !== null ? hostManage : null,
+          }, '*')
+        } catch {
+          // The frame went away while its state was being posted.
+        }
+      }
+
+      /**
        * Register the loaded page with the bridge and deliver the focus request
        * that arrived while it was still loading.
        *
@@ -995,6 +1071,16 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         if (frameOff.current !== null) frameOff.current()
         restoreScrollPosition(win, noteScrollKey)
         frameOff.current = registerAddressFrame(win, { kind: 'note', bookId, code })
+        postReaderHost(win)
+        postTaskState(win)
+        const place = readNoteReaderPlace(bookId, code)
+        if (place !== null) {
+          try {
+            win.postMessage({ type: 'pdfdesk:note-place-restore', state: place }, '*')
+          } catch {
+            // A frame that went away before its place could be restored.
+          }
+        }
       }
 
       // A stage that switches chapter without unmounting (the tab key usually
@@ -1035,6 +1121,18 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           const node = frame.current
           const win = node === null || node === undefined ? null : node.contentWindow
           if (win === null || win === undefined) return
+          const message = event.data
+          if (message !== null && typeof message === 'object' && event.source === win) {
+            if (message.type === 'pdfdesk:note-place') {
+              rememberNoteReaderPlace(bookId, code, message.state)
+              return
+            }
+            if (message.type === 'pdfdesk:note-view'
+              && (message.view === 'full' || message.view === 'polished')) {
+              setView(message.view)
+              return
+            }
+          }
           // The reader's place in this page, reported by the page itself: the
           // sandbox has no same-origin, so this number is the only way the stage
           // can hand it back to a rebuilt frame.
@@ -1089,6 +1187,21 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const mode = interrupted === null ? noteStageMode(record) : 'saved'
       const taskId = record !== null && record !== undefined && typeof record.taskId === 'string' ? record.taskId : ''
       const status = noteStageStatus(record, task)
+      // The saved note page's own reader shell (cover + 按节/连读 + 生成卡) can
+      // carry the host controls itself. Only then does the iframe take the
+      // whole stage; every other page (live preview, fixed empty page, a read
+      // still loading or failed) keeps the existing host bar/footer fallback.
+      const readerShell = page.state === 'ready' && typeof page.html === 'string'
+        && page.html.includes('data-pdfdesk-reader')
+      const integrated = (readerShell || (hadShell && page.state === 'loading'))
+        && (mode === 'saved' || mode === 'task')
+      useEffect(() => {
+        if (readerShell) setHadShell(true)
+        else if (page.state === 'failed') setHadShell(false)
+      }, [readerShell, page.state])
+      useEffect(() => {
+        setHadShell(false)
+      }, [bookId, code])
       const fillSettled = active
         && (mode === 'saved' || status === 'done' || status === 'failed' || status === 'cancelled')
       const fillEmptyReady = useNoteFillEmptyReady(bookId, code, notebookRevision, fillSettled)
@@ -1184,13 +1297,17 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       }, [taskId])
 
       // One projection at a time, exactly like the floating panel: a slow answer
-      // for the view the user left cannot replace the one now on screen. Only
-      // the saved mode reads note-html here; a running task owns the stage, and
-      // the finished one re-reads its page below.
+      // for the view the user left cannot replace the one now on screen. A
+      // running whole-column task keeps the saved page mounted underneath and
+      // only adds its inline state (sent below); a fresh mount mid-task still
+      // needs this read. Only the idle saved mode clears to a loading line.
       useEffect(() => {
-        if (!active || mode !== 'saved') return undefined
+        if (!active) return undefined
+        // Never replace the readable saved page with a mid-run projection:
+        // the task's own done handler below re-reads once when it settles.
+        if (mode === 'task' && page.state === 'ready') return undefined
         let cancelled = false
-        setPage({ state: 'loading', html: '', error: '' })
+        if (mode === 'saved') setPage({ state: 'loading', html: '', error: '' })
         setBlocked('')
         void fetchNoteHtml(bookId, code, view).then(html => {
           if (cancelled || !mounted.current) return
@@ -1359,6 +1476,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       // shared button owns 「正在停止…」; the tab owns what a failure means, and
       // reads `not-running` as "already over" instead of a stop failure.
       const canStop = mode === 'task' && taskId !== '' && (status === 'waiting' || status === 'running')
+      // The same "a job owns this chapter" rule the footer and the page menu use.
+      const live = canStop || (mode === 'task' && status === 'starting')
       const stop = () => cancelNoteTask(taskId)
       const stopFailed = reason => {
         if (reason !== null && reason !== undefined && reason.code === 'not-running') {
@@ -1398,14 +1517,32 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         }
       }
 
+      // A failed note-html read is not a failed generation: asking the Host for
+      // the projection again is the retry, not starting a model run. The host
+      // page's own fallback shows this button; integrated pages never reach it.
+      const reloadPage = () => {
+        forgetNoteHtml(bookId, code)
+        setPage({ state: 'loading', html: '', error: '' })
+        setBlocked('')
+        setNotebookRevision(value => value + 1)
+      }
+
       // A finished task and the saved mode both show the Host's official page;
       // a running one shows the accumulated cards instead.
       let content = null
-      if (mode === 'saved' || done) {
+      if (mode === 'saved' || done || (mode === 'task' && page.state === 'ready')) {
         if (page.state === 'loading') {
-          content = h('p', { className: 'md-shelf-sub', role: 'status' }, format('noteViewLoading'))
+          content = h('p', {
+            className: 'md-shelf-sub',
+            role: 'status',
+            style: integrated ? { margin: 0, padding: '24px', textAlign: 'center' } : undefined,
+          }, format('noteViewLoading'))
         } else if (page.state === 'failed') {
-          content = h('p', { className: 'md-alert-text', role: 'alert' }, format('noteViewFailed', { message: page.error }))
+          content = h('div', { className: 'md-note-stage-failed', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+            h('p', { className: 'md-alert-text', role: 'alert', style: { margin: 0 } }, format('noteViewFailed', { message: page.error })),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-note-view-reload', onClick: reloadPage,
+            }, format('noteRetry')))
         } else {
           content = h(NoteViewFrame, {
             html: page.html,
@@ -1418,7 +1555,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             // The page's own「引用」分界: a selection is reported by the page and
             // this stage only turns the click into a chip.
             onQuote: quotePick === null ? undefined : pickQuote,
-            fill,
+            fill: fill || fullColumn || integrated,
             dark,
           })
         }
@@ -1437,7 +1574,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           frameRef: attachFrame,
           onLoad: bindFrame,
           onQuote: quotePick === null ? undefined : pickQuote,
-          fill,
+          fill: fill || fullColumn || integrated,
           dark,
         })
       } else if (preview.paused) {
@@ -1451,6 +1588,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       }
 
       const retry = () => {
+        setActionError('')
         // A retry must not join the old failed Host job: drop both the store
         // record and the adapter's single-flight entry, then start again.
         // A *start* that failed is retried as the same request (whole chapter or
@@ -1505,14 +1643,38 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const fillCoverage = () => {
         if (filling) return
         setFilling(true)
+        setActionError('')
         void noteCoverageFill(bookId, code, task, {})
           .then(id => {
             const next = id === '' ? null : getNoteTask(bookId, code)
             if (next !== null && next !== undefined) setRecord(next)
           }, reason => {
-            setBlocked(errorText(reason))
+            const text = errorText(reason)
+            setBlocked(text)
+            setActionError(text)
           })
           .then(() => { setFilling(false) }, () => { setFilling(false) })
+      }
+
+      // The two notebook-level manage verbs the HTML menu can ask for. They
+      // stay the same `POST notebook` read-merge-write the footer circles use;
+      // the menu only moves the trigger inside the page. A success forgets the
+      // cached projection and re-reads the official page in the current view.
+      const runNotebookAction = (serverAction, busyName) => {
+        if (actionBusy !== '' || live) return Promise.resolve()
+        setActionBusy(busyName)
+        setActionError('')
+        return Promise.resolve()
+          .then(() => request('POST', 'notebook', { action: serverAction, book: bookId, code }, NOTE_MANAGE_TIMEOUT_MS))
+          .then(() => {
+            setActionBusy('')
+            setActionError('')
+            forgetNoteHtml(bookId, code)
+            setNotebookRevision(value => value + 1)
+          }, reason => {
+            setActionBusy('')
+            setActionError(errorText(reason))
+          })
       }
 
       // Clear this tab's old poll before starting another range from the same
@@ -1553,20 +1715,180 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       // (exercises excluded); existing cards, their content and order stay.
       const fillEmpty = () => {
         if (!fillEmptyReady) return Promise.resolve()
+        setActionError('')
         setProcessOpen(true)
         return startAnother({ fillEmpty: true }).catch(() => {
           if (mounted.current) setProcessOpen(false)
         })
       }
 
+      // A running task no longer replaces the page: its phase, target section
+      // and bounded progress are sent to the HTML's own status surface. The
+      // parent keeps the save/cancel/retry verbs; the page only asks for them.
+      // A saved mode whose start failed (or whose job was interrupted) also
+      // uses the same card: its failure line and retry now live in the page,
+      // not in a host bar that integrated mode no longer draws.
+      const savedFailure = mode === 'saved' && failure !== null ? failure : null
+      const taskUi = mode === 'task'
+        ? {
+          state: status,
+          scope: task !== null && task !== undefined && task.scope === 'section' ? 'section' : 'full',
+          sectionId: task !== null && task !== undefined && task.scope === 'section'
+            && task.section !== null && task.section !== undefined && typeof task.section.id === 'string'
+            ? task.section.id : '',
+          sectionTitle: task !== null && task !== undefined && task.scope === 'section'
+            && task.section !== null && task.section !== undefined && typeof task.section.title === 'string'
+            ? task.section.title : '',
+          sectionNumber: task !== null && task !== undefined && task.scope === 'section'
+            && task.section !== null && task.section !== undefined && typeof task.section.number === 'string'
+            ? task.section.number : '',
+          elapsed: seconds,
+          progress,
+          message: taskFailure === null ? '' : noteTaskFailureText(taskFailure),
+          canStop,
+          canRetry: status === 'failed' || status === 'cancelled' || pollFailure !== null,
+          resumable: task !== null && task !== undefined && task.draft !== null
+            && task.draft !== undefined && task.draft.resumable === true,
+          draftCount: task !== null && task !== undefined && task.draft !== null
+            && task.draft !== undefined && Number.isFinite(Number(task.draft.count)) ? Number(task.draft.count) : 0,
+          processReady: task !== null && task !== undefined
+            && task.process !== null && task.process !== undefined && typeof task.process === 'object',
+        }
+        : (savedFailure === null ? null : {
+          state: 'failed',
+          scope: 'full',
+          sectionId: '',
+          sectionTitle: '',
+          sectionNumber: '',
+          elapsed: 0,
+          progress: null,
+          message: noteTaskFailureText(savedFailure),
+          canStop: false,
+          canRetry: true,
+          resumable: false,
+          draftCount: 0,
+          processReady: false,
+        })
+      const taskUiKey = JSON.stringify(taskUi)
+      const postTaskState = win => {
+        if (win === null || win === undefined || typeof win.postMessage !== 'function') return
+        try { win.postMessage({ type: 'pdfdesk:note-task', task: taskUi }, '*') } catch {}
+      }
+      useEffect(() => {
+        const node = frame.current
+        postTaskState(node === null || node === undefined ? null : node.contentWindow)
+      }, [taskUiKey, page.html, preview.html])
+
+      const coverage = done ? noteCoverageOf(task) : null
+      const coverageMissing = coverage !== null && coverage.missing.length > 0 ? coverage : null
+      const skippedText = skipped.length === 0
+        ? ''
+        : [format('noteSkippedCards', { n: skipped.length }), ...skipped.slice(0, 3).map(item => item.address)].join(' · ')
+      const processReady = task !== null && task !== undefined
+        && task.process !== null && task.process !== undefined && typeof task.process === 'object'
+      // Everything the note page's own menu needs to draw disabled states,
+      // notices and the usage fold. The same values gate the host fallback
+      // footer above, so the two surfaces cannot disagree about what is live.
+      const hostManage = {
+        hasCards,
+        fillEmptyReady,
+        canRestart,
+        live,
+        busy: actionBusy,
+        error: actionError,
+        filling,
+        coverage: coverageMissing === null
+          ? null
+          : { missing: coverageMissing.missing.length, text: noteCoverageText(coverageMissing) },
+        usage: summary.state === 'idle' ? null : { state: summary.state, text: summary.text, code: summary.code },
+        warningsText: skippedText,
+      }
+      const hostUiKey = JSON.stringify({
+        full: integrated === true,
+        layout: fullColumn ? 'column' : 'pane',
+        figureAddon,
+        processReady,
+        manage: hostManage,
+      })
+      useEffect(() => {
+        const node = frame.current
+        postReaderHost(node === null || node === undefined ? null : node.contentWindow)
+      }, [hostUiKey, page.html, preview.html])
+
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        const onMessage = event => {
+          const node = frame.current
+          const win = node === null || node === undefined ? null : node.contentWindow
+          if (win === null || win === undefined || event.source !== win) return
+          const data = event.data
+          if (data === null || typeof data !== 'object') return
+          if (data.type === 'pdfdesk:note-host-action') {
+            const action = typeof data.action === 'string' ? data.action : ''
+            if (action === 'gallery') {
+              if (figureAddon) openFigureGallery(bookId, code)
+              return
+            }
+            if (action === 'process') {
+              if (processReady) setProcessOpen(true)
+              return
+            }
+            if (action === 'organize') {
+              void runNotebookAction('organize', 'organize')
+              return
+            }
+            if (action === 'delete') {
+              void runNotebookAction('reset-guide', 'delete')
+              return
+            }
+            if (action === 'fill-empty') {
+              if (!live && fillEmptyReady) void fillEmpty()
+              return
+            }
+            if (action === 'rebuild') {
+              if (!live && canRestart && hasCards !== false) retry()
+              return
+            }
+            if (action === 'fill-coverage') {
+              if (done && !filling) fillCoverage()
+              return
+            }
+            if (action === 'summary-retry') {
+              retry()
+              return
+            }
+            return
+          }
+          if (data.type !== 'pdfdesk:note-task-action') return
+          if (data.action === 'stop') {
+            if (canStop) stop().catch(stopFailed)
+            return
+          }
+          if (data.action === 'retry') {
+            if (task !== null && task !== undefined && task.draft !== null && task.draft !== undefined
+              && task.draft.resumable === true) {
+              void resumeDraft(task).catch(() => {})
+            } else {
+              retry()
+            }
+          }
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+      })
+
       return h('div', {
         className: 'md-note-stage',
         'data-note-view': view,
         'data-note-task': mode === 'task' ? status : undefined,
-        'data-fill': fill ? 'true' : undefined,
-        style: fill ? STAGE_FILL_STYLE : STAGE_STYLE,
+        'data-fill': fill || fullColumn || integrated ? 'true' : undefined,
+        'data-full-column': fullColumn && integrated ? 'true' : undefined,
+        'data-integrated': integrated ? 'true' : undefined,
+        style: integrated
+          ? { ...STAGE_FILL_STYLE, gap: '0px', padding: '0px' }
+          : (fill || fullColumn ? STAGE_FILL_STYLE : STAGE_STYLE),
       },
-        h('div', { className: 'md-note-stage-bar', style: STAGE_BAR_STYLE },
+        integrated ? null : h('div', { className: 'md-note-stage-bar', style: STAGE_BAR_STYLE },
           h('div', {
             className: 'md-reader-modes',
             role: 'group',
@@ -1598,10 +1920,13 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             disabled: !printable,
             onClick: print,
           }, format('printAction'))),
-        h('div', { className: 'md-note-stage-body', style: STAGE_BODY_STYLE },
+        h('div', {
+          className: 'md-note-stage-body',
+          style: integrated ? { ...STAGE_BODY_STYLE, overflowY: 'hidden' } : STAGE_BODY_STYLE,
+        },
           // The progress zone carries the big state line itself; a second copy
           // above it would repeat the same sentence twice.
-          mode === 'task' && !showProgress
+          !integrated && mode === 'task' && !showProgress
             ? h('div', { className: 'md-note-stage-status', style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
               h('p', { style: STAGE_STATUS_STYLE, role: 'status', 'aria-live': 'polite' }, statusText),
               showMeta
@@ -1611,8 +1936,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
                 )
                 : null)
             : null,
-          skipped.length > 0 ? h(NoteStageWarnings, { warnings: task.warnings }) : null,
-          failure !== null
+          !integrated && skipped.length > 0 ? h(NoteStageWarnings, { warnings: task.warnings }) : null,
+          !integrated && failure !== null
             ? h('div', { style: STAGE_FAILURE_STYLE },
               h('p', { style: { ...STAGE_META_STYLE, ...STAGE_DANGER_STYLE }, role: 'alert' },
                 noteTaskFailureText(failure)),
@@ -1622,19 +1947,19 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
               }, format('noteRetry')))
             : null,
           content,
-          blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked)),
-        h(NoteCoverageLine, {
+          integrated || blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked)),
+        integrated ? null : h(NoteCoverageLine, {
           task: done ? task : null,
           filling,
           onFill: fillCoverage,
         }),
-        h(NoteUsageSummary, {
+        integrated ? null : h(NoteUsageSummary, {
           state: summary.state,
           text: summary.text,
           code: summary.code,
           onRetry: retry,
         }),
-        h('div', { className: 'md-settings-actions md-note-stage-footer', style: STAGE_FOOTER_STYLE },
+        integrated ? null : h('div', { className: 'md-settings-actions md-note-stage-footer', style: STAGE_FOOTER_STYLE },
           canStop ? h(NoteTaskStopButton, { onStop: stop, onError: stopFailed }) : null,
           h(NoteNotebookActions, {
             bookId,
@@ -1645,7 +1970,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             hasCards,
             fillEmptyReady,
             onFillEmpty: fillEmpty,
-            live: canStop || (mode === 'task' && status === 'starting'),
+            live,
             canRebuild: canRestart,
             onRebuild: retry,
             onChanged: () => {

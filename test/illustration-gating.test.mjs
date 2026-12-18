@@ -444,11 +444,11 @@ const stageAt = pane.indexOf('h(NoteViewStage, {')
 const splitAt = pane.indexOf('h(SplitWorkspace, {')
 const readerAt = pane.indexOf('h(ReaderView, {')
 ok('the single-column notebook stage receives figureAddon',
-  stageAt >= 0 && pane.slice(stageAt, stageAt + 500).includes('figureAddon,'))
+  stageAt >= 0 && pane.slice(stageAt, stageAt + 1000).includes('figureAddon,'))
 ok('the split workspace receives figureAddon',
   splitAt >= 0 && pane.slice(splitAt, splitAt + 900).includes('figureAddon,'))
 ok('the single-column reader bar receives figureAddon',
-  readerAt >= 0 && pane.slice(readerAt, readerAt + 900).includes('figureAddon,'))
+  readerAt >= 0 && pane.slice(readerAt, readerAt + 1600).includes('figureAddon,'))
 
 const reader = read('src/client/features/reader/reader.js')
 const readerEntryAt = reader.lastIndexOf('h(NoteViewButton, {')

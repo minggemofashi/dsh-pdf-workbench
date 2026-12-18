@@ -464,6 +464,24 @@ import {
     }
 
     /**
+     * Saved top-card orders made before the general-conversation tile existed
+     * must not push that fixed-purpose entry to the end of the grid. Insert it
+     * directly after the heat map for that first display; if the heat map is
+     * absent (hidden by its switch) or no longer in the saved order, put the
+     * general tile first. Once a drag stores an order that names `__general`,
+     * its saved position is authoritative and this function is an identity.
+     * @param {string[]} order - saved top-card ids.
+     * @returns {string[]} display order with the legacy general tile placed.
+     */
+    function displayTopOrder(order) {
+      const current = Array.isArray(order) ? [...order] : []
+      if (current.length === 0 || current.includes('__general')) return current
+      const heatmap = current.indexOf('heatmap')
+      const at = heatmap >= 0 ? heatmap + 1 : 0
+      return [...current.slice(0, at), '__general', ...current.slice(at)]
+    }
+
+    /**
      * The shelves above the open one, root first. A nested shelf keeps its
      * parent id, so the breadcrumb can walk up instead of only naming the
      * current level. A missing parent, a cycle or a runaway depth stops the
@@ -590,6 +608,7 @@ export {
   shelfView,
   reorderShelfGroups,
   reorderTopOrder,
+  displayTopOrder,
   shelfChain,
   shelfChainOfBook,
   shelfAddBooks,

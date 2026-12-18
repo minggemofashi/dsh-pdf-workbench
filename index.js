@@ -27,6 +27,9 @@ import { collectTranscript, saveDigest, summarize } from './src/host/digest.js'
 import { LibrariesStore } from './src/host/libraries.js'
 import { LinksStore } from './src/host/stores/links.js'
 import { PendingStore } from './src/host/stores/pending.js'
+import { GeneralStore } from './src/host/stores/general.js'
+import { GeneralDocumentsStore } from './src/host/stores/general-documents.js'
+import { GeneralAttachmentSettingsStore } from './src/host/stores/general-attachment-settings.js'
 import { PressureStore } from './src/host/pressure.js'
 import { ShelfGroups } from './src/host/stores/shelves.js'
 import { PREFIX, createHandler, runTool, toolOutput } from './src/host/routes.js'
@@ -34,13 +37,17 @@ import { createChapterLocator, createPageTool } from './src/host/page-tool.js'
 import { createTextTools } from './src/host/text-tool.js'
 import { createArticleTool } from './src/host/article-tool.js'
 import { createConceptTool } from './src/host/concept-tool.js'
+import { createGeneralAttachmentTool } from './src/host/general-attachment-tool.js'
+import { createGeneralLibraryTool } from './src/host/general-library-tool.js'
+import { AgentGrantRegistry, createAgentToolVisibility } from './src/host/agent-tool-visibility.js'
+import { generalModelCapabilities as probeGeneralModelCapabilities } from './src/host/general-model-capabilities.js'
 import { createNoteCardTool } from './src/host/note-card-tool.js'
 import { noteTaskAcceptsCards, submitNoteCards } from './src/host/note-task.js'
 import { TOOLS } from './src/host/tools.js'
 import { renderMarkdown } from './src/host/render.js'
 import { installToolkit } from './src/host/toolkit.js'
 import { purgeArchivedBlanks } from './src/host/purge.js'
-import { sessionUsageOf } from './src/host/session-usage.js'
+import { sessionUsageFromProjections, sessionUsageOf } from './src/host/session-usage.js'
 import { migrateTranslationCache } from './src/host/translation-cache.js'
 import { createAddonService } from './src/host/addons.js'
 import { createExtensionRegistry } from './src/host/extensions.js'
@@ -77,13 +84,16 @@ export const inject = ['webServer', 'connection', 'tools']
  * Mount the `/pdfdesk/*` routes and name pending sessions on their first turn.
  * @param {import('@deepseek-ai/cordis').Context} ctx - host context.
  * @param {unknown} [rawConfig] - the Loader row's `config`.
- * @returns {void}
+ * @returns {void | Promise<void>}
  */
-export function apply(ctx, rawConfig) {
+export async function apply(ctx, rawConfig) {
   const startedAt = Date.now()
   const config = resolveConfig(rawConfig)
   const connection = ctx.get('connection')
   const pending = new PendingStore(config.pendingPath)
+  const general = new GeneralStore(config.generalPath)
+  const generalDocuments = new GeneralDocumentsStore(config.generalDocumentsPath)
+  const generalAttachmentSettings = new GeneralAttachmentSettingsStore(config.generalAttachmentSettingsPath, config.generalAttachmentsDir)
   const links = new LinksStore(config.linksPath)
   const pressure = new PressureStore(config.pressurePath)
   const shelves = new ShelfGroups(config.shelvesPath)
@@ -275,16 +285,39 @@ export function apply(ctx, rawConfig) {
   /**
    * The chat status line's token/step numbers for one session.
    *
-   * `sessionQuery` is read at call time, like every optional Host service: the
-   * context route stays mounted in deployments without a session log store and
-   * simply reports the additive fields as empty. The pure summarizer lives in
-   * `src/host/session-usage.js` and never touches the filesystem itself.
+   * Prefer DSH's native whole-session projections (`sessionStats` and
+   * `tokenUsage`) through `sessionQuery.observeSession`: the counts, decode
+   * throughput and billed token buckets then match the native chat pills field
+   * for field. The observation is a disposable lease. A Host whose sessionQuery
+   * cannot observe projections (or a session whose projections are unavailable)
+   * falls back to the raw-log summarizer in `src/host/session-usage.js`, which
+   * never touches the filesystem itself.
    * @param {string} sessionId - the session.
-   * @returns {Promise<{ usage: object | null, steps: number, tokPerSec: number | null } | null>} the summary, or null without a session log service.
+   * @returns {Promise<{ usage: object | null, turns?: number, steps: number, tokPerSec: number | null } | null>} the summary, or null without a session log service.
    */
   async function sessionUsage(sessionId) {
     const query = ctx.get('sessionQuery')
-    if (query === undefined || query === null || typeof query.readSession !== 'function') return null
+    if (query === undefined || query === null) return null
+    if (typeof query.observeSession === 'function') {
+      let observation = null
+      try {
+        observation = await query.observeSession(sessionId, { projectionMode: 'all' })
+        const values = observation !== null && typeof observation === 'object'
+          && observation.projections !== null && typeof observation.projections === 'object'
+          ? observation.projections.values
+          : null
+        const stats = values !== null && typeof values === 'object' ? values.sessionStats : null
+        const usage = values !== null && typeof values === 'object' ? values.tokenUsage : null
+        if (stats !== null && typeof stats === 'object' && usage !== null && typeof usage === 'object') {
+          return sessionUsageFromProjections(stats, usage)
+        }
+      } catch {
+        // Fall through to the raw-log summary below.
+      } finally {
+        try { observation?.[Symbol.dispose]?.() } catch { /* the lease is already released */ }
+      }
+    }
+    if (typeof query.readSession !== 'function') return null
     const snapshot = await query.readSession(sessionId)
     const events = snapshot !== null && typeof snapshot === 'object' && Array.isArray(snapshot.events)
       ? snapshot.events
@@ -690,8 +723,17 @@ export function apply(ctx, rawConfig) {
     }
     return null
   }
+  /** @type {{ refresh: (agent: object) => Promise<void>, refreshAll: () => Promise<void> } | null} */
+  let toolVisibility = null
+  const refreshToolVisibility = async () => {
+    if (toolVisibility !== null) await toolVisibility.refreshAll()
+  }
   const handler = createHandler(config, {
     extensions,
+    // General-session registration and recycle-bin writes happen in the
+    // browser-owned routes, not in Session events. Let the tool provider update
+    // its per-Agent grants before the route reports success.
+    generalSessionsChanged: refreshToolVisibility,
     // Mirror every stored reading position for companion plugins; the callback
     // only updates an in-memory cache and can never fail the state write.
     onState: mirrorReading,
@@ -803,8 +845,27 @@ export function apply(ctx, rawConfig) {
           }
         })
       },
+      // Note generation changes `noteTaskAcceptsCards` in memory; let the
+      // per-Agent tool registry follow that transition before the next step.
+      toolVisibilityChanged: refreshToolVisibility,
     }),
     pending,
+    general,
+    generalDocuments,
+    generalAttachmentSettings,
+    async generalWebStatus(provider) {
+      const web = ctx.get('web')
+      if (web === undefined || web === null) return { search: null, fetch: null, known: false }
+      const route = typeof provider === 'string' && provider !== '' ? provider : undefined
+      const ready = async name => {
+        try { return typeof web[name] === 'function' ? (await web[name](route)) === true : null } catch { return null }
+      }
+      return { search: await ready('searchReady'), fetch: await ready('fetchReady'), known: true }
+    },
+    generalModelCapabilities: (provider, model) => probeGeneralModelCapabilities(ctx.get('llm'), provider, model),
+    async generalAttachmentPdfText(path) {
+      return toolOutput(join(config.toolsDir, 'pdf_text.py'), [path])
+    },
     links,
     libraries,
     shelves,
@@ -925,6 +986,32 @@ export function apply(ctx, rawConfig) {
   // `concept_mark` writes the per-book concept ledger: only what an answer says
   // it covered, so the next answer can start at the reader's real level.
   const conceptTool = createConceptTool({ libraries, pending, titleOf, chapters })
+  // General chat gets one read-only library tool, scoped to its own registry
+  // entries. Other native chats (and the hidden base branch) never see it.
+  const appliesToGeneral = async sessionId => {
+    try {
+      const entry = await general.get(sessionId)
+      return entry !== null && entry.trashedAt === null
+    } catch {
+      return false
+    }
+  }
+  const generalLibraryTool = createGeneralLibraryTool({
+    config, libraries, chapters, pageTool,
+    runText: (script, args) => toolOutput(script, args),
+    applies: appliesToGeneral,
+  })
+  const generalAttachmentTool = createGeneralAttachmentTool({
+    root: () => generalAttachmentSettings.currentRoot(), script: join(config.toolsDir, 'pdf_text.py'),
+    runText: (script, args) => toolOutput(script, args),
+    saveImage: async file => {
+      const store = ctx.get('attachments')
+      if (store === undefined || store === null || typeof store.saveImages !== 'function') throw new Error('宿主还没有准备好图片附件服务。')
+      const saved = await store.saveImages([file])
+      return saved[0]
+    },
+    applies: appliesToGeneral,
+  })
   // The hidden generation branch's structured card workbench. It is inherited
   // by every branch but `applies` admits only a live generate-task session.
   const noteCardTool = createNoteCardTool({
@@ -936,10 +1023,8 @@ export function apply(ctx, rawConfig) {
    * hands to `ctx.effect`; the offline shim types it as `void`, so the contract
    * is written out here.
    * @typedef {{
-   *   register: (
-   *     tool: unknown,
-   *     options?: { when?: (context: { agent: { id: string } }) => boolean | Promise<boolean> },
-   *   ) => () => void,
+   *   register: (tool: unknown) => () => void,
+   *   include?: (registry: unknown) => () => void,
    * }} ToolRegistry
    */
   const toolRegistry = /** @type {ToolRegistry | undefined} */ (ctx.tools ?? ctx.get('tools'))
@@ -952,13 +1037,38 @@ export function apply(ctx, rawConfig) {
       [articleTool.name, articleTool],
       [conceptTool.name, conceptTool],
       [noteCardTool.name, noteCardTool],
+      [generalLibraryTool.name, generalLibraryTool],
+      [generalAttachmentTool.name, generalAttachmentTool],
     ])
-    for (const entry of TOOLS) {
+    const tools = TOOLS.map(entry => {
       const tool = created.get(entry.name)
       if (tool === undefined) throw new Error(`TOOLS lists ${entry.name} but no such tool was created`)
-      ctx.effect(() => toolRegistry.register(tool, {
-        when: async context => tool.applies(context.agent.id),
-      }), entry.effect)
+      return tool
+    })
+    const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+    const agentRegistryReady = agents !== undefined && agents !== null
+      && typeof agents.list === 'function' && typeof agents.get === 'function'
+      && typeof ctx.on === 'function' && typeof ctx.effect === 'function'
+      && typeof toolRegistry.include === 'function'
+    if (agentRegistryReady) {
+      // `include()` accepts the public registry shape (get/getAll); this linked
+      // bundle owns that small implementation instead of importing a package it
+      // does not declare. Only granted Agents see these definitions.
+      const scoped = new AgentGrantRegistry()
+      for (const entry of TOOLS) {
+        const tool = created.get(entry.name)
+        ctx.effect(() => scoped.register(tool), entry.effect)
+      }
+      ctx.effect(() => toolRegistry.include(scoped), 'pdfdesk: scoped tool registry')
+      toolVisibility = createAgentToolVisibility({ ctx, agents, registry: scoped, tools })
+      await toolVisibility.refreshAll()
+    } else {
+      // Offline/unit shim only: a real DSH context always has Agents and
+      // `include`. Never use root registrations for role-specific tools here.
+      for (const entry of TOOLS) {
+        const tool = created.get(entry.name)
+        ctx.effect(() => toolRegistry.register(tool), entry.effect)
+      }
     }
   }
 

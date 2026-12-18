@@ -17,7 +17,7 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, placeTabActions, readerBesideActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
+import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, notebookOpenActions, placeTabActions, readerBesideActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
 import { TabAddMenu, showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
   PaneAddMenu,
@@ -244,11 +244,12 @@ ok('leaving for good still saves the chapter PDF behind an html tab',
 const leaveTarget = exitTargetOf(chapterOf(0, [readerTab], []), { ...base, fileName: '' }, pageOf)
 ok('leaving the split saves this chapter PDF\'s pane page',
   savedExitPageOf(leaveTarget, base) === 33, savedExitPageOf(leaveTarget, base))
-ok('the page is read from the same focused-pane fallback as exitTargetOf',
+ok('a focused chat stays in the main column while leaving-page cleanup still remembers the other pane PDF',
   (() => {
     const byTab = (_, tab) => (tab.kind === 'reader' ? 33 : 1)
-    const target = exitTargetOf(chapterOf(0, [{ kind: 'chat', name: 'chat' }], [readerTab]), { ...base, fileName: '' }, byTab)
-    return savedExitPageOf(target, base) === 33
+    const chapter = chapterOf(0, [{ kind: 'chat', name: 'chat' }], [readerTab])
+    const target = exitTargetOf(chapter, { ...base, fileName: '' }, byTab)
+    return target === null && savedExitPageOf(leaveTargetOf(chapter, { ...base, fileName: '' }, byTab), base) === 33
   })(), exitTargetOf(chapterOf(0, [{ kind: 'chat', name: 'chat' }], [readerTab]), { ...base, fileName: '' }, (_, tab) => (tab.kind === 'reader' ? 33 : 1)))
 ok('a translated chapter tab saves its pane page too',
   savedExitPageOf(exitTargetOf(chapterOf(0, [{ kind: 'translated' }], []), base, () => 11), base) === 11,
@@ -613,6 +614,51 @@ ok('the open verb lights the other half before the product is placed',
   firstBeside >= 0 && firstPlacement > firstBeside
   && (openVerbText.match(/readerBesideActions\(/gu) ?? []).length === 1, openVerbText.slice(0, 300))
 
+/* ------------------------- the pane `＋` → 笔记 stays in the split (12-17) -- */
+// User 2026-12-17 10:2x: "从分栏的+里打开笔记应该就保持在分栏，现在会跳转到主栏".
+// The pane's `＋` menu calls `openNotebook(index)` → `notebookOpenActions(chapter,
+// key, index)`: the notebook opens in the pane whose menu was used, the PDF in
+// the other pane stays, and the chapter record stays `split` (no `setLayout`).
+const clickedRight = splitRecord([readerTab], [noteTab], 0)
+const rightMenuActions = notebookOpenActions(clickedRight, KEY, 1)
+ok('the pane ＋ notes row opens the notebook in the pane that asked, not the main column',
+  rightMenuActions.every(action => action.type !== 'setLayout')
+  && rightMenuActions.some(action => action.type === 'openTab' && action.pane === 1 && action.tab.kind === 'notebook')
+  && rightMenuActions[rightMenuActions.length - 1].type === 'focusPane'
+  && rightMenuActions[rightMenuActions.length - 1].pane === 1, rightMenuActions)
+const openedRightNotebook = applyActions(clickedRight, rightMenuActions)
+ok('the split ＋ notebook keeps the split, its PDF and the other pane',
+  openedRightNotebook.layout === 'split'
+  && openedRightNotebook.panes[0].tabs.some(tab => tab.kind === 'reader')
+  && openedRightNotebook.panes[1].tabs.some(tab => tab.kind === 'note' && tab.name === 'a 笔记.pdf')
+  && openedRightNotebook.panes[1].tabs[openedRightNotebook.panes[1].active].kind === 'notebook'
+  && openedRightNotebook.focus === 1, openedRightNotebook)
+// The menu on pane 1 of a chapter whose notebook sits in pane 0 moves it here
+// (one copy per chapter), still without a layout change and without losing the PDF.
+const notebookLeft = splitRecord([readerTab, notebookTab], [], 1)
+const movedRightNotebook = applyActions(notebookLeft, notebookOpenActions(notebookLeft, KEY, 1))
+ok('the ＋ notebook moves the one copy into this pane and keeps the PDF beside it',
+  movedRightNotebook.layout === 'split'
+  && movedRightNotebook.panes[1].tabs[movedRightNotebook.panes[1].active].kind === 'notebook'
+  && movedRightNotebook.panes[0].tabs.some(tab => tab.kind === 'reader')
+  && movedRightNotebook.panes[0].tabs.every(tab => tab.kind !== 'notebook'), movedRightNotebook.panes)
+// The 100% strip's opener is the other entry: a single chapter still opens the
+// split so the notebook has a second half beside the document.
+const singleForNotebook = {
+  layout: 'single',
+  ratio: 0.5,
+  focus: 0,
+  panes: [{ tabs: [readerTab], active: 0 }, { tabs: [], active: 0 }],
+}
+ok('the single-column opener still opens the split beside the document',
+  notebookOpenActions(singleForNotebook, KEY, 1).some(action => action.type === 'setLayout' && action.layout === 'split'),
+  notebookOpenActions(singleForNotebook, KEY, 1))
+ok('the split ＋ menu hands the clicked pane index to its opener',
+  /onNotebook: \(\) => props\.onOpenNotebook\(props\.index\)/u.test(splitText)
+  && /const openNotebook = useCallback\(index => \{[\s\S]{0,160}notebookOpenActions\(chapter, key, index\)/u.test(splitText)
+  && !splitText.includes('onOpenNotebookPage')
+  && !splitText.includes('openNotebookPage'), true)
+
 /* ------------------------------- an emptied pane falls back (B) -- */
 // 2026-12-13: closing a pane's last tab left `tabs: []`, and the split drew
 // nothing but the bare `＋` hint there. The chapter PDF is the fallback: the
@@ -658,67 +704,79 @@ const singleRecord = (left, right, focus = 0) => ({
   focus,
   panes: [{ tabs: left, active: 0 }, { tabs: right, active: 0 }],
 })
-const leftBlank = singleRecord([{ kind: 'blank' }, readerTab], [noteTab])
+const leftBlank = singleRecord([readerTab, { kind: 'blank' }], [noteTab])
 const fromLeftBlank = applyActions(leftBlank, blankTabActions(leftBlank, KEY))
-ok('the blank preset closes a blank tab the left pane was holding',
-  fromLeftBlank.panes[0].tabs.every(tab => tab.kind !== 'blank'), fromLeftBlank.panes[0])
-ok('the blank preset puts the sheet in the right pane',
-  fromLeftBlank.panes[1].tabs.some(tab => tab.kind === 'blank')
-  && fromLeftBlank.panes[1].active === fromLeftBlank.panes[1].tabs.length - 1,
-  fromLeftBlank.panes[1])
-ok('the blank preset focuses the right pane', fromLeftBlank.focus === 1, fromLeftBlank.focus)
-ok('the blank preset switches the chapter to split', fromLeftBlank.layout === 'split', fromLeftBlank.layout)
+ok('the blank entry lights an existing main-pane sheet in place without duplicating or closing it',
+  fromLeftBlank.panes[0].tabs.filter(tab => tab.kind === 'blank').length === 1
+  && fromLeftBlank.panes[0].tabs[fromLeftBlank.panes[0].active].kind === 'blank'
+  && fromLeftBlank.panes[1].tabs.every(tab => tab.kind !== 'blank'), fromLeftBlank.panes)
+ok('the blank entry keeps the single main layout focused on its pane',
+  fromLeftBlank.focus === 0 && fromLeftBlank.layout === 'single', fromLeftBlank)
+const leftNoBlank = singleRecord([readerTab], [noteTab])
+const addedLeftBlank = applyActions(leftNoBlank, blankTabActions(leftNoBlank, KEY))
+ok('from a plain single page the blank entry appends the sheet to the main pane',
+  addedLeftBlank.panes[0].tabs.map(tab => tab.kind).join('|') === 'reader|blank'
+  && addedLeftBlank.panes[0].active === 1 && addedLeftBlank.panes[1].tabs.length === 1
+  && addedLeftBlank.panes[1].tabs[0].kind === 'note' && addedLeftBlank.layout === 'single', addedLeftBlank)
 const blankRight = splitRecord([readerTab], [{ kind: 'blank' }])
 const alreadyRightBlank = applyActions(blankRight, blankTabActions(blankRight, KEY))
-ok('an existing right-pane sheet is reused, not duplicated',
-  alreadyRightBlank.panes[1].tabs.filter(tab => tab.kind === 'blank').length === 1
-  && alreadyRightBlank.panes[1].active === 0,
-  alreadyRightBlank.panes[1])
+ok('a split right-pane sheet is reused and brought forward into the single main column',
+  alreadyRightBlank.layout === 'single' && alreadyRightBlank.focus === 1
+  && alreadyRightBlank.panes[0].tabs.every(tab => tab.kind !== 'blank')
+  && alreadyRightBlank.panes[1].tabs.filter(tab => tab.kind === 'blank').length === 1
+  && alreadyRightBlank.panes[1].active === 0, alreadyRightBlank)
+ok('exiting a split whose focused pane shows a blank sheet or chat keeps that main-column stage instead of a PDF target',
+  exitTargetOf(chapterOf(1, [readerTab], [{ kind: 'blank' }]), chapterBase, pageOf) === null
+  && exitTargetOf(chapterOf(1, [readerTab], [{ kind: 'chat', name: 'chat' }]), chapterBase, pageOf) === null)
 ok('a blank preset without a chapter key is a no-op', blankTabActions(splitRecord([readerTab], []), '').length === 0, true)
 ok('a blank preset tolerates a chapter with no panes', blankTabActions({ panes: [] }, KEY).length > 0, blankTabActions({ panes: [] }, KEY))
 
-/* ------------------------------------------- the 100% chat entry (P3) -- */
-// Boss 2026-12-10: the 聊天 button under the 100% PDF switches to the split,
-// leaves the document being read in the left pane and opens the chapter's chat
-// in the right one with the focus on it.
+/* -------------------------------------- the main-column chat entry (12-17) -- */
+// User 2026-12-17: chat is a main-column stage like the notebook and HTML
+// page, not a split-only right-pane surface. The 聊天 entry opens or lights
+// one chat in the focused pane and keeps/returns to the single layout.
 const chatTab = { kind: 'chat', name: 'chat' }
 const chatEntry = applyActions(singleChapter, chatOpenActions(singleChapter, KEY, readerTab))
-ok('the chat entry leaves the current document in the left pane',
-  chatEntry.panes[0].tabs.length === 1 && chatEntry.panes[0].tabs[0].kind === 'reader', chatEntry.panes[0])
-ok('the chat entry opens one chat in the right pane',
-  chatEntry.panes[1].tabs.length === 1
-  && chatEntry.panes[1].tabs[0].kind === 'chat'
-  && chatEntry.panes[1].tabs[0].name === 'chat', chatEntry.panes[1])
-ok('the chat entry switches to the split and focuses the chat',
-  chatEntry.layout === 'split' && chatEntry.focus === 1, [chatEntry.layout, chatEntry.focus])
+ok('the chat entry opens chat in the focused main pane and leaves the PDF behind it',
+  chatEntry.panes[0].tabs.map(tab => tab.kind).join('|') === 'reader|chat'
+  && chatEntry.panes[0].active === 1 && chatEntry.panes[0].tabs[1].name === 'chat'
+  && chatEntry.panes[1].tabs.length === 0, chatEntry.panes)
+ok('the chat entry stays in the single main layout with chat lit',
+  chatEntry.layout === 'single' && chatEntry.focus === 0, [chatEntry.layout, chatEntry.focus])
 const chatEntryActions = chatOpenActions(singleChapter, KEY, readerTab)
-ok('the chat entry names the document, the chat, the split and the focus',
-  chatEntryActions.some(action => action.type === 'openTab' && action.pane === 0 && action.tab.kind === 'reader')
-  && chatEntryActions.some(action => action.type === 'openTab' && action.pane === 1 && action.tab.kind === 'chat')
-  && chatEntryActions.some(action => action.type === 'setLayout' && action.layout === 'split')
-  && chatEntryActions.some(action => action.type === 'focusPane' && action.pane === 1),
-  chatEntryActions)
+ok('the chat entry only opens the chat in the main pane and sets the single layout',
+  chatEntryActions.length === 2
+  && chatEntryActions[0].type === 'openTab' && chatEntryActions[0].pane === 0 && chatEntryActions[0].tab.kind === 'chat'
+  && chatEntryActions[1].type === 'setLayout' && chatEntryActions[1].layout === 'single', chatEntryActions)
 
-// Chat already on the left (a split that came back to 100% with the chat in
-// the record): the entry moves it to the right instead of copying it.
+// Chat already on the left: the entry lights it where it is and returns to the
+// one-column view; leaving it in the left pane avoids moving the same record.
 const leftChat = splitRecord([readerTab, chatTab], [noteTab], 0)
 const movedChat = applyActions(leftChat, chatOpenActions(leftChat, KEY, readerTab))
-ok('a left-pane chat moves to the right pane',
-  movedChat.panes[0].tabs.every(tab => tab.kind !== 'chat')
-  && movedChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1,
-  movedChat.panes)
-ok('the moved chat ends focused', movedChat.focus === 1, movedChat.focus)
+ok('a left-pane chat is lit in place in the main column without duplication or moving',
+  movedChat.layout === 'single' && movedChat.focus === 0
+  && movedChat.panes[0].tabs.filter(tab => tab.kind === 'chat').length === 1
+  && movedChat.panes[0].active === 1
+  && movedChat.panes[1].tabs.every(tab => tab.kind !== 'chat'), movedChat)
 
-// Chat already on the right: one copy per chapter, so the entry only lights it.
+// Chat already on the right: the focused right pane becomes the single main
+// column, so the same one copy is lit full-width without moving it.
 const rightChat = splitRecord([readerTab], [noteTab, chatTab], 0)
 const reusedChat = applyActions(rightChat, chatOpenActions(rightChat, KEY, readerTab))
-ok('a right-pane chat is focused, not duplicated',
-  reusedChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1
+ok('a right-pane chat is reused as the focused single-column stage, not duplicated',
+  reusedChat.layout === 'single' && reusedChat.focus === 1
+  && reusedChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1
   && reusedChat.panes[1].tabs[reusedChat.panes[1].active].kind === 'chat'
-  && reusedChat.focus === 1, reusedChat.panes[1])
+  && reusedChat.panes[0].tabs.every(tab => tab.kind !== 'chat'), reusedChat)
 ok('the chat entry ignores a missing chapter or key',
   chatOpenActions(null, KEY, readerTab).length === 0
   && chatOpenActions(singleChapter, '', readerTab).length === 0, true)
+const openChatAt = paneText.indexOf('const openChat = () => {')
+const openChatBody = openChatAt < 0 ? '' : paneText.slice(openChatAt, paneText.indexOf('const revealChat', openChatAt))
+ok('the main-column toolbar entry hands the layout only the chapter and key, never a split document placement',
+  /for \(const action of chatOpenActions\(chapter, key\)\) dispatchWorkspace\(action\)/u.test(openChatBody)
+  && !openChatBody.includes('layoutTabOfDocument') && !openChatBody.includes('chatOpenActions(chapter, key, tab)')
+  && !openChatBody.includes('LAYOUT_SPLIT') && !openChatBody.includes('placeTabActions'))
 
 /* ------------------------------------ the pane `＋` chat row (P3, 12-11) -- */
 // Boss 2026-12-10 12:2x put `开始聊天` on each pane's strip and opened the chat
@@ -909,8 +967,9 @@ ok('the scroll report is read before the click paths, never mixed with them',
   splitText.indexOf('readScrollMessage(event, win)') < splitText.indexOf('readActMessage(event, win)')
   && viewText.indexOf('readScrollMessage(event, win)') < viewText.indexOf('readOpenAddress(event, win)'),
   true)
-ok('the note stage re-listens when its view changes',
-  /\[bookId, code, noteScrollKey, props\.onOpenAddress\]/u.test(viewText), true)
+ok('the note stage re-listens per chapter and refreshes its host state when the gallery, task or page changes',
+  /\[bookId, code, noteScrollKey, props\.onOpenAddress\]/u.test(viewText)
+  && /\[hostUiKey, page\.html, preview\.html\]/u.test(viewText), true)
 // The note -> exercise move end to end at the layout level: the helper names
 // the other pane's tab, and the one store action the resolver dispatches lights
 // that tab and moves the focus there. An absent counterpart stays a no-op.
@@ -1209,6 +1268,13 @@ ok('entering the split no longer closes a beside-the-PDF sheet',
   !/closeBlankPane/u.test(paneText) && !/blankPane/u.test(paneText), true)
 ok('leaving the split hands the reader its target', /onExit: exitSplit/u.test(paneText) && /if \(target !== null\) openReader\(target\)/u.test(paneText), true)
 ok('the view switch is wired to the layout', /onPick: switchView/u.test(paneText), true)
+const switchViewAt = paneText.indexOf('const switchView = (mode, pane) => {')
+const switchViewBody = switchViewAt < 0 ? '' : paneText.slice(switchViewAt, paneText.indexOf('const openBilingual', switchViewAt))
+ok('switching the visible chat, blank, notebook or HTML stage to split places that visible stage, not the hidden PDF',
+  switchViewBody.includes("shownTab.kind === 'notebook' || shownTab.kind === 'chat' || shownTab.kind === 'blank'")
+  && /const tab = shownTab !== undefined[\s\S]{0,220}\? shownTab\s*\n\s*: layoutTabOfDocument/u.test(switchViewBody)
+  && !/shownTab\.kind === 'html'[\s\S]{0,120}\? \{ kind: 'html', name: shownTab\.name \}/u.test(switchViewBody)
+  && /for \(const action of placeTabActions\(chapter, key, tab, pane\)\) dispatchWorkspace\(action\)/u.test(switchViewBody))
 ok('the split keeps one instance per tab', /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}`/u.test(splitText), true)
 ok('the split divider writes the ratio on release', /type: 'setRatio', chapter: key, ratio: current\.ratioNow/u.test(splitText), true)
 ok('the split loads the chapter products', /props\.loadArtifacts\(props\.bookId, props\.code\)/u.test(splitText), true)
@@ -1755,7 +1821,7 @@ ok('the pane hide button sits in the toolbar\'s bottom-right corner', (() => {
   const hideAt = sideText.indexOf("className: 'md-btn md-btn-small md-side-hide'")
   const bodyAt = sideText.indexOf("className: 'md-side-body'")
   return barAt >= 0 && hideAt > barAt && hideAt < bodyAt
-    && /style: \{ position: 'relative' \},/u.test(sideText)
+    && /style: toolsMotion === null\s*\n\s*\? \{ position: 'relative' \}\s*\n\s*: \{ position: 'absolute', top: 0, left: 0, right: 0 \},/u.test(sideText)
     && /paneMode && !hideTools\s*\n\s*\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-side-hide',/u.test(sideText)
     && /style: \{\s*\n\s*position: 'absolute',\s*\n\s*right: '8px',\s*\n\s*bottom: '8px',\s*\n\s*zIndex: 42,/u.test(sideText)
     && /title: format\('sideHideToolbar'\)/u.test(sideText)
@@ -1764,6 +1830,87 @@ ok('the pane hide button sits in the toolbar\'s bottom-right corner', (() => {
     && (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
     && /\.md-side-gap \{ flex: 1 1 auto; \}/u.test(themeText)
 })(), [sideText.indexOf("className: 'md-side-bar'"), sideText.indexOf('md-side-hide'), sideText.indexOf("className: 'md-side-body'")])
+// 2026-12-17: the pane toolbar's fold/unfold is a short FLIP. The bar and body
+// move by transform only; the real layout switches at the two endpoints.
+ok('the pane toolbar folds with a 160ms transform-only FLIP', (() => {
+  const motionAt = sideText.indexOf('const SIDE_TOOLBAR_MOTION_MS')
+  const layoutAt = motionAt < 0 ? -1 : sideText.indexOf('useLayoutEffect(() => {', motionAt)
+  const measureAt = layoutAt < 0 ? -1 : sideText.indexOf('bar.getBoundingClientRect().height', layoutAt)
+  const animateAt = layoutAt < 0 ? -1 : sideText.indexOf('bar.animate([', layoutAt)
+  return /const SIDE_TOOLBAR_MOTION_MS = 160\b/u.test(sideText)
+    && /const SIDE_TOOLBAR_EASING = 'cubic-bezier\(\.22, \.61, \.36, 1\)'/u.test(sideText)
+    && /const SIDE_STAGE_PAD_DELTA = 24\b/u.test(sideText)
+    && /\.md-side\[data-toolbar='hidden'\] \.md-side-body \.md-reader-stage \{ padding-top: 32px; \}/u.test(themeText)
+    && /\.md-side-body \.md-reader-stage \{ padding: 8px 10px 16px;/u.test(themeText)
+    && motionAt >= 0 && layoutAt > motionAt && measureAt > layoutAt && animateAt > measureAt
+    && (sideText.match(/transform: `translate3d\(0, \$\{from\./gu) ?? []).length === 2
+    && (sideText.match(/transform: `translate3d\(0, \$\{to\./gu) ?? []).length === 2
+    && /Promise\.all\(\[barAnimation\.finished, bodyAnimation\.finished\]\)\.then\(settle, \(\) => \{\}\)/u.test(sideText)
+    && /window\.setTimeout\(settle, SIDE_TOOLBAR_MOTION_MS \+ 80\)/u.test(sideText)
+    && !/grid-template-rows/u.test(themeText)
+})(), true)
+ok('the pane toolbar stays mounted while moving and is inert until it lands', (() => {
+  const barAt = sideText.indexOf("hideTools && toolsMotion === null ? null : h('div', {")
+  const rowAt = barAt < 0 ? -1 : sideText.indexOf("h('div', { className: 'md-side-row md-side-row-top' }", barAt)
+  const barBlock = barAt < 0 || rowAt < 0 ? '' : sideText.slice(barAt, rowAt)
+  return barAt >= 0 && rowAt > barAt
+    && barBlock.includes('ref: sideBarRef')
+    && /inert: toolsMotion === null \? undefined : ''/u.test(barBlock)
+    && /style: toolsMotion === null\s*\n\s*\? \{ position: 'relative' \}/u.test(barBlock)
+    && /: \{ position: 'absolute', top: 0, left: 0, right: 0 \},/u.test(barBlock)
+    && /'data-motion': toolsMotion === null \? undefined : toolsMotion/u.test(sideText)
+    && /'data-toolbar': hideTools && toolsMotion === null \? 'hidden' : 'shown'/u.test(sideText)
+    && (sideText.match(/hideTools && toolsMotion === null/gu) ?? []).length >= 4
+})(), true)
+ok('the memoized preview menu toggles against the latest toolbar state', (() => {
+  return /const toolsHiddenRef = useRef\(toolsHidden\)/u.test(sideText)
+    && /const toolsMotionRef = useRef\(toolsMotion\)/u.test(sideText)
+    && /if \(toolsMotionRef\.current !== null\) return/u.test(sideText)
+    && /const next = !toolsHiddenRef\.current/u.test(sideText)
+})(), true)
+ok('the goto menu reveal uses the same opening motion without touching the saved preference', (() => {
+  const gotoAt = sideText.indexOf("id: 'goto'")
+  const gotoEnd = gotoAt < 0 ? -1 : sideText.indexOf("id: 'tools'", gotoAt)
+  const goto = gotoAt < 0 || gotoEnd < 0 ? '' : sideText.slice(gotoAt, gotoEnd)
+  return goto.includes('setGotoOpen(true)')
+    && goto.includes('if (state.toolsHidden)')
+    && goto.includes("setToolsMotion('opening')")
+    && /if \(prefersReducedMotion\(\)\) setToolsHidden\(false\)/u.test(goto)
+    && !/localStorage\.setItem/u.test(goto)
+    && /if \(!gotoOpen \|\| toolsMotion !== null\) return[\s\S]{0,500}\}, \[gotoOpen, toolsMotion\]\)/u.test(sideText)
+})(), true)
+ok('the toolbar fold clips the root only while moving, keeping popovers visible at rest', (() => {
+  const start = themeText.indexOf('/* 2026-12-17: the pane toolbar')
+  const end = start < 0 ? -1 : themeText.indexOf('.md-side-body { position: relative;', start)
+  const motionCss = start < 0 || end < 0 ? '' : themeText.slice(start, end).replace(/\/\*[\s\S]*?\*\//gu, '')
+  const toggleAt = sideText.indexOf('const toggleTools = () => {')
+  const toggleEnd = toggleAt < 0 ? -1 : sideText.indexOf('// The top toolbar row folds', toggleAt)
+  const toggle = toggleAt < 0 || toggleEnd < 0 ? '' : sideText.slice(toggleAt, toggleEnd)
+  return motionCss !== ''
+    && /\.md-side\[data-motion\] \{ overflow: hidden; \}/u.test(motionCss)
+    && /\.md-side\[data-motion\] \.md-side-bar,\s*\n\.md-side\[data-motion\] \.md-side-body \{ pointer-events: none; will-change: transform; \}/u.test(motionCss)
+    && !/transition|animation|height|grid-template-rows/u.test(motionCss)
+    && toggle.includes('setOpenGroup(null)')
+    && toggle.includes("setNotesPanel({ owner: '', name: null })")
+    && /\.md-side \.md-side-bar \.md-side-popover \{/u.test(themeText)
+    && /\.md-rail-wrap \{ position: absolute; top: var\(--pdf-reader-rail-top, 0px\);/u.test(themeText)
+})(), true)
+ok('reduced motion commits the toolbar without starting the FLIP', (() => {
+  const toggleAt = sideText.indexOf('const toggleTools = () => {')
+  const toggleEnd = toggleAt < 0 ? -1 : sideText.indexOf('// The top toolbar row folds', toggleAt)
+  const toggle = toggleAt < 0 || toggleEnd < 0 ? '' : sideText.slice(toggleAt, toggleEnd)
+  return toggle.includes('if (prefersReducedMotion()) {')
+    && /if \(prefersReducedMotion\(\)\) \{\s*\n\s*setToolsHidden\(next\)\s*\n\s*return\s*\n\s*\}/u.test(toggle)
+    && toggle.indexOf('prefersReducedMotion()') < toggle.indexOf("setToolsMotion(next ? 'closing' : 'opening')")
+    && /function prefersReducedMotion\(\)[\s\S]{0,400}window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)/u.test(sideText)
+})(), true)
+ok('the pane toolbar FLIP cancels its timer and animations on settle and unmount', (() => {
+  return /const cancelMotion = \(\) => \{[\s\S]{0,500}window\.clearTimeout\(motion\.timer\)[\s\S]{0,300}animation\.cancel\(\)/u.test(sideText)
+    && /let disposed = false[\s\S]{0,400}if \(disposed\) return/u.test(sideText)
+    && /return \(\) => \{\s*\n\s*disposed = true\s*\n\s*cancelMotion\(\)\s*\n\s*\}/u.test(sideText)
+    && /motion\.animations\.push\(barAnimation\)[\s\S]{0,400}motion\.animations\.push\(bodyAnimation\)/u.test(sideText)
+    && /fill: 'both'/u.test(sideText)
+})(), true)
 ok('the box titles reuse existing locale keys',
   ['readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView', 'readerSectionAnnot']
     .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2)

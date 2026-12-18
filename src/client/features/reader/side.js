@@ -46,7 +46,7 @@ import { format, useT } from '../../shared/locale.js'
 import { PaperInvertProvider } from '../../shared/paper.js'
 import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
 import { clientContext } from '../../shared/plugin-context.js'
-import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { h, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { CHAT_SLOTS } from '../../shared/session-modes.js'
 import { SIDE_MENU_KIND, sideMenuProviders, sideTarget } from '../../shared/side-panel.js'
 import { trace } from '../../shared/trace.js'
@@ -79,6 +79,29 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
      */
     function usePaneInfo() {
       return PANE_TAB_INFO
+    }
+
+    // 2026-12-17: the pane toolbar folds with a short, compositor-only FLIP.
+    // While `data-motion` is set, the stylesheet lifts the bar over the stage and
+    // slides it together with the body; the real layout switches at the two
+    // endpoints. The duration stays inside the design system's 200ms cap.
+    const SIDE_TOOLBAR_MOTION_MS = 160
+    const SIDE_TOOLBAR_EASING = 'cubic-bezier(.22, .61, .36, 1)'
+    // `theme.js` gives the hidden stage `padding-top: 32px` (room for the two
+    // corner chips), while the shown stage uses 8px. The body's FLIP offset
+    // closes this 24px gap so the page's top edge stays continuous.
+    const SIDE_STAGE_PAD_DELTA = 24
+
+    /**
+     * Whether the OS asks for reduced motion. The motion is skipped in JS
+     * rather than merely shortened in CSS: no timer or animation should hold
+     * the toolbar in its transient state.
+     * @returns {boolean} true when motion should be skipped.
+     */
+    function prefersReducedMotion() {
+      return typeof window !== 'undefined' && window !== null
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
     }
 
     /**
@@ -320,16 +343,50 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           return false
         }
       })
+      // 2026-12-17: `toolsHidden` remains the settled state (and what the menu
+      // reads); while `toolsMotion` is non-null the bar is still mounted and
+      // moves only by transform. The stylesheet clips the root only for this
+      // short window, so the group popovers and notes panel are not cut at rest.
+      const [toolsMotion, setToolsMotion] = useState(null)
+      const sideMotion = useRef({ timer: 0, animations: [], restoreFocus: false })
+      const sideBarRef = useRef(null)
+      const sideBodyRef = useRef(null)
+      // `menuActions` is memoized and calls toggleTools without rebuilding on
+      // every toolbar change; the refs keep that stale closure reading the
+      // latest settled/motion state (the old functional update was safe there).
+      const toolsHiddenRef = useRef(toolsHidden)
+      const toolsMotionRef = useRef(toolsMotion)
+      toolsHiddenRef.current = toolsHidden
+      toolsMotionRef.current = toolsMotion
       const toggleTools = () => {
-        setToolsHidden(current => {
-          const next = !current
-          try {
-            window.localStorage.setItem(SIDE_TOOLBAR_KEY, next ? '0' : '1')
-          } catch {
-            // storage unavailable: the choice lasts for this tab only
-          }
-          return next
-        })
+        // A second press during the 160ms move is ignored; ignoring it beats
+        // stacking two animations or committing the old target halfway.
+        if (toolsMotionRef.current !== null) return
+        const next = !toolsHiddenRef.current
+        // Persist the intent now: closing the tab during the move must still
+        // remember the new toolbar preference.
+        try {
+          window.localStorage.setItem(SIDE_TOOLBAR_KEY, next ? '0' : '1')
+        } catch {
+          // storage unavailable: the choice lasts for this tab only
+        }
+        // A moving bar cannot keep its anchored layers open: the root clips
+        // during motion and the panels would otherwise be left behind when the
+        // bar lands. Close them before the first frame.
+        if (next) {
+          setOpenGroup(null)
+          setNotesPanel({ owner: '', name: null })
+          const active = typeof document === 'undefined' ? null : document.activeElement
+          sideMotion.current.restoreFocus = active !== null && active !== undefined
+            && typeof active.closest === 'function' && active.closest('.md-side') !== null
+        } else {
+          sideMotion.current.restoreFocus = false
+        }
+        if (prefersReducedMotion()) {
+          setToolsHidden(next)
+          return
+        }
+        setToolsMotion(next ? 'closing' : 'opening')
       }
       // The top toolbar row folds its less-used controls into group boxes: one
       // box is open at a time, and it closes on a second press, an outside
@@ -423,7 +480,9 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const [fallbackMenu, setFallbackMenu] = useState(null)
       const gotoInput = useRef(null)
       useEffect(() => {
-        if (!gotoOpen) return
+        // A toolbar opened through the goto menu is moving for its first 160ms;
+        // wait for the FLIP to land (and lose inert) before focusing its input.
+        if (!gotoOpen || toolsMotion !== null) return
         const node = gotoInput.current
         if (node === null) return
         node.focus()
@@ -432,7 +491,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         } catch {
           // focus alone is enough
         }
-      }, [gotoOpen])
+      }, [gotoOpen, toolsMotion])
       const [maskDraft, setMaskDraft] = useState(null)
       // The note being typed in the preview; `index` is its slot in `strokes`,
       // or -1 for one that does not exist yet. The text itself stays inside the
@@ -550,6 +609,109 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         measure()
         return () => observer.disconnect()
       }, [toolsHidden])
+      // 2026-12-17: the toolbar fold/unfold is a compositor-only FLIP. While
+      // data-motion is set, .md-side-bar is position:absolute at the top (its
+      // inline style below) and .md-side-body fills the pane; both are shifted
+      // with transforms so the page moves with the bar. The real layout
+      // switches at the endpoints, where the offsets equal the before/after
+      // geometry, including the 24px top-padding difference between the shown
+      // and hidden stage. Measure in useLayoutEffect so the first transformed
+      // frame is painted before the browser can show the endpoint layout.
+      useLayoutEffect(() => {
+        const motion = sideMotion.current
+        const bar = sideBarRef.current
+        const body = sideBodyRef.current
+        const clearInline = node => {
+          if (node === null || node === undefined) return
+          node.style.removeProperty('transform')
+          node.style.removeProperty('transition')
+          node.style.removeProperty('will-change')
+        }
+        const cancelMotion = () => {
+          if (motion.timer !== 0) {
+            window.clearTimeout(motion.timer)
+            motion.timer = 0
+          }
+          for (const animation of motion.animations) {
+            try { animation.cancel() } catch {}
+          }
+          motion.animations = []
+        }
+        if (toolsMotion === null) {
+          cancelMotion()
+          clearInline(bar)
+          clearInline(body)
+          // Returning focus from the just-unmounted hide button keeps keyboard
+          // users on the one-press restore control instead of <body>.
+          if (motion.restoreFocus) {
+            motion.restoreFocus = false
+            const root = sideRoot.current
+            const quick = root === null ? null : root.querySelector('.md-side-quick')
+            const active = typeof document === 'undefined' ? null : document.activeElement
+            if (toolsHidden && quick !== null && quick !== undefined
+              && typeof quick.focus === 'function'
+              && (active === null || active === undefined
+                || active === document.body || active === document.documentElement)) {
+              try { quick.focus({ preventScroll: true }) } catch { quick.focus() }
+            }
+          }
+          return undefined
+        }
+        cancelMotion()
+        const opening = toolsMotion === 'opening'
+        let disposed = false
+        const settle = () => {
+          if (disposed) return
+          disposed = true
+          if (motion.timer !== 0) {
+            window.clearTimeout(motion.timer)
+            motion.timer = 0
+          }
+          setToolsHidden(!opening)
+          setToolsMotion(null)
+        }
+        if (bar === null || body === null
+          || typeof bar.animate !== 'function' || typeof body.animate !== 'function') {
+          settle()
+          return undefined
+        }
+        let barHeight = 0
+        try { barHeight = bar.getBoundingClientRect().height } catch { barHeight = 0 }
+        // The two endpoints are expressed with the shown stage padding (8px):
+        // hidden sits above the visible pane (bar -B, body 24), shown is in
+        // place (bar 0, body B). See SIDE_STAGE_PAD_DELTA for the 24px.
+        const from = opening
+          ? { bar: -barHeight, body: SIDE_STAGE_PAD_DELTA }
+          : { bar: 0, body: barHeight }
+        const to = opening
+          ? { bar: 0, body: barHeight }
+          : { bar: -barHeight, body: SIDE_STAGE_PAD_DELTA }
+        const options = { duration: SIDE_TOOLBAR_MOTION_MS, easing: SIDE_TOOLBAR_EASING, fill: 'both' }
+        try {
+          const barAnimation = bar.animate([
+            { transform: `translate3d(0, ${from.bar}px, 0)` },
+            { transform: `translate3d(0, ${to.bar}px, 0)` },
+          ], options)
+          motion.animations.push(barAnimation)
+          const bodyAnimation = body.animate([
+            { transform: `translate3d(0, ${from.body}px, 0)` },
+            { transform: `translate3d(0, ${to.body}px, 0)` },
+          ], options)
+          motion.animations.push(bodyAnimation)
+          // The timer is the fallback for a hidden tab / rejected promise;
+          // the animations are cancelled on unmount and when the endpoint is
+          // committed, never left filling the final frame.
+          motion.timer = window.setTimeout(settle, SIDE_TOOLBAR_MOTION_MS + 80)
+          Promise.all([barAnimation.finished, bodyAnimation.finished]).then(settle, () => {})
+        } catch {
+          settle()
+          return undefined
+        }
+        return () => {
+          disposed = true
+          cancelMotion()
+        }
+      }, [toolsMotion, toolsHidden])
       const stage = useRef(null)
       const slots = useRef(new Map())
       const visibleTimer = useRef(null)
@@ -2026,8 +2188,12 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
                 run: () => {
                   // The input lives in the toolbar, so a hidden toolbar comes
                   // back for the jump (the saved preference is untouched).
-                  setToolsHidden(false)
                   setGotoOpen(true)
+                  if (state.toolsHidden) {
+                    sideMotion.current.restoreFocus = false
+                    if (prefersReducedMotion()) setToolsHidden(false)
+                    else setToolsMotion('opening')
+                  }
                 },
               },
             ],
@@ -2646,13 +2812,16 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         ref: sideRoot,
         'data-mode': mode,
         'data-pane': paneMode ? 'true' : undefined,
-        'data-toolbar': hideTools ? 'hidden' : 'shown',
+        // During a fold/unfold the chrome stays in its shown geometry so the
+        // FLIP offsets stay symmetric; toolsHidden only commits at the end.
+        'data-toolbar': hideTools && toolsMotion === null ? 'hidden' : 'shown',
+        'data-motion': toolsMotion === null ? undefined : toolsMotion,
         'data-paper': inverted ? 'invert' : undefined,
         'data-enh': enhActive(sideEnhance) ? sideEnhance : undefined,
         onContextMenu: openSideMenu,
       },
         h(EnhanceDefs, { key: 'enh-defs' }),
-        hideTools
+        hideTools && toolsMotion === null
           // The way back to the toolbar: a handle that appears when the pointer
           // is over the preview, without taking any layout space. Both surfaces
           // open their menu here; a pane shows the handle always, and the menu's
@@ -2675,7 +2844,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         // nothing here measures it.
         // It stays live without a menu target: the toolbar preference is the
         // preview's own, so the way back must not depend on an open document.
-        hideTools
+        hideTools && toolsMotion === null
           ? h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-side-quick',
@@ -2684,12 +2853,19 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             onClick: () => toggleTools(),
           }, annotIcon('M4 15l8-8 8 8M5 20h14'))
           : null,
-        hideTools ? null : h('div', {
+        hideTools && toolsMotion === null ? null : h('div', {
           className: 'md-side-bar',
+          ref: sideBarRef,
+          // The bar is an overlay only while the FLIP moves; inert + the
+          // stylesheet's pointer-events keep the moving buttons out of reach.
+          inert: toolsMotion === null ? undefined : '',
           // The hide control below is placed against this bar, not the pane
           // (boss 2026-12-11 17:5x). The base rule is already `position:
-          // relative`; stating it here keeps the placement obvious.
-          style: { position: 'relative' },
+          // relative`; during motion it is lifted so the body can fill the
+          // pane and translate as one stage beneath it.
+          style: toolsMotion === null
+            ? { position: 'relative' }
+            : { position: 'absolute', top: 0, left: 0, right: 0 },
         },
           h('div', { className: 'md-side-row md-side-row-top' },
             h('div', { className: 'md-side-pager' },
@@ -2878,7 +3054,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         // The pointer layer lives beside the scroller, not inside it: it must
         // cover the visible preview at any scroll offset, and it must not be
         // pushed around by the stage's own positioning.
-        h('div', { className: 'md-side-body' }, body, sideCapture),
+        h('div', { className: 'md-side-body', ref: sideBodyRef }, body, sideCapture),
         h('div', { className: 'md-rail-tab md-side-rail-tab', 'data-side': 'right', 'aria-hidden': true }, '‹'),
         h('div', {
           className: 'md-rail-wrap md-side-rail-wrap',

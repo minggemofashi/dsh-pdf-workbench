@@ -28,6 +28,12 @@
  *              a non-positive output, or missing/non-advancing time yields
  *              `null` — never a division by zero and never Infinity.
  *
+ * That raw-event summary remains the fallback for Hosts whose sessionQuery
+ * cannot observe projections. The preferred summary is
+ * `sessionUsageFromProjections(stats, usage)`: DSH's whole-session `sessionStats`
+ * (turns, closed steps, decode time) and `tokenUsage` (billed input buckets +
+ * output), matching the native chat pills field for field.
+ *
  * @module dsh-pdf-workbench/session-usage
  */
 import { sumSessionUsage } from './base-session.js'
@@ -128,4 +134,57 @@ export function sessionUsageOf(events) {
   }
 
   return { usage, steps, tokPerSec }
+}
+
+/**
+ * Summarize DSH's native whole-session projections for the context route.
+ *
+ * Mirrors the native chat pills: `turns`/`steps` come from `sessionStats`
+ * (whole-log, closed steps only, counted by `step/end`), the rate is the
+ * whole-session decode throughput `decodeTokens / decodeMs`, and the token
+ * total is the three disjoint prompt-side billing buckets plus output. The
+ * incoming values are already validated by the projection registry; this
+ * function still clamps non-finite input so a partial test fixture cannot
+ * produce NaN or Infinity in the status line.
+ *
+ * @param {object | null | undefined} stats - `projections.values.sessionStats`.
+ * @param {object | null | undefined} usage - `projections.values.tokenUsage`.
+ * @returns {{ usage: { input: number, output: number, total: number, cacheRead: number, cacheWrite: number } | null, turns: number, steps: number, tokPerSec: number | null }} the additive status fields.
+ */
+export function sessionUsageFromProjections(stats, usage) {
+  const stat = stats !== null && typeof stats === 'object' ? stats : {}
+  const tokens = usage !== null && typeof usage === 'object' ? usage : {}
+
+  /** A non-negative count; anything unusable reads as zero. */
+  const count = value => {
+    const number = Number(value)
+    return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0
+  }
+  /** A non-negative amount; anything unusable reads as zero. */
+  const amount = value => {
+    const number = Number(value)
+    return Number.isFinite(number) && number > 0 ? number : 0
+  }
+
+  const turns = count(stat.turns)
+  const steps = count(stat.steps)
+  const decodeMs = amount(stat.decodeMs)
+  const decodeTokens = amount(stat.decodeTokens)
+  let tokPerSec = null
+  if (decodeMs > 0 && decodeTokens > 0) {
+    const rate = decodeTokens / (decodeMs / 1000)
+    if (Number.isFinite(rate) && rate >= 0) tokPerSec = Math.round(rate * 10) / 10
+  }
+
+  const input = amount(tokens.uncachedInputTokens)
+  const output = amount(tokens.outputTokens)
+  const cacheRead = amount(tokens.cacheReadTokens)
+  const cacheWrite = amount(tokens.cacheWriteTokens)
+  const total = input + output + cacheRead + cacheWrite
+  return {
+    usage: total > 0 ? { input, output, total, cacheRead, cacheWrite } : null,
+    turns,
+    steps,
+    tokPerSec,
+  }
 }

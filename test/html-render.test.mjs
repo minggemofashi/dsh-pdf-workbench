@@ -53,6 +53,20 @@ function lastScriptOf(html) {
 }
 
 /**
+ * The fixed interaction bridge among a document's scripts. Since renderer 24
+ * a bridge document also ships the independent geometry-only inner-scroll
+ * reporter after it, so "last script" no longer names the bridge.
+ * @param {string} html - complete document.
+ * @returns {string} the bridge script body, or '' when the document has none.
+ */
+function bridgeScriptOf(html) {
+  for (const match of html.matchAll(/<script>\n([\s\S]*?)<\/script>/gu)) {
+    if (match[1].includes("'pdfdesk:open-address'")) return match[1]
+  }
+  return ''
+}
+
+/**
  * The first CSS block whose header matches, braces balanced.
  * @param {string} css - stylesheet text.
  * @param {string} header - opening text, e.g. `@media print {`.
@@ -2100,7 +2114,7 @@ try {
   ok('a note document without the bridge renders no card button',
     !article(noBridgeNote).includes('pdfdesk-act') && !noBridgeNote.includes('pdfdesk:act'))
   ok('the fixed bridge looks for the card container as well as the box',
-    lastScriptOf(noteActHtml).includes("'.pdfdesk-box, .pdfdesk-co'"))
+    bridgeScriptOf(noteActHtml).includes("'.pdfdesk-box, .pdfdesk-co'"))
   ok('the card reports its own padding to the buttons in its title row',
     /\.pdfdesk-doc \.pdfdesk-co \{[^}]*position: relative;[^}]*--co-pad-y: 12px; --co-pad-x: 8px; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co--example, \.pdfdesk-doc \.pdfdesk-co--proof,[^}]*--co-pad-y: 0px; --co-pad-x: 0px; \}/u.test(styleText)
@@ -2645,22 +2659,15 @@ try {
   const solveButton = '<button type="button" class="pdfdesk-act"'
     + ' data-pdfdesk-action="exercise-solve" data-pdfdesk-address="thm-exr-3.1"'
     + ' data-pdfdesk-text="习题" title="生成解答" aria-label="生成解答">' + SOLVE_ICON + '</button>'
-  ok('a linked exercise card carries one 生成解答 circle in its title row',
-    askBody.includes('<p class="pdfdesk-co-title">习题一 · 第 8 页</p>\n<span class="pdfdesk-act-group">'
-      + solveButton + '</span>'), askBody)
-  ok('the circle names 生成解答 and wears the spark, never the old chat icon',
-    askBody.includes('title="生成解答" aria-label="生成解答"')
-    && askBody.includes(SOLVE_ICON) && !askBody.includes('去习题会话生成')
-    && !askBody.includes('M4 5h13a2 2 0 0 1 2 2v6'), askBody)
-  ok('the circle comes after the title and before the card body, under the card action',
-    askBody.indexOf('data-pdfdesk-action="exercise-solve"') > askBody.indexOf('</p>')
-    && askBody.indexOf('data-pdfdesk-action="exercise-solve"') < askBody.indexOf('待写')
-    && askBody.includes('<div class="pdfdesk-co pdfdesk-co--exercise" id="addr-thm-exr-3.1"'
+  ok('a linked exercise card (HTML already exists) carries no 生成解答 circle',
+    !askBody.includes('data-pdfdesk-action="exercise-solve"')
+    && !askBody.includes('title="生成解答"')
+    && !askBody.includes(SOLVE_ICON), askBody)
+  ok('a linked exercise card is the whole-card open control, with no extra entry pair or reload circle',
+    askBody.includes('<div class="pdfdesk-co pdfdesk-co--exercise" id="addr-thm-exr-3.1"'
       + ' data-pdfdesk-address="thm-exr-3.1" data-pdfdesk-action="open-exercise"'
-      + ' data-pdfdesk-link="第三章习题3">\n<p class="pdfdesk-co-title">习题一 · 第 8 页</p>'), askBody)
-  ok('the only markup a linked card gains is the circle span: the entry pair still follows it',
-    askBody.includes('</span><span class="pdfdesk-act-group">')
-    && (askBody.match(/class="pdfdesk-act"/gu) ?? []).length === 3, askBody)
+      + ' data-pdfdesk-link="第三章习题3">\n<p class="pdfdesk-co-title">习题一 · 第 8 页</p>')
+    && (askBody.match(/class="pdfdesk-act"/gu) ?? []).length === 0, askBody)
   const unlinkedAsk = await renderMarkdownFragment(askSource, {
     actions: true,
     callouts: [{ ...linkedDescriptor, link: '' }],
@@ -2735,7 +2742,7 @@ try {
     actions: true,
     callouts: [{
       address: 'thm-exr-3.1',
-      link: '第三章习题3',
+      link: '',
       anchorId: true,
       block: '',
       label: '习题三',
@@ -3284,7 +3291,7 @@ try {
     scaffoldHtml.includes('.pdfdesk-scaffold-fold > summary::before,\n  .pdfdesk-doc .pdfdesk-scaffold-proof > summary::before { content: none; }')
     && scaffoldHtml.includes('document.querySelectorAll(\'details\')'))
   ok('the break-down region ships no script of its own',
-    (scaffoldHtml.match(/<script>/gu) ?? []).length === 2)
+    (scaffoldHtml.match(/<script>/gu) ?? []).length === 3)
 
   // ---- iframe bridge (N6b-3) ----------------------------------------------
   // The bridge is the page half of the cross-document link: a card/section click
@@ -3309,16 +3316,16 @@ try {
     headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
     bridge: true,
   })
-  const bridgeScript = lastScriptOf(bridgedHtml)
-  ok('bridge:true ships the print helper and the fixed bridge as the only two scripts',
-    (bridgedHtml.match(/<script>/gu) ?? []).length === 2
-    && (bridgedHtml.match(/<\/script>/gu) ?? []).length === 2
+  const bridgeScript = bridgeScriptOf(bridgedHtml)
+  ok('bridge:true ships the print helper, fixed bridge and independent inner-scroll reporter as the only three scripts',
+    (bridgedHtml.match(/<script>/gu) ?? []).length === 3
+    && (bridgedHtml.match(/<\/script>/gu) ?? []).length === 3
     && bridgedHtml.indexOf("addEventListener('beforeprint'") < bridgedHtml.indexOf("'pdfdesk:open-address'"))
   ok('without bridge the document keeps its single print script',
     (html.match(/<script>/gu) ?? []).length === 1
     && !html.includes('pdfdesk:open-address') && !html.includes('pdfdesk:focus-address'))
   ok('the bridge is the same fixed text in every document that asks for it',
-    bridgeScript === lastScriptOf(await renderMarkdownHtml('## 别的\n\n正文', { title: '别的', bridge: true })))
+    bridgeScript === bridgeScriptOf(await renderMarkdownHtml('## 别的\n\n正文', { title: '别的', bridge: true })))
   ok('the bridge declares the one message protocol and the P4 address rule',
     bridgeScript.includes("'pdfdesk:open-address'") && bridgeScript.includes("'pdfdesk:focus-address'")
     && bridgeScript.includes("'pdfdesk:act'") && bridgeScript.includes("'[data-pdfdesk-action]'")
@@ -3846,7 +3853,7 @@ try {
     ok('a passage outside any addressed element reports an empty address',
       plainHarness.posted.length === 1 && plainHarness.posted[0].address === '', plainHarness.posted)
     ok('the selection report adds no script tag and no second listener set',
-      (bridgedHtml.match(/<script>/gu) ?? []).length === 2
+      (bridgedHtml.match(/<script>/gu) ?? []).length === 3
       && (bridgedHtml.match(/pdfdesk:selection/gu) ?? []).length === 1,
       (bridgedHtml.match(/pdfdesk:selection/gu) ?? []).length)
 
@@ -3943,6 +3950,7 @@ try {
     // production, on a real library note rather than a synthetic one.
     const noteCalloutCount = (noteBody.match(/class="pdfdesk-co /gu) ?? []).length
     const noteFamilyCards = (noteBody.match(/class="pdfdesk-co pdfdesk-co--(?:theorem|definition|lemma|corollary|proposition|axiom|example)(?: pdfdesk-co--details)?"/gu) ?? []).length
+    const noteDefinitionCards = (noteBody.match(/class="pdfdesk-co pdfdesk-co--definition(?: pdfdesk-co--details)?"/gu) ?? []).length
     const noteAsPage = await renderMarkdownHtml(text, {
       title: '库内笔记页',
       assetDir: dirname(library.note),
@@ -3953,9 +3961,10 @@ try {
       bridge: true,
     })
     const notePageButtons = (article(noteAsPage).match(/class="pdfdesk-act"/gu) ?? []).length
-    ok('library note as a note page: two buttons per addressed entry row',
-      notePageButtons === noteFamilyCards * 2, { noteFamilyCards, notePageButtons })
-    console.log(`INFO  library note page: ${noteCalloutCount} cards, ${noteFamilyCards} theorem-family, ${notePageButtons} action buttons`)
+    ok('library note as a note page: two buttons per addressed entry row except a definition (check only)',
+      noteDefinitionCards > 0 && notePageButtons === noteFamilyCards * 2 - noteDefinitionCards,
+      { noteFamilyCards, noteDefinitionCards, notePageButtons })
+    console.log(`INFO  library note page: ${noteCalloutCount} cards, ${noteFamilyCards} theorem-family (${noteDefinitionCards} definition), ${notePageButtons} action buttons`)
     console.log(`INFO  library note: ${library.note} (${text.length} B → ${Buffer.byteLength(rendered)} B)`)
   } else {
     console.log('INFO  library note sample: not available on this machine')
@@ -4456,7 +4465,7 @@ async function findExerciseSamples() {
     },
     text: '仍然用当前 OCR 生成笔记',
   })
-  const allowBridge = bridgeHarness(lastScriptOf(twoActionsHtml), {})
+  const allowBridge = bridgeHarness(bridgeScriptOf(twoActionsHtml), {})
   allowBridge.click(allowButton)
   ok('the allow-ocr page action posts without an address or a page list',
     allowBridge.posted.length === 1 && allowBridge.posted[0].action === 'allow-ocr'
@@ -4488,7 +4497,7 @@ async function findExerciseSamples() {
     text: '重新识别第 39 页',
   })
   busyButton.disabled = true
-  const busyBridge = bridgeHarness(lastScriptOf(busyHtml), {})
+  const busyBridge = bridgeHarness(bridgeScriptOf(busyHtml), {})
   busyBridge.click(busyButton)
   ok('a Host-rendered busy button posts nothing',
     busyBridge.posted.length === 0, busyBridge.posted)
@@ -4506,7 +4515,7 @@ async function findExerciseSamples() {
     },
     text: '重新识别第 39 页',
   })
-  const pageBridge = bridgeHarness(lastScriptOf(pageActionHtml), {})
+  const pageBridge = bridgeHarness(bridgeScriptOf(pageActionHtml), {})
   pageBridge.click(pageButton)
   ok('a page action reports the pages it names, with no address',
     pageBridge.posted.length === 1 && pageBridge.posted[0].action === 're-ocr'
