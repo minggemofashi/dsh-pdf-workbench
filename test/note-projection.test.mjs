@@ -1366,7 +1366,7 @@ same('a fully pruned polished notebook has no TOC',
   const groupRows = grouped.markdown.split('> [!习题] 习题四').length - 1
   same('a covered group prints one row for all its problems', groupRows, 1)
   ok('the row names the group and its first problem\'s page',
-    grouped.markdown.includes('> [!习题] 习题四 · 第 7 页\n> 打开《习题四 解答》'), grouped.markdown)
+    grouped.markdown.includes('> [!习题] 习题四 · 第 7 页\n> 本节有 7 道习题 · 打开《习题四 解答》'), grouped.markdown)
   ok('no covered problem prints its own entry or its exercise body',
     !grouped.markdown.includes('> [!解] 习题 1')
     && !grouped.markdown.includes('被覆盖题正文'), grouped.markdown)
@@ -1578,7 +1578,7 @@ same('a fully pruned polished notebook has no TOC',
     }],
   })
   ok('a covered run keeps the product link row and no 待写 group row',
-    coveredRun.markdown.includes('> [!习题] 习题一 · 第 1 页\n> 打开《习题一 解答》')
+    coveredRun.markdown.includes('> [!习题] 习题一 · 第 1 页\n> 本节有 10 道习题 · 打开《习题一 解答》')
     && !coveredRun.markdown.includes('> [!习题] 习题一\n> 待写'), coveredRun.markdown)
   same('the covered run is one row, and the other section keeps its group row',
     coveredRun.markdown.split('> [!习题]').length - 1, 2)

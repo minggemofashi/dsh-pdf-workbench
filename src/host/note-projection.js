@@ -3543,13 +3543,14 @@ function renderProofCards(proof, index, layout, view, output, hidden) {
  * The descriptor's `link` is what makes the whole card the control that opens
  * the produced page (`html-render.js` adds the bridge attributes), so the body
  * needs no link of its own and the renderer's self-link pass never sees it.
- * @param {{ label: string, page: number }} group - the exercise plan's group.
+ * @param {{ label: string, page: number, addresses: string[] }} group - the exercise plan's group.
  * @returns {string} the callout Markdown.
  */
 function exerciseGroupMarkdown(group) {
+  const count = Array.isArray(group.addresses) ? group.addresses.length : 0
   return [
     `> [!${EXERCISE_GROUP_KIND}] ${headlineOf(group.label, group.page, false)}`,
-    quoteLine(`打开《${group.label} 解答》`),
+    quoteLine(`本节有 ${count} 道习题 · 打开《${group.label} 解答》`),
   ].join('\n')
 }
 
@@ -3570,40 +3571,16 @@ function keepsExerciseReaderBlock(block) {
 }
 
 /**
- * Whether one problem's auto-created exercise card is the link for this product.
- * @param {object} block - a stored block.
- * @param {string} stem - the exercise product stem.
- * @returns {boolean} true for the linked exercise block of this product.
- */
-function isExerciseProductBlock(block, stem) {
-  return blockTypeOf(block) === 'exercise' && blockLinkOf(block) === stem
-}
-
-/**
- * Whether every problem of a covered group already carries its linked card.
- * Only then does the page switch from the legacy one-row group card to one
- * card per problem; an older notebook without those blocks keeps its old row.
- * @param {{ stem: string, addresses: string[] }} group - the exercise plan's group.
- * @param {object} layout - grouped cards.
- * @returns {boolean} true when the per-problem cards are ready.
- */
-function exerciseCardsReady(group, layout) {
-  if (!Array.isArray(group.addresses) || group.addresses.length === 0) return false
-  return group.addresses.every(address => (layout.theorem.get(address) ?? []).some(card => (
-    orderedBlocks(card).some(block => isExerciseProductBlock(block, group.stem))
-  )))
-}
-
-/**
  * Render one covered 习题 node: the group's one row, then the reader's own
  * blocks at this address.
  *
- * The row is emitted once per product, at the first covered problem the
- * document walk reaches; the group's other problems render nothing of their own
- * (no skeleton row, no `exercise` card, no TOC entry, no invisible anchor) and
- * keep only the cards the reader wrote on them. The row's descriptor carries
+ * The summary row is emitted once per product, at the first covered problem the
+ * document walk reaches, regardless of old per-problem exercise blocks already
+ * stored in the notebook. The group's other problems render nothing of their
+ * own (no skeleton row, no `exercise` card, no TOC entry, no invisible anchor)
+ * and keep only the cards the reader wrote on them. The row's descriptor carries
  * `anchorId: false` so `html-render.js` draws no 按例子的证明 / 生成习题 buttons;
- * the row is the control that opens the product, not an 条目.
+ * the row is the control that opens the product, not a 条目.
  * @param {object} node - a theorem node whose address a product covers.
  * @param {object} group - the product covering it.
  * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} plan - the exercise plan, or null.
@@ -3616,13 +3593,7 @@ function exerciseCardsReady(group, layout) {
  */
 function renderExerciseNode(node, group, plan, index, layout, view, output, hidden) {
   const chunks = []
-  // 2026-12-17: once an exercise HTML exists, every problem has its own linked
-  // `exercise` block (written by exercise-note-cards.js). In that state the
-  // group row is replaced by one card per problem: its title, the product link
-  // and the reader's own blocks; the normal whole-card action opens the page at
-  // this address. Legacy notebooks without those blocks keep the group row.
-  const expanded = exerciseCardsReady(group, layout)
-  if (!expanded && plan !== null && !plan.emitted.has(group.stem)) {
+  if (plan !== null && !plan.emitted.has(group.stem)) {
     plan.emitted.add(group.stem)
     chunks.push(exerciseGroupMarkdown(group))
     if (output !== null) {
@@ -3644,27 +3615,7 @@ function renderExerciseNode(node, group, plan, index, layout, view, output, hidd
   if (theoremEntry !== null) {
     for (const card of layout.theorem.get(node.theorem.id) ?? []) {
       const context = contextOf(card, theoremEntry, view)
-      if (!expanded) {
-        chunks.push(...cardCallouts(card, context, view, output, hidden, keepsExerciseReaderBlock))
-        continue
-      }
-      const before = output === null ? 0 : output.callouts.length
-      chunks.push(...cardCallouts(
-        card, context, view, output, hidden,
-        block => (isExerciseProductBlock(block, group.stem) ? true : keepsExerciseReaderBlock(block)),
-        true,
-      ))
-      if (output !== null) {
-        for (const item of output.callouts.slice(before)) {
-          if (item.link === '') continue
-          const block = orderedBlocks(card).find(candidate => blockIdOf(candidate) === item.block)
-          const label = oneLine(isRecord(block) ? block.title : '') || LINK_TITLE
-          output.toc.push({ kind: 'card', label, anchor: `${ADDRESS_ANCHOR_PREFIX}${node.theorem.id}` })
-          // The linked problem card has no block-level 隐藏 control (and thus
-          // no stray eye in the footer); its block stays stored for sync.
-          item.block = ''
-        }
-      }
+      chunks.push(...cardCallouts(card, context, view, output, hidden, keepsExerciseReaderBlock))
     }
   }
   if (node.proof !== null) chunks.push(...renderProofCards(node.proof, index, layout, view, output, hidden))
@@ -4082,11 +4033,15 @@ function coverSectionOf(entry, address, sections, exerciseSections) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object[]} sections - ordered source sections.
  * @param {Map<string, { anchor: string, address: string, label: string }>} sectionMeta - rendered slugs.
+ * @param {{ byAddress: Map<string, object>, groups: object[] } | null} [exercises] - the exercise plan, or null.
  * @returns {{ totalCards: number, sections: Array<{ number: string, title: string, count: number, anchor: string }>,
  *   keywords: string[], formula: { tex: string, name: string, source: string } | null }} the cover data.
  */
-function chapterCoverOf(cards, index, sections, sectionMeta) {
+function chapterCoverOf(cards, index, sections, sectionMeta, exercises = null) {
   const exerciseSections = exerciseSectionIdsOf(index.theorems, sections)
+  const coveredExercise = exercises !== null && exercises.byAddress instanceof Map
+    ? exercises.byAddress
+    : new Map()
   const counts = new Map()
   let totalCards = 0
   for (const card of cards) {
@@ -4097,9 +4052,21 @@ function chapterCoverOf(cards, index, sections, sectionMeta) {
     // must not be counted as a card either. Unknown cards do render (under
     // 未归类), so they count toward the chapter total.
     if (entry !== null && NO_CARD_FAMILIES.has(entry.family)) continue
+    // Old auto-created per-problem exercise cards stay in the notebook, but
+    // the page now has one summary card per exercise group instead.
+    if (coveredExercise.has(address)) continue
     totalCards += 1
     if (entry === null) continue
     const section = coverSectionOf(entry, address, sections, exerciseSections)
+    const id = section === null ? '' : trimOf(section.id)
+    if (id !== '') counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  for (const group of exercises !== null && Array.isArray(exercises.groups) ? exercises.groups : []) {
+    const first = trimOf(group.first)
+    const entry = entryOf(index, first)
+    if (entry === null) continue
+    totalCards += 1
+    const section = coverSectionOf(entry, first, sections, exerciseSections)
     const id = section === null ? '' : trimOf(section.id)
     if (id !== '') counts.set(id, (counts.get(id) ?? 0) + 1)
   }
@@ -4340,7 +4307,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   // uses section starts (see {@link effectiveSectionsOf}).
   const sections = effectiveSectionsOf(index.theorems, orderedSections.map(item => item.section))
   const sectionMeta = sectionMetadataOf(sections, index)
-  const cover = chapterCoverOf(cards, index, sections, sectionMeta)
+  const cover = chapterCoverOf(cards, index, sections, sectionMeta, exercises)
 
   const { nodes } = buildNodes(index, layout, exercises.byAddress, skeleton)
   const owned = sectionAddresses(index, sections)

@@ -36,7 +36,6 @@ import { NOTE_RELOAD_BODY_MAX_BYTES, reloadNoteCard } from '../note-card-reload.
 import { cancelNoteTask, describeNoteCardErrors, NOTE_LOCATE_HINT_CHARS, NOTE_LOCATE_TEXT_CHARS, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, readNoteTaskForReview, startNoteTask } from '../note-task.js'
 import { NOTE_REVIEW_QUESTION_CHARS, reviewNoteTask } from '../note-review.js'
 import { createExerciseScaffoldService } from '../exercise-scaffold-task.js'
-import { syncExerciseNoteCards } from '../exercise-note-cards.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -653,16 +652,6 @@ export function createNoteRoutes(context) {
     })
     await writeTextAtomic(join(input.dir, addressesNameOf(mdName)), `${JSON.stringify(addresses, null, 2)}\n`)
     const ready = await materializeExerciseHtml({ dir: input.dir, stem: input.stem, library: input.library, match: input.match })
-    if (ready) {
-      await syncExerciseNoteCards({
-        library: input.library,
-        book: input.book,
-        code: input.code,
-        source: null,
-        stem: input.stem,
-        group: input.group,
-      }).catch(() => {})
-    }
     return ready
   }
 
@@ -1641,18 +1630,11 @@ export function createNoteRoutes(context) {
             ? prepared.source
             : await readSource(library, match.book.id, match.chapter.code)
           const exercises = await exerciseProductsOf(library, match)
-          // 2026-12-17: an exercise HTML page is the ready signal for its
-          // per-question note cards. Sync before projecting so the first open
-          // already shows them; failures here must not take the note page down.
-          const synced = await syncExerciseNoteCards({
-            library,
-            book: match.book.id,
-            code: match.chapter.code,
-            source,
-            notebook: notebookRead,
-            products: exercises,
-          }).catch(() => ({ notebook: notebookRead, changed: false }))
-          const notebook = synced.notebook
+          // Reading the note page must not mutate the chapter notebook. A
+          // produced exercise group is projected as one summary row from the
+          // existing exercise plan; old per-problem exercise blocks stay stored
+          // but are ignored by the projection.
+          const notebook = notebookRead
           const projected = projectNoteDocument(notebook, source, {
             view,
             exercises,
@@ -2179,14 +2161,6 @@ export function createNoteRoutes(context) {
           // The screen page lands with the page itself, so a reader (or a
           // backup) finds `<stem>.html` the moment the group is ensured.
           await materializeExerciseHtml({ dir, stem, library: target.library, match: target.match })
-          await syncExerciseNoteCards({
-            library: target.library,
-            book,
-            code,
-            source: null,
-            stem,
-            group: target.group,
-          }).catch(() => {})
           sendJson(response, 200, {
             ok: true,
             stem,

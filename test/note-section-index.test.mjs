@@ -10,8 +10,9 @@
  * §6.2 already owned 定理 6.1 and all 11 习题二 cards. This file freezes:
  *   - the corrected effective starts (s-6.2 → p5) from `effectiveSectionsOf`;
  *   - that p5's records move together and §6.3's own records stay in §6.3;
- *   - that the exercise map / exercise plan (`exerciseCardsReady`'s input) is
- *     unchanged — all 11 习题二 cards stay under §6.2, never under §6.1;
+ *   - that the exercise map / exercise plan is unchanged — the 习题二 group
+ *     stays under §6.2, never under §6.1, and its old per-problem cards
+ *     collapse into one summary card;
  *   - that a normal chapter keeps its stored section pages and placement.
  *
  * Pure Node: no file, no clock, no DOM.
@@ -114,7 +115,7 @@ function guideCard(address, name) {
   }
 }
 
-/** One stored linked exercise card, the shape exercise-note-cards.js writes. */
+/** One legacy stored linked exercise card, the shape old auto-sync wrote. */
 function exerciseCard(n) {
   const address = `thm-exr-${n}`
   return {
@@ -226,11 +227,12 @@ function sectionBlock(markdown, headingPrefix) {
     s62.includes('证明（例 6.1）') && s62.includes('定理 6.1') && s62.includes('例 6.2'), s62)
   ok('§6.3 keeps only its own records',
     s63.includes('定理 6.6') && !s63.includes('定义 6.2') && !s63.includes('定理 6.1'), s63)
-  ok('all 11 习题二 cards print inside §6.2',
-    Array.from({ length: 11 }, (_, index) => index + 1)
-      .every(n => s62.includes(`习题二 · 第 ${n} 题`)), s62)
-  ok('no 习题二 card prints under §6.1',
-    !s61.includes('习题二 · 第 1 题') && !s61.includes('打开《习题二 解答》'), s61)
+  ok('the 11 old per-problem cards collapse into one 习题二 summary inside §6.2',
+    s62.includes('> [!习题] 习题二 · 第 16 页\n> 本节有 11 道习题 · 打开《习题二 解答》')
+    && !s62.includes('习题二 · 第 1 题') && !s62.includes('习题二 · 第 11 题'), s62)
+  ok('no 习题二 summary or old problem card prints under §6.1',
+    !s61.includes('习题二 · 第 16 页') && !s61.includes('打开《习题二 解答》')
+    && !s61.includes('习题二 · 第 1 题'), s61)
 
   // Order inside §6.2: p5 statements, their proof, then the p6 theorem; the
   // exercise cards close the section after 例 6.7 (exercises always sort last).
@@ -238,36 +240,40 @@ function sectionBlock(markdown, headingPrefix) {
   ok('§6.2 order is 定义 6.2 → 例 6.1 → proof → 定理 6.1 → 例 6.2 → 例 6.7 → 习题二',
     at('定义 6.2') < at('例 6.1') && at('例 6.1') < at('证明（例 6.1）')
     && at('证明（例 6.1）') < at('定理 6.1') && at('定理 6.1') < at('例 6.2')
-    && at('例 6.2') < at('例 6.7') && at('例 6.7') < at('习题二 · 第 1 题'), s62)
+    && at('例 6.2') < at('例 6.7') && at('例 6.7') < at('习题二 · 第 16 页'), s62)
 
-  same('the cover counts follow the corrected placement (4 / 19 / 1)',
+  same('the cover counts follow the corrected placement and count the exercise group once (4 / 9 / 1)',
     projected.cover.sections.map(section => [section.number, section.count]),
-    [['6.1', 4], ['6.2', 19], ['6.3', 1]])
-  same('the cover still totals every card once', projected.cover.totalCards, 24)
+    [['6.1', 4], ['6.2', 9], ['6.3', 1]])
+  same('the cover totals the 13 guide cards plus one exercise summary', projected.cover.totalCards, 14)
 
   // The exercise map must not move: all 11 problems are 习题二 of §6.2 both from
   // the stored section starts and from the effective ones. That map is what
-  // `exerciseGroupsOf` and `exerciseCardsReady` consume, so the per-problem
-  // linked cards above are the very same expanded plan as before.
+  // `exerciseGroupsOf` and the projection plan consume.
   const expected = Object.fromEntries(Array.from({ length: 11 }, (_, index) => [`thm-exr-${index + 1}`, 's-6.2']))
   same('exerciseSectionIdsOf maps all 11 习题二 problems to s-6.2',
     Object.fromEntries(exerciseSectionIdsOf(source.theorems, source.sections)), expected)
   same('effective starts do not change the exercise mapping',
     Object.fromEntries(exerciseSectionIdsOf(source.theorems, effective)), expected)
-  same('the 11 per-problem descriptors carry the product link under §6.2',
-    projected.callouts.filter(item => item.address.startsWith('thm-exr-') && item.link === STEM).length, 11)
+  same('only the one group descriptor carries the product link under §6.2',
+    projected.callouts.filter(item => item.address.startsWith('thm-exr-') && item.link === STEM)
+      .map(item => [item.address, item.label, item.exercises.length]),
+    [['thm-exr-1', '习题二', 11]])
   same('no §6.1 descriptor owns an 习题 address',
     projected.callouts.slice(0, projected.callouts.findIndex(item => item.address === 'thm-def-6.2'))
       .filter(item => item.address.startsWith('thm-exr-')).map(item => item.address), [])
-  // The legacy fallback (no linked exercise blocks) still prints one 习题二 row
-  // in §6.2 and none in §6.1.
+  // A notebook without old linked exercise blocks gets the same derived summary.
   const legacy = c06LikeNotebook()
   legacy.cards = legacy.cards.filter(card => card.kind !== 'exercise')
   const legacyProjection = projectNoteDocument(legacy, source, { view: 'full', exercises })
-  ok('a legacy notebook keeps the single 习题二 group row inside §6.2',
-    sectionBlock(legacyProjection.markdown, '§6.2').includes('> [!习题] 习题二')
+  ok('a notebook without old linked blocks keeps the same single 习题二 summary inside §6.2',
+    sectionBlock(legacyProjection.markdown, '§6.2')
+      .includes('> [!习题] 习题二 · 第 16 页\n> 本节有 11 道习题 · 打开《习题二 解答》')
     && !sectionBlock(legacyProjection.markdown, '§6.1').includes('> [!习题] 习题二'),
     legacyProjection.markdown)
+  same('the old per-problem blocks and their absence yield the same cover counts and total',
+    [legacyProjection.cover.totalCards, legacyProjection.cover.sections.map(section => section.count)],
+    [projected.cover.totalCards, projected.cover.sections.map(section => section.count)])
   const legacySkeleton = projectNoteDocument({ cards: [] }, source, { view: 'full', exercises, skeleton: true })
   ok('the skeleton keeps the 习题二 row in §6.2 even before any card exists',
     sectionBlock(legacySkeleton.markdown, '§6.2').includes('> [!习题] 习题二')

@@ -273,3 +273,18 @@
   - 仓库外 `check-keys.mjs`（missing zh/en: none）、`check-deps.mjs`（declarations tracked: 9，forward references: none）exit 0；`host-test.mjs` exit 1，仍是既有的 Windows `EPERM: rename ...\.tmp -> 讲义.pdf`，栈只经过未改动的 `backup.js` 与 scratch 夹具，**该脚本不判通过**，不作为本单元回归。
 - 风险／未覆盖：① 旧卡是显示时只读补齐，直接读磁盘 notebook JSON 的其它消费者仍会看到旧半截正文，直到该卡经生成/重载/填补空卡等写路径保存；这是按确认选择的低风险策略；② 完整判断是归一化覆盖而非数学等价证明，模型改成等价但不同 TeX 写法或改写标点时，可能被权威原文整段替换，从而丢掉该卡的加粗版式；③ 旧式只有 `condition`/`conclusion` 字段、没有 `text` 的定义卡保持原样，不会自动改成原文卡；④ 不改段落定义发现：旧 `def-prose-*` 若 source 自己只有半截 statement，不会被本单元凭卡内文字反推扩容；⑤ 未做真实 DSH 重启手测，没有新的模型或 OCR 调用。
 - 给 CHANGELOG 的草稿：定义卡如果漏抄了后面的“如果…”等原文段落，现在显示时会直接按书中已提取的完整定义补齐，新生成或重载的卡也会在保存前补齐；已经完整抄录的卡片仍保留原有的加粗与分段。
+
+## T-20261218-31 · 习题入口统一为一张组摘要卡，停止读取/生成时自动写逐题卡
+
+- 用户可感知：一份已生成的习题不再把每道题铺成一张独立卡片；无论旧 notebook 里是否已有那些逐题 `exercise` 块，屏幕、预览和打印都只显示一张组摘要卡，例如「习题二 · 第 16 页 / 本节有 11 道习题 · 打开《习题二 解答》」。封面按组只计一张，目录只有一条习题入口；用户自己在覆盖题地址写下的答疑、卡点仍照常显示。
+- 入口：`src/host/note-projection.js` 的 `renderExerciseNode()` 不再按“每题已有链接块”自动展开，`exerciseGroupMarkdown()` 在正文加入题数（`group.addresses.length`）；删除只为自动展开服务的 `exerciseCardsReady()` / `isExerciseProductBlock()`。`chapterCoverOf()` 接收 exercise plan：跳过被产品覆盖的旧逐题卡，每个组计且只计一张汇总卡。`src/host/routes/notes.js` 移除 `GET /pdfdesk/note-html`、写习题页与 `solutions` 收尾的三处 `syncExerciseNoteCards()` 调用；`src/host/routes/artifacts.js` 移除 `artifact-html` 写成后的同步调用与导入。
+- 原因：习题 HTML 就绪时旧入口会自动为每题写一张 `exercise` 卡，投影再据此把一张组卡换成逐题卡；读取 `GET /note-html` 也因此会改写 notebook，打印前的一次读取就可能把卡片变多。自动逐题卡不再属于产品口径，投影必须始终从组计划派生一张汇总，读取必须保持只读。
+- 契约：无新路由、locale、存储键、sidecar、notebook schema 或客户端代码；旧逐题 `exercise` 块不迁移、不删除，继续保留在 notebook 文件中，只是投影忽略它们并保留同卡的用户 `qa`/`guide-gap` 等块。`src/host/exercise-note-cards.js` 暂留作无生产调用的旧实现（本单元未删除，后续可单独清理）；`exercises` 选项仍决定哪些组以摘要卡出现。封面计数语义有意调整：覆盖组取代逐题卡，每组计一张。
+- 验证：
+  - 重写 `node test/exercise-note-cards.test.mjs` → exit 0，**12 checks**：两个旧逐题链接卡只投影一张组摘要（标题+题数+产品链接），逐题标题不打印、旧 `exercise` 块仍在输入 notebook 且对象字节未变，`qa`/`guide-gap` 保留；目录一条入口且无逐题 anchor；封面只计指南卡+1 张摘要；即使没有存储卡也由组数据派生摘要；渲染 HTML（同一份供打印）只有一张 `pdfdesk-co--exercise`，带 `open-exercise` 链接且无逐题 `exercise-solve`；静态确认 notes/artifacts 路由不再引用自动同步。
+  - 更新 `node test/note-projection.test.mjs` → exit 0（343/343），覆盖组文案断言带题数；更新 `node test/note-section-index.test.mjs` → exit 0（36/36），11 张旧习题卡收成 §6.2 一张摘要、§6.1 无混入，封面 4/9/1 共 14、旧卡在/不在两种 notebook 计数与摘要一致；扩展 `node test/note-html.test.mjs` → exit 0（125/125），在习题 HTML 就绪（c05）后 `GET note-html` 前后 notebook 文件字节完全相同且页面仍为一张带题数摘要。
+  - 真实 c06 只读核验（不写用户数据、不提交原文/路径）：旧 notebook 28 张卡（17 张指南 + 11 张逐题 exercise），新投影 §6.2 只有一条 `> [!习题] 习题二 · 第 16 页 / 本节有 11 道习题 · 打开《习题二 解答》`、逐题标题 0 条、目录习题入口 1 条、封面总卡 18（6.1=12，6.2=6，6.3=0），输入 notebook 未改变。
+  - 全仓 `test/*.test.mjs`：**214/214 文件通过**，exit 0。
+  - 语法与契约：`node --check client.js`、`node --check index.js`、改动的三个 Host 文件 → exit 0；`node scripts/arch-snapshot.mjs` → `snapshot ok (routes=146 source=modules prefix=3 zh=1816 en=1816 localStorage=53 endpoints=124)`；`node scripts/check-routes.mjs` → `route modules ok (35 files, 37 context names)`；shelf-tree/client-modules/hook-bindings/shelf-actions/settings-tabs/events/figure-types/tools 架构测试均 exit 0；仓库外 `check-keys.mjs`、`check-deps.mjs` exit 0。未改客户端，不需重建 `client.js`。
+- 风险／未覆盖：① 旧自动逐题块留在 notebook 文件中，原始 API 仍可读到它们，未做数据迁移或清理；② 当前只保证自动逐题块被忽略，用户若在覆盖题地址手工写了普通 `exercise` 块也会被组摘要代替（用户自己的 `qa`/`guide-gap` 等保留）；③ 汇总文案用“本节有 N 道习题”，N 来自产品组覆盖的地址数，跨节异常组仍按组计划标题显示；④ `exercise-note-cards.js` 与旧同步函数暂留在仓库但无生产调用，独立删除/清理不在本单元；⑤ 未重启真实 DSH 或在浏览器里实际点“打印/生成解答”手测，只读核验了真实 c06 数据与单元/路由测试；没有模型或 OCR 调用。
+- 给 CHANGELOG 的草稿：生成过解答的习题在笔记里固定收成一张汇总卡（如“本节有 11 道习题 · 打开《习题二 解答》”），屏幕和打印一致，封面和目录也只算这一组一张；以前逐题写出的笔记仍保留，但阅读笔记不再改动它们，也不会再自动生成逐题卡片。

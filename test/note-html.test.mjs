@@ -1078,6 +1078,26 @@ async function noteHtml(harness, input = {}) {
     (body.match(/pdfdesk-co--exercise/gu) ?? []).length === 1 && !body.includes('待写'), body.slice(0, 900))
 }
 
+/* ----------- note-html stays read-only when exercise HTML is ready -- */
+{
+  const harness = makeHarness()
+  await writeFile(join(c05ArtifactDir, `${C05_STEM}.html`), '<!doctype html><html><body>习题五已就绪</body></html>', 'utf8')
+  const before = await readFile(notebookFile(library, 'book1', 'c05'), 'utf8')
+  const page = await noteHtml(harness, { query: '?book=book1&code=c05' })
+  const after = await readFile(notebookFile(library, 'book1', 'c05'), 'utf8')
+  const body = articleHtml(page.text)
+  ok('GET note-html with an HTML-ready exercise product does not rewrite the notebook',
+    page.statusCode === 200 && after === before, {
+      status: page.statusCode,
+      cardsBefore: JSON.parse(before).cards.map(item => [item.address, item.blocks.length]),
+      cardsAfter: JSON.parse(after).cards.map(item => [item.address, item.blocks.length]),
+    })
+  ok('the read-only page still shows the single group summary with its problem count',
+    body.includes('本节有 2 道习题 · 打开《习题五 解答》')
+    && (body.match(/pdfdesk-co--exercise/gu) ?? []).length === 1
+    && !body.includes('习题五 · 第 1 题'), body.slice(0, 1200))
+}
+
 /* ----------------------------------------------------------- bad input -- */
 {
   const harness = makeHarness()
