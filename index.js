@@ -52,6 +52,7 @@ import { migrateTranslationCache } from './src/host/translation-cache.js'
 import { createAddonService } from './src/host/addons.js'
 import { createExtensionRegistry } from './src/host/extensions.js'
 import { createOcrService, ocrSliceArgs, OCR_API_URL } from './src/host/ocr.js'
+import { createOcrVault } from './src/host/ocr-vault.js'
 import { loadCatalog } from './src/host/index-source.js'
 import { resolveChapter } from './src/host/artifacts.js'
 import { readNotebook } from './src/host/stores/notebook.js'
@@ -666,6 +667,10 @@ export async function apply(ctx, rawConfig) {
   // credential, and the browser asks before spending anything. The Host
   // resolves that credential through the same account the rest of DSH uses, so
   // this plugin stores no key of its own.
+  const ocrVault = createOcrVault({
+    run: (script, args) => toolOutput(script, args),
+    script: join(config.toolsDir, 'pdf_ocr_embed.py'),
+  })
   const ocr = createOcrService({
     authorize: async () => {
       const auth = ctx.get('deepseekAuth')
@@ -690,6 +695,7 @@ export async function apply(ctx, rawConfig) {
     // (2026-12-14): the PDF path can loop on a figure's labels until the output
     // cap, while the same page as a PNG came back whole.
     raster: (pdf, outDir, dpi) => runTool(join(config.toolsDir, 'pdf_raster.py'), [pdf, outDir, String(dpi)]),
+    vault: ocrVault,
   })
   /**
    * Which DeepSeek credential would pay for OCR, without reading it.
@@ -871,6 +877,7 @@ export async function apply(ctx, rawConfig) {
     shelves,
     addons,
     ocr,
+    ocrVault,
     ocrConfigured,
     // Routes that read or write a chapter's translation cache await the move
     // from the old global folder before doing so.

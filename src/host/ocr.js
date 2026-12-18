@@ -17,7 +17,7 @@
  *
  * @module dsh-pdf-workbench/ocr
  */
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -403,6 +403,92 @@ export async function loadOcr(libraryDir, book, code, pdf) {
 }
 
 /**
+ * Copy one verified embedded package into the disposable sidecar cache.
+ * The package's anchor already proved it belongs to this exact source PDF.
+ * @param {{ readVerified: Function }} vault - OCR package bridge.
+ * @param {string} libraryDir - library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {string} source - chapter PDF path.
+ * @param {{ size: number, mtimeMs: number, pages: number }} pdf - current identity.
+ * @returns {Promise<{ sidecar: object, markdown: string } | null>} the hydrated result.
+ */
+export async function hydrateOcrFromVault(vault, libraryDir, book, code, source, pdf) {
+  const found = await vault.readVerified(source, pdf)
+  if (found === null) return null
+  const sidecar = {
+    ...found.sidecar,
+    embedded: { format: 1, anchor: { bytes: found.anchor.bytes, sha256: found.anchor.sha256 } },
+  }
+  const paths = ocrPaths(libraryDir, book, code)
+  const markdown = formatOcrMarkdown(sidecar)
+  await writeOcr(paths, sidecar, markdown)
+  return { sidecar, markdown }
+}
+
+/**
+ * Append the OCR result to the PDF and refresh the cache identity to the new
+ * file stats. The returned sidecar is what every later read should use: its
+ * embedded marker prevents another migration write on a normal cache hit.
+ * @param {{ embed: Function }} vault - OCR package bridge.
+ * @param {string} libraryDir - library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {string} source - PDF path to extend.
+ * @param {object} sidecar - OCR result to store.
+ * @param {string} markdown - text view to keep in cache.
+ * @returns {Promise<object>} the updated sidecar.
+ */
+export async function embedOcrCopy(vault, libraryDir, book, code, source, sidecar, markdown) {
+  const written = await vault.embed(source, sidecar)
+  const info = await stat(source)
+  const updated = {
+    ...sidecar,
+    pdf: {
+      size: info.size,
+      mtimeMs: Math.round(info.mtimeMs),
+      pages: Number(sidecar.pdf?.pages ?? sidecar.pages.length),
+    },
+    embedded: { format: 1, anchor: { bytes: written.anchor.bytes, sha256: written.anchor.sha256 } },
+  }
+  await writeOcr(ocrPaths(libraryDir, book, code), updated, markdown)
+  return updated
+}
+
+/**
+ * OCR read priority for callers that own the PDF path and a vault bridge:
+ * fast sidecar → verified embedded package → migrate an older sidecar into
+ * the PDF for free. A failed migration never discards the working cache.
+ * @param {{ readVerified: Function, embed: Function } | null | undefined} vault - bridge, or null in legacy tests.
+ * @param {string} libraryDir - library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {string} source - chapter PDF path.
+ * @param {{ size: number, mtimeMs: number, pages: number }} pdf - current identity.
+ * @returns {Promise<{ existing: { sidecar: object, markdown: string } | null, warning: string }>} the result and any non-fatal embed warning.
+ */
+export async function loadOcrDurable(vault, libraryDir, book, code, source, pdf) {
+  const cached = await loadOcr(libraryDir, book, code, pdf)
+  const bridge = vault !== null && vault !== undefined ? vault : null
+  if (cached !== null) {
+    if (bridge === null || cached.sidecar.embedded?.format === 1) return { existing: cached, warning: '' }
+    try {
+      const updated = await embedOcrCopy(bridge, libraryDir, book, code, source, cached.sidecar, cached.markdown)
+      return { existing: { sidecar: updated, markdown: cached.markdown }, warning: '' }
+    } catch (error) {
+      return { existing: cached, warning: String(error && error.message ? error.message : error) }
+    }
+  }
+  if (bridge === null) return { existing: null, warning: '' }
+  try {
+    const hydrated = await hydrateOcrFromVault(bridge, libraryDir, book, code, source, pdf)
+    return { existing: hydrated, warning: '' }
+  } catch (error) {
+    return { existing: null, warning: String(error && error.message ? error.message : error) }
+  }
+}
+
+/**
  * Compose an abort signal that also fires after `ms`, without requiring
  * `AbortSignal.any` (the plugin runs on several Node majors).
  * @param {AbortSignal | undefined} parent - the caller's signal.
@@ -610,7 +696,8 @@ function normalizeOnlyPages(value, pages) {
  * started again (nothing partial was written).
  * @param {{ authorize: () => Promise<Record<string, string> | null>, fetchImpl?: typeof fetch,
  *   slice?: (source: string, from: number, to: number, out: string) => Promise<unknown>,
- *   raster?: (pdf: string, outDir: string, dpi: number) => Promise<unknown> }} deps - credential source and transport.
+ *   raster?: (pdf: string, outDir: string, dpi: number) => Promise<unknown>,
+ *   vault?: { readVerified: Function, embed: Function } | null }} deps - credential source and transport.
  *   `slice` is the Host's page-range tool, needed only when a chapter exceeds one batch.
  *   `raster` renders a one-page PDF as `p0001.png` in `outDir`, the image retry
  *   of a page a patch still got back truncated; without it no retry happens.
@@ -628,7 +715,7 @@ export function createOcrService(deps) {
    * @returns {object} the snapshot.
    */
   const snapshot = (job, extra = {}) => {
-    if (job === undefined) return { state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', ...extra }
+    if (job === undefined) return { state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', embedError: '', ...extra }
     return {
       state: job.state,
       done: job.done,
@@ -636,6 +723,7 @@ export function createOcrService(deps) {
       elapsedMs: job.elapsedMs,
       cny: job.cny,
       error: job.error,
+      embedError: job.embedError ?? '',
       ...extra,
     }
   }
@@ -671,20 +759,22 @@ export function createOcrService(deps) {
     const running = jobs.get(key)
     if (running !== undefined && running.state === 'running') return snapshot(running)
     const paths = ocrPaths(input.libraryDir, input.book, input.code)
+    const vault = deps.vault ?? null
     // A patch always reads the sidecar it is patching, and it is never answered
     // from a cache: the pages it names are exactly the ones that came back
     // truncated. No sidecar means there is nothing to patch — a full run is a
     // different (and much more expensive) request, so this refuses instead of
     // guessing.
     const only = normalizeOnlyPages(input.onlyPages, input.pages)
-    const base = only === null
+    const baseRead = only === null
       ? null
-      : await loadOcr(input.libraryDir, input.book, input.code, input.pdf)
+      : await loadOcrDurable(vault, input.libraryDir, input.book, input.code, input.source, input.pdf)
+    const base = baseRead?.existing ?? null
     if (only !== null && base === null) {
       throw new OcrError('no-sidecar', '这一章还没有可修补的 OCR 结果：先整章识别一次')
     }
     if (only === null && input.force !== true) {
-      const existing = await loadOcr(input.libraryDir, input.book, input.code, input.pdf)
+      const existing = (await loadOcrDurable(vault, input.libraryDir, input.book, input.code, input.source, input.pdf)).existing
       if (existing !== null) {
         const job = {
           state: 'done',
@@ -693,6 +783,7 @@ export function createOcrService(deps) {
           elapsedMs: existing.sidecar.job?.elapsedMs ?? 0,
           cny: existing.sidecar.cost?.cny ?? 0,
           error: '',
+          embedError: '',
           startedAt: Date.now(),
           controller: null,
           cancelled: false,
@@ -719,12 +810,16 @@ export function createOcrService(deps) {
       elapsedMs: 0,
       cny: 0,
       error: '',
+      embedError: '',
       startedAt: Date.now(),
       controller,
       cancelled: false,
     }
     jobs.set(key, job)
-    const mode = input.mode === OCR_PURPOSE_RICH ? OCR_PURPOSE_RICH : OCR_PURPOSE_TEXT
+    // New runs buy rich layout once: same price, slower, but it carries the
+    // block boxes needed to build a real searchable PDF later without paying
+    // for the same pages a second time. Plain mode stays for legacy callers.
+    const mode = input.mode === OCR_PURPOSE_TEXT ? OCR_PURPOSE_TEXT : OCR_PURPOSE_RICH
     // Ten pages a request: the API answers with all pages at once, so batching
     // is what turns "0/N until the end" into visible progress, and it keeps each
     // request far under the 180 s cap. A one-batch chapter uploads the file as-is.
@@ -858,7 +953,23 @@ export function createOcrService(deps) {
         // A recognition that comes back with no page at all is a failure, not an
         // empty chapter: keep the old text layer and say so.
         if (sidecar.pages.length === 0) throw new OcrError('empty-result', 'OCR 没有返回任何页面')
-        await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
+        const markdown = formatOcrMarkdown(sidecar)
+        // Save the paid result to the disposable cache first, so even a failed
+        // PDF append cannot make this run charge the pages again. A job is
+        // complete only after the same result also lives inside the PDF.
+        await writeOcr(paths, sidecar, markdown)
+        job.cny = sidecar.cost.cny
+        job.done = only === null ? sidecar.pages.length : planned
+        job.total = only === null ? sidecar.pages.length : planned
+        let finalSidecar = sidecar
+        if (vault !== null) {
+          try {
+            finalSidecar = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, sidecar, markdown)
+          } catch (error) {
+            job.embedError = String(error && error.message ? error.message : error)
+            throw new OcrError('embed-failed', `OCR 结果已保存，但写入 PDF 内嵌存档失败：${job.embedError}`)
+          }
+        }
         // 2026-12-14: a patch that still leaves a page flagged (`finish: 'length'`
         // even after the image retry) did not do its job. The merged sidecar is
         // already written (and a scanned chapter can still build notes from it,
@@ -867,17 +978,17 @@ export function createOcrService(deps) {
         if (only !== null) {
           const stillIncomplete = fresh.filter(page => page.finish !== 'stop').map(page => page.n)
           if (stillIncomplete.length > 0) {
-            job.cny = sidecar.cost.cny
+            job.cny = finalSidecar.cost.cny
             throw new OcrError('still-incomplete', `重新识别后第 ${stillIncomplete.join('、')} 页仍不完整（输出达到上限），已保留原识别结果；这一页的内容可能仍有缺失`)
           }
         }
         job.state = 'done'
         // A patch reports the pages it was asked to redo, not the chapter: the
         // progress a reader watches is this run's, and its bill is this run's.
-        job.done = only === null ? sidecar.pages.length : planned
-        job.total = only === null ? sidecar.pages.length : planned
-        job.elapsedMs = sidecar.job.elapsedMs
-        job.cny = sidecar.cost.cny
+        job.done = only === null ? finalSidecar.pages.length : planned
+        job.total = only === null ? finalSidecar.pages.length : planned
+        job.elapsedMs = finalSidecar.job.elapsedMs
+        job.cny = finalSidecar.cost.cny
         job.controller = null
       } catch (error) {
         // A timeout aborts only the composed clock, so the job's own signal is

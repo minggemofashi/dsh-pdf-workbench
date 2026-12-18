@@ -23,3 +23,17 @@
   - 截图（`.dsh-scratch/exercise-bank-dev/export-ui-*.png`）：1280/1600/1920 × 明暗 6 张，加 820 浅色与 760 深色窄宽度，共 8 张已人工查看；三档桌面宽度工具栏保持单行；窄宽度仍只有原有的两行响应式工具区，第三按钮留在原有按钮组内，无溢出重叠；深浅色正常。
 - 风险／未覆盖：① 未重启真实 DSH，未点真实 DSH 分栏 iframe 中的下载按钮；结果消息、Blob 下载、no-browser 提示的浏览器交互只做静态断言与独立页面夹具，真机手测待用户。② 仅教材题库（`kind:'bank'`）可走新路由；普通 Markdown 文章不提供该入口。③ 导出页与现有「打印全部」一致只显示完整答案，不导出拆解／同逻辑／按逻辑面板。④ 无浏览器或超时由既有 Chromium 导出返回可读错误；子页只在按钮 title／临时文案显示失败，不设额外横幅。
 - 给 CHANGELOG 的草稿：教材习题页多了一个「导出 PDF」按钮。它和查阅其它习题集一样，用本机浏览器生成紧凑、可搜索的 PDF，整份题目和解答一次带走；原有「打印全部」「打印本页」照旧。
+
+## T-20261218-13 · 已付费 OCR 追加内嵌进 PDF：清缓存/重新导入后不再重复调用
+
+- 用户可感知：OCR 成功后，结果除临时缓存外，还会写进该章 PDF 自带的附件 `pdfdesk-ocr.json`。页面、版式、书签和原有内容都不动；清掉 `.pdfdesk/cache/`、改书名/章名或重新导入同一份 PDF 后再检查 OCR，会直接读回已付费结果，不再次请求 OCR。已有的 `ocr.json`／`ocr.md` 在正常 OCR 检查或启动时免费迁入 PDF，不要求用户重新识别。新发起的 OCR 默认改为 rich layout（同价、较慢），一次保存文字及块坐标，后续做可搜索文字层不需二次购买。
+- 入口：`src/host/ocr-vault.js`（新包格式、锚验证、Python 桥）、`tools/pdf_ocr_embed.py`（读/追加内嵌附件）、`src/host/ocr.js`（`loadOcrDurable`／`hydrateOcrFromVault`／`embedOcrCopy`，`createOcrService` 在 API 成功后写 PDF 并刷新缓存身份；旧缓存命中时补写内嵌包；默认模式改 rich）、`src/host/routes/ocr.js`（status/accept/start 读取优先走 durable，写入失败保留错误态）、`index.js`（注入 vault）。
+- 原因：用户要求不浪费 OCR 费用；原结果只在可清空、且被迁移备份排除的 cache 里，按 PDF size+mtime 失效，重导入会把已付费页面再识别一次。用户已拍板接受追加写原 PDF、先内嵌复用旧纯文本、新 OCR 首次就用较慢的 rich layout。
+- 契约：新增 PDF 内嵌附件名 `pdfdesk-ocr.json`（`format:1,kind:'pdfdesk-ocr',anchor:{bytes,sha256},data`；`sha256` 绑定追加前原始 PDF 的完整字节前缀；后续更新保留同一锚）；OCR 缓存 sidecar 加法增加 `embedded:{format:1,anchor}`，version 仍为 1，旧读取器忽略；任务快照加法增加 `embedError`；无新路由、无 locale、无 package 依赖、无新客户端构建。
+- 写入边界：Python 工具先拒绝加密/带签名/只读 PDF；在源 PDF 同目录临时副本上 `embfile_add` + `saveIncr()`，验证原始字节前缀逐字节未变、页数不变、附件读回一致后才 `os.replace` 替换源文件。失败不改源文件；`embedOcrCopy` 在成功后才按新 stat 重写 sidecar。API 成功先写 cache，再写 PDF；写 PDF 失败时任务报 `embed-failed`（含已保存说明），下次 start 仍命中 cache、不再次计费。
+- 验证：
+  - `node test/ocr-vault.test.mjs` → 0，17 条：包格式/版本/锚拒绝；追加后 stat 身份刷新；普通命中不重写；删 cache 后读回；篡改源前缀拒绝；首跑只请求一次且 purpose=`rich_layout_recognition`；清缓存后再次 start 为 cached 且请求数仍 1；写 PDF 失败保留结果、下次不二次扣费。
+  - 既有 `test/ocr.test.mjs` 63、`ocr-route.test.mjs` 30、`ocr-prefix.test.mjs` 38，全仓 `test/*.test.mjs` → **206/206 文件通过**（新文件计入）；`node scripts/check-routes.mjs`、`arch-snapshot.mjs` 通过。
+  - 真实 Python/PyMuPDF 冒烟（仓库外 `.dsh-scratch/ocr-vault-smoke.mjs`，不联网）→ 0：样例两页 PDF 181628 → 182662 字节，原前缀保留，中文 rich 页文本/块框写入、更新后读回正确，锚稳定。`.dsh-scratch/ocr-e2e-smoke.mjs` 用假 OCR 传输跑真实 `createOcrService` + Python 工具 → 0：首跑 `calls=1`、`mode=rich_layout_recognition`、附件标记存在；删 cache 后 `cached:true` 且 `calls` 仍 1；旧 sidecar 迁移 `calls=0`、写入包且身份刷新。
+- 风险／未覆盖：① **未发真实 OCR 请求**，rich layout 返回的块框是否够逐行对齐、真实服务耗时/限额需下一片付费小样验证；② 目前只有 OCR 路由/服务读取链会主动从 PDF 补水；其它直接调用 `loadOcr` 的文本工具在缓存刚被清且尚未经过 OCR 检查时仍可能回到旧来源，不会触发重复计费，但尚未统一接入；③ 锚绑定完整原始字节前缀，任何非追加式的整 PDF 重存/优化会使旧包失效（安全拒绝，不误用）；页级内容指纹与整书/分章同步尚未做；④ 未生成隐藏文字层、未改索引/书签 UI；⑤ 加密/签名/只读三种拒绝分支只按工具代码审阅，未在真实加密/签名样本上实测；⑥ 未重启真实 DSH、未提交发布。
+- 给 CHANGELOG 的草稿：OCR 结果现在会保存进 PDF 本身。清理缓存或搬动书库后，插件直接读回已有识别结果，不再为同一批页面重复付费；已有的识别结果也会自动迁入，新识别一次获取文字和位置，为之后可搜索的 OCR PDF 做准备。
