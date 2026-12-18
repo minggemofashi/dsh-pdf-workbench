@@ -20,7 +20,8 @@ import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { NoteViewButton } from '../notes/view.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
 import { addQuestionToChat } from '../questions/inject.js'
-import { AddressChip, addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
+import { addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
+import { IndexDrawer } from './index-drawer.js'
 import { DiagPanel, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
@@ -3387,7 +3388,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 onClick: nextPage,
               }, '›')
             ),
-            h(AddressChip, {
+            h(IndexDrawer, {
               bookId: reader.bookId,
               code: reader.code,
               page: reader.page,
@@ -3400,18 +3401,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               // is ready its page count is unknown, and the page box's writer
               // would clamp a jump to page 1.
               enabled: reader.name === '' && reader.phase === 'ready',
-              // The page box's writer: it records reading history and lands the
-              // page, then calls setChapterPage(…, 'reader') in panel.js. The
-              // page may also hand in an address-aware writer: while the
-              // notebook tab is lit, the chip is still on screen but the PDF
-              // behind it is not, so a menu row must light the reader tab
-              // before it moves. Without one, the old writer stays.
-              onJump: row => {
+              // A search result names only a page. TOC rows also carry their
+              // row id/title; the drawer reports the target uniformly.
+              onJump: target => {
                 if (typeof props.onAddress === 'function') {
-                  props.onAddress(row)
+                  props.onAddress({ page: target.page, title: target.title ?? '' })
                   return
                 }
-                props.onPage(row.page)
+                props.onPage(target.page)
               },
             }),
             // 2026-12-14: the two note entries left this row for the tool row
@@ -3506,12 +3503,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               type: 'button', className: 'md-btn md-btn-small md-subbar-btn', 'aria-pressed': showBlocks ? 'true' : 'false',
               title: format('blocksHint'),
               onClick: () => setShowBlocks(value => !value),
-            }, format('blocksToggle')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small md-subbar-btn',
-              title: format('bookmarksHint'),
-              onClick: () => { void props.onBookmarks() },
-            }, format('bookmarksToggle')))),
+            }, format('blocksToggle')))),
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionTranslate') },
             // One translation entry: box reveal / whole-page cover / bilingual.
             // Picking the current one again turns it off; the rail's mask button

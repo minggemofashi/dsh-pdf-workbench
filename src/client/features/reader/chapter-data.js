@@ -65,6 +65,26 @@ import { request } from '../../shared/api.js'
     }
 
     /**
+     * Local full-text search over this chapter's existing text. The Host never
+     * calls a model or starts OCR from here; empty/too-short queries stay local.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} query - what the reader typed.
+     * @returns {Promise<{ source: 'ocr'|'native'|'none', pages: number, hits: { page: number, snippet: string }[] }>}
+     */
+    async function searchChapterText(bookId, code, query) {
+      const payload = await request('GET', `reader-search?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}&q=${encodeURIComponent(query)}`)
+      return {
+        source: payload?.source === 'ocr' ? 'ocr' : payload?.source === 'native' ? 'native' : 'none',
+        pages: Number(payload?.pages) || 0,
+        hits: Array.isArray(payload?.hits)
+          ? payload.hits.filter(row => Number.isInteger(Number(row?.page)) && Number(row.page) > 0 && typeof row?.snippet === 'string')
+            .map(row => ({ page: Number(row.page), snippet: row.snippet }))
+          : [],
+      }
+    }
+
+    /**
      * The chapter's attachment files as absolute host paths. A new conversation
      * gets them by address, so the model opens the PDFs and pictures the reader
      * already collected instead of asking where they are.
@@ -111,6 +131,7 @@ export {
   saveChapterBookmarks,
   loadSharedReadingPosition,
   saveSharedReadingPosition,
+  searchChapterText,
   loadChapterAttachmentPaths,
   loadChapterConcepts,
 }

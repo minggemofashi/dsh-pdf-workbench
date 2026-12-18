@@ -17,7 +17,8 @@ import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQue
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { addQuestionToChat } from '../questions/inject.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
-import { AddressChip, addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
+import { addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
+import { IndexDrawer } from './index-drawer.js'
 import { DiagPanel, FallbackMenu, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
@@ -2717,27 +2718,23 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           },
         }),
       ]
-      const addressGroup = [
-        h(AddressChip, {
-          bookId,
-          code,
-          page,
-          pages: chapterPages,
-          origin: 'side',
-          // A produced PDF draws its own pagination; the chapter source's
-          // pages name nothing there. A pane is the exception to the
-          // chapter's page: it owns its own page, so its jump uses the
-          // pane's existing writer instead of publishing the chapter's.
-          enabled: paneName === '',
-          onJump: row => {
-            if (paneMode) {
-              goPage(row.page)
-              return
-            }
-            setChapterPage(bookId, code, 'side', row.page)
-          },
-        }),
-      ]
+      const indexEntry = h(IndexDrawer, {
+        bookId,
+        code,
+        page,
+        pages: chapterPages,
+        origin: 'side',
+        // A produced PDF draws its own pagination; a pane owns its page and
+        // jumps through its existing local writer instead of publishing one.
+        enabled: paneName === '',
+        onJump: target => {
+          if (paneMode) {
+            goPage(target.page)
+            return
+          }
+          setChapterPage(bookId, code, 'side', target.page)
+        },
+      })
       // N2c/N4/N5: the chapter's notes job, its saved notebook and its review.
       // Only a chapter document has a source and a notebook: a produced PDF pane
       // (`paneName` names a file) has neither, so it shows no notes entries. A
@@ -2800,7 +2797,6 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         : null
       const groupContent = {
         question: questionGroup,
-        address: addressGroup,
         readerSectionRead: readGroup,
         readerSectionTranslate: translateGroup,
         undo: undoGroup,
@@ -2923,7 +2919,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             // and address chip used to unfold here and wrapped a narrow pane's
             // top row, so each is a title box now (boss 2026-12-11 15:2x).
             groupBox('question'),
-            groupBox('address'),
+            indexEntry,
             groupBox('readerSectionRead'),
             groupBox('readerSectionTranslate'),
             groupBox('undo'),

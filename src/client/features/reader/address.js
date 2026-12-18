@@ -757,5 +757,6 @@ export {
   addressAtPage,
   addressLabel,
   bookPageOf,
+  useChapterSource,
   AddressChip,
 }

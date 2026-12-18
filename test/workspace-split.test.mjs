@@ -1639,7 +1639,7 @@ ok('the corner chips are one 32x32 box pair, 8px apart', (() => {
 // itself (a `display: contents` group), so a pane shows one toolbar row instead
 // of a 标注 block and a 笔记 block; the hide action sits in the bar's own
 // bottom-right corner instead of floating over the preview.
-const groupKeys = ['question', 'address', 'readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView']
+const groupKeys = ['question', 'readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView']
 const topRowStart = sideText.indexOf("className: 'md-side-row md-side-row-top'")
 const annotRowStart = sideText.indexOf("className: 'md-side-row md-side-row-annot'")
 const topRowText = sideText.slice(topRowStart, annotRowStart)
@@ -1655,21 +1655,23 @@ ok('a split bar stacks its top and marking rows, with the notes in the marking r
   && (sideText.match(/className: 'md-side-row md-side-row-annot'/gu) ?? []).length === 1
   && !sideText.includes('md-side-row-notes')
   && !sideText.includes('md-side-notes-zone'), true)
-ok('the top row keeps paging, six boxes and the menu tail, with no inline jump',
+ok('the top row keeps paging, five boxes, the shared index entry and the menu tail, with no inline jump',
   topRowText.includes("className: 'md-side-pager'")
   && !topRowText.includes("className: 'md-question-jump'")
   && !topRowText.includes('h(AddressChip,')
+  && topRowText.includes('indexEntry,')
+  && sideText.includes('h(IndexDrawer, {')
   && topRowText.includes("className: 'md-side-gap'")
   && !topRowText.includes("title: format('sideHideToolbar')")
   && topRowText.includes("className: 'md-btn md-btn-small md-side-more'")
   && groupOrder.every((index, position) => index >= 0 && (position === 0 || index > groupOrder[position - 1]))
-  && (topRowText.match(/groupBox\('/gu) ?? []).length === 6
+  && (topRowText.match(/groupBox\('/gu) ?? []).length === 5
   && !topRowText.includes("groupBox('notes')")
   && /'aria-haspopup': 'true',\s*\n\s*'aria-expanded': openGroup === key \? 'true' : 'false'/u.test(sideText)
   && /\.md-side \.md-side-bar \.md-question-jump \{ min-width: 100px; max-width: 140px;/u.test(themeText), groupOrder)
 ok('the question box holds the old inline jump', (() => {
   const open = sideText.indexOf('const questionGroup = [')
-  const end = sideText.indexOf('const addressGroup = [')
+  const end = sideText.indexOf('const indexEntry = h(IndexDrawer, {')
   const group = sideText.slice(open, end)
   return open >= 0 && end > open
     && group.includes('h(KitSelect,')
@@ -1677,15 +1679,15 @@ ok('the question box holds the old inline jump', (() => {
     && group.includes("format('questionJumpEmpty')")
     && group.includes('questionsRef.current.find')
 })(), true)
-ok('the theorem box holds the old inline address chip', (() => {
-  const open = sideText.indexOf('const addressGroup = [')
+ok('the index entry replaces the old theorem box and keeps the side/pane jump writers', (() => {
+  const open = sideText.indexOf('const indexEntry = h(IndexDrawer, {')
   const end = sideText.indexOf('const chapterDocument =')
   const group = sideText.slice(open, end)
   return open >= 0 && end > open
-    && group.includes('h(AddressChip,')
+    && group.includes('h(IndexDrawer, {')
     && group.includes("origin: 'side'")
-    && group.includes('goPage(row.page)')
-    && group.includes("setChapterPage(bookId, code, 'side', row.page)")
+    && group.includes('goPage(target.page)')
+    && group.includes("setChapterPage(bookId, code, 'side', target.page)")
 })(), true)
 ok('the notes entries ride the marking section, not a block below it', (() => {
   const sectionAt = annotRowText.indexOf("className: 'md-side-section'")
@@ -1765,7 +1767,6 @@ ok('one popover opens under the pressed box, not across the row', (() => {
     && /window\.addEventListener\('pointerdown', close\)/u.test(sideText)
     && /event\.key !== 'Escape'/u.test(sideText)
     && /closest\('\.md-side-groupbox'\) !== null\s*\n\s*\|\| event\.target\.closest\('\.md-side-popover'\) !== null/u.test(sideText)
-    && /closest\('\.md-address-menu'\) !== null/u.test(sideText)
     && /\.md-side \.md-side-bar \.md-side-popover \{ position: absolute; top: calc\(100% \+ 4px\);[^}]*z-index: 44;/u.test(themeText)
     && !/data-group=[^\]]*\] \.md-side-popover/u.test(themeText)
     && /box-shadow: var\(--pdf-shadow, var\(--dsw-elevation-soft\)\);/u.test(themeText)

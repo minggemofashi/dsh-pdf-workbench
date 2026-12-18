@@ -45,6 +45,7 @@ import { createOcrRoutes } from './routes/ocr.js'
 import { createPagePositionRoutes } from './routes/page-position.js'
 import { createPdfRoutes, createVendorRoute } from './routes/pdf.js'
 import { createQuestionRoutes } from './routes/questions.js'
+import { createReaderSearchRoutes } from './routes/reader-search.js'
 import { createRevealRoutes } from './routes/reveal.js'
 import { createRouteTable } from './routes/router.js'
 import { createSessionRoutes } from './routes/sessions.js'
@@ -84,6 +85,7 @@ export function createHandler(config, options = {}) {
   router.add(createBookmarkRoutes(context))
   router.add(createPagePositionRoutes(context))
   router.add(createQuestionRoutes(context))
+  router.add(createReaderSearchRoutes(context))
   router.add(createConceptRoutes(context))
   router.add(createJournalRoutes(context))
   router.add(createBlankRoutes(context))

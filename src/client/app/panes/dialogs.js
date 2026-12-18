@@ -7,7 +7,7 @@
  */
 
 import { BookImportWizard } from '../../features/split/import-wizard.js'
-import { BookmarkDialog, DigestDialog, PrintDialog, SessionPicker } from '../../features/sessions/dialogs.js'
+import { DigestDialog, PrintDialog, SessionPicker } from '../../features/sessions/dialogs.js'
 import { EnvPrompt, WorkspacePrompt } from '../../features/env/prompts.js'
 import { HeatmapDialog } from '../../features/heatmap/dialog.js'
 import { OcrProgressLine } from '../../features/ocr/progress.js'
@@ -103,8 +103,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         allowNonPdfDelete,
         answerLargePdf,
         askSkipTick,
-        bookmarkItems,
-        bookmarkOpen,
         books,
         bookWizard,
         busy,
@@ -155,12 +153,10 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         reopenEnvGuide,
         resolveWorkspacePrompt,
         roughness,
-        saveBookmarks,
         saveShelfGroups,
         selected,
         setAllowNonPdfDelete,
         setAskSkipTick,
-        setBookmarkOpen,
         setBookWizard,
         setEnvPrompt,
         setEnvTools,
@@ -381,18 +377,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             count: selected.size,
             onPick: addSelectedToShelf,
             onClose: () => setShelfPick(false),
-          })
-          : null,
-        bookmarkOpen && reader !== null
-          ? h(BookmarkDialog, {
-            page: reader.page,
-            items: bookmarkItems,
-            onSave: saveBookmarks,
-            onJump: page => {
-              setBookmarkOpen(false)
-              readerPage(page)
-            },
-            onClose: () => setBookmarkOpen(false),
           })
           : null,
         envPrompt === ''

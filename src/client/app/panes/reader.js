@@ -1660,7 +1660,6 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             opts !== undefined ? opts.tier : '',
           ),
           onVisible: readerVisible,
-          onBookmarks: openBookmarks,
           historyBack: historyEdge.back,
           historyForward: historyEdge.forward,
           onHistoryBack: readerHistoryBack,

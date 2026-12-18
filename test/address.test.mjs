@@ -279,19 +279,19 @@ const side = readFileSync(new URL('../src/client/features/reader/side.js', impor
 const address = readFileSync(new URL('../src/client/features/reader/address.js', import.meta.url), 'utf8')
 const theme = readFileSync(new URL('../src/client/app/theme.js', import.meta.url), 'utf8')
 
-ok('the 100% reader mounts one address chip', reader.includes('h(AddressChip, {'))
+ok('the 100% reader mounts the one shared index drawer trigger', reader.includes('h(IndexDrawer, {'))
 ok('the reader chip jumps with the reader origin', reader.includes("origin: 'reader'"))
 ok('the reader chip waits for the PDF page count',
   reader.includes("enabled: reader.name === '' && reader.phase === 'ready'"))
-ok('the reader chip uses the page box writer',
-  reader.includes('onJump: row => {')
-  && reader.includes('props.onAddress(row)')
-  && reader.includes('props.onPage(row.page)'))
-ok('the right column / split pane mounts one address chip', side.includes('h(AddressChip, {'))
+ok('the reader index uses the existing address-aware / page writers',
+  reader.includes('onJump: target => {')
+  && reader.includes('props.onAddress({ page: target.page')
+  && reader.includes('props.onPage(target.page)'))
+ok('the right column / split pane mounts the same index drawer trigger', side.includes('h(IndexDrawer, {'))
 ok('the side chip jumps with the side origin', side.includes("origin: 'side'"))
 ok('the right column writes the chapter page through setChapterPage',
-  side.includes("setChapterPage(bookId, code, 'side', row.page)"))
-ok('a pane uses its existing local page writer', side.includes('goPage(row.page)'))
+  side.includes("setChapterPage(bookId, code, 'side', target.page)"))
+ok('a pane uses its existing local page writer', side.includes('goPage(target.page)'))
 ok('the chip fallback writes through setChapterPage',
   address.includes('setChapterPage(bookId, code, origin, row.page)'))
 ok('the chip is hidden without a source or an address',
