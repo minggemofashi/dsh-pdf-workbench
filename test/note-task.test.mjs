@@ -2848,6 +2848,17 @@ ok('a rerun fills missing classes without duplicating the first block',
   ok('the walk prompt carries the 条目, the 原文 and the card example',
     walk.prompt.includes('定理 1.1') && walk.prompt.includes(entry.statement)
     && walk.prompt.includes('取 $A=\\{1\\}$'), walk.prompt.slice(0, 600))
+  ok('the walk prompt offers real chapter examples and requires choosing one by exampleId',
+    (() => {
+      const anchored = answerTaskPrompt({
+        action: 'walk', entry, example: '',
+        examples: [{ id: 'thm-ex-3', label: '例 3 全椭圆积分', page: 4, statement: '全椭圆积分 $E(k)$ 是参变量 $k$ 的函数。' }],
+        bookTitle: '一本书', chapterTitle: '1',
+      })
+      return anchored.prompt.includes('"exampleId"') && anchored.prompt.includes('[thm-ex-3]')
+        && anchored.prompt.includes('例 3 全椭圆积分') && anchored.prompt.includes('全椭圆积分 $E(k)$')
+        && anchored.prompt.includes('只能从这里选，不可自造')
+    })(), walk.prompt.slice(0, 300))
   ok('the walk prompt forbids cards, JSONL and files',
     !walk.prompt.includes('JSONL') && walk.prompt.includes('不要写卡片')
     && walk.prompt.includes('不要写文件'), walk.prompt.slice(0, 400))

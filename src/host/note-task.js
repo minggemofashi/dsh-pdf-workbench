@@ -1122,7 +1122,8 @@ function answerActionOf(value) {
  * already in the branch's hidden section, so only the 条目 itself rides here —
  * its printed label, its 原文 and (for a walk) the example the card records.
  * @param {{ action: string, entry: { label?: string, kind?: string, statement?: string },
- *   example?: string, bookTitle?: string, chapterTitle?: string }} input - the 条目 and the action.
+ *   example?: string, examples?: Array<{ id: string, label?: string, page?: number, statement?: string }>,
+ *   bookTitle?: string, chapterTitle?: string }} input - the 条目 and the action.
  * @returns {{ prompt: string }} the prompt.
  */
 export function answerTaskPrompt(input) {
@@ -1132,6 +1133,7 @@ export function answerTaskPrompt(input) {
   const label = typeof entry.label === 'string' ? entry.label.trim() : ''
   const statement = typeof entry.statement === 'string' ? entry.statement.trim() : ''
   const example = typeof value.example === 'string' ? value.example.trim() : ''
+  const exampleList = Array.isArray(value.examples) ? value.examples : []
   const title = [value.bookTitle, value.chapterTitle]
     .filter(part => typeof part === 'string' && part !== '')
     .join(' · ')
@@ -1142,9 +1144,9 @@ export function answerTaskPrompt(input) {
     '不再硬压成 200 字或固定句数；把必要的动机和关键转折讲清，能简洁就简洁，但不能压成电报式短句或省略推理。',
     '只输出一段围栏，围栏外不要写任何字；围栏的语言名逐字写 pdfdesk-walk，围栏里是一个 JSON 对象：',
     '```pdfdesk-walk',
-    '{"proof":"连续的证明叙述（Markdown，可含 $$…$$ 行间公式）"}',
+    '{"exampleId":"thm-ex-3","proof":"连续的证明叙述（Markdown，可含 $$…$$ 行间公式）"}',
     '```',
-    'proof 是一个字符串：连续的中文证明正文，公式用 `$…$`（行内）或独占一行的 `$$…$$`；不要写 steps/title/body 字段。',
+    'exampleId 必须从下面的真实例子里原样选一个；proof 是一个字符串：连续的中文证明正文，公式用 `$…$`（行内）或独占一行的 `$$…$$`；不要写 steps/title/body 字段。开头要写出所选例子如何对应这条定理，不用只写编号。',
     '每句话要自足，不写「由上一步」「同理」这类要回看的指代；必要处把理由直接写出来。',
     '不要自造一个与原文无关的例子；如果输入没有提供可核验的例子，就按一般情形直接写连续证明，并在开头说明“下面直接证明一般情形”，不要编造具体对象。',
     '围栏外不要写解释，不要写卡片，也不要写文件。',
@@ -1175,7 +1177,13 @@ export function answerTaskPrompt(input) {
     ...(action === 'walk'
       ? [
         '卡片里的例子：',
-        example === '' ? '（没有提供可核验的真实例子：不要自造例子；直接写一般情形的连续证明，并说明下面直接证明一般情形。）' : example,
+        example === '' ? '（本条卡片未直接记录例子；请从下面的候选里选一个真实例子。）' : example,
+        ...(exampleList.length === 0
+          ? ['（没有提供可核验的真实例子：不要自造例子；直接写一般情形的连续证明，并说明下面直接证明一般情形。）']
+          : [
+            '本章候选真实例子（只能从这里选，不可自造）：',
+            ...exampleList.slice(0, 8).map(item => `[${item.id}] ${item.label === '' ? item.id : item.label} · 第 ${item.page} 页\n${String(item.statement ?? '').trim().slice(0, 900)}`),
+          ]),
       ]
       : []),
     '',
@@ -3615,6 +3623,7 @@ async function runAnswerTask(task) {
       action: task.action,
       entry: task.entry,
       example: task.example,
+      examples: task.examples,
       bookTitle,
       chapterTitle,
     })
@@ -5181,6 +5190,18 @@ async function beginAnswerTask(input) {
     && exampleFields.example.trim() !== ''
     ? /** @type {string} */ (exampleFields.example)
     : ''
+  const targetPage = Number.isFinite(Number(meta.page)) ? Number(meta.page) : 0
+  const examples = (Array.isArray(prepared.source.theorems) ? prepared.source.theorems : [])
+    .filter(item => isRecord(item) && item.kind === 'ex' && typeof item.statement === 'string' && item.statement.trim() !== '')
+    .map(item => ({
+      id: String(item.id ?? ''),
+      label: `例 ${String(item.number ?? '').trim()}${typeof item.title === 'string' && item.title.trim() !== '' ? ` ${item.title.trim()}` : ''}`.trim(),
+      page: Number.isFinite(Number(item.page)) ? Number(item.page) : 0,
+      statement: item.statement.trim(),
+    }))
+    .filter(item => item.id !== '')
+    .sort((left, right) => Math.abs(left.page - targetPage) - Math.abs(right.page - targetPage))
+    .slice(0, 8)
   const task = {
     id: `note-${randomUUID()}`,
     kind: 'answer',
@@ -5192,6 +5213,7 @@ async function beginAnswerTask(input) {
     blockId: typeof input.blockId === 'string' ? input.blockId : '',
     entry: { label: meta.title, kind: meta.kind, statement },
     example: exampleText,
+    examples,
     state: 'waiting',
     startedAt: Date.now(),
     endedAt: undefined,
