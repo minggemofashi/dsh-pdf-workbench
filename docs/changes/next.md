@@ -90,3 +90,18 @@
 - 验证：仓库外 `.dsh-scratch/split-inherit-probe.py`（真实 PyMuPDF、仓库样例 PDF、写入两页合成 OCR 后调用真实 `split_pdf.write_parts`，再拆成 1-1 与 2-2）→ exit 0：两个子包各只有 1 页且重编号为 [1]，文本分别「第一页继承」「第二页继承」，`layerInherited:true`、`streams:{}`；PyMuPDF 从两份子 PDF 都能搜到对应继承文字。`py_compile` 两个 Python 工具通过；无 JS 改动，Node 全仓前一轮基线 206/206。
 - 风险／未覆盖：① 本轮只做 **原书→拆分件**；先拆章再 OCR 时回写原书、以及更新到其它同页拆分件（子→父/同级）尚未做；② 继承的文字层没有可拆卸流记录（`streams:{}`），若子章重识别会走已有 `stale` 保护、不会重复叠加，但不能自动替换掉继承层；③ 仅 `split_pdf.py` 拆出的 PDF 会自动继承；其它外部工具已生成的拆分件需靠后续“扫描匹配/同步”补；④ 继承依赖拆分时父 PDF 已有 OCR 包，父无 OCR 时无内容可传；⑤ 未重启真机。
 - 给 CHANGELOG 的草稿：先认出原书的文字后再拆章，拆出的章节会直接带上对应的 OCR 结果和可搜索文字；拆书本身不产生新的识别费用。
+
+## T-20261218-18 · 整书/分章双向 OCR 同步：章节识别回写原书与同页拆分件
+
+- 用户可感知：先拆章再分别识别时，每一章识别成功后，对应页会按原书页码自动合并回原书 PDF，并同步给其它包含同页的拆分件；以后打开原书也能搜到这些页。反过来，整本识别成功后，已有拆分件会收到各自页码范围的那部分 OCR 与文字层。拆分范围外没有识别过的页不会凭空生成 OCR。同步都是本机写入，**不额外调用 OCR**。
+- 入口：`src/host/ocr.js` 新增纯函数 `mergeLinkedOcrSidecar()`（子页 n 以 from-1 偏移合并为原书页、重算 coverage/needsReview）、`sliceLinkedOcrSidecar()`（把原书页切回子 1..N；无页返回 null）、`propagateLinkedOcr()`（读 `<书库>/分片/<书>/拆分清单.json`；源是 part 时合并回 `manifest.input` 原书并向其它 parts 写子集；源是原书时向每个 part 写子集）。`createOcrService` 在本章自身 `embedOcrCopy` 成功后调用它，失败仅记 `job.linkedError`，不回滚已写入的 OCR；快照加法 `linkedError`。`tools/split_pdf.py` 清单加法 `page_count`，为 coverage 提供全书页数。
+- 原因：上一片只完成原书→拆分的继承；本章 OCR 回写原书和同页拆分件是用户“数据不止在章节，还要在原书”的核心要求，也是按页去重付费的最后一环。
+- 契约：无新路由/locale/客户端变化。OCR 任务快照加法 `linkedError`；拆分清单加法 `page_count`（旧清单无此字段时以已有原书包/最高页码兜底）；内嵌包仍为 `format:1,kind:'pdfdesk-ocr'`。源章节包维持自己的页码；合并到原书时使用原书物理页；同步给兄弟件时重编号为各自 1..N。传给关联 PDF 的 sidecar 不带源文件的 `embedded`/`layer`，由目标文件重新建立自己的存档/文字层。
+- 验证：
+  - `node test/ocr-vault.test.mjs` 17→**20/20**（新增原书合并页映射/拆分重编号/空页集不造结果 3 条）。
+  - 仓库外 `.dsh-scratch/ocr-link-smoke.mjs`（真实样例两页 PDF、真实 `split_pdf.py` 拆成 1-1 和 2-2、真实 Python 包读写、假 OCR 传输不联网）→ exit 0：
+    - 拆章情形：识别 c00（第 1 页）后原书包只有 `[1, 第一章识别]`；再识别 c01（第 2 页）后原书包为 `[1, 第一章识别]`、`[2, 第二章识别]`，calls=2（各页只请求一次），`linkedError` 均空；PyMuPDF 从原书文本层抽出两段识别文字。
+    - 整本情形：先拆两章、再对原书做 2 页假 OCR，calls=1；两个已有拆分件分别拿到重编号 `[1, 原书一页]`、`[1, 原书二页]`，`linkedError` 空。
+  - `py_compile` 两个 Python 工具、`node --check src/host/ocr.js`、`check-routes`、`arch-snapshot` 通过；无新路由/语言键，快照不变。
+- 风险／未覆盖：① 只按 `split_pdf.py` 写出的 `拆分清单.json` 关联，外部工具或手工移动/改名后的拆分 PDF 不能自动同步；后续页内容指纹扫描可补；② 合并到原书会重写整包及重建原书已有层，文件继续累积增量（未 GC）；③ 章节更新同步给兄弟件时，若兄弟件已有不可拆的继承层，文字层会被标 stale、OCR 包是新版；④ 原书被外部修改导致 anchor 失配时同步失败，任务仅记 `linkedError`，已付费源章结果仍安全；⑤ 未重启真机；索引/书签 UI 未改。
+- 给 CHANGELOG 的草稿：同一本书先识别哪一章都一样：先拆后认，结果会回到原书并同步到含同页的章节；先认原书，已有章节也会自动得到对应页的文字。只有真正未识别的页才会请求 OCR。

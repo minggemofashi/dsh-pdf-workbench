@@ -19,7 +19,7 @@
  */
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
 import { chapterCacheDir } from './chapter-text.js'
 
@@ -510,6 +510,145 @@ export async function loadOcrDurable(vault, libraryDir, book, code, source, pdf)
   }
 }
 
+/** Normalize one manifest/PDF path for identity comparison (Windows-safe). */
+function sameFilePath(left, right) {
+  const normal = value => resolve(String(value ?? '')).replace(/\\/gu, '/').toLowerCase()
+  return normal(left) === normal(right) && normal(left) !== ''
+}
+
+/** Strip storage metadata that belongs to a different PDF file. */
+function cleanLinkedSidecar(sidecar) {
+  const value = sidecar !== null && typeof sidecar === 'object' ? { ...sidecar } : {}
+  delete value.embedded
+  delete value.layer
+  return value
+}
+
+/**
+ * Merge one chapter's recognized pages into a whole-book sidecar. Child page
+ * n maps to parent page n+offset. The function is pure so page arithmetic is
+ * testable without PDFs.
+ */
+export function mergeLinkedOcrSidecar(base, incoming, offset, pdfPages) {
+  const byNumber = new Map()
+  const baseValue = cleanLinkedSidecar(base)
+  const incomingValue = cleanLinkedSidecar(incoming)
+  for (const page of Array.isArray(baseValue.pages) ? baseValue.pages : []) {
+    const n = Number(page?.n)
+    if (Number.isInteger(n) && n > 0) byNumber.set(n, { ...page, n })
+  }
+  for (const page of Array.isArray(incomingValue.pages) ? incomingValue.pages : []) {
+    const n = Number(page?.n) + offset
+    if (Number.isInteger(n) && n > 0) byNumber.set(n, { ...page, n })
+  }
+  const pages = [...byNumber.values()].sort((left, right) => left.n - right.n)
+  const highest = pages.reduce((max, page) => Math.max(max, Number(page.n) || 0), 0)
+  const total = Math.max(Number(pdfPages) || 0, highest)
+  const filled = pages.filter(page => Number(page.chars) > 0).length
+  return {
+    ...incomingValue,
+    pdf: { pages: total },
+    quality: {
+      text: 'ocr',
+      coverage: total === 0 ? 0 : filled / total,
+      needsReview: pages.filter(page => page.finish !== 'stop').map(page => page.n),
+    },
+    pages,
+  }
+}
+
+/** Renumber [from,to] pages of one sidecar into the split's 1..N space. */
+export function sliceLinkedOcrSidecar(sidecar, from, to) {
+  const value = cleanLinkedSidecar(sidecar)
+  const pages = (Array.isArray(value.pages) ? value.pages : [])
+    .filter(page => Number(page.n) >= from && Number(page.n) <= to)
+    .map(page => ({ ...page, n: Number(page.n) - from + 1 }))
+    .sort((left, right) => left.n - right.n)
+  if (pages.length === 0) return null
+  const total = Math.max(1, to - from + 1)
+  const filled = pages.filter(page => Number(page.chars) > 0).length
+  return {
+    ...value,
+    pdf: { pages: total },
+    quality: {
+      text: 'ocr',
+      coverage: filled / total,
+      needsReview: pages.filter(page => page.finish !== 'stop').map(page => page.n),
+    },
+    pages,
+  }
+}
+
+/**
+ * Best-effort page-level sync across one split book: a chapter writes its paid
+ * pages back to the original whole-book PDF and to sibling parts; a whole-book
+ * run pushes its pages into the existing parts. It never calls OCR. Failure is
+ * returned as a warning to attach to the job, not allowed to undo the source
+ * file's own durable package.
+ */
+export async function propagateLinkedOcr(vault, libraryDir, book, code, source, sidecar) {
+  if (vault === null || vault === undefined || typeof vault.embed !== 'function') return ''
+  let manifest
+  try {
+    manifest = JSON.parse(await readFile(join(libraryDir, '分片', book, '拆分清单.json'), 'utf8'))
+  } catch {
+    return ''
+  }
+  const parts = Array.isArray(manifest?.parts) ? manifest.parts.filter(part => part && typeof part.path === 'string' && Number.isInteger(Number(part.from))) : []
+  if (parts.length === 0) return ''
+  const warnings = []
+  const incoming = cleanLinkedSidecar(sidecar)
+  const sourcePart = parts.find(part => sameFilePath(part.path, source))
+  const isParent = sameFilePath(manifest.input, source)
+  if (sourcePart === undefined && !isParent) return ''
+
+  if (sourcePart !== undefined) {
+    const parentPath = typeof manifest.input === 'string' ? manifest.input : ''
+    if (parentPath !== '' && !sameFilePath(parentPath, source)) {
+      try {
+        const parentInfo = await stat(parentPath)
+        if (parentInfo.isFile()) {
+          let base = null
+          try {
+            base = (await vault.readVerified(parentPath, { size: parentInfo.size, mtimeMs: Math.round(parentInfo.mtimeMs) }))?.sidecar ?? null
+          } catch {
+            base = null
+          }
+          const merged = mergeLinkedOcrSidecar(base, incoming, Number(sourcePart.from) - 1, Number(manifest.page_count) || Number(base?.pdf?.pages) || 0)
+          await vault.embed(parentPath, merged)
+          // A part with the same original pages also gets the fresh subset;
+          // parts the parent never recognized simply receive nothing.
+          for (const part of parts) {
+            if (sameFilePath(part.path, source)) continue
+            const subset = sliceLinkedOcrSidecar(merged, Number(part.from), Number(part.to))
+            if (subset === null) continue
+            try {
+              const info = await stat(part.path).catch(() => null)
+              if (info !== null && info.isFile()) await vault.embed(part.path, subset)
+            } catch (error) {
+              warnings.push(String(error && error.message ? error.message : error))
+            }
+          }
+        }
+      } catch (error) {
+        warnings.push(String(error && error.message ? error.message : error))
+      }
+    }
+  } else if (isParent) {
+    for (const part of parts) {
+      const subset = sliceLinkedOcrSidecar(incoming, Number(part.from), Number(part.to))
+      if (subset === null) continue
+      try {
+        const info = await stat(part.path).catch(() => null)
+        if (info !== null && info.isFile()) await vault.embed(part.path, subset)
+      } catch (error) {
+        warnings.push(String(error && error.message ? error.message : error))
+      }
+    }
+  }
+  return warnings.join('；')
+}
+
 /**
  * Compose an abort signal that also fires after `ms`, without requiring
  * `AbortSignal.any` (the plugin runs on several Node majors).
@@ -737,7 +876,7 @@ export function createOcrService(deps) {
    * @returns {object} the snapshot.
    */
   const snapshot = (job, extra = {}) => {
-    if (job === undefined) return { state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', embedError: '', ...extra }
+    if (job === undefined) return { state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', embedError: '', linkedError: '', ...extra }
     return {
       state: job.state,
       done: job.done,
@@ -746,6 +885,7 @@ export function createOcrService(deps) {
       cny: job.cny,
       error: job.error,
       embedError: job.embedError ?? '',
+      linkedError: job.linkedError ?? '',
       ...extra,
     }
   }
@@ -806,6 +946,7 @@ export function createOcrService(deps) {
           cny: existing.sidecar.cost?.cny ?? 0,
           error: '',
           embedError: '',
+          linkedError: '',
           startedAt: Date.now(),
           controller: null,
           cancelled: false,
@@ -833,6 +974,7 @@ export function createOcrService(deps) {
       cny: 0,
       error: '',
       embedError: '',
+      linkedError: '',
       startedAt: Date.now(),
       controller,
       cancelled: false,
@@ -990,6 +1132,11 @@ export function createOcrService(deps) {
           } catch (error) {
             job.embedError = String(error && error.message ? error.message : error)
             throw new OcrError('embed-failed', `OCR 结果已保存，但写入 PDF 内嵌存档失败：${job.embedError}`)
+          }
+          try {
+            job.linkedError = await propagateLinkedOcr(vault, input.libraryDir, input.book, input.code, input.source, finalSidecar)
+          } catch (error) {
+            job.linkedError = String(error && error.message ? error.message : error)
           }
         }
         // 2026-12-14: a patch that still leaves a page flagged (`finish: 'length'`

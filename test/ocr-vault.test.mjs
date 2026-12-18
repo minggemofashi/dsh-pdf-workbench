@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  createOcrService, embedOcrCopy, loadOcr, loadOcrDurable, ocrPaths,
+  createOcrService, embedOcrCopy, loadOcr, loadOcrDurable, ocrPaths, mergeLinkedOcrSidecar, sliceLinkedOcrSidecar,
   OCR_ENGINE, OCR_PURPOSE_RICH, toOcrSidecar, writeOcr, formatOcrMarkdown,
 } from '../src/host/ocr.js'
 import {
@@ -78,6 +78,18 @@ function fakeVault() {
     },
   }
 }
+
+const linkedBase = { version: 1, pages: [{ n: 1, text: '第一章', finish: 'stop', chars: 3 }] }
+const linkedChild = { version: 1, pages: [{ n: 1, text: '第二章', finish: 'stop', chars: 3 }] }
+const linkedMerged = mergeLinkedOcrSidecar(linkedBase, linkedChild, 1, 2)
+ok('whole-book merge places child page 1 at parent page 2 and recomputes coverage',
+  linkedMerged.pages.map(page => page.n).join(',') === '1,2' && linkedMerged.pages[1].text === '第二章'
+  && linkedMerged.quality.coverage === 1 && linkedMerged.pdf.pages === 2, linkedMerged)
+const linkedSlice = sliceLinkedOcrSidecar(linkedMerged, 2, 2)
+ok('splitting a whole-book sidecar renumbers the selected range back to child page 1',
+  linkedSlice.pages.length === 1 && linkedSlice.pages[0].n === 1 && linkedSlice.pages[0].text === '第二章', linkedSlice)
+ok('a split range with no recognized pages does not create a fake empty OCR result',
+  sliceLinkedOcrSidecar(linkedBase, 2, 2) === null)
 
 const work = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-vault-'))
 try {

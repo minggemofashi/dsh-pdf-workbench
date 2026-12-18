@@ -133,6 +133,7 @@ def write_parts(input_path, out_dir, parts, book_id, progress_path=""):
     total = len(parts)
     write_progress(progress_path, {"state": "running", "total": total, "done": 0, "files": []})
     source = fitz.open(input_path)
+    page_count = source.page_count
     written = []
     try:
         for index, (start, end, title) in enumerate(parts):
@@ -157,7 +158,7 @@ def write_parts(input_path, out_dir, parts, book_id, progress_path=""):
         source.close()
     manifest = os.path.join(out_dir, "拆分清单.json")
     with open(manifest, "w", encoding="utf-8") as handle:
-        json.dump({"input": os.path.abspath(input_path), "parts": written}, handle, ensure_ascii=False, indent=1)
+        json.dump({"input": os.path.abspath(input_path), "page_count": page_count, "parts": written}, handle, ensure_ascii=False, indent=1)
     write_progress(progress_path, {"state": "done", "total": total, "done": total, "files": written})
     return written, manifest
 
