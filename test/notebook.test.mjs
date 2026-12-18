@@ -228,7 +228,7 @@ const raw = {
 }
 const clean = normalizeNotebook(raw, BOOK, CODE)
 same('normalize keeps the agreed top-level keys', Object.keys(clean),
-  ['format', 'version', 'book', 'code', 'updatedAt', 'cards', 'prune'])
+  ['format', 'version', 'book', 'code', 'updatedAt', 'cards', 'prune', 'reflections'])
 same('normalize forces the schema version', clean.version, NOTEBOOK_VERSION)
 same('the addressed book and code win over the file', [clean.book, clean.code], [BOOK, CODE])
 same('normalize keeps the update time', clean.updatedAt, 1234)

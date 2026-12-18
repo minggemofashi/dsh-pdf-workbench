@@ -354,3 +354,10 @@
 - 例子锚定：`startAnswer()` 现在从 `prepared.source.theorems` 的真实 `kind:'ex'` 记录中取最多 8 个候选（按目标页距离排序，传 id/label/page/原文前 900 字）到 `task.examples`，`answerTaskPrompt()` 列出候选并要求新 `proof` JSON 含 `exampleId` 且只能从候选选；`runAnswerTask` 对**新 proof 格式**强制校验 `exampleId ∈ task.examples`（旧 steps/纯文本 legacy 测试数据保持兼容，不因缺少新字段被拒）。所选 exampleId 随 `walk.text` 的 proof JSON 原样保存，可追溯。
 - 风险／未覆盖：① 未调用真实模型验证它对候选的选择与连续 proof 写作质量，也未在真实 DSH 重启后进行屏幕/打印手测；只读 c17 的 before/after 样张已给用户确认（`.dsh-scratch/t35-proof-sample/`），不提交书籍原文；② 旧已保存的 steps walk 不改写、不重生成，继续按旧步骤折叠显示；只有新生成/重做的 proof 用新连续正文；③ 新 proof 最大宽度 `WALK_BODY_LIMIT * 4`，超出回落旧解析/坏围栏；模型若输出 steps JSON 仍被当作 legacy 接受，未强制拒绝；④ 生产 prompt 是否总能输出有效 exampleId 需用户真实重做一张卡手测；⑤ 不改历史测试 fixture 的旧答案语义。
 - 给 CHANGELOG 的草稿：“按例子的证明”不再写成编号步骤小清单：现在会先用本章真实例子定位定理，再用连续的教材式叙述讲清证明的关键转折与估计，只保留一层主折叠；旧的证明仍可正常阅读。
+
+## T-20261218-37（阶段 1/3，进行中）· notebook 顶层 reflections 数据模型与写入原语
+
+- 已落盘契约（用户已确认）：`normalizeNotebook` 现在保留顶层 `reflections[]`（旧 notebook 读入自动得到空数组，不改旧文件）；每条为 `{id:'ref-…', anchor:<卡片address>, position:'before'|'after', markdown, createdAt, updatedAt, deletedAt}`，最多 200 条、markdown ≤20000、严格 id/非空/位置白名单，未知或坏记录整条丢弃。`emptyNotebook` 新写文件带 `reflections: []`。
+- 新原语：`saveReflection(notebook,{id?,anchor,position,markdown},now)` 新建/更新且不改 cards/prune（已有记录编辑只更新 markdown/updatedAt，不改锚点）；`deleteReflection(notebook,id,now)` 只写 `deletedAt` 墓碑不物理删；两者均为纯函数并保留其它 AI 数据。
+- 验证（阶段）：`node --check src/host/stores/notebook.js` exit 0；`node test/notebook.test.mjs` → 261/261（顶层键断言按已确认 schema 加 reflections）；`node test/stores.test.mjs` → 139/139。
+- 尚未完成：投影插入/接缝 UI、`/pdfdesk/notebook` save/delete action 白名单与路由、编辑弹窗/顶栏「我的感悟」按钮/打印隐藏接缝/删除恢复、专门回归测试。不能宣告 T-37 完成。

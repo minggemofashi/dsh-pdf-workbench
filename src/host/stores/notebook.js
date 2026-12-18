@@ -504,6 +504,7 @@ export function emptyNotebook(book, code) {
     updatedAt: 0,
     cards: [],
     prune: [],
+    reflections: [],
   }
 }
 
@@ -802,7 +803,82 @@ export function normalizeNotebook(value, book = '', code = '') {
   }
   notebook.cards = cards
   notebook.prune = sanitizePrune(record.prune)
+  const reflections = []
+  const reflectionIds = new Set()
+  for (const raw of Array.isArray(record.reflections) ? record.reflections : []) {
+    if (reflections.length >= 200 || !isRecord(raw)) continue
+    const id = textOf(raw.id).trim()
+    if (!/^ref-[A-Za-z0-9_-]{1,64}$/u.test(id) || reflectionIds.has(id)) continue
+    const anchor = textOf(raw.anchor).trim()
+    const position = raw.position === 'before' ? 'before' : raw.position === 'after' ? 'after' : ''
+    const markdown = typeof raw.markdown === 'string' ? raw.markdown.trim() : ''
+    if (anchor === '' || anchor.length > 200 || position === '' || markdown === '' || markdown.length > MAX_TEXT) continue
+    reflectionIds.add(id)
+    reflections.push({
+      id, anchor, position, markdown,
+      createdAt: stampOf(raw.createdAt) || 0,
+      updatedAt: stampOf(raw.updatedAt) || stampOf(raw.createdAt) || 0,
+      deletedAt: stampOf(raw.deletedAt) || null,
+    })
+  }
+  notebook.reflections = reflections
   return notebook
+}
+
+/**
+ * Create or update one user-written reflection without touching any AI block.
+ * `anchor` names a rendered card address; `position` is before/after it. The
+ * title is fixed in UI/rendering and deletion is a tombstone (`deletedAt`).
+ * @param {Notebook} notebook - the notebook.
+ * @param {unknown} input - `{id?, anchor, position, markdown}`.
+ * @param {number} [now] - write time.
+ * @returns {Notebook} the new notebook (same reference when refused).
+ */
+export function saveReflection(notebook, input, now) {
+  if (!isRecord(notebook) || !isRecord(input)) return notebook
+  const at = nowOf(now)
+  const list = Array.isArray(notebook.reflections) ? notebook.reflections : []
+  const anchor = textOf(input.anchor).trim()
+  const position = input.position === 'before' ? 'before' : input.position === 'after' ? 'after' : ''
+  const markdown = typeof input.markdown === 'string' ? input.markdown.trim() : ''
+  if (anchor === '' || anchor.length > 200 || position === '' || markdown === '' || markdown.length > MAX_TEXT) return notebook
+  const given = textOf(input.id).trim()
+  const existing = given === '' ? null : list.find(item => isRecord(item) && item.id === given) ?? null
+  const id = existing !== null ? existing.id : `ref-${at.toString(36)}-${list.length.toString(36)}`
+  const record = {
+    id, anchor,
+    position: existing !== null ? existing.position : position,
+    markdown,
+    createdAt: existing !== null ? existing.createdAt : at,
+    updatedAt: at,
+    deletedAt: null,
+  }
+  return {
+    ...notebook,
+    updatedAt: at,
+    reflections: existing === null
+      ? [...list, record]
+      : list.map(item => (isRecord(item) && item.id === id ? record : item)),
+  }
+}
+
+/**
+ * Tombstone one user reflection; never physically removes the record.
+ * @param {Notebook} notebook - the notebook.
+ * @param {unknown} id - reflection id.
+ * @param {number} [now] - time.
+ * @returns {Notebook} the new notebook, or the same one when not found.
+ */
+export function deleteReflection(notebook, id, now) {
+  if (!isRecord(notebook) || typeof id !== 'string') return notebook
+  const at = nowOf(now)
+  const list = Array.isArray(notebook.reflections) ? notebook.reflections : []
+  if (!list.some(item => isRecord(item) && item.id === id && item.deletedAt == null)) return notebook
+  return {
+    ...notebook,
+    updatedAt: at,
+    reflections: list.map(item => (isRecord(item) && item.id === id ? { ...item, updatedAt: at, deletedAt: at } : item)),
+  }
 }
 
 /**
