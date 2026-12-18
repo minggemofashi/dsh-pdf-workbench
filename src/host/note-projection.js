@@ -4282,9 +4282,15 @@ export function projectNoteDocument(notebook, source, options = {}) {
    *     link?: string, address?: string, placeholder?: boolean }>,
    *   rendered: Set<string> }} */
   const output = { callouts: [], toc: [], rendered: new Set() }
+  const reflectionList = notebook !== null && typeof notebook === 'object' && Array.isArray(notebook.reflections)
+    ? notebook.reflections
+    : []
+  const visibleReflections = reflectionList.filter(item => isRecord(item)
+    && typeof item.markdown === 'string' && item.markdown.trim() !== ''
+    && (view === 'full' || item.deletedAt == null))
   // An empty notebook is the fixed empty state only when the source has no
   // section to list: a chapter with sections always answers with its skeleton.
-  if (cards.length === 0 && (!skeleton || index.sections.length === 0)) {
+  if (cards.length === 0 && visibleReflections.length === 0 && (!skeleton || index.sections.length === 0)) {
     return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [], sections: [], cover: null }
   }
   // A covered address is represented by its group's one row, so it must never
@@ -4371,6 +4377,21 @@ export function projectNoteDocument(notebook, source, options = {}) {
   if (unsorted.length > 0) {
     blocks.push(`## ${UNSORTED_HEADING}`)
     blocks.push(...unsorted)
+  }
+
+  // T-20261218-37: user-written reflections are never model cards. They have
+  // no address and are kept in notebook.reflections; until their seam anchor
+  // is wired they still appear at the chapter end (full view: tombstones are
+  // shown as 已剪枝; polished hides them). Their Markdown goes through the
+  // same renderer as the rest of the note page, so math/print agree.
+  if (visibleReflections.length > 0) {
+    blocks.push('## 我的感悟')
+    for (const reflection of visibleReflections) {
+      const pruned = reflection.deletedAt != null
+      const lines = reflection.markdown.replace(/\r\n?/gu, '\n').split('\n')
+      const quoted = lines.map(line => (line === '' ? '>' : `> ${line}`)).join('\n')
+      blocks.push(`> [!感悟] 我的感悟${pruned ? ' · 已剪枝' : ''}\n${quoted}`)
+    }
   }
 
   return {
