@@ -1247,6 +1247,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      *   bookChapters?: Array<object>, onNotice?: Function, onOpenPage?: Function, onHtmlAction?: Function,
+     *   onReaderPage?: Function,
      *   noteRevision?: number, onNoteWritten?: Function,
      *   figureAddon?: boolean,
      *   artifactRevision?: number, onArtifactWritten?: Function,
@@ -1424,6 +1425,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       exitNow.current.chapter = chapter
       exitNow.current.base = base
       exitNow.current.pageOf = pageOf
+      exitNow.current.onReaderPage = props.onReaderPage
 
       const rememberPage = useCallback((index, tab, page) => {
         const value = Math.round(Number(page))
@@ -1437,6 +1439,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (current === null || current === undefined) return
         if (!writeThroughPageOf(current.chapter, index, tab, current.base)) return
         saveReaderPage(current.base.bookId, current.base.code, value)
+        if (typeof current.onReaderPage === 'function') {
+          current.onReaderPage(current.base.bookId, current.base.code, tab.kind, value)
+        }
       }, [])
 
       /**

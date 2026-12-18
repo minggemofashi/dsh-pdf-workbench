@@ -30,6 +30,10 @@ function ok(name, condition, detail) {
   console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
 }
 
+function same(name, actual, expected) {
+  ok(name, JSON.stringify(actual) === JSON.stringify(expected), { actual, expected })
+}
+
 /* -------------------------------------------------- fake browser globals -- */
 
 const store = new Map()
@@ -131,6 +135,7 @@ for (const name of reactHookNames) {
 // Imported AFTER the hooks are patched: `shared/react.js` captures them at
 // module evaluation, exactly like the browser bundle does.
 const { SplitWorkspace } = await import('../src/client/features/workspace/split.js')
+const { readStoredPage, restoredReaderPage, restoredReaderVariant } = await import('../src/client/features/reader/state.js')
 
 /** Run the real component once (plus the re-renders its effects ask for). */
 function createHarness() {
@@ -228,6 +233,8 @@ const pageKey = (bookId, code) => `pdfdesk:page:${bookId}:${code}`
 const C04 = pageKey('book', 'c04')
 const C05 = pageKey('book', 'c05')
 const C06 = pageKey('book', 'c06')
+const C09 = pageKey('book', 'c09')
+const C10 = pageKey('book', 'c10')
 
 store.set('pdfdesk:workspace', JSON.stringify({
   version: 1,
@@ -236,6 +243,8 @@ store.set('pdfdesk:workspace', JSON.stringify({
     'book|c04': splitRecord(0, [{ kind: 'reader' }], [{ kind: 'translated' }]),
     'book|c05': splitRecord(0, [{ kind: 'reader' }], []),
     'book|c06': splitRecord(1, [{ kind: 'reader' }], [{ kind: 'notebook' }]),
+    'book|c09': splitRecord(1, [{ kind: 'reader' }], [{ kind: 'translated' }]),
+    'book|c10': splitRecord(0, [{ kind: 'reader' }], [{ kind: 'translated' }]),
   },
 }))
 
@@ -311,6 +320,78 @@ ok('switching the chapter saves the outgoing chapter\'s latest pane page',
 ok('switching the chapter does not write the incoming chapter\'s page',
   store.get(C05) === '8', store.get(C05))
 switching.unmount()
+
+/* ------- 2 → 3 → native-session unmount/remount → 3, original pane -- */
+
+{
+  store.set(C10, '2')
+  const reports = []
+  const original = createHarness()
+  const originalTree = original.render(propsFor('c10', {
+    onReaderPage: (...args) => reports.push(args),
+  }))
+  same('a focused original pane starts on the bootstrap page before any turn',
+    paneOf(originalTree, 0).pageOf(0, readerTab), 2)
+  paneOf(originalTree, 0).onPageChange(0, readerTab, 3)
+  same('the focused original pane reports its accepted page to the workbench reader',
+    reports.at(-1), ['book', 'c10', 'reader', 3])
+  same('the focused pane still writes the synchronous chapter page key', store.get(C10), '3')
+  const reportsBeforeUnfocused = reports.length
+  paneOf(originalTree, 1).onPageChange(1, translatedTab, 9)
+  ok('an unfocused pane report is not promoted into the workbench reader',
+    reports.length === reportsBeforeUnfocused && store.get(C10) === '3',
+    { reports, page: store.get(C10) })
+  original.unmount()
+
+  const restored = restoredReaderPage({ name: '', page: 2 }, readStoredPage('book', 'c10'))
+  same('a fresh remount prefers the synchronous page 3 over the stale bootstrap snapshot 2', restored, 3)
+  const originalChapter = {
+    layout: 'split', focus: 0,
+    panes: [{ tabs: [{ kind: 'reader' }], active: 0 }, { tabs: [{ kind: 'translated' }], active: 0 }],
+  }
+  same('the original focused pane restores the original document variant',
+    restoredReaderVariant(originalChapter), '')
+  const returned = createHarness()
+  const returnedTree = returned.render(propsFor('c10', {
+    reader: { ...propsFor('c10').reader, page: restored, variant: restoredReaderVariant(originalChapter) },
+  }))
+  same('2 → 3 → unmount/remount ends on page 3 for the focused original pane',
+    paneOf(returnedTree, 0).pageOf(0, readerTab), 3)
+  returned.unmount()
+}
+
+/* ------- focused translated pane syncs the reader page, not shared position -- */
+
+{
+  store.set(C09, '2')
+  const reports = []
+  const translated = createHarness()
+  const translatedTree = translated.render(propsFor('c09', {
+    onReaderPage: (...args) => reports.push(args),
+  }))
+  paneOf(translatedTree, 1).onPageChange(1, translatedTab, 5)
+  same('a focused translated pane reports its accepted page with its document kind',
+    reports.at(-1), ['book', 'c09', 'translated', 5])
+  same('the focused translated page is kept in the local chapter page key for remount',
+    store.get(C09), '5')
+  translated.unmount()
+
+  const translatedChapter = {
+    layout: 'split', focus: 1,
+    panes: [{ tabs: [{ kind: 'reader' }], active: 0 }, { tabs: [{ kind: 'translated' }], active: 0 }],
+  }
+  const restored = restoredReaderPage({ name: '', page: 2 }, readStoredPage('book', 'c09'))
+  const variant = restoredReaderVariant(translatedChapter)
+  same('a focused translated pane restores its translated document variant and page',
+    [restored, variant], [5, 'translated'])
+  const returned = createHarness()
+  const returnedTree = returned.render(propsFor('c09', {
+    reader: { ...propsFor('c09').reader, page: restored, variant },
+  }))
+  same('the focused translated pane remounts at page 5, not at the old page 1 rule',
+    paneOf(returnedTree, 1).pageOf(1, translatedTab), 5)
+  returned.unmount()
+}
 
 /* ------------------------------------------------ restore the globals -- */
 

@@ -9,6 +9,7 @@
 import { clearStoredWorkspace, readStoredWorkspace } from '../sessions/index.js'
 import { dropBooks } from '../shelf/actions.js'
 import { setCoverLibrary } from '../shelf/cover.js'
+import { readStoredPage, restoredReaderPage, restoredReaderVariant } from '../reader/state.js'
 import { readBookScale } from '../reader/view-prefs.js'
 import { readGlobalMode } from '../settings/mode.js'
 import { errorText, request } from '../../shared/api.js'
@@ -579,6 +580,10 @@ import { LAYOUT_SINGLE, chapterLayout, closeDocumentTabActions, dispatchWorkspac
               : restoreBook.chapters.find(item => item.code === storedReader.code)
             if (restoreBook !== undefined && restoreChapter !== undefined) {
               const rememberedWidth = readBookScale(restoreBook.id)
+              const localPage = (typeof storedReader.name === 'string' ? storedReader.name : '') === ''
+                ? readStoredPage(restoreBook.id, restoreChapter.code)
+                : null
+              const restoreLayout = chapterLayout(getWorkspace(), layoutKey(restoreBook.id, restoreChapter.code))
               setReader({
                 bookId: restoreBook.id,
                 code: restoreChapter.code,
@@ -586,7 +591,8 @@ import { LAYOUT_SINGLE, chapterLayout, closeDocumentTabActions, dispatchWorkspac
                 bookTitle: restoreBook.title,
                 fileName: restoreChapter.file ?? '',
                 name: typeof storedReader.name === 'string' ? storedReader.name : '',
-                page: typeof storedReader.page === 'number' ? storedReader.page : 1,
+                page: restoredReaderPage(storedReader, localPage),
+                variant: restoredReaderVariant(restoreLayout),
                 count: 0,
                 // The book's own width and the global mode outrank the last
                 // position: they are the reader's standing choice.

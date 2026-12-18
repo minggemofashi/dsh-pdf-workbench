@@ -9,7 +9,7 @@
 import {
   loadChapterBookmarks, loadSharedReadingPosition, saveChapterBookmarks, saveSharedReadingPosition,
 } from './chapter-data.js'
-import { readReaderPage, reportChapterPage, setChapterCount, setChapterPage } from './state.js'
+import { clampChapterPage, readReaderPage, reportChapterPage, setChapterCount, setChapterPage } from './state.js'
 import { READER_ACTIONS, readBookScale, writeBookScale } from './view-prefs.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
 import { shortcutActionOf } from '../settings/shortcuts.js'
@@ -460,6 +460,35 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
         setReader(previous => (previous === null || previous.page === page ? previous : { ...previous, page }))
       }, [])
 
+      /**
+       * A focused split pane's own PDF reported an accepted page. Bring that
+       * page into the workbench reader (the one persisted with `/state`), and
+       * for the original chapter keep the chapter view and shared reading
+       * position in step. The translated pane owns a separate document's page:
+       * it must not overwrite the original chapter's shared position.
+       * @param {string} bookId - the reported chapter's book.
+       * @param {string} code - the reported chapter code.
+       * @param {'reader'|'translated'} kind - the focused pane's document kind.
+       * @param {number} page - the accepted page.
+       * @returns {void}
+       */
+      const readerSplitPage = useCallback((bookId, code, kind, page) => {
+        sharedRestoreRef.current += 1
+        const shown = readerRef.current
+        if (shown === null || shown.bookId !== bookId || shown.code !== code || shown.name !== '') return
+        const next = clampChapterPage(page, Number(shown.count) || 0)
+        if (kind === 'reader') {
+          setChapterPage(bookId, code, 'reader', next, 'navigate')
+          void saveSharedReadingPosition(bookId, code, next)
+        }
+        const variant = kind === 'translated' ? 'translated' : ''
+        setReader(previous => {
+          if (previous === null || previous.bookId !== bookId || previous.code !== code) return previous
+          if (previous.page === next && (previous.variant ?? '') === variant) return previous
+          return { ...previous, page: next, variant }
+        })
+      }, [])
+
       const readerMode = useCallback(mode => {
         // Two modes only: single and continuous are two views of the same notes.
         const next = mode === 'continuous' ? 'continuous' : 'single'
@@ -681,6 +710,7 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
         readerPage,
         readerPrev,
         readerScale,
+        readerSplitPage,
         readerVisible,
         readerZoom,
         saveBookmarks,

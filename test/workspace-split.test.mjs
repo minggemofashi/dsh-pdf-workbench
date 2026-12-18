@@ -1935,8 +1935,35 @@ ok('the artifact stage answers only its own exercise export request and download
     && apiText.includes("method: 'POST'")
     && apiText.includes('JSON.stringify({ book: bookId, code, name })')
     && apiText.includes('anchor.download = fileName')
-    && apiText.includes('URL.revokeObjectURL(url)')
+   && apiText.includes('URL.revokeObjectURL(url)')
 })(), true)
+
+// T-32: a focused pane's accepted page must reach the one workbench reader
+// state, and that callback must actually be wired into SplitWorkspace.
+const splitSyncAt = panelText.indexOf('const readerSplitPage = useCallback')
+const splitSyncEnd = splitSyncAt < 0 ? -1 : panelText.indexOf('}, [])', splitSyncAt)
+const splitSyncBody = splitSyncAt < 0 || splitSyncEnd < splitSyncAt
+  ? ''
+  : panelText.slice(splitSyncAt, splitSyncEnd)
+ok('the reader hook syncs original split pages into chapter view and shared position, translated only into reader page',
+  /if \(kind === 'reader'\) \{[\s\S]*setChapterPage\(bookId, code, 'reader', next, 'navigate'\)[\s\S]*saveSharedReadingPosition\(bookId, code, next\)/u.test(splitSyncBody)
+  && !/if \(kind === 'translated'\) \{[\s\S]*saveSharedReadingPosition/u.test(splitSyncBody)
+  && /const variant = kind === 'translated' \? 'translated' : ''/u.test(splitSyncBody)
+  && /setReader\(previous => \{/u.test(splitSyncBody),
+  splitSyncBody)
+const splitCallAt = paneText.indexOf('h(SplitWorkspace, {')
+const splitCallEnd = splitCallAt < 0 ? -1 : paneText.indexOf(': h(ReaderView, {', splitCallAt)
+const splitCallText = splitCallAt < 0 || splitCallEnd < splitCallAt
+  ? ''
+  : paneText.slice(splitCallAt, splitCallEnd)
+ok('the split-page callback is wired through the hook, paneProps and the SplitWorkspace call',
+  splitCallText.includes('onReaderPage: readerSplitPage')
+  && (workbenchText.match(/readerSplitPage,/gu) ?? []).length === 2
+  && paneText.includes('readerSplitPage,')
+  && paneText.includes('onReaderPage: readerSplitPage'), {
+    splitCall: splitCallText.includes('onReaderPage: readerSplitPage'),
+    workbench: (workbenchText.match(/readerSplitPage,/gu) ?? []).length,
+  })
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

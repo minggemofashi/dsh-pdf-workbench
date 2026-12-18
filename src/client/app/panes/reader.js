@@ -86,6 +86,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         readerPane,
         readerPrev,
         readerScale,
+        readerSplitPage,
         readerStage,
         readerVisible,
         readerZoom,
@@ -1565,6 +1566,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // offers the book's other chapters, so its list travels as a prop.
           chapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],
           reader,
+          onReaderPage: readerSplitPage,
           artifacts,
           loadArtifacts,
           sessionRecords,

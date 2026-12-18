@@ -87,6 +87,49 @@ import { broadcastView, readView, subscribeView, viewLink } from '../../shared/v
       }
     }
 
+    /**
+     * The page a fresh bootstrap restore should use for an original chapter PDF.
+     *
+     * `/state` is written after a debounce, while the per-chapter local page is
+     * written synchronously on every page report. On a remount the stored reader
+     * snapshot may therefore still be the previous page; a valid local page is
+     * the newer truth for this chapter PDF. Produced PDFs (a non-empty name) do
+     * not own that chapter key and always keep the stored snapshot.
+     * @param {{ name?: unknown, page?: unknown } | null} storedReader - bootstrap reader snapshot.
+     * @param {unknown} localPage - page read from `pdfdesk:page:<book>:<code>`, or null.
+     * @returns {number} a positive page.
+     */
+    function restoredReaderPage(storedReader, localPage) {
+      const stored = storedReader !== null && storedReader !== undefined && typeof storedReader === 'object'
+        ? storedReader
+        : {}
+      if (typeof stored.name !== 'string' || stored.name === '') {
+        const local = Math.round(Number(localPage))
+        if (Number.isFinite(local) && local > 0) return local
+      }
+      const page = Math.round(Number(stored.page))
+      return Number.isFinite(page) && page > 0 ? page : 1
+    }
+
+    /**
+     * Which chapter document the focused split pane was showing at rest.
+     * Bootstrap has no saved `variant`; the workspace layout does, so a focused
+     * translated pane reopens on the translated document instead of falling
+     * back to the original file.
+     * @param {object | null} chapter - one chapter layout record.
+     * @returns {'' | 'translated'} the reader variant to restore.
+     */
+    function restoredReaderVariant(chapter) {
+      if (chapter === null || chapter === undefined || typeof chapter !== 'object' || chapter.layout !== 'split') return ''
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const pane = panes[chapter.focus === 1 ? 1 : 0]
+      if (pane === null || pane === undefined || typeof pane !== 'object' || !Array.isArray(pane.tabs)) return ''
+      const tab = pane.tabs[pane.active]
+      return tab !== null && tab !== undefined && typeof tab === 'object' && tab.kind === 'translated'
+        ? 'translated'
+        : ''
+    }
+
     /** How long one programmatic scroll keeps scroll reports from winning. */
     const JUMP_WINDOW_MS = 800
 
@@ -202,6 +245,8 @@ export {
   readReaderPage,
   createPageDraftStore,
   saveReaderPage,
+  restoredReaderPage,
+  restoredReaderVariant,
   JUMP_WINDOW_MS,
   clampChapterPage,
   setChapterPage,
