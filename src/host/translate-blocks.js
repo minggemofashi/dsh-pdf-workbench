@@ -57,6 +57,54 @@ function promptFor(target, blocks, reference, ocrSource = false) {
   return lines.join('\n')
 }
 
+/**
+ * Models sometimes put raw LaTeX into JSON strings (`\(x\)`, `\pi`) instead
+ * of JSON-escaped backslashes. A single backslash is not a JSON escape, but
+ * doubling only the invalid escapes preserves the LaTeX text exactly while
+ * keeping valid JSON escapes (`\\`, `\"`, `\n`, `\uXXXX`) untouched.
+ * @param {string} text - one JSON object text.
+ * @returns {string} repaired text, or the same text when nothing needed changing.
+ */
+function repairJsonStringEscapes(text) {
+  let out = ''
+  let inString = false
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (!inString) {
+      out += char
+      if (char === '"') inString = true
+      continue
+    }
+    if (char === '"') {
+      inString = false
+      out += char
+      continue
+    }
+    if (char !== '\\') {
+      out += char
+      continue
+    }
+    const next = text[index + 1]
+    if (next === undefined) {
+      out += '\\\\'
+      continue
+    }
+    if ('"\\/bfnrt'.includes(next)) {
+      out += char + next
+      index += 1
+      continue
+    }
+    if (next === 'u' && /^[0-9a-fA-F]{4}$/u.test(text.slice(index + 2, index + 6))) {
+      out += text.slice(index, index + 6)
+      index += 5
+      continue
+    }
+    out += `\\\\${next}`
+    index += 1
+  }
+  return out
+}
+
 function parseJson(content) {
   const trimmed = content.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()
   // Take the first *balanced* object, not the first `{` .. last `}` pair: model
@@ -79,7 +127,14 @@ function parseJson(content) {
     else if (char === '{') depth += 1
     else if (char === '}') {
       depth -= 1
-      if (depth === 0) return JSON.parse(trimmed.slice(start, index + 1))
+    if (depth === 0) {
+      const raw = trimmed.slice(start, index + 1)
+      try {
+        return JSON.parse(raw)
+      } catch {
+        return JSON.parse(repairJsonStringEscapes(raw))
+      }
+    }
     }
   }
   throw new Error('模型返回的 JSON 不完整')

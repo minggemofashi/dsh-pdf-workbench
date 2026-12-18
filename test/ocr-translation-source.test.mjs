@@ -98,6 +98,23 @@ ok('a page with only an equation sends it as a formula the model returns rather 
   onlyEquation.length === 1 && formulaRequest.prompt.includes(`[formula] ${onlyEquation[0].id}:`)
   && formulaOnly[0].missing === false && formulaOnly[0].md === '$$x^2$$')
 
+// Real B-scheme output put raw LaTeX `\(f\)` inside a JSON string (invalid
+// JSON escape). The parser must preserve the LaTeX instead of falling back to
+// another paid whole-page call.
+{
+  const escapedBlocks = [{ id: 'ocr-esc-01', kind: 'paragraph', text: '\\(f\\) 连续' }]
+  const rawModelReply = String.raw`{"ocr-esc-01":"Here \(f\) is continuous with \(\pi\) and \\ already escaped."}`
+  let malformedRejected = false
+  try { JSON.parse(rawModelReply) } catch { malformedRejected = true }
+  const repairedAnswer = await translatePageBlocks({
+    chat: async () => rawModelReply, image, blocks: escapedBlocks, target: 'en', ocrSource: true,
+  })
+  ok('raw LaTeX single-backslash escapes from a real model reply are repaired without losing parentheses or pi',
+    malformedRejected && repairedAnswer.length === 1 && repairedAnswer[0].missing === false
+    && repairedAnswer[0].md === 'Here \\(f\\) is continuous with \\(\\pi\\) and \\ already escaped.',
+    repairedAnswer)
+}
+
 /* ------------------------------------------ trusted structured pages only -- */
 const lib = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-translation-source-'))
 try {

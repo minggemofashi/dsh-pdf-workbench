@@ -231,3 +231,18 @@
   - 自检：只使用既有 `--pdf-*`/`--dsw-*` 令牌（新增 CSS 段无 hex/rgb）；字号 12/13/15 共 3 档；间距 4 的倍数（列表 gap 2→4 已修正）；阴影仅 `--pdf-shadow` 一档；抽屉内部滚动；按钮按已确认方案是一个索引图标替换旧两入口，未另起工具条行；`node --check client.js`、`check-keys`、`check-deps`、`release-guard-test` 均退出 0。
 - 风险／未覆盖：① **块级命中高亮尚未实现**：搜索结果点击目前准确跳页，并把命中片段传给现有 `onAddress`/跳页 writer，但未在原页画命中框；② Ctrl+F / Cmd+F 快捷键未接入，只能点索引图标后输入；③ 静态画廊只验证主栏形态，分栏窄宽和真实 DSH 重启手测未做；④ 目录的笔记/习题/待复习标记未做（原计划“首期只在数据可直接取得时展示”，本次未接）；⑤ 搜索只搜当前章节已有的门禁 OCR 或缓存原生文本，未识别的扫描页不会自动 OCR、不跨章节；⑥ 旧 BookmarkDialog/AddressChip 组件定义未删，只确认阅读器无挂载；⑦ 未调用真实模型或真实 OCR。
 - 给 CHANGELOG 的草稿：阅读器右上角现在只有一个索引图标：点开左侧抽屉就能看分层目录、管理书签，或直接搜索本章正文、目录与书签；单击只选中/展开，双击或按 Enter 才跳页，抽屉覆盖展开不会挤窄 PDF。
+
+## T-20261218-28 · 真实模型 A/B/C 对照暴露裸 LaTeX JSON 转义问题并修复；质量优先结构化 OCR 路径获单页证据
+
+- 用户可感知：真实翻译模型按块返回译文时，常把 OCR 里的 `\(f\)`、`\pi` 直接以一个反斜杠写进 JSON 字符串（JSON 不合法）；修复后插件会只补齐无效转义并保留 LaTeX 原文，不再因此把整页误判失败、额外再调一次模型。质量优先路径保留页面图并阻止页眉、页码混入译文；纯 OCR 文本候选暂不设为默认。
+- 入口：`src/host/translate-blocks.js` 新增内部 `repairJsonStringEscapes()`，`parseJson()` 先尝试标准 JSON.parse，失败后只对字符串内非法 JSON 转义补成双反斜杠（合法 `\\`、`\"`、`\n`、`\uXXXX` 不动），再解析。`test/ocr-translation-source.test.mjs` 增真实 B 回复形态回归断言（13/13）。
+- 原因：真实 OpenCode Go `deepseek-v4.1-flash` 单页 B 输出含 `\(f\)` 等裸反斜杠，旧 `JSON.parse` 报 `Bad escaped character`；若不修，`startChapterJob` 会记录块失败并额外发起整页模型调用，既多花钱又丢块对齐。A 首试还暴露高 reasoning 预算可能吞光 completion 导致空正文，因此正式对照统一 `reasoning_effort=low`、max_tokens 8192。
+- 真实对照（用户明确授权最多 4 次；实际 4 次 HTTP 200，均走 OpenCode Go `deepseek-v4.1-flash`；未调用真实 OCR；明文证据见 `docs/changes/translate-ab-20261218.md`、仓库外 `.dsh-scratch/translate-ab/comparison.md`）：
+  - A 现状（p38 `pdf_blocks.py` 实际返回 [] → 整页图+OCR参考）：首试 48.8s/4096 completion 全为 reasoning/空正文；重试 43.9s、completion 4099（reasoning 3376）、总 5930、list_cost 0.00273405、正文 2984 字。输出含页眉“Chapter 18…”与页码“·446·”，无块对应。
+  - B 质量优先（14 个 rich OCR 结构化块+页面图）：70.8s、prompt 2117、completion 6149（reasoning 5296）、总 8266、list_cost 0.00400695、14/14 块、2930 字。无页眉/页码；行内 `\(` 38 对、行间 `\[` 1 对；公式坏双上标已最小修正。原始回复有非法 JSON 转义，修复后 14 块全部解析。
+  - C 成本候选（同 14 块、无图）：31.9s、prompt 1279、completion 2837（reasoning 1844）、总 4116、list_cost 0.00189405、14/14 块、3029 字；无页眉/页码，公式标记 38 对+1 对。该页可与 A/B 对齐，输入比 A 少约30%/B约40%，list_cost 比 A 低约31%/B约53%。**仅 1 页证据，不足以改默认**。
+  - 四次 HTTP 200 list_cost 合计 0.01136730；可评估 A重试+B+C 合计 0.00863505。未到达模型的本地传输失败、DeepSeek直连401、OpenCode缺session头400不计成功调用。
+- 契约：无路由/存储/locale变化；`translatePageBlocks` 解析更宽松但输出形状不变。真实对照脚本与密钥使用均在仓库外 scratch，不提交 key、不设置自动测试真实调用。
+- 验证：`node test/ocr-translation-source.test.mjs` → exit 0，**13/13**（新增真实裸反斜杠 JSON 修复用例）；`node test/translate-ocr-reference.test.mjs` 旧 prompt 兼容仍通过；全仓最终复跑见下条/收尾。
+- 风险／未覆盖：① 真实质量对照仅 p38 单页中译英，无第二页/反向/不同模型人工评分，不宣称统计显著；② C 未接入生产路径，仍为候选；③ 公式修复与 JSON 修复仍需更多真实页验证；④ 首次 A 空正文是新发现但已用重试规避，实际产品翻译通道走 `aiTranslate` 的 fast reasoning/不同预算，结果不等同 DSH 内全链路；⑤ 未做真实 DSH 重启手测。
+- 给 CHANGELOG 的草稿：翻译模型偶尔把公式里的反斜杠原样写进 JSON 时，插件现在能自动修复并继续使用，不会丢掉整页分块结果；真实样页里，优先使用结构化 OCR 文本与页面图能去掉页眉页码干扰。
