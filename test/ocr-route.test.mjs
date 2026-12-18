@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { fail, sendJson } from '../src/host/http.js'
-import { createOcrService, formatOcrMarkdown, ocrPaths, readOcrAllow, toOcrSidecar, writeOcr } from '../src/host/ocr.js'
+import { createOcrService, formatOcrMarkdown, matchedOcrSidecar, ocrPaths, readOcrAllow, toOcrSidecar, writeOcr } from '../src/host/ocr.js'
 import { createOcrRoutes } from '../src/host/routes/ocr.js'
 
 let checks = 0
@@ -258,6 +258,25 @@ const freshResponse = fakeResponse()
 await freshRoute.handler({ method: 'POST', headers: {} }, freshResponse)
 ok('a finished sidecar answers done after a Host restart',
   freshResponse.json.state === 'done' && freshResponse.json.cached === true, freshResponse.json)
+
+// A Host restart while only some pages are matched must not turn the partial
+// result into a finished cached chapter: the browser has to start again so the
+// service can resume the missing pages.
+const partialHangInfo = await stat(hangFile)
+const partialHangSidecar = matchedOcrSidecar(
+  { pdf: { size: partialHangInfo.size, mtimeMs: Math.round(partialHangInfo.mtimeMs), pages: 2 } },
+  [{ n: 1, page: { n: 1, text: '已匹配第一页', finish: 'stop', chars: 6 } }],
+  2,
+)
+await writeOcr(ocrPaths(libraryDir, 'hangs', 'c01'), partialHangSidecar, formatOcrMarkdown(partialHangSidecar))
+nextBody = { action: 'status', book: 'hangs', code: 'c01' }
+const partialRestartResponse = fakeResponse()
+await freshRoute.handler({ method: 'POST', headers: {} }, partialRestartResponse)
+ok('a partial sidecar is not reported as done or cached after a Host restart',
+  partialRestartResponse.json.pages === 2 && partialRestartResponse.json.state !== 'done'
+  && partialRestartResponse.json.cached !== true && partialRestartResponse.json.native === 'low',
+  partialRestartResponse.json)
+await rm(ocrPaths(libraryDir, 'hangs', 'c01').dir, { recursive: true, force: true })
 
 // The real bug: an in-memory job left in `cancelled` kept the chapter asking
 // forever even though its sidecar was complete — and starting it again just

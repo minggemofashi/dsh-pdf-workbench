@@ -338,8 +338,9 @@ export function formatOcrMarkdown(sidecar) {
  * @returns {object} sidecar v1.
  */
 export function mergeOcrPages(existing, fresh, pdf, meta) {
+  const previous = cleanLinkedSidecar(existing)
   const byNumber = new Map()
-  for (const page of Array.isArray(existing.pages) ? existing.pages : []) {
+  for (const page of Array.isArray(previous.pages) ? previous.pages : []) {
     if (page === null || typeof page !== 'object') continue
     const n = Number(page.n)
     if (Number.isFinite(n) && n > 0) byNumber.set(n, page)
@@ -352,9 +353,12 @@ export function mergeOcrPages(existing, fresh, pdf, meta) {
     ? Number(pdf.pages)
     : pages.length
   const filled = pages.filter(page => Number(page.chars) > 0).length
-  const previousJob = existing.job !== null && typeof existing.job === 'object' ? existing.job : {}
+  const previousJob = previous.job !== null && typeof previous.job === 'object' ? previous.job : {}
+  const flagged = pages.filter(page => page.finish !== 'stop').map(page => page.n)
+  const needsReview = [...new Set([...flagged, ...missingOcrPages({ pages }, expected)])]
+    .sort((left, right) => left - right)
   return {
-    ...existing,
+    ...previous,
     job: {
       ...previousJob,
       elapsedMs: meta.elapsedMs,
@@ -365,12 +369,37 @@ export function mergeOcrPages(existing, fresh, pdf, meta) {
     quality: {
       text: 'ocr',
       coverage: expected === 0 ? 0 : filled / expected,
-      needsReview: pages.filter(page => page.finish !== 'stop').map(page => page.n),
+      needsReview,
     },
     pages,
     cost: { pages: meta.pages, cny: Number((meta.pages * OCR_CNY_PER_PAGE).toFixed(6)) },
     generatedAt: Date.now(),
   }
+}
+
+/**
+ * The page numbers in 1..pages that one sidecar does not answer for yet.
+ *
+ * A partial result is allowed on disk while its remaining pages are being
+ * recognised, but it is not a complete chapter sidecar: callers use this list
+ * to resume only the missing pages and to keep a complete cache hit distinct
+ * from work that still has to be done.
+ * @param {{ pages?: unknown } | null | undefined} sidecar - the OCR sidecar.
+ * @param {number} pages - the target PDF's page count.
+ * @returns {number[]} ascending missing page numbers.
+ */
+export function missingOcrPages(sidecar, pages) {
+  const total = Number.isFinite(Number(pages)) ? Math.max(0, Math.trunc(Number(pages))) : 0
+  const present = new Set()
+  for (const page of Array.isArray(sidecar?.pages) ? sidecar.pages : []) {
+    const n = Number(page?.n)
+    if (Number.isInteger(n) && n >= 1 && n <= total) present.add(n)
+  }
+  const missing = []
+  for (let n = 1; n <= total; n += 1) {
+    if (!present.has(n)) missing.push(n)
+  }
+  return missing
 }
 
 /**
@@ -676,14 +705,27 @@ export async function peerOcrCandidates(libraryDir, book, source) {
   return [...files].filter(path => resolve(path).replace(/\\/gu, '/').toLowerCase() !== own)
 }
 
-/** Build a full-coverage OCR sidecar from peer pages matched by content. */
+/**
+ * Build an OCR sidecar from peer pages matched by content.
+ *
+ * A full cover is adopted as-is with zero OCR cost. A partial cover keeps only
+ * the matched pages and reports the missing page numbers for review, so the
+ * service can recognise just those pages and the note gate cannot mistake a
+ * partial result for a finished chapter. Returns null when nothing matched.
+ */
 export function matchedOcrSidecar(incoming, matches, pages) {
-  const chosen = (Array.isArray(matches) ? matches : [])
-    .filter(item => Number.isInteger(item?.n) && item.n >= 1 && item.n <= pages && item.page !== null && typeof item.page === 'object')
-  const unique = new Map(chosen.map(item => [item.n, { ...item.page, n: item.n }]))
-  if (unique.size !== pages) return null
+  const unique = new Map()
+  for (const item of Array.isArray(matches) ? matches : []) {
+    if (!Number.isInteger(item?.n) || item.n < 1 || item.n > pages) continue
+    if (item.page === null || typeof item.page !== 'object') continue
+    if (!unique.has(item.n)) unique.set(item.n, { ...item.page, n: item.n })
+  }
+  if (unique.size === 0) return null
   const ordered = [...unique.values()].sort((left, right) => left.n - right.n)
   const filled = ordered.filter(page => Number(page.chars) > 0).length
+  const flagged = ordered.filter(page => page.finish !== 'stop').map(page => page.n)
+  const needsReview = [...new Set([...flagged, ...missingOcrPages({ pages: ordered }, pages)])]
+    .sort((left, right) => left - right)
   return {
     version: 1,
     engine: { id: OCR_ENGINE, mode: ordered.some(page => Array.isArray(page.blocks) && page.blocks.length > 0) ? OCR_PURPOSE_RICH : OCR_PURPOSE_TEXT, api: 'v1/tools/ocr' },
@@ -692,7 +734,7 @@ export function matchedOcrSidecar(incoming, matches, pages) {
     quality: {
       text: 'ocr',
       coverage: pages === 0 ? 0 : filled / pages,
-      needsReview: ordered.filter(page => page.finish !== 'stop').map(page => page.n),
+      needsReview,
     },
     pages: ordered,
     usage: null,
@@ -980,58 +1022,99 @@ export function createOcrService(deps) {
     // different (and much more expensive) request, so this refuses instead of
     // guessing.
     const only = normalizeOnlyPages(input.onlyPages, input.pages)
-    const baseRead = only === null
-      ? null
-      : await loadOcrDurable(vault, input.libraryDir, input.book, input.code, input.source, input.pdf)
-    const base = baseRead?.existing ?? null
-    if (only !== null && base === null) {
-      throw new OcrError('no-sidecar', '这一章还没有可修补的 OCR 结果：先整章识别一次')
+    /** @type {{ sidecar: object, markdown: string } | null} */
+    let base = null
+    /** @type {number[] | null} */
+    let pending = only
+    if (only !== null) {
+      base = (await loadOcrDurable(vault, input.libraryDir, input.book, input.code, input.source, input.pdf)).existing
+      if (base === null) {
+        throw new OcrError('no-sidecar', '这一章还没有可修补的 OCR 结果：先整章识别一次')
+      }
     }
     if (only === null && input.force !== true) {
       const existing = (await loadOcrDurable(vault, input.libraryDir, input.book, input.code, input.source, input.pdf)).existing
       if (existing !== null) {
-        const job = {
-          state: 'done',
-          done: existing.sidecar.job?.pagesPerRequest ?? existing.sidecar.pages.length,
-          total: existing.sidecar.pages.length,
-          elapsedMs: existing.sidecar.job?.elapsedMs ?? 0,
-          cny: existing.sidecar.cost?.cny ?? 0,
-          error: '',
-          embedError: '',
-          linkedError: '',
-          startedAt: Date.now(),
-          controller: null,
-          cancelled: false,
+        const missing = missingOcrPages(existing.sidecar, input.pages)
+        if (missing.length === 0) {
+          const job = {
+            state: 'done',
+            done: existing.sidecar.job?.pagesPerRequest ?? existing.sidecar.pages.length,
+            total: existing.sidecar.pages.length,
+            elapsedMs: existing.sidecar.job?.elapsedMs ?? 0,
+            cny: existing.sidecar.cost?.cny ?? 0,
+            error: '',
+            embedError: '',
+            linkedError: '',
+            startedAt: Date.now(),
+            controller: null,
+            cancelled: false,
+          }
+          jobs.set(key, job)
+          return snapshot(job, { cached: true })
         }
-        jobs.set(key, job)
-        return snapshot(job, { cached: true })
+        // A partial result left by an earlier matching run or a failed one is
+        // a base for its missing pages, never a cache hit for the whole chapter.
+        base = existing
+        pending = missing
       }
       // No OCR for this file yet. Before spending money, fingerprint its pages
       // against other PDFs of the same book (original/splits, even renamed by
-      // another tool). A complete cover is adopted with zero OCR calls.
-      if (vault !== null && typeof vault.match === 'function') {
+      // another tool). Matched pages are kept for free; only missing pages are
+      // bought below.
+      if (base === null && vault !== null && typeof vault.match === 'function') {
+        let candidate = null
         try {
           const peers = await peerOcrCandidates(input.libraryDir, input.book, input.source)
           if (peers.length > 0) {
-            const candidate = await vault.match(input.source, peers)
-            const adopted = matchedOcrSidecar({ pdf: input.pdf }, candidate.matches, input.pages)
-            if (adopted !== null) {
-              const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, formatOcrMarkdown(adopted))
+            candidate = await vault.match(input.source, peers)
+          }
+        } catch {
+          // A miss in the content index must never block a real OCR request.
+        }
+        const adopted = matchedOcrSidecar({ pdf: input.pdf }, candidate?.matches, input.pages)
+        if (adopted !== null) {
+          const markdown = formatOcrMarkdown(adopted)
+          const missing = missingOcrPages(adopted, input.pages)
+          // Cache the matched pages before any network work; a failure below
+          // can then resume the missing pages without matching or paying again.
+          await writeOcr(paths, adopted, markdown)
+          if (missing.length === 0) {
+            try {
+              const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, markdown)
               const job = {
                 state: 'done', done: stored.pages.length, total: stored.pages.length, elapsedMs: 0, cny: 0,
                 error: '', embedError: '', linkedError: '', startedAt: Date.now(), controller: null, cancelled: false,
               }
               jobs.set(key, job)
               return snapshot(job, { cached: true, reused: true })
+            } catch (error) {
+              // The matched pages are already cached; a failed PDF append must
+              // not fall through and buy the same pages again.
+              const message = String(error && error.message ? error.message : error)
+              const job = {
+                state: 'error', done: 0, total: input.pages, elapsedMs: 0, cny: 0,
+                error: `OCR 结果已保存，但写入 PDF 内嵌存档失败：${message}`, embedError: message,
+                linkedError: '', startedAt: Date.now(), controller: null, cancelled: false,
+              }
+              jobs.set(key, job)
+              return snapshot(job, { cached: true, reused: true })
             }
           }
-        } catch (error) {
-          // A miss in the content index must never block a real OCR request.
+          base = { sidecar: adopted, markdown }
+          pending = missing
+          try {
+            const stored = await embedOcrCopy(vault, input.libraryDir, input.book, input.code, input.source, adopted, markdown)
+            base = { sidecar: stored, markdown }
+          } catch {
+            // Keep the cached partial result. The final merged write reports
+            // any PDF append failure after the missing pages are saved.
+          }
         }
       }
     }
     const cap = input.whole === true ? OCR_MAX_WHOLE_PAGES : OCR_MAX_PAGES
-    const planned = only === null ? input.pages : only.length
+    const planned = pending === null ? input.pages : pending.length
     if (planned > cap) {
       throw new OcrError('too-many-pages', input.whole === true
         ? `这是整本、共 ${input.pages} 页，超过整本 OCR 的 ${cap} 页上限；先按章拆分，再对需要的章做 OCR`
@@ -1065,7 +1148,7 @@ export function createOcrService(deps) {
     // A patch plans runs over the pages it names: consecutive numbers share one
     // slice (up to the batch size) and a gap starts a new one, so re-recognising
     // pages 39 and 40 is one request, not two.
-    const batches = only === null ? fullRuns(input.pages) : pageRuns(only)
+    const batches = pending === null ? fullRuns(input.pages) : pageRuns(pending)
     void (async () => {
       let tempDir = null
       let timedOut = false
@@ -1131,7 +1214,7 @@ export function createOcrService(deps) {
         // a rendered picture came back whole; a patch therefore retries just
         // the pages still flagged, as images. Pages already `stop` cost nothing
         // extra, and without a Host rasteriser the old path stays as it was.
-        if (only !== null && typeof deps.raster === 'function') {
+        if (base !== null && typeof deps.raster === 'function') {
           for (let index = 0; index < fresh.length; index += 1) {
             if (fresh[index].finish === 'stop') continue
             if (controller.signal.aborted) throw new OcrError('cancelled', '已取消')
@@ -1177,7 +1260,7 @@ export function createOcrService(deps) {
         // A patch keeps every page it did not re-recognise exactly as it was and
         // swaps in the ones it did; a full run rebuilds the sidecar from the
         // whole answer, exactly as before.
-        const sidecar = only !== null && base !== null
+        const sidecar = base !== null
           ? mergeOcrPages(
             base.sidecar,
             fresh,
@@ -1198,8 +1281,8 @@ export function createOcrService(deps) {
         // complete only after the same result also lives inside the PDF.
         await writeOcr(paths, sidecar, markdown)
         job.cny = sidecar.cost.cny
-        job.done = only === null ? sidecar.pages.length : planned
-        job.total = only === null ? sidecar.pages.length : planned
+        job.done = base === null ? sidecar.pages.length : planned
+        job.total = base === null ? sidecar.pages.length : planned
         let finalSidecar = sidecar
         if (vault !== null) {
           try {
@@ -1219,18 +1302,20 @@ export function createOcrService(deps) {
         // already written (and a scanned chapter can still build notes from it,
         // 2026-12-15); the job is recorded as an error naming the pages so the
         // browser can say the retry did not make the page complete.
-        if (only !== null) {
-          const stillIncomplete = fresh.filter(page => page.finish !== 'stop').map(page => page.n)
-          if (stillIncomplete.length > 0) {
+        if (base !== null) {
+          const stillIncomplete = new Set(fresh.filter(page => page.finish !== 'stop').map(page => page.n))
+          for (const n of missingOcrPages(finalSidecar, input.pages)) stillIncomplete.add(n)
+          const unresolved = [...stillIncomplete].sort((left, right) => left - right)
+          if (unresolved.length > 0) {
             job.cny = finalSidecar.cost.cny
-            throw new OcrError('still-incomplete', `重新识别后第 ${stillIncomplete.join('、')} 页仍不完整（输出达到上限），已保留原识别结果；这一页的内容可能仍有缺失`)
+            throw new OcrError('still-incomplete', `重新识别后第 ${unresolved.join('、')} 页仍不完整（输出达到上限或没有返回结果），已保留现有识别结果；这些页的内容可能仍有缺失`)
           }
         }
         job.state = 'done'
         // A patch reports the pages it was asked to redo, not the chapter: the
         // progress a reader watches is this run's, and its bill is this run's.
-        job.done = only === null ? finalSidecar.pages.length : planned
-        job.total = only === null ? finalSidecar.pages.length : planned
+        job.done = base === null ? finalSidecar.pages.length : planned
+        job.total = base === null ? finalSidecar.pages.length : planned
         job.elapsedMs = finalSidecar.job.elapsedMs
         job.cny = finalSidecar.cost.cny
         job.controller = null

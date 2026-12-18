@@ -118,3 +118,21 @@
   - `py_compile`、`node --check` 通过；改动了 Node 源码，需跑全仓测试（见下条）。
 - 风险／未覆盖：① 仅当匹配覆盖目标**全部页**才自动采用；部分页命中仍走整章 OCR，尚未做只识别缺页的增量合流；② 候选扫描范围限同一本书的整本与分片目录（+清单 input），跨书库/跨目录匹配未做；③ 指纹是 72dpi 灰度像素哈希，只对视觉相同页可靠；页面被重压/带不同水印会视作不同，宁可漏配不会错配；④ 旧包无 fingerprint 的候选页在 match 时现算；⑤ 没有改索引/书签 UI，也未重启真机。
 - 给 CHANGELOG 的草稿：同一页内容不管来自原书还是重新拆出的章节，只会被 OCR 一次；即使章节文件被别的工具拆出或改过名字，插件也能认出它认识的那一页，直接带上文字层。
+
+## T-20261218-20 · 部分页已有 OCR 时只识别缺页，失败或重启后续跑不重复计费
+
+- 用户可感知：两页里只有一页在别的 PDF 中识别过时，插件会先保留那一页的现成结果，只上传并识别缺的那一页；进度和本次费用也只算缺页。中途失败、取消或 Host 重启后再次开始，仍只补缺页，不把半成品当成“已完成缓存”，也不会通过笔记的 OCR 门禁。
+- 入口：`src/host/ocr.js` 的 `matchedOcrSidecar()` 现在对至少命中一页的情况返回局部 sidecar（只含有结果页，`quality.coverage = 有文本页数 / 目标总页数`，并把缺页并入 `quality.needsReview`）；新增导出 `missingOcrPages()`；`mergeOcrPages()` 合并时按目标总页数重算 review 并清除旧 `embedded/layer` 元数据，再由 `embedOcrCopy()` 写回完整包与重建后的文字层；`createOcrService().start()` 把缺页作为待识别列表，先缓存/尝试内嵌已匹配页，再复用分批切页、缺页重试、`mergeOcrPages` 路径（费用只记本次 `billed` 页），遇到不齐全的缓存不再直接返回 `cached:true`；整页内容匹配但写 PDF 失败时返回 `error` 并保留缓存，不再落入付费 OCR。`src/host/routes/ocr.js` 的 `status` 只有页号齐全的 sidecar 才回答 `done/cached`，局部 sidecar 返回 `native:'low'` 让客户端继续发起补齐。
+- 原因：上一提交只在“全部页命中”时采用免费结果，部分命中直接回退整章 OCR，已匹配页因此被重复上传计费（仓库外复现：旧版上传 `two-pages.pdf`、billed 2 页、¥0.003；修复后上传 `p2-2.pdf`、billed 1 页、¥0.0015）。另外，旧合并在新包中保留上一版 `layer`，会让 Python 认为层已生成而跳过重绘；局部页先落盘时更会留下半页文字层，因此合并后必须去掉临时元数据，让工具按 PDF 内旧流记录剥离并生成全量文字层。
+- 契约：无新路由、locale、存储键或包格式，无客户端改动。`ocr.js` 新增导出 `missingOcrPages`（加法）；`matchedOcrSidecar` 对部分命中的返回值由 `null` 改为局部 sidecar；既有 `quality.needsReview` 字段加入“尚未识别的缺页号”，完整旧 sidecar 行为不变。部分命中会先写一次局部增量修订、完成后再写一次最终修订（未 GC，沿用现有追加式方案）。
+- 验证：
+  - 复现脚本 `.dsh-scratch/ocr-partial-repro.mjs`：修复前 `uploads:["two-pages.pdf"], billedPages:2, cny:0.003`；修复后 `uploads:["p2-2.pdf"], billedPages:1, cny:0.0015`，两页文本均为正确来源。
+  - `node test/ocr-vault.test.mjs` → exit 0，**33/33**：局部覆盖按总页数（1/2=0.5）、缺页入 review、9/10 命中（coverage 0.9）仍不能过门禁、合并后覆盖率/费用/旧层元数据清理、只上传缺失页、先局部后最终写两次、完整命中的写入失败不调用 OCR、失败后重启只补 1 页且只计 1 页。
+  - `node test/ocr-route.test.mjs` → exit 0，**31/31**：新增“Host 重启后局部 sidecar 不报 done/cached，且仍报扫描 `native:'low'`”。
+  - `node test/ocr.test.mjs` → exit 0，**65/65**（既有整章/补页/重试图层路径未回归）。
+  - 语法与契约：`node --check index.js` 和全部 `src/host/*.js`、`src/host/routes/*.js` 通过；`node scripts/arch-snapshot.mjs` → `snapshot ok (routes=144 source=modules prefix=3 zh=1797 en=1797 localStorage=53 endpoints=122)`；`node scripts/check-routes.mjs`、shelf-tree/client-modules/hook-bindings/shelf-actions/settings-tabs/events/figure-types/tools 架构测试均 exit 0。
+  - 全仓 `test/*.test.mjs`：**206/206 文件通过**，exit 0。
+  - 真实 Python/PyMuPDF、假传输不联网的仓库外冒烟 `.dsh-scratch/ocr-partial-smoke.mjs` → exit 0：真实两页样张复制一份作为带第 1 页包的候选，另一份只命中第 1 页；`slice [2,2]`、上传 `p2-2.pdf`、OCR 调用 1 次、任务 `done/total=1/cny=0.0015`；最终包页 `[1,2]`、coverage 1、cost pages 1、layer pages `[1,2]`、blocks 2、stale false、文字层逐页各出现 1 次，且 72dpi 渲染与原件相同。既有 `ocr-rich-layer-smoke`、`ocr-layer-refresh-smoke`、`ocr-link-smoke`、`ocr-match-smoke` 同时复跑均 exit 0。本单元未发起任何真实 OCR 网络请求。
+  - 仓库外 `check-keys.mjs`（missing zh/en: none）、`check-deps.mjs`（declarations tracked: 9、forward references: none）exit 0；`host-test.mjs` 在其自建 scratch 夹具的备份恢复步骤 `rename` 到 `讲义.pdf` 处三次均报 Windows `EPERM`（即使 danger-full-access；单独对该文件做 rename 探测成功，栈只经过未改动的 `backup.js`/scratch 夹具，不涉及本单元 diff），**该脚本不判通过**，未据此放行本单元。
+- 风险／未覆盖：① 部分命中的目标会追加两次增量修订（局部→最终）并累积旧流对象，文件体积增长沿用既有未 GC 限制；② 复用的匹配页若原本被标为 `finish !== 'stop'` 会保留原标记并被门禁拦住，本次只识别缺页，不会顺手重买这些页；③ 自动续跑依赖客户端在 `status` 看到 `state!=done` 且 `native:'low'` 后调用 `start`，未重启真实 DSH 做浏览器手测；④ 仅按同书既有候选扫描，跨书库/索引未做；⑤ 单章或整本缺页数超过对应 OCR 上限仍按原上限拒绝，未调整上限。
+- 给 CHANGELOG 的草稿：一章节里有些页以前 OCR 过、有些还没有时，现在只识别尚未识别的页并只收这些页的费用；中途失败或重启后会继续补缺页，已付费的页不会重复扣费。

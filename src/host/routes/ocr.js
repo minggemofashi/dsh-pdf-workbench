@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { resolveChapter } from '../artifacts.js'
 import { prepareChapterText } from '../chapter-text.js'
 import { PREFIX } from '../contracts.js'
-import { loadOcr, loadOcrDurable, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES, writeOcrAllow } from '../ocr.js'
+import { loadOcr, loadOcrDurable, missingOcrPages, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES, writeOcrAllow } from '../ocr.js'
 import { chapterPdfPath } from '../pdf-source.js'
 import { ocrQualityUsable } from './chapter.js'
 import { bodyRecord } from './shared.js'
@@ -263,6 +263,7 @@ export function createOcrRoutes(context) {
             // there — otherwise a failed retry looked like a silent refresh. A
             // job in `done` (or no job at all) keeps the old answer: the sidecar
             // is then what the job produced.
+            let partialExisting = false
             if (job.state !== 'running') {
               const failed = job.state === 'error' || job.state === 'cancelled'
               if (job.state === 'error' && job.embedError) {
@@ -275,7 +276,12 @@ export function createOcrRoutes(context) {
                 }
               }
               const existing = (await loadOcrDurable(vault, library.libraryDir, target.match.book.id, target.match.chapter.code, target.source, identity)).existing
-              if (existing !== null && (!failed || ocrQualityUsable(existing.sidecar.quality))) {
+              // A partial sidecar (some pages still waiting for OCR) is not a
+              // finished result, even after a Host restart: report it as not
+              // running so the browser starts and the service resumes the gaps.
+              const complete = existing !== null && missingOcrPages(existing.sidecar, identity.pages).length === 0
+              if (existing !== null && !complete) partialExisting = true
+              if (complete && (!failed || ocrQualityUsable(existing.sidecar.quality))) {
                 sendJson(response, 200, {
                   ok: true,
                   state: 'done',
@@ -295,9 +301,14 @@ export function createOcrRoutes(context) {
             // chapter is a scan at all: OCR is automatic for scans and skipped
             // for a native text layer, so the decision belongs here, not in the
             // browser. The verdict is memoized per PDF identity.
+            // A partial OCR result still describes a chapter that needs OCR;
+            // its hidden text layer must not turn the resumed scan into
+            // "native, skip OCR" before the missing pages are filled.
             const native = job.state === 'running'
               ? 'unknown'
-              : await nativeOf(target.match, library, target.source, identity)
+              : partialExisting
+                ? 'low'
+                : await nativeOf(target.match, library, target.source, identity)
             sendJson(response, 200, {
               ok: true,
               ...job,
