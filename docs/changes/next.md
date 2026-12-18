@@ -350,5 +350,5 @@
 - 入口：`src/host/note-task.js` 的 `answerTaskPrompt()` walk 文案与 schema；`src/host/html-render.js` 的 `renderWalkFence()`（优先读取 `proof`，不满足长度/形状时回落旧 `parseWalkSteps`）。`test/note-task.test.mjs` 中 5 组旧步骤 schema/200 字提示断言按已确认 after 方向更新。
 - 原因：旧提示词同时要求“完整证明、不跳步、3–5 个带标题步骤、≤200 字、口语短句”，渲染又给每步一个 `<details>` 小框，实际变成与例子脱节的电报式清单；用户已确认 after 样张（真实例 3 锚点＋连续叙述）。
 - 契约：`pdfdesk-walk` 围栏新增 `proof` 字段（加法，旧 `steps` 保留兼容）；对外路由/locale/存储键未动。`client.js` 未改。
-- 验证（阶段）：`node test/note-task.test.mjs` → exit 0（381/381）；`node test/html-render.test.mjs` → exit 0（568）；全仓 `test/*.test.mjs` → **216/216** 文件通过；`node --check` 两个 Host 文件 exit 0。
-- 尚未完成（不能宣告 T-35 完成）：① 真实例子锚定——当前 startAnswer 仍只从同 address 的 guide-card fields.example 取例子，通常为空时提示“不要自造”但还不能从本章真实 example 卡候选选择并保存全文/来源；② 新 `proof` 围栏的专门渲染/取消/打印安全测试；③ 未改旧卡数据或重生成真实卡，也未调用真实模型。下一轮补齐后更新本记录。
+- 验证（阶段）：`node test/note-task.test.mjs` → exit 0（381/381）；`node test/html-render.test.mjs` → exit 0（568）；新增 `node test/walk-proof.test.mjs` → exit 0（4/4：新 proof 单层正文、无步骤框、旧 steps 兼容、损坏围栏安全回落）；全仓 `test/*.test.mjs` 在新增该测试前 **216/216** 文件通过；`node --check` 两个 Host 文件 exit 0。
+- 尚未完成（不能宣告 T-35 完成）：① 真实例子锚定——当前 startAnswer 仍只从同 address 的 guide-card fields.example 取例子，通常为空时提示“不要自造”但还不能从本章真实 example 卡候选选择并保存全文/来源；② 未验证新 `proof` 围栏与真实打印/旧卡兼容的真实浏览器手测；③ 未改旧卡数据或重生成真实卡，也未调用真实模型。下一轮补齐后更新本记录。
