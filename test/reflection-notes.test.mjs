@@ -310,6 +310,13 @@ ok('the editor overlay CSS is standalone (the overlay is appended to body, outsi
   && !NOTE_READER_CSS.includes('.pdfdesk-has-reader .pdfdesk-reflection-editor'))
 ok('a hidden control inside the editor stays hidden (the button display rule cannot override [hidden])',
   NOTE_READER_CSS.includes('.pdfdesk-reflection-editor [hidden] { display: none !important; }'))
+ok('the editor inherits the note page theme tokens (mounted in the reading root and styled with --note-* / --type-*)',
+  NOTE_READER_SCRIPT.includes('root.appendChild(overlay)')
+  && !NOTE_READER_SCRIPT.includes('document.body.appendChild(overlay)')
+  && NOTE_READER_CSS.includes('.pdfdesk-reflection-editor-card { box-sizing: border-box; width: min(560px, 100%);')
+  && NOTE_READER_CSS.includes('background: var(--note-co-bg); color: var(--note-text); box-shadow:')
+  && NOTE_READER_CSS.includes('.pdfdesk-reflection-editor-head strong::before { content: "悟";')
+  && NOTE_READER_CSS.includes('button[data-reflection-save] { border-color: var(--note-heading); background: var(--note-heading); color: var(--note-bg);'))
 ok('the base document print CSS also hides seams, action rows and the overlay',
   /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-reflection-seam \{ display: none !important; \}/u.test(html)
   && /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-reflection-actions \{ display: none !important; \}/u.test(html)

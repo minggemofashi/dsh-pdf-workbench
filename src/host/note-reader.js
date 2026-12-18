@@ -467,21 +467,26 @@ const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-1
 .pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-reflection-seam { display: none; }
 .pdfdesk-has-reader .pdfdesk-reader[data-reflection-add="on"] .pdfdesk-reflection-seam { display: block; }
 .pdfdesk-has-reader .pdfdesk-reader-bar button.pdfdesk-reader-reflection[aria-pressed="true"] { background: color-mix(in srgb, var(--note-link) 13%, transparent); color: var(--note-link); font-weight: 650; }
-.pdfdesk-reflection-editor { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 24px; background: color-mix(in srgb, var(--note-heading) 36%, transparent); }
+.pdfdesk-reflection-editor { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(10,18,14,.48); }
 .pdfdesk-reflection-editor[hidden] { display: none; }
-.pdfdesk-reflection-editor-card { box-sizing: border-box; width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 16px 20px; border: 1px solid var(--note-border); border-radius: 12px; background: var(--note-bg); color: var(--note-text); box-shadow: 0 10px 30px color-mix(in srgb, var(--note-heading) 16%, transparent); }
-.pdfdesk-reflection-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.pdfdesk-reflection-editor-head strong { font-size: 16px; font-weight: 650; }
+.pdfdesk-reflection-editor-card { box-sizing: border-box; width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 20px; border: 1px solid var(--note-border); border-radius: 12px; background: var(--note-co-bg); color: var(--note-text); box-shadow: 0 18px 50px rgba(5,12,8,.28); }
+.pdfdesk-reflection-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--note-border); }
+.pdfdesk-reflection-editor-head strong { display: inline-flex; align-items: center; gap: 8px; color: var(--note-link); font-family: "Noto Serif SC", "Songti SC", "SimSun", serif; font-size: 18px; font-weight: 700; line-height: 1.3; }
+.pdfdesk-reflection-editor-head strong::before { content: "悟"; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; background: color-mix(in srgb, var(--note-link) 14%, transparent); color: var(--note-link); font-family: "Bahnschrift", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; line-height: 1; }
 .pdfdesk-reflection-editor-head button { appearance: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--note-text-sub); font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
 .pdfdesk-reflection-editor-head button:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); color: var(--note-text); }
 .pdfdesk-reflection-editor-hint { margin: 0 0 12px; color: var(--note-text-sub); font-size: 12px; line-height: 1.6; }
-.pdfdesk-reflection-input { display: block; box-sizing: border-box; width: 100%; min-height: 200px; padding: 12px; border: 1px solid var(--note-border-strong); border-radius: 10px; background: var(--note-bg); color: var(--note-text); font: inherit; font-size: 14px; line-height: 1.7; resize: vertical; }
-.pdfdesk-reflection-input:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
-.pdfdesk-reflection-editor-error { margin: 8px 0 0; color: color-mix(in srgb, #a24545 75%, var(--note-text)); font-size: 12px; }
-.pdfdesk-reflection-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.pdfdesk-reflection-editor-actions button { appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 13px; border: 1px solid var(--note-border); border-radius: 8px; background: transparent; color: var(--note-text); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
-.pdfdesk-reflection-editor-actions button[data-reflection-save] { border-color: color-mix(in srgb, var(--note-link) 40%, transparent); background: color-mix(in srgb, var(--note-link) 12%, transparent); color: var(--note-link); font-weight: 650; }
-.pdfdesk-reflection-editor-actions button[data-reflection-delete] { margin-right: auto; color: color-mix(in srgb, #a24545 75%, var(--note-text)); }
+.pdfdesk-reflection-input { display: block; box-sizing: border-box; width: 100%; min-height: 200px; padding: 12px; border: 1px solid var(--note-border-strong); border-radius: 10px; background: var(--note-bg); color: var(--note-text); font: inherit; font-size: 14px; line-height: 1.7; resize: vertical; caret-color: var(--note-link); }
+.pdfdesk-reflection-input::placeholder { color: color-mix(in srgb, var(--note-text-sub) 78%, transparent); }
+.pdfdesk-reflection-input:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; border-color: var(--note-link); }
+.pdfdesk-reflection-editor-error { margin: 8px 0 0; color: var(--type-remark, #a24545); font-size: 12px; }
+.pdfdesk-reflection-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.pdfdesk-reflection-editor-actions button { appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 14px; border: 1px solid var(--note-border-strong); border-radius: 8px; background: transparent; color: var(--note-text); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
+.pdfdesk-reflection-editor-actions button:hover { background: color-mix(in srgb, var(--note-text) 7%, transparent); }
+.pdfdesk-reflection-editor-actions button[data-reflection-save] { border-color: var(--note-heading); background: var(--note-heading); color: var(--note-bg); font-weight: 650; }
+.pdfdesk-reflection-editor-actions button[data-reflection-save]:hover { background: color-mix(in srgb, var(--note-heading) 88%, var(--note-link)); border-color: color-mix(in srgb, var(--note-heading) 88%, var(--note-link)); }
+.pdfdesk-reflection-editor-actions button[data-reflection-delete] { margin-right: auto; border-color: transparent; color: var(--type-remark, #a24545); }
+.pdfdesk-reflection-editor-actions button[data-reflection-delete]:hover { background: color-mix(in srgb, var(--type-remark, #a24545) 10%, transparent); }
 .pdfdesk-reflection-editor-actions button:disabled { opacity: .55; cursor: default; }
 .pdfdesk-reflection-editor [hidden] { display: none !important; }
 
@@ -1142,7 +1147,10 @@ const NOTE_READER_SCRIPT = `(function () {
       + '<button type="button" data-reflection-cancel>取消</button>'
       + '<button type="button" data-reflection-save>保存</button>'
       + '</div></div>';
-    document.body.appendChild(overlay);
+    // Append inside the reading root so the editor inherits the note page's
+    // V3 / dark theme variables (the same paper, ink, lime and blue tokens the
+    // card and reader bar use) instead of the generic document defaults.
+    root.appendChild(overlay);
     reflectionEditor = overlay;
     reflectionParts = {
       input: overlay.querySelector('[data-reflection-input]'),
