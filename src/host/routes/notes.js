@@ -19,11 +19,11 @@ import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
-import { catalogNameOf, mergeCatalog, readCatalog } from '../exercise-catalog.js'
+import { catalogNameOf, mergeCatalog, normalizeCatalogItem, readCatalog } from '../exercise-catalog.js'
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { exerciseProductsOf } from '../exercise-legacy.js'
 import { createExerciseQuizService } from '../exercise-quiz-service.js'
-import { readChapterQuiz } from '../exercise-quiz.js'
+import { CANONICAL_ANSWER_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
 import { createChapterExerciseService } from '../chapter-exercise-service.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, deleteReflection, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, saveReflection, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
@@ -328,6 +328,42 @@ function mergeExerciseSolutions(stored, adopted, fresh, now) {
     })
   }
   return [...items.values()]
+}
+
+/**
+ * One canonical `meta` row (A's index shape) merged with one normalized catalog
+ * item of the new answers write (片 G1, 2026-12-19).
+ *
+ * The canonical index keeps metadata by address with the five fields the bank
+ * reads: `{ shortTitle, stars, tags, summary, summaryTemplate }` (no
+ * `address`). A fresh item may mention only some of them; a field it did not
+ * really give keeps what the row already held, so a title-only refresh never
+ * wipes the stars, tags or summary written earlier. A normalized item that
+ * carries nothing (`{ address }` alone) changes no row at all.
+ *
+ * The mystery sentence is the one `normalizeCatalogItem` built from the tags
+ * (the model never writes it); it is stored together with its template.
+ * @param {unknown} previous - the row already in `index.meta`, if any.
+ * @param {{ shortTitle: string, stars: number, tags: string[], summary: string, summaryTemplate: number }} item - one normalized catalog item.
+ * @returns {{ shortTitle: string, stars: number, tags: string[], summary: string, summaryTemplate: number } | null} the merged row, or null when nothing was given and no row existed.
+ */
+function mergeCanonicalMeta(previous, item) {
+  const base = previous !== null && typeof previous === 'object' ? /** @type {Record<string, unknown>} */ (previous) : {}
+  const previousStars = Number(base.stars)
+  const previousTemplate = Number(base.summaryTemplate)
+  const gave = item.shortTitle !== '' || item.stars > 0 || item.tags.length > 0 || item.summary !== ''
+  if (!gave && (previous === null || previous === undefined)) return null
+  return {
+    shortTitle: item.shortTitle !== '' ? item.shortTitle : (typeof base.shortTitle === 'string' ? base.shortTitle : ''),
+    stars: item.stars > 0 ? item.stars : (Number.isFinite(previousStars) ? previousStars : 0),
+    tags: item.tags.length > 0
+      ? item.tags
+      : (Array.isArray(base.tags) ? base.tags.filter(tag => typeof tag === 'string') : []),
+    summary: item.summary !== '' ? item.summary : (typeof base.summary === 'string' ? base.summary : ''),
+    summaryTemplate: item.summary !== ''
+      ? item.summaryTemplate
+      : (Number.isFinite(previousTemplate) ? previousTemplate : 0),
+  }
 }
 
 /**
@@ -2358,6 +2394,135 @@ export function createNoteRoutes(context) {
           })
         } catch (error) {
           fail(response, 500, 'chapter-exercises-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+      // 2026-12-19 (片 G1): the canonical answer write of one exercise group.
+      //
+      // The chat pane posts the same `pdfdesk-solutions` fence here as to the
+      // old `exercise-page` route. This route owns the canonical half: the
+      // answers are merged by address straight into A's chapter index
+      // (`answers[address] = { body, updatedAt, origin: 'canonical' }`), so a
+      // later rebuild from source + legacy sidecars keeps them even when the
+      // old `.md` / `.solutions.json` product is gone. It never writes source,
+      // notebook or `产物/`; only `index.json` and the light `chapter.html` /
+      // `bank.meta.json` beside it.
+      //
+      // Only answers of the addressed group are accepted (the group's addresses
+      // are recomputed from the chapter source, never taken from the request).
+      // Structured catalog metadata rides along: known question addresses only,
+      // fields the item does not give keep the row's previous value.
+      //
+      // The write is the response: once `index.json` landed the route answers
+      // 200 even if the HTML rebuild failed (`rendered: false` with a safe
+      // `renderError`); the next GET rebuilds the page. Internal error text
+      // (which may name a local path) is never put into the response.
+    {
+      path: `${PREFIX}/chapter-exercises/answers`,
+      async handler(request, response) {
+        if (!allows(request, response, 'POST')) return
+        const body = await mutationBody(request, response, NOTE_TASK_BODY_MAX_BYTES)
+        if (body === undefined) return
+        const record = bodyRecord(body)
+        // Shape checks first: a missing or wrongly typed field is a 400, never a
+        // silent empty write. `catalog` is optional; `null` counts as absent.
+        if (typeof record.book !== 'string' || record.book.trim() === ''
+          || typeof record.code !== 'string' || record.code.trim() === ''
+          || typeof record.address !== 'string' || record.address.trim() === '') {
+          fail(response, 400, 'bad-request', '缺少 book、code 或 address（须为字符串）')
+          return
+        }
+        if (typeof record.text !== 'string' || record.text.trim() === '') {
+          fail(response, 400, 'bad-text', '缺少解答正文（text）')
+          return
+        }
+        if (record.catalog !== undefined && record.catalog !== null && !Array.isArray(record.catalog)) {
+          fail(response, 400, 'bad-catalog', 'catalog 必须是数组')
+          return
+        }
+        try {
+          const target = await exerciseTargetOf({
+            book: record.book.trim(),
+            code: record.code.trim().toLowerCase(),
+            address: record.address.trim(),
+            section: '',
+          })
+          if (target.ok !== true) {
+            fail(response, target.status, target.code, target.message)
+            return
+          }
+          const book = target.match.book.id
+          const code = target.match.chapter.code
+          const { library, index } = await ensureChapterQuizFor(target.match)
+          if (index === null) {
+            fail(response, 500, 'chapter-exercises-failed', '章节习题索引不可用')
+            return
+          }
+          const questionAddresses = new Set(index.questions.map(question => question.address))
+          const groupAddresses = new Set(target.group.addresses)
+          // The fence is the contract: only answers that are both this group's
+          // and a current question of the index are accepted. Anything else
+          // (another group, a vanished address) is dropped, not guessed into a
+          // row.
+          const fresh = parseSolutionsAnswer(record.text)
+            .filter(item => groupAddresses.has(item.address) && questionAddresses.has(item.address))
+          if (fresh.length === 0) {
+            fail(response, 422, 'no-solutions', '回答里没有这一组习题的 pdfdesk-solutions 围栏或地址标记')
+            return
+          }
+          const now = new Date().toISOString()
+          const answers = { ...index.answers }
+          for (const item of fresh) {
+            answers[item.address] = { body: item.body, updatedAt: now, origin: CANONICAL_ANSWER_ORIGIN }
+          }
+          const meta = { ...index.meta }
+          if (Array.isArray(record.catalog)) {
+            for (const raw of record.catalog) {
+              const item = normalizeCatalogItem(raw)
+              if (item === null || !questionAddresses.has(item.address)) continue
+              const merged = mergeCanonicalMeta(meta[item.address], item)
+              if (merged !== null) meta[item.address] = merged
+            }
+          }
+          const nextIndex = { ...index, answers, meta, generatedAt: now }
+          const written = await writeChapterQuiz({ library, book, code, index: nextIndex })
+          // Serve the rebuilt page from what actually landed on disk (the write
+          // is atomic; a read-back mismatch falls back to the in-memory index).
+          const stored = await readChapterQuiz({ library, book, code }) ?? nextIndex
+          let rendered = false
+          let renderError = ''
+          try {
+            const result = await chapterExerciseService.ensure({
+              library,
+              book,
+              code,
+              index: stored,
+              bookTitle: typeof target.match.book.title === 'string' ? target.match.book.title : '',
+              chapterTitle: typeof target.match.chapter.title === 'string' ? target.match.chapter.title : '',
+              theme: 'light',
+              assetDir: noteAssetDir(library, book, code),
+            })
+            rendered = result !== null && result !== undefined && result.ok === true
+            if (!rendered) renderError = '章节习题页面暂未重建，下次打开时会自动重试'
+          } catch {
+            // `ensure` is not supposed to reject; a broken injected service still
+            // must not turn a landed answer write into an error.
+            rendered = false
+            renderError = '章节习题页面暂未重建，下次打开时会自动重试'
+          }
+          const payload = {
+            ok: true,
+            written: fresh.length,
+            addresses: fresh.map(item => item.address),
+            hash: written.hash,
+            rendered,
+          }
+          if (!rendered) payload.renderError = renderError
+          sendJson(response, 200, payload)
+        } catch (error) {
+          warnBackground(`[pdfdesk:chapter-answers] canonical write failed: ${String(error && error.message ? error.message : error)}`)
+          fail(response, 500, 'chapter-answers-failed', '解答写回失败，请稍后重试')
         }
         return
       },

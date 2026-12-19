@@ -2232,3 +2232,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/client/features/workspace/address-bridge.js`（`readActMessage` ask-ai）、`src/client/features/chat/act-queue.js`（签名/字段）、`src/client/features/chat/pane.js`（`HTML_ACT_TURN_ACTIONS`/`htmlActKindOf`/`htmlActRequest`/`injectedRequestLabel`）；`client.js` 重建；新增 `test/textbook-ask.test.mjs`(93) + `.dsh-scratch/textbook-ask/chain-check.mjs`(18)。
 - 验证：`textbook-ask`(93)、`chain-check`(18)、`act-bridge`(76)、`html-act-kinds`(39)、`chat-act-queue`(63)、`chat-card`(338)、`chat-pane`(428)、`chat-question-inject`(38)、`chat-message`(81)、`chat-action`(72)、`workspace-split`(361)、`workspace-addon-tab`(108)、`client-modules`、`hook-bindings`、`events`、`settings-tabs`、`arch-snapshot`、`check-routes`、`client-build` 均 exit 0。
 - 未覆盖：未跑真实浏览器/模型；只读靠 prompt+客户端不写回（非服务端工具禁用）；ask-ai 落在既有习题会话；同地址不同问题气泡首行可能相同。
+
+## T-20261219-G1 · 习题解答写回 canonical + 旧习题产物从「过往产物」收起（G1 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-G1；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：在「课本习题」生成解答后，答案直接写进章级 canonical 索引（不再只存在于旧 `.md/.solutions.json`；旧链仍写以兼容回退）；启用 math-figure 时章节页「过往产物」不再列旧习题 MD/HTML/PDF（文件仍在磁盘，关 addon 可见），其它文件照常。
+- 入口：`src/host/routes/notes.js`（新 `POST /pdfdesk/chapter-exercises/answers`）；`src/client/features/chat/pane.js`（`writeSolutions` 双写/失败隔离/事件保留）；`src/client/features/artifacts/artifacts.js`（`withoutLegacyExerciseArtifacts`/`ChapterEntries`）；`client.js` 重建；新增 `test/chapter-answers.test.mjs`(58)；snapshot routes 148→149 / endpoints 124→125。
+- 验证：`chapter-answers`(58)、`chapter-exercise-bank`(40)、`route`(33)、`gating`(29)、`exercise-quiz`(97)、`quiz-route`(26)、`exercise-page`(125)、`exercise-bank`(56)、`note-html`(125)、`routes-notes`(152)、`chat-act-queue`(63)、`chat-pane`(428)、`chat-card`(338)、`chat-question-inject`(38)、`workspace-split`(361)、`client-modules`、`hook-bindings`、`events`、`arch-snapshot`、`check-routes`、`client-build` 均 exit 0。
+- 未覆盖：canonical 读-改-写与后台 ensure 的理论竞争窗口（未改 A 服务）；重复 POST 非零写盘幂等；未真机手测生成解答→刷新；未跑 build:host-ui。

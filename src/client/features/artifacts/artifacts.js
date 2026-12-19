@@ -109,6 +109,53 @@ import { ChapterBlanks } from '../blanks/blanks.js'
     }
 
     /**
+     * How an old exercise product is named (片 G1, 2026-12-19): the same rule
+     * the 习题 quick-open row has always used — a book/chapter prefix, then
+     * 习题, or an English `exercise` / `exercises` word.
+     */
+    const LEGACY_EXERCISE_NAME = /习题|exercises?/iu
+
+    /**
+     * Whether one artifact listing row names an old exercise product.
+     *
+     * The Host answers `{ name, kind, size, mtime }` rows; the name (with its
+     * extension) is what the list row shows and opens. The stem is accepted
+     * too, so a product descriptor or a test row may be judged by either form.
+     * @param {unknown} item - one listing row, or a product descriptor.
+     * @returns {boolean} true when the file is an old exercise product.
+     */
+    function legacyExerciseArtifactOf(item) {
+      if (item === null || item === undefined || typeof item !== 'object') return false
+      const record = /** @type {Record<string, unknown>} */ (item)
+      const name = typeof record.name === 'string' ? record.name : ''
+      const stem = typeof record.stem === 'string' && record.stem !== '' ? record.stem : productStem(name)
+      return LEGACY_EXERCISE_NAME.test(name) || LEGACY_EXERCISE_NAME.test(stem)
+    }
+
+    /**
+     * The listing state the 过往产物 block receives when the math-figure add-on
+     * is live (片 G1, 2026-12-19).
+     *
+     * The old exercise `.md` / `.html` / `.pdf` products stay on disk — nothing
+     * is deleted or rewritten — but they are folded out of the historical list,
+     * so the chapter page no longer offers a second, old exercise entrance
+     * beside 「课本习题」.（旧产物保留磁盘，只从「过往产物」列表收起；关闭 addon 后重新可见。）
+     * Only a copy of `items` is filtered; every other
+     * product (notes, guide PDFs, attachments) and the 白纸 group stay exactly
+     * as they were. With the add-on off the caller passes the original state
+     * through untouched (same object, same bytes); turning the add-on off shows
+     * the old exercise files again, because the disk was never touched.
+     * @param {object | undefined} state - the chapter's artifact listing state.
+     * @returns {object | undefined} a copy without old exercise rows, or the original state when nothing is hidden.
+     */
+    function withoutLegacyExerciseArtifacts(state) {
+      if (state === null || state === undefined || typeof state !== 'object' || !Array.isArray(state.items)) return state
+      const items = state.items.filter(item => !legacyExerciseArtifactOf(item))
+      if (items.length === state.items.length) return state
+      return { ...state, items }
+    }
+
+    /**
      * The note row of one chapter's product list (B10, 2026-12-13 — boss:
      * 「笔记也是一种产物」, and 置顶).
      *
@@ -292,7 +339,9 @@ import { ChapterBlanks } from '../blanks/blanks.js'
      *   onOpenNotebook?: Function,
      *   onOpen: Function, onRetry: Function, onReload: Function, onCopyPath: Function,
      *   onReveal?: Function, onRender?: Function, onPrint?: Function, onTrashArtifact?: Function,
-     *   registerRef: Function }} props - book and chapter, the listing state and every row action.
+     *   registerRef: Function, expanded?: boolean }} props - book and chapter, the listing state and every row action.
+     *   `expanded: true` starts the list open (SSR tests read the rows); the default
+     *   is unchanged: a long chapter's list starts folded.
      * @returns {import('react').ReactElement} the block.
      */
     function ChapterFiles(props) {
@@ -301,8 +350,10 @@ import { ChapterBlanks } from '../blanks/blanks.js'
       const items = state !== undefined && Array.isArray(state.items) ? state.items : []
       const records = state !== undefined && state.products !== null && typeof state.products === 'object' ? state.products : {}
       const truncated = state !== undefined && state.truncated === true
-      // Long chapters get a lot of files; the list starts folded.
-      const [collapsed, setCollapsed] = useState(true)
+      // Long chapters get a lot of files; the list starts folded. `expanded`
+      // (optional, default false) only changes the first render — the SSR
+      // filtering tests use it to read the rows; every real caller is unchanged.
+      const [collapsed, setCollapsed] = useState(props.expanded !== true)
       // One row per product: `<stem>.md` and `<stem>.pdf` share a row (boss
       // 2026-12-10: a file-per-row list was too long).
       const products = productsOf(items)
@@ -602,10 +653,14 @@ import { ChapterBlanks } from '../blanks/blanks.js'
       // 2026-12-19 (片 B): with the optional math-figure add-on live, the
       // chapter's exercises open in the one reserved 「课本习题」 tab (the
       // three-level page built from the canonical index). The old 生成习题 and
-      // old exercise-product quick-open entries are not offered beside it; the
-      // complete historical file list below stays exactly as it was. With the
-      // add-on off this branch is not taken and the old rows are byte-identical.
+      // old exercise-product quick-open entries are not offered beside it.
+      // 2026-12-19 (片 G1): the old exercise products also fold out of 过往产物
+      // (the ChapterFiles state below is filtered) — 旧产物保留磁盘，只从过往
+      // 产物列表收起；关闭 addon 仍可见. Other files, the notes entry and the
+      // 白纸 group are untouched. With the add-on off this branch is not taken
+      // and the old rows/state are byte-identical.
       const figureAddon = props.figureAddon === true
+      const pastState = figureAddon ? withoutLegacyExerciseArtifacts(state) : state
       const textbookEntry = h(KitButton, {
         type: 'button',
         className: 'md-btn md-btn-small md-chapter-exercise-textbook',
@@ -652,7 +707,7 @@ import { ChapterBlanks } from '../blanks/blanks.js'
           h('span', { className: 'md-detail-key' }, format('mode.exercise')),
           exerciseBody
         ),
-        h(ChapterFiles, { ...props, state, title: format('pastArtifacts') }),
+        h(ChapterFiles, { ...props, state: pastState, title: format('pastArtifacts') }),
         h('div', { className: 'md-chapter-blanks' }, h(ChapterBlanks, { bookId, code }))
       )
     }
@@ -747,9 +802,11 @@ export {
   ChapterEntries,
   ChapterFiles,
   PreviewPane,
+  legacyExerciseArtifactOf,
   noteRowOf,
   productRank,
   productsOf,
   sourceSessionState,
   withNoteRowFirst,
+  withoutLegacyExerciseArtifacts,
 }

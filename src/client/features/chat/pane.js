@@ -3840,14 +3840,44 @@ import {
         // the same write. Older answers without it keep the exact old body and
         // the page shows honest pending placeholders.
         if (Array.isArray(catalog) && catalog.length > 0) payload.catalog = catalog
-        void request('POST', 'exercise-page', payload, 60000).then(() => {
+        // 2026-12-19 (片 G1): the same answer is written to two places in
+        // parallel. The old `exercise-page` chain keeps producing the
+        // `.solutions.json` + Markdown product (so the old flow can still fall
+        // back to it); the canonical route writes the chapter index B's 课本习题
+        // page reads, so a generated answer no longer depends on the old
+        // product surviving. Both legs get the same payload and settle
+        // independently: one failing is only its own warning — never an
+        // unhandled rejection and never a reason to skip the other leg's
+        // refresh. The old request literal above is pinned by the queue tests.
+        const legacyWrite = request('POST', 'exercise-page', payload, 60000).then(
+          () => true,
+          reason => {
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn(`[pdfdesk:exercise-solve] the solutions write failed: ${errorTextOf(reason)}`)
+            }
+            return false
+          },
+        )
+        const canonicalWrite = request('POST', 'chapter-exercises/answers', payload, 60000).then(
+          () => true,
+          reason => {
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn(`[pdfdesk:chapter-answers] the canonical solutions write failed: ${errorTextOf(reason)}`)
+            }
+            return false
+          },
+        )
+        void Promise.all([legacyWrite, canonicalWrite]).then(([legacyOk, canonicalOk]) => {
+          // 片 G1: either leg landing is a successful write. The old chain
+          // alone keeps its old behaviour (a failure there still does not
+          // refresh); canonical alone must refresh too, because the new
+          // 课本习题 tab reads the canonical index, not the old product.
+          if (!legacyOk && !canonicalOk) return
           if (!mounted.current) return
-          // 2026-12-19 (片 B): the writing chain is still the old
-          // exercise-page route (`.solutions.json` + Markdown), so the new
-          // chapter HTML needs to know the answers changed. A mounted 课本习题
-          // tab hears this and reloads; a tab rebuilt later re-reads the route
-          // anyway (the route awaits A's index refresh). A listener's failure
-          // must never turn a successful write into an error.
+          // 2026-12-19 (片 B): the new chapter HTML needs to know the answers
+          // changed. A mounted 课本习题 tab hears this and reloads; a tab
+          // rebuilt later re-reads the route anyway. A listener's failure must
+          // never turn a successful write into an error.
           if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
             try {
               window.dispatchEvent(new CustomEvent(CHAPTER_EXERCISES_CHANGED_EVENT, {
@@ -3873,10 +3903,6 @@ import {
             }
             return changed ? next : previous
           })
-        }).catch(reason => {
-          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-            console.warn(`[pdfdesk:exercise-solve] the solutions write failed: ${errorTextOf(reason)}`)
-          }
         })
       }, [markNoteWritten, props.bookId, props.code, props.onArtifactWritten, props.loadArtifacts])
       useEffect(() => {
