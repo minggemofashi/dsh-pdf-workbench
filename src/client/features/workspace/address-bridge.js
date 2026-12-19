@@ -211,6 +211,10 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
       // allows the current OCR despite its quality gate. It names the chapter,
       // not a page list, so it carries neither an address nor `pages`.
       'allow-ocr',
+      // 2026-12-20: the empty chapter-exercise page's preparation entry. Like
+      // allow-ocr it is chapter-level; it opens the notebook preparation sheet
+      // and never starts a model turn by itself.
+      'open-note-prep',
       // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link asks the chapter's
       // chat to show the answer that card was taken from. It is not a question:
       // no turn is started and no model is called.
@@ -715,9 +719,11 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
       // A page action names pages instead of an address: the page it sits on
       // exists because the chapter has no address space yet (2026-12-13).
       const pages = bridgeActPages(data.pages)
-      // `allow-ocr` is a chapter-level decision: the only pane action that
-      // legitimately carries neither an address nor a page list.
-      if (!isBridgeAddress(data.address) && pages === '' && action !== 'allow-ocr' && !extensionAct) return null
+      // `allow-ocr` is a chapter-level decision; `open-note-prep` is the empty
+      // textbook page's chapter-level preparation entry. These pane actions
+      // legitimately carry neither an address nor a page list.
+      if (!isBridgeAddress(data.address) && pages === ''
+        && action !== 'allow-ocr' && action !== 'open-note-prep' && !extensionAct) return null
       const text = bridgeActText(data.text)
       // The ask family carries its question in `prompt`; `text` is not its shape.
       if (text === '' && !paneAct && !askAct) return null

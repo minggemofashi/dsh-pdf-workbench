@@ -2294,3 +2294,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 状态：**待用户验收**；仅本地改动，未升版/未 push/未发布。无需改 client.js；重载/刷新后打开空章即可。
 - 内容：空态标题下方明示「一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。」并提示当前源尚无读出习题、完成流程后重新打开本页。只改空态说明，正常总览/数据/入口不变。`CHAPTER_BANK_RENDERER_VERSION` 3→4，旧空章缓存自动失效重写。
 - 验证：`chapter-exercise-bank`27、`chapter-exercise-route`35；真实主栏宽1216×903无头Edge空态截图 `.dsh-scratch/chapter-exercises/empty-workflow-guide.png`；最终全量239/239 exit0（78.6s）。
+
+## T-20261220-H7 · 笔记准备页复用聊天前缀/OCR，空习题页同一入口（待用户验收）
+
+- 状态：**待用户验收**；仅本地提交，未升版/未 push/未发布。改 client.js，需重载 DSH；未实际启动 OCR/模型，未写真实库。
+- 根因：空笔记章节条目的「生成笔记」旧实现只打开笔记页骨架，不启动任务；c00 前置封面目录无正文/无 notebook。用户确认：入口点击不生成；先进入笔记风格准备页说明流程 + 提供 OCR/前缀按钮；空习题页同一入口；必须复用聊天页前缀/OCR。
+- 内容：新 `notes/preparation.js` 直接复用聊天 `useChatPrefix/chatPrefixAction/chatPrefixPhase` 与 `createChatPrefix` callback；无卡片且前缀未 ready 时显示准备页，ready 后回旧笔记骨架；没有调用任何 note task/模型。空习题页按钮发内部 `open-note-prep` pane 动作（仅打开笔记准备页），渲染版本5。`.md-note-prep*` 仅用允许 token，按钮accent描边。
+- 验证：新增 `note-preparation`8；全量 **240/240 exit0，77.9s**；`act-bridge`、`address-bridge`、`chapter-exercise-bank`、`hook-bindings`33、`client-modules`9、`events`24、`arch-snapshot`、`check-routes`、`check-keys`、`check-deps`、`release-guard-test`通过；client.js 3,212,008 B SHA-256 `56CC2EB7…97FF`；build:client/build:host-ui exit0。无头 Edge 静态样张 6 张1280/1600/1920 明暗在 `.dsh-scratch/note-prep/prep-{light,dark}-{1280,1600,1920}.png`，空习题页1216 `.dsh-scratch/note-prep/exercise-empty-1216.png`；这是静态主题对照非真实 DSH 运行页。需用户重载后点测三链路与聊天/笔记共享结果。

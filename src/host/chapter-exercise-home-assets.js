@@ -15,6 +15,11 @@ html { overscroll-behavior-y: none; }
 .cx-page { pointer-events: none; }
 .cx-page .cx-galaxy { pointer-events: auto; }
 .cx-empty-state .cx-empty-flow { margin: 12px 0 4px; color: var(--tb-ink-2); font-weight: 600; }
+.cx-empty-actions { display: flex; justify-content: center; margin-top: 16px; }
+.cx-empty-state .cx-open-note-prep { appearance: none; padding: 8px 20px; border: 1px solid var(--tb-accent); border-radius: 999px; background: transparent; color: var(--tb-accent); font: inherit; font-size: 13px; font-weight: 600; line-height: 1.5; cursor: pointer; }
+.cx-empty-state .cx-open-note-prep:hover { background: var(--tb-soft); }
+.cx-empty-state .cx-open-note-prep:focus-visible { outline: 2px solid var(--tb-accent); outline-offset: 3px; }
+.cx-empty-state .cx-open-note-prep:disabled { opacity: .55; cursor: default; }
 /* The large title's line box rises into the shortcuts' visual row. Keep the
    real hit targets above it in this stacking context, not just painted there. */
 .cx-shortcuts { position: relative; z-index: 4; }
@@ -88,6 +93,8 @@ export const CHAPTER_HOME_SCRIPT = [
   "    if (target === null || typeof target.closest !== 'function') return;",
   "    if (target.closest('[data-cx-page-prev]') !== null) { page -= 1; paint(true); return; }",
   "    if (target.closest('[data-cx-page-next]') !== null) { page += 1; paint(true); return; }",
+  "    var prepare = target.closest('[data-cx-open-note-prep]');",
+  "    if (prepare !== null && parentWin !== null) { prepare.disabled = true; parentWin.postMessage({ type: 'pdfdesk:act', action: 'open-note-prep', address: '', text: '' }, '*'); return; }",
   "    var link = target.closest('.cx-galaxy[data-textbook-section], .cx-shortcut[data-cx-shortcut]');",
   '    if (link !== null && parentWin !== null) {',
   "      var sid = link.getAttribute('data-textbook-section') || link.getAttribute('data-cx-shortcut') || '';",

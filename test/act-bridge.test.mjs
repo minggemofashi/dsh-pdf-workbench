@@ -88,7 +88,7 @@ ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
     'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
     'open-note', 'open-exercise', 'generate-section',
-    'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer', 'allow-ocr', 'open-chat',
+  'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer', 'allow-ocr', 'open-note-prep', 'open-chat',
     // 2026-12-14 (T-111): the exercise circle opens the 习题 picker; the press
     // itself asks nothing of the model.
     'exercise-solve',

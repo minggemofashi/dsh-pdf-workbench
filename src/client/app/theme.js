@@ -338,6 +338,18 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
    keeps the white paper. */
 body[data-ds-dark-theme] .md-note-view-frame,
 body[data-ds-dark-theme] .md-note-task-preview { background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+/* Empty-note preparation sheet: same typographic surface as the note reader,
+   not a chat bubble. The button is wired to the shared chapter-prefix hook. */
+.md-note-prep { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; justify-content: center; align-items: flex-start; padding: 48px 24px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-note-prep-sheet { width: min(720px, 100%); box-sizing: border-box; padding: 32px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 14px; line-height: 1.7; }
+.md-note-prep-eyebrow { margin: 0 0 8px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-size: 12px; letter-spacing: .08em; }
+.md-note-prep-title { margin: 0 0 16px; color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 20px; font-weight: 600; line-height: 1.35; }
+.md-note-prep-flow { margin: 0 0 12px; color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 15px; font-weight: 600; }
+.md-note-prep-body { margin: 0 0 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-note-prep-error { margin: 12px 0 0; color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-note-prep-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.md-root .md-note-prep .md-note-prep-start { border: 1px solid var(--pdf-accent, var(--dsw-alias-brand-primary)); color: var(--pdf-accent, var(--dsw-alias-brand-primary)); background: transparent; font-weight: 600; }
+.md-root .md-note-prep .md-note-prep-start:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
 .md-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
 .md-card { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; transition: border-color .14s ease, background .14s ease, transform .14s ease; position: relative; }
 .md-card-selected { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }

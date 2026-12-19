@@ -43,6 +43,7 @@ import {
   useNoteFillEmptyReady,
 } from './task.js'
 import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTaskIfWritten, subscribeNoteTask } from './task-store.js'
+import { NotePreparation, useNotePreparation } from './preparation.js'
 
     /** The two projections of one notebook, in display order. */
     const NOTE_VIEWS = Object.freeze(['full', 'polished'])
@@ -781,6 +782,14 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const code = textOf(props.code)
       const close = typeof props.onClose === 'function' ? props.onClose : () => {}
       const figureAddon = props.figureAddon === true
+      // The no-cards preparation sheet uses the chat pane's one shared-prefix
+      // hook/callback: the base it creates is the same chapter prefix and OCR
+      // result chat and notes read. It never starts a note model run itself.
+      const notePrefix = useNotePreparation({
+        bookId,
+        code,
+        onCreatePrefix: props.onCreateNotePrefix,
+      })
       const [view, setView] = useState('full')
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
       const [blocked, setBlocked] = useState('')
@@ -1569,7 +1578,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       // A finished task and the saved mode both show the Host's official page;
       // a running one shows the accumulated cards instead.
       let content = null
-      if (mode === 'saved' || done || (mode === 'task' && page.state === 'ready')) {
+      if (mode === 'saved' && hasCards === false && notePrefix.status?.prefix !== 'ready') {
+        content = h(NotePreparation, { prefix: notePrefix })
+      } else if (mode === 'saved' || done || (mode === 'task' && page.state === 'ready')) {
         if (page.state === 'loading') {
           content = h('p', {
             className: 'md-shelf-sub',

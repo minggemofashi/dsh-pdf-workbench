@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **当前口径（2026-12-20 凌晨 H6）**：用户要求章节习题空态明确说明一般流程。现在没有可读习题时显示：**「一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。」** 并说明完成上述流程后重新打开本页。仅空态说明与渲染版本变化；H4/H5 功能继续有效。详见 H6。
+> **当前口径（2026-12-20 凌晨 H7）**：用户反馈点空笔记「生成笔记」只打开 c00 前置封面目录的骨架页。确认根因后，新增**笔记准备页**（笔记风格 + 同一流程说明 + 复用聊天页的同一套前缀/OCR 创建按钮）；**点击入口不启动模型，也不直接生成笔记**。空章节习题页加同一准备入口；前缀/OCR 沿用聊天页 `useChatPrefix` / `createChatPrefix` / GET `chapter-prefix`，不另写一套。详见 H7；H6 的流程文案与空态按钮继续有效。
+
+> **已归档的上一条口径（2026-12-20 凌晨 H6）**：章节习题空态明确一般流程，当前已由 H7 增加「准备笔记：建立前缀与 OCR」按钮，共用笔记准备页。
 
 > **已归档的上一条口径（2026-12-19 第五轮手测后的 H5）**：H4 的真实命中、旧 ask 身份继承、旧解答迁移、切屏记忆、内部分段继续有效；H5 按用户新的明确口径改两处：①「问 AI 这道题」不再自动发给模型，点击只把该题作为通用「引用」chip 放入未发送的答疑草稿，用户自己输入并发送；H4 中让旧 raw ask 进入自动只读队列的接线不再可达，相关旧的纯 helper 仅保留冻结形状测试。②旧无 sidecar 迁移答案后还缺习题信息：旧 c17 的 `catalog.json items=[]`，但 `.md` 的 `##` 标题与题干开头 `★★★★☆` 是真实已有信息；现复用可信 anchors 迁移短标题与星级，并保留已有摘要/标签等更丰富字段，不编造旧数据里没有的 summary/tags。详见 H5。H4 以下关于自动 ask 队列/c17 仅答案迁移等是当时记录。
 
@@ -39,7 +41,21 @@
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
 
-## T-20261220-H6 · 章节习题空态明确一般流程说明
+## T-20261220-H7 · 笔记准备页：复用聊天页前缀/OCR，空习题页同一入口
+
+- 用户反馈：点空笔记的「生成笔记」后打开的是 c00「前置 封面目录」的笔记页，只有「第1–12页 / 第13–17页」占位。只读真实库确认：c00 `source` 无正文（17页质量 `no-text`、0节定理），无 notebook；章节条目在 notebook 为空时显示的「生成笔记」旧实现只调用 `onOpenNotebook` 开 tab，**不发模型也不建任务**，所以显示的是骨架页。用户明确选择：点击入口不要直接生成；先进入一个与笔记风格一致、说明正常流程并带 OCR/前缀按钮的页面；空习题页也要有入口；且必须完全复用聊天页的前缀与 OCR 结果，不能新造一套。
+- 笔记准备页（新 `src/client/features/notes/preparation.js`）：
+  - `useNotePreparation` 直接包现有聊天 `useChatPrefix({ bookId, code, onCreatePrefix })`；按钮由同一个 `chatPrefixAction/chatPrefixPhase` 派生：缺失/stale 时可点「新建前缀与 OCR」，building 时禁用显示进度，failed 时可重试，ready 后本页自动交回原笔记骨架及页内生成入口。按钮调用 `prefix.create('prefix','qa')`，与聊天页是同一 shared callback，同一次既有 ensureOcr→隐藏 base session 流程和同一存储，无新接口/路由/事件/schema。
+  - `NoteViewStage` 只在 `mode==='saved' && hasCards===false && prefix.status?.prefix!=='ready'` 时把原 page 内容替换为 `NotePreparation`；不会调用 `startNoteTaskFor`/模型。`props.onCreateNotePrefix` 来自现有 `paneProps.createChatPrefix`，单栏与分栏两处都已接线。
+  - 笔记风格：`preparation.js` 卡片 + `.md-note-prep*` CSS，只用 `--pdf-*`（带 host fallback token），正文 13–15px、标题 20px/600、间距 4 倍数、accent 描边主按钮；流程行「打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。」；暖白/深色均读得清，无新依赖/工具条按钮。
+- 空习题页：`chapter-exercise-home.js` 在 H6 空态下面加「准备笔记：建立前缀与 OCR」描边胶囊按钮（沿用 `--tb-*` 既有题库/笔记视觉），`chapter-exercise-home-assets.js` 点击发 `pdfdesk:act action:'open-note-prep', address:'', text:''`。`address-bridge.js` 将该内部 pane 动作加入 `BRIDGE_ACT_PANE_ACTIONS` 并允许它像 `allow-ocr` 一样是 chapter-level、无需 address；`reader.js` 的 `dispatchPaneAct` 只调用 `openNotebookFull()` 打开同一准备页，**不在习题页直接启动前缀/OCR**，避免另做一套和状态重复。用户之后的唯一启动点仍是准备页里的现有 shared button。渲染版本 4→5 自动刷新旧空习题页。
+- 入口汇总：`src/client/features/notes/preparation.js`（new）、`notes/view.js`（条件显示）、`app/panes/reader.js`（传 callback + 处理 action）、`features/workspace/split.js`（分栏传 callback）、`features/workspace/address-bridge.js`（pane action）、`app/theme.js`（样式）、`host/chapter-exercise-home.js` / `chapter-exercise-home-assets.js`（空态按钮+脚本+版本）。不调用真实 OCR/模型，未改真实库；实际运行 DSH 需重载 client.js。
+- 验证：新增 `test/note-preparation.test.mjs` 8 checks；更新 `act-bridge`、`address-bridge`、`chapter-exercise-bank`；最终全量 **240/240 文件 exit 0，77.9s**；`client-build`16、`hook-bindings`33、`client-modules`9、`events`24、`arch-snapshot` routes149/endpoints125、`check-routes`、`check-keys`、`check-deps`、`release-guard-test`、全 host `node --check` 通过；`client.js` = 3,212,008 B SHA-256 `56CC2EB7AF3C8D1048347D7246503D783F04551CFCA696862AAB15D1CB6D97FF`，`build:host-ui` exit0。
+- 视觉自查：无头 Edge 静态样张（真实主题 CSS/token，仅静态状态，不调用模型）1280×800 /1600×900 /1920×1080 × 明/暗 = 6 张，均无溢出；截图 `.dsh-scratch/note-prep/prep-{light,dark}-{1280,1600,1920}.png`；更新后的空习题页1216×903 `.dsh-scratch/note-prep/exercise-empty-1216.png`。样张脚本 `.dsh-scratch/note-prep/make-gallery.mjs`，不纳入 git。
+- 风险/未覆盖：未在正在运行的 DSH 中重载并由自动脚本点击新准备页，未实际启动 OCR/前缀（会消耗 OCR/模型，不擅自调用）；要用户重载后确认 ①章节条目「生成笔记」进入准备页而非骨架/自动生成，②按钮走聊天页共用前缀与 OCR，成功后本页回到笔记骨架，聊天页能看到同一份前缀，③空章节习题页按钮进入同一准备页。`hasCards` 初始 true，notebook GET 返回空后才切换到准备页（短暫加载骨架），既有 semantic 未变。既有 `c00` 无正文，即便建立 OCR/前缀也可能仍只能出骨架；不能把前置目录当正文保证生成质量。无新模型/存储写本单元除既有前缀创建按钮触发外。
+- CHANGELOG 草稿：点「生成笔记」不再只看到空白骨架：空笔记会先进入笔记风格的准备页，说明流程并复用聊天页的同一套前缀与 OCR；空章节习题页也能一键进入同一准备页。
+
+## T-20261220-H6 · 章节习题空态明确一般流程说明（后续 H7 加准备入口）
 
 - 用户反馈：空章页截图显示「本章暂无习题 / 这份章节源里没有可归入章节习题的条目；源文补充习题后重新打开即可。」用户要求这里明确加上说明：一般流程是打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。
 - 修改：`chapter-exercise-home.js` 空章 `.cx-empty-state` 文案改为：标题「本章暂无习题」；流程行「一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。」；补充行「当前这份章节源里还没有可读出的习题；完成上述流程后重新打开本页即可。」`chapter-exercise-home-assets.js` 添加 `.cx-empty-state .cx-empty-flow` 行距/字重（沿用 `--tb-*` token）。只改空态说明，不改正常习题总览、生成数据或入口。

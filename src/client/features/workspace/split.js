@@ -1445,6 +1445,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       active: true,
                       onOpenAddress: noteAddress,
                       figureAddon: props.figureAddon === true,
+                      onCreateNotePrefix: props.onCreateChatPrefix,
                     })
                     : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the

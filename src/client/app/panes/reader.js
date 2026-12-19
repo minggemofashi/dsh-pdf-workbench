@@ -793,6 +793,13 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           warn('quiz-answer is its own message, nothing to open')
           return true
         }
+        // Empty chapter-exercise page: open the shared note preparation sheet.
+        // This only navigates; prefix/OCR starts solely from its explicit button
+        // and the chat pane's existing createChatPrefix callback.
+        if (action === 'open-note-prep') {
+          openNotebookFull()
+          return true
+        }
         // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link is neither a
         // question nor an address jump. It parks the card's address for this
         // chapter's chat and makes that chat the visible half; the pane brings
@@ -1569,6 +1576,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           fullColumn: true,
           active: true,
           figureAddon,
+          onCreateNotePrefix: paneProps.createChatPrefix,
           // N6b-3: the single column has no second pane, so the click goes to
           // the original PDF page through `openNoteAddress`; the split wires
           // the same resolver to its own panes.

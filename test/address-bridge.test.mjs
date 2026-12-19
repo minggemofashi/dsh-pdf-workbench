@@ -14,6 +14,7 @@
  */
 import {
   BRIDGE_ACT_TYPE,
+  BRIDGE_ACT_PANE_ACTIONS,
   BRIDGE_ADDRESS_PATTERN,
   BRIDGE_FOCUS_TYPE,
   BRIDGE_FRAME_KINDS,
@@ -466,6 +467,22 @@ ok('the first html tab wins when the other pane holds two',
   JSON.stringify(counterpartHtmlTab(chapterOf([{ kind: 'notebook' }], [
     { kind: 'html', name: 'a.html' }, { kind: 'html', name: 'b.html' },
   ]), 0)) === JSON.stringify({ pane: 1, index: 0, name: 'a.html' }), true)
+
+/* ------------------- the chapter-level note preparation entry (2026-12-20) -- */
+// The empty textbook page has no address. Its button asks the reader to show
+// the shared note preparation sheet; it is not a chat act and starts no turn.
+ok('the pane action list includes the preparation-page opener',
+  BRIDGE_ACT_PANE_ACTIONS.includes('open-note-prep'))
+const prepFrame = fakeFrame()
+const offPrep = registerAddressFrame(prepFrame.win, { kind: 'html', bookId: 'book', code: 'c04' })
+const prepAct = readActMessage({
+  source: prepFrame.win,
+  data: { type: BRIDGE_ACT_TYPE, action: 'open-note-prep' },
+}, prepFrame.win)
+ok('a registered empty exercise page opens preparation without an address or chat text',
+  prepAct !== null && prepAct.action === 'open-note-prep' && prepAct.address === '' && prepAct.text === '', prepAct)
+offPrep()
+resetAddressFrames()
 
 /* --------------------------- the figure id an act may carry (2026-12-15) -- */
 // A companion illustration's figure card sends one act from the whole card or
