@@ -337,6 +337,38 @@ def preamble():
     """Typst 文档设置，对应 md2tex 的 PREAMBLE（观感逐项对齐）。"""
     width, height = paper_size()
     size = font_size()
+    # The translated reading PDF is typeset at the book's small body size and
+    # gets its heading levels from the cached block rows. Typst's own heading
+    # font is 1.4em before the show rule's relative size, so the old em values
+    # made level 1/2 16.13pt at 9pt body (reported too large) and gave the
+    # first two levels the same size. Use absolute sizes for this path only:
+    # a clear hierarchy without the huge chapter titles. Other reading PDFs
+    # keep their existing look.
+    translated = os.environ.get("MATH_DESK_TRANSLATED_READING", "").strip() == "1"
+    if translated:
+        heading_show = [
+            "#show heading.where(level: 1): it => block(",
+            "  above: 1.15em, below: 0.65em,",
+            ")[#text(size: %.2fpt, weight: \"bold\", it.body)]" % (size * 1.40),
+            "#show heading.where(level: 2): it => block(",
+            "  above: 1em, below: 0.55em,",
+            ")[#text(size: %.2fpt, weight: \"bold\", it.body)]" % (size * 1.20),
+            "#show heading.where(level: 3): it => block(",
+            "  above: 0.9em, below: 0.5em,",
+            ")[#text(size: %.2fpt, weight: \"bold\", it.body)]" % (size * 1.08),
+        ]
+    else:
+        heading_show = [
+            "#show heading.where(level: 1): it => block(",
+            "  above: 1.15em, below: 0.65em,",
+            ")[#text(size: 1.28em, weight: \"bold\", it.body)]",
+            "#show heading.where(level: 2): it => block(",
+            "  above: 1em, below: 0.55em,",
+            ")[#text(size: 1.14em, weight: \"bold\", it.body)]",
+            "#show heading.where(level: 3): it => block(",
+            "  above: 0.9em, below: 0.5em,",
+            ")[#text(size: 1.04em, weight: \"bold\", it.body)]",
+        ]
     lines = [
         "// 由 tools/md2typst.py 生成（v1.5 D：Typst 读版 PDF）。",
         "// 要改版式请改工具里的 preamble()，不要手改这个临时文件。",
@@ -355,15 +387,7 @@ def preamble():
         "  first-line-indent: (amount: 2em, all: true),",
         ")",
         "#set heading(numbering: none)",
-        "#show heading.where(level: 1): it => block(",
-        "  above: 1.15em, below: 0.65em,",
-        ")[#text(size: 1.28em, weight: \"bold\", it.body)]",
-        "#show heading.where(level: 2): it => block(",
-        "  above: 1em, below: 0.55em,",
-        ")[#text(size: 1.14em, weight: \"bold\", it.body)]",
-        "#show heading.where(level: 3): it => block(",
-        "  above: 0.9em, below: 0.5em,",
-        ")[#text(size: 1.04em, weight: \"bold\", it.body)]",
+        *heading_show,
         "#set list(indent: 1.4em, body-indent: 0.6em, spacing: 0.3em)",
         "#set enum(indent: 1.4em, body-indent: 0.6em, spacing: 0.3em)",
         "#set enum(numbering: n => text(fill: luma(115), size: 10pt, numbering(\"（1）\", n)))",
@@ -1261,7 +1285,13 @@ def render_entries(tokens, plain=False, layout="article", state=None):
                 else:
                     out.append(("=" * level + " " + text_block(heading_text, line, plain), line))
             else:
-                level = min(max(marks - 1, 1), 3)
+                if os.environ.get("MATH_DESK_TRANSLATED_READING", "").strip() == "1":
+                    # translation_headings.py emits the real level as `#` depth
+                    # (1/2/3) for the reading PDF, so keep it instead of the
+                    # legacy collapse of `#` and `##` into one level.
+                    level = min(max(marks, 1), 3)
+                else:
+                    level = min(max(marks - 1, 1), 3)
                 out.append(("=" * level + " " + text_block(heading_text, line, plain), line))
             index += 1
             continue

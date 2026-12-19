@@ -42,8 +42,10 @@ const KEPT_PAGE_CACHE = /^(?:page-\d+\.(?:md|blocks\.json|layout\.json)|translat
  * for empty-base scripts; r1 markers only named the plugin version and engine.
  * r3: the reading PDF keeps the overlay's heading hierarchy (bold headings),
  * derived from the cached block rows by tools/translation_headings.py.
+ * r4: those headings use absolute sizes (1.40/1.20/1.08 x body) and distinct
+ * Typst levels instead of 16pt level-1 styling for both `#` and `##`.
  */
-const TRANSLATED_RENDER_REVISION = 'r3'
+const TRANSLATED_RENDER_REVISION = 'r4'
 
 /**
  * OCR pages a chapter's translation may use: only when the sidecar passed the
@@ -620,6 +622,9 @@ export function createTranslationRoutes(context) {
                 ...engineToolEnv(options),
                 // No generated heading: the pages carry the book's own one.
                 MATH_DESK_NO_TITLE: '1',
+                // Distinct heading levels with compact absolute sizes for the
+                // reading PDF (md2typst keeps its legacy heading look otherwise).
+                MATH_DESK_TRANSLATED_READING: '1',
                 ...(paper === '' ? {} : { MATH_DESK_PAPER: paper }),
                 ...(fontClass === '' ? {} : { MATH_DESK_FONTSIZE: fontClass }),
               }

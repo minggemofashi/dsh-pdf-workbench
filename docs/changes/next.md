@@ -492,3 +492,32 @@
   - 分栏/右栏位置由 `index-drawer.test.mjs`/`workspace-split.test.mjs` 静态断言 + 同一 `SidePdfView` 组件覆盖（未单独做右栏浏览器截图）。
 - 风险／未覆盖：真实 DSH 窗口未手测（需刷新/重启加载新 client）；右栏/分栏的按钮位于 `md-side-section[data-label=标注]` 内，其 32px 方框沿用既有 `.md-side .md-index-trigger` 规则，未单独做窄栏截图验证换行。抽屉门户仍通过 `triggerRef.current.closest('.md-reader, .md-side')` 找根节点，移动后触发器的祖先仍是同一根，Ctrl/Cmd+F 与门户定位不变。仅本地提交，未 push/未升版/未发布。
 - 给 CHANGELOG 的草稿：索引图标从阅读顶栏挪进了「标注」工具组里，主栏、分栏和右栏预览保持一致；打开目录/书签/搜索的用法不变。
+
+
+## T-20261219-06 · 译文标题缩字号并拉开大/小标题层级 + 「选中文字」拖选复制失效修复
+
+- 状态：**已完成并本地提交（待用户验收）**；未 push、未升版、未发布。
+- 用户可感知：
+  1. **双语对照 / 覆盖翻译的标题不再巨大，且大标题与小标题有清楚的字号差**：9pt 正文下，一级（章标题：`第9章`、`阿廷定理`）**12.60pt**、二级（节标题：`9.1 环 R(G)`、`9.2`、`9.3`、`9.4`）**10.80pt**、三级（`对 (i)⇒(ii) 证明的应用`）**9.72pt**，均加粗；旧产物一级与二级都是 16.13pt、三级 12.31pt（Typst 默认标题字号再乘 em 的结果）。Serre c09 已重排为 6 页、warn 0。
+  2. **「选中文字」恢复拖选、复制、引用**：在无头 Chrome 143 + 真实 `ReaderView` + 真实 Serre c09 文本层里，修复前真实鼠标拖选得到 `getSelection()==''`、操作条不出现（复制当然不可用）；修复后同样拖选得到 `CHAPTER9 … The ring R(G) …` 选区，浮出「复制原文 / 引用到聊天」，点击「复制原文」显示「已复制」，`navigator.clipboard.readText()` 返回与选区一致的文本；`引用到聊天` 的按钮路径未改。OCR 回退面板未受影响。
+- 根因：
+  1. `tools/md2typst.py`（所有 reading PDF 共用）把 markdown `#` 与 `##` 都折叠成 Typst heading level 1（`level = min(max(marks - 1, 1), 3)`），且标题尺寸 `text(size: 1.28em/1.14em/1.04em)` 是相对 Typst 自带 heading 字号（约 1.4em/1.2em）再乘，9pt 正文下实测既过大又把一、二级压成同一字号（16.13pt / 16.13pt / 12.31pt）。译文稿因此虽然已打 `#`/`##`/`###`，一/二级看起来一样大且过粗大。
+  2. `7759fb2` 给 PDF 文本层加的选区守卫：在文本层 `mousedown` 时加 `.selecting` 并把 `.endOfContent` 从页面下方扩到 `top:0` 盖住整个文本；在当前 Chromium 里一旦它盖住文字，拖选就不再延伸，锚点停在被按下的文本节点 offset 0，`getSelection()` 为空 → 没有选区、不弹操作条、复制失效。真实夹具中临时用样式把 `.selecting .endOfContent { top: 100% !important }` 后，同一鼠标拖拽立刻能选出多行文本，确认即此根因。
+- 修复 / 入口：
+  - `tools/md2typst.py`：新增 `MATH_DESK_TRANSLATED_READING=1` 分支（仅译文读版流程传，其余 reading PDF 维持原版式）：`preamble()` 用绝对字号 `size*1.40 / size*1.20 / size*1.08` 覆盖一/二/三级标题；`convert` 的 heading 分支在此分支把 `#`/`##`/`###` 映射为 Typst level 1/2/3（不再折叠 # 与 ##）。
+  - `src/host/routes/translation.js`：`rebuild-translated` 的 render env 加 `MATH_DESK_TRANSLATED_READING: '1'`；`TRANSLATED_RENDER_REVISION` r3→**r4**（旧 `.render-version` 让该章首次打开自动重排一次）。
+  - `src/host/translate-job.js`：翻译任务最终 reading PDF 的 render env 同样加 `MATH_DESK_TRANSLATED_READING: '1'`。
+  - `src/client/features/reader/text-select.js`：删除 `beginSelection`/`endSelection` 与 `.selecting` class 的 mousedown/pointerup/pointercancel/blur 监听和清理（保留 `endOfContent` 放在页面下方作边界，保留 `markedContent { display: contents }` 与按钮 `pointerEvents:'auto'`）；`src/client/app/theme.js`：删除 `.md-pdf-text-layer.selecting .endOfContent { top: 0; }`。
+  - 测试：`test/translation-headings.test.mjs` 增 3 条（14→17 checks：route/job 的 env、md2typst 分支，以及 Python 真跑 preamble 得到 12.60/10.80/9.72pt 且不再是 1.28em；`#/##/###` 生成 `= / == / ===`）；`test/pdf-text-select.test.mjs` 更新原 endOfContent 守卫断言（18/18，改为断言不再加 `.selecting`/不再有 top:0 规则，保留 endOfContent 与 markedContent 修复）；`latex-to-typst.test.mjs` 的 revision 正则持 r[2-9]（22 checks）。
+- 构建 / 产物：`client.js` 重建 **3,169,176 bytes / 3,094.9 KB，SHA-256 `72E7557EBA45ECD69A818E986C1760C9F24CE24A0B84D88F0AA1073F435EC676`**；`build:host-ui` 无 diff。真实 c09 `_translated.pdf` 已按新规则重排：6 页，260,994 bytes，SHA-256 `A993AC67091C274BA84C5E5250A1802A3C0745AF5E3D5AFBEAF13DE5DE6FC827`，warn 0；PyMuPDF 实测正文字号 9.0pt、一级标题粗体 12.60pt、二级 10.80pt、三级 9.72pt；转图人工看 p1（`第9章`/`阿廷定理` 明显小于之前且大于 9.1）、p6（三级标题略大于正文且更小）。当前缓存 `.render-version` 仍为 `2.1.0-typst-r3`：在跑的 r3 Host 会跳过、保留这份新译文；重载 r4 后首次打开会自动再重排一次并写 r4。
+- 契约：无新路由、locale 键、存储键、schema、`package.json` 改动；`.render-version` 修订号 r3→r4（cache-only）；新增内部 env `MATH_DESK_TRANSLATED_READING=1`（md2typst 不传时行为不变）；arch snapshot 不变 `routes=146/source=modules/prefix=3/zh=en=1823/localStorage=53/endpoints=124`。
+- 验证：
+  - `test/translation-headings.test.mjs` 17/17 exit 0；`test/pdf-text-select.test.mjs` 18/18 exit 0；`test/latex-to-typst.test.mjs` 22/22 exit 0；`check-routes`/`arch-snapshot` exit 0。
+  - 无头 Chrome 真实 ReaderView 夹具 `.dsh-scratch/mask-bug/verify-text-select.mjs`（真实 c09 文本层 126 spans，mock Host JSON）最终 run7：真实鼠标拖选 -> `AFTER DRAG` selection `"CHAPTER9\nArtin's theorem\n9.1 The ring R(G)\nLet G be a finite group and let x1 , ••• ,"`，`.md-pdf-text-actions` 出现（`复制原文`/`引用到聊天` 可点）；点击复制后 `AFTER COPY` status 含 `已复制`，`navigator.clipboard.readText()` 返回 `"CHAPTER9\r\nArtin's theorem\r\n9.1 The ring R(G)\r\n..."`，check PASS；截图 `shots/ts-02-selected.png` 已人工查看（多行选区高亮 + 操作条）。修复前同一夹具 ts-run1/3 选择为空、bar=false；临时禁用 `.selecting` top:0 后 ts-run6 选区恢复，完成根因对照。
+  - 全仓 `test/*.test.mjs`：首轮 221 文件中 `ocr.test.mjs` 一次中间态偶发失败（单跑 65/65 通过）；第二次完整重跑 **221/221 全过**。
+- 风险／未覆盖：
+  1. 真实 DSH 窗口未手测，需刷新/重开 DSH 加载新 client；r4 reading 版式会额外缩小标题（若还需调整 1.40/1.20/1.08 比例可直接改这三个数并再 bump revision）。
+  2. 移除 `.selecting` 扩展后，拖拽指针离开页面底部时依靠留在页面下方的 `endOfContent` 作边界；若旧“拖选扩到整页”在极端拖出页面场景重现，需要另做不改覆盖文本的边界方案（不要恢复 top:0）。
+  3. 其它 reading PDF 不走 `MATH_DESK_TRANSLATED_READING`，标题版式不变；双语/覆盖共用同一 reading PDF，所以两处都受新字号。OCR 回退面板、引用到聊天按钮路径未改（后者本轮未单独点击，仅确认按钮可点）。
+  4. 仅 Serre c09 做了真实产物转图人工查看；其它章节首次打开 r4 自动重排一次，不调模型。仅本地提交，未 push/未升版/未发布。
+- 给 CHANGELOG 的草稿：双语对照/覆盖翻译的章节标题字号收小并拉开区别（章标题 12.6pt、节标题 10.8pt、三级标题 9.72pt，正文 9pt）；「选中文字」又能正常拖选并在浮出的操作条里复制原文/引用到聊天了。

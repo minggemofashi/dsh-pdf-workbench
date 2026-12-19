@@ -118,12 +118,13 @@ ok('the copy/quote action bar overrides the overlay pointer-events:none so its b
 ok('PDF.js markedContent spans use display: contents (not a zero-size absolute box) so selected ranges stay on the intended text',
   themeText.includes('.md-pdf-text-layer .markedContent { display: contents; }')
   && !themeText.includes('.md-pdf-text-layer .markedContent { top: 0; height: 0; }'))
-ok('the PDF.js endOfContent guard bounds drag selection to this page while the pointer is down',
+ok('the endOfContent box stays below the page: expanding it over the text on mousedown blocks Chromium drag selection',
   layerText.includes("className = 'endOfContent'")
-  && layerText.includes("node.classList.add('selecting')")
-  && layerText.includes("node.classList.remove('selecting')")
+  && !layerText.includes("node.classList.add('selecting')")
+  && !layerText.includes("node.classList.remove('selecting')")
+  && !layerText.includes("addEventListener('mousedown', beginSelection)")
   && themeText.includes('.md-pdf-text-layer .endOfContent { display: block;')
-  && themeText.includes('.md-pdf-text-layer.selecting .endOfContent { top: 0; }'))
+  && !themeText.includes('.md-pdf-text-layer.selecting .endOfContent { top: 0; }'))
 ok('the UI label is localized in both tables, and the new keys exist in zh and en',
   zh.textSelect === '选择文字' && en.textSelect === 'Select text'
   && zh.textSelectCopy === '复制原文' && en.textSelectCopy === 'Copy text'

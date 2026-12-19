@@ -449,6 +449,8 @@ export async function startChapterJob(options) {
             // The translated pages keep the book's headings; a generated one
             // would print the chapter's file name on top of page 1.
             MATH_DESK_NO_TITLE: '1',
+            // Same heading hierarchy/size policy as rebuild-translated.
+            MATH_DESK_TRANSLATED_READING: '1',
             ...(paper === '' ? {} : { MATH_DESK_PAPER: paper }),
             ...(fontClass === '' ? {} : { MATH_DESK_FONTSIZE: fontClass }),
           }

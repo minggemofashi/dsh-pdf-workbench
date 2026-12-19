@@ -60,14 +60,10 @@ export function PdfTextSelectLayer(props) {
     setBar(null)
     setStatus('')
     setFallback({ state: 'idle', text: '' })
-    // PDF.js's own selection guard: while the pointer is down, cover the layer
-    // with the end-of-content box so a drag cannot jump past the page's text.
-    const beginSelection = () => { node.classList.add('selecting') }
-    const endSelection = () => { node.classList.remove('selecting') }
-    node.addEventListener('mousedown', beginSelection)
-    document.addEventListener('pointerup', endSelection)
-    document.addEventListener('pointercancel', endSelection)
-    window.addEventListener('blur', endSelection)
+    // The endOfContent box below stays exactly there (below the page). Expanding
+    // it over the text while the pointer is down (`.selecting`, removed in
+    // 2026-12-19) made Chromium 143 stop extending the selection: a drag only
+    // kept the word under the pointer pressed and `getSelection()` stayed empty.
     const setup = async () => {
       const page = await props.doc.getPage(props.pageNumber)
       if (selectCancelled) return
@@ -124,11 +120,6 @@ export function PdfTextSelectLayer(props) {
       if (layer !== null && typeof layer.cancel === 'function') {
         try { layer.cancel() } catch { /* already done */ }
       }
-      node.removeEventListener('mousedown', beginSelection)
-      document.removeEventListener('pointerup', endSelection)
-      document.removeEventListener('pointercancel', endSelection)
-      window.removeEventListener('blur', endSelection)
-      node.classList.remove('selecting')
       node.replaceChildren()
     }
   }, [props.doc, props.pageNumber, props.scale])

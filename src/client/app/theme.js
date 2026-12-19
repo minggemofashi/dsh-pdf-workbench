@@ -1380,7 +1380,6 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-pdf-text-layer > :not(.markedContent), .md-pdf-text-layer .markedContent span:not(.markedContent) { --font-height: 0; font-size: calc(var(--total-scale-factor) * var(--font-height)); transform: scaleX(var(--scale-x, 1)) rotate(var(--rotate, 0deg)); }
 .md-pdf-text-layer .markedContent { display: contents; }
 .md-pdf-text-layer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
-.md-pdf-text-layer.selecting .endOfContent { top: 0; }
 .md-pdf-text-layer ::selection { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 36%, transparent); color: transparent; }
 .md-pdf-text-fallback { position: absolute; top: 12px; right: 12px; z-index: 36; box-sizing: border-box; width: min(360px, calc(100% - 24px)); max-height: 60%; overflow: auto; padding: 12px; border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3)); border-radius: 10px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: auto; user-select: text; -webkit-user-select: text; }
 .md-pdf-text-fallback-head { margin-bottom: 8px; font-size: 12px; line-height: 1.55; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }

@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const modular = readFileSync(join(root, 'tools', 'translation_headings.py'), 'utf8')
 const overlay = readFileSync(join(root, 'tools', 'md2overlay_typst.py'), 'utf8')
+const md2typst = readFileSync(join(root, 'tools', 'md2typst.py'), 'utf8')
 const route = readFileSync(join(root, 'src', 'host', 'routes', 'translation.js'), 'utf8')
 const job = readFileSync(join(root, 'src', 'host', 'translate-job.js'), 'utf8')
 
@@ -41,7 +42,12 @@ ok('the overlay renderer imports the shared heading heuristic', overlay.includes
 ok('the overlay no longer defines its own heading_of', !overlay.includes('def heading_of(block, md):'))
 ok('the rebuild helper renders heading marks from cached blocks', route.includes("'translation_headings.py'") && route.includes('draftText = marked'))
 ok('the translation job renders heading marks from cached blocks', job.includes("'translation_headings.py'") && job.includes('markdown = marked'))
-ok('the render revision was bumped so old reading PDFs re-render once', /const TRANSLATED_RENDER_REVISION = 'r3'/.test(route))
+ok('the render revision was bumped so old reading PDFs re-render once', /const TRANSLATED_RENDER_REVISION = 'r[2-9]'/.test(route))
+ok('the reading PDF opts into compact heading sizes and distinct heading levels',
+  route.includes("MATH_DESK_TRANSLATED_READING: '1'") && job.includes("MATH_DESK_TRANSLATED_READING: '1'")
+  && md2typst.includes('MATH_DESK_TRANSLATED_READING') && md2typst.includes('size * 1.40')
+  && md2typst.includes('size * 1.20') && md2typst.includes('size * 1.08')
+  && md2typst.includes('level = min(max(marks, 1), 3)'))
 ok('a block that is no heading keeps its markdown unchanged', modular.includes('return md') && modular.includes('return "#" * max(1, min(3, found[0])) + " " + md.lstrip()'))
 
 // ----------------------------------------------------------- python probe
@@ -136,6 +142,38 @@ if (python === null) {
   let cliText = ''
   try { cliText = readFileSync(cliOut, 'utf8') } catch {}
   ok('CLI prints marked pages for the Host, exit 0', cliStatus === 0 && cliText.includes('# 第9章') && cliText.includes('第三页。'), { cliStatus, head: cliText.slice(0, 60) })
+
+  // md2typst must translate the marks to distinct Typst levels with absolute
+  // compact sizes only on the translated-reading path.
+  const typProbe = join(scratch, 'typ_probe.py')
+  writeFileSync(typProbe, [
+    'import json, sys, traceback',
+    'out = {}',
+    'try:',
+    '    sys.path.insert(0, sys.argv[1])',
+    '    import md2typst',
+    '    pre = md2typst.preamble()',
+    '    doc = md2typst.build_document("# H1\\n\\n## H2\\n\\n### H3\\n\\n正文", "", plain=False)',
+    '    out = {"pre": pre, "doc": doc}',
+    'except Exception:',
+    '    out = {"fatal": traceback.format_exc()}',
+    'open(sys.argv[2], "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False))',
+  ].join('\n'), 'utf8')
+  const typOut = join(scratch, 'typ-out.json')
+  const typRun = run(python[0], [...python[1], typProbe, join(root, 'tools'), typOut], {
+    env: { ...env, MATH_DESK_TRANSLATED_READING: '1', MATH_DESK_FONTSIZE: '9pt' },
+  })
+  let typ = null
+  try { typ = JSON.parse(readFileSync(typOut, 'utf8')) } catch {}
+  if (typ === null || typ.fatal) {
+    ok('md2typst translated-reading heading preamble executes', false, typ?.fatal ?? typRun.stderr.slice(0, 300))
+  } else {
+    ok('translated headings get absolute 12.60/10.80/9.72pt sizes at 9pt body (not 16.13pt)',
+      typ.pre.includes('12.60pt') && typ.pre.includes('10.80pt') && typ.pre.includes('9.72pt')
+      && !typ.pre.includes('size: 1.28em'), typ.pre.match(/text\(size: [0-9.]+pt, weight: "bold"[^\n]*/g))
+    ok('markdown # / ## / ### become distinct Typst heading levels 1 / 2 / 3 for translated readings',
+      /^= H1$/m.test(typ.doc) && /^== H2$/m.test(typ.doc) && /^=== H3$/m.test(typ.doc), typ.doc.split('\n').filter(l => l.startsWith('=')))
+  }
 }
 
 try { rmSync(scratch, { recursive: true, force: true }) } catch {}
