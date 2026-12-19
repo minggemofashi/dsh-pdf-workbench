@@ -14,6 +14,7 @@ html { overscroll-behavior-y: none; }
 .pdfdesk-textbook a.cx-shortcut:focus-visible { outline: 2px solid var(--tb-accent); outline-offset: 4px; }
 .cx-page { pointer-events: none; }
 .cx-page .cx-galaxy { pointer-events: auto; }
+.cx-empty-state .cx-empty-flow { margin: 12px 0 4px; color: var(--tb-ink-2); font-weight: 600; }
 /* The large title's line box rises into the shortcuts' visual row. Keep the
    real hit targets above it in this stacking context, not just painted there. */
 .cx-shortcuts { position: relative; z-index: 4; }

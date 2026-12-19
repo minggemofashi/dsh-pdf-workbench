@@ -62,7 +62,7 @@ const htmlAgain = await renderChapterExerciseHtml({ ...index, generatedAt: '2099
 const htmlDark = await renderChapterExerciseHtml(index, { ...options, theme: 'dark' })
 
 ok('renderer version is bumped for the final architecture and the title is 章节习题',
-  CHAPTER_BANK_RENDERER_VERSION === 3 && CHAPTER_EXERCISES_TITLE === '章节习题')
+  CHAPTER_BANK_RENDERER_VERSION === 4 && CHAPTER_EXERCISES_TITLE === '章节习题')
 ok('the chapter page renders only the approved overview: 7 galaxy links across two pages (5 + 2), no retired inner views',
   (html.match(/class="cx-galaxy"/gu) ?? []).length === 7
   && (html.match(/data-cx-page="[01]"/gu) ?? []).length === 2
@@ -126,6 +126,10 @@ ok('single-page chapter omits prev/next controls; empty chapter shows its honest
   !/<button[^>]*data-cx-page-next/u.test(onePage) && !/<button[^>]*data-cx-page-prev/u.test(onePage)
   && (onePage.match(/class="cx-galaxy"/gu) ?? []).length === 1
   && await renderChapterExerciseHtml({ ...index, groups: [], questions: [], answers: {}, meta: {}, scaffolds: {} }, options).then(text => text.includes('本章暂无习题') && !/<a class="cx-galaxy"/u.test(text)))
+const emptyGuide = await renderChapterExerciseHtml({ ...index, groups: [], questions: [], answers: {}, meta: {}, scaffolds: {} }, options)
+ok('the empty state states the normal workflow explicitly: open PDF → chat → prefix/OCR → generate notes → read exercises',
+  emptyGuide.includes('一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。')
+  && emptyGuide.includes('完成上述流程后重新打开本页即可。'))
 
 const sections = chapterExerciseSectionsOf(index)
 ok('every canonical group has a deterministic old-bank section page target', sections.length === 7

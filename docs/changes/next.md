@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **当前口径（2026-12-19 第五轮手测后的 H5）**：H4 的真实命中、旧 ask 身份继承、旧解答迁移、切屏记忆、内部分段继续有效；H5 按用户新的明确口径改两处：①「问 AI 这道题」**不再自动发给模型**，点击只把该题作为通用「引用」chip 放入未发送的答疑草稿，用户自己输入并发送；H4 中让旧 raw ask 进入自动只读队列的接线不再可达，相关旧的纯 helper 仅保留冻结形状测试。②旧无 sidecar 迁移答案后还缺习题信息：旧 c17 的 `catalog.json items=[]`，但 `.md` 的 `##` 标题与题干开头 `★★★★☆` 是真实已有信息；现复用可信 anchors 迁移短标题与星级，并保留已有摘要/标签等更丰富字段，不编造旧数据里没有的 summary/tags。详见 H5。H4 以下关于自动 ask 队列/c17 仅答案迁移等是当时记录。
+> **当前口径（2026-12-20 凌晨 H6）**：用户要求章节习题空态明确说明一般流程。现在没有可读习题时显示：**「一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。」** 并说明完成上述流程后重新打开本页。仅空态说明与渲染版本变化；H4/H5 功能继续有效。详见 H6。
+
+> **已归档的上一条口径（2026-12-19 第五轮手测后的 H5）**：H4 的真实命中、旧 ask 身份继承、旧解答迁移、切屏记忆、内部分段继续有效；H5 按用户新的明确口径改两处：①「问 AI 这道题」不再自动发给模型，点击只把该题作为通用「引用」chip 放入未发送的答疑草稿，用户自己输入并发送；H4 中让旧 raw ask 进入自动只读队列的接线不再可达，相关旧的纯 helper 仅保留冻结形状测试。②旧无 sidecar 迁移答案后还缺习题信息：旧 c17 的 `catalog.json items=[]`，但 `.md` 的 `##` 标题与题干开头 `★★★★☆` 是真实已有信息；现复用可信 anchors 迁移短标题与星级，并保留已有摘要/标签等更丰富字段，不编造旧数据里没有的 summary/tags。详见 H5。H4 以下关于自动 ask 队列/c17 仅答案迁移等是当时记录。
 
 > **已归档的上一条口径（2026-12-19 第四轮手测后的 H4）**：H3 的章级总览、自动预建的旧版按节首页、旧产物保留、笔记跳转与打印继续有效；H4 修了五处根因：`⊛` 被 `.cx-page` 及 H1 行盒遮挡、旧 ask raw 无 bookId/code 被验证顺序拒绝、无 addresses sidecar 旧答案未迁移、切屏丢 sectionId/address/tab/scroll、题目行被 CommonMark 合并。H4 中「ask-ai 自动只读问答」已由 H5 改为只引用不发送；其它根因修复继续有效。
 
@@ -36,6 +38,15 @@
 - 入口：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION` 25→26；已有旧 HTML 的 meta.renderer 25 与新版本不符，下一次请求自动重渲染并原子替换缓存，随后包含新按钮。`test/artifact-html.test.mjs` 三处 renderer 断言、`test/chrome-autohide.test.mjs` 一处版本断言同步到 26（非放宽）；不改路由/存储 schema/客户端。
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
+
+## T-20261220-H6 · 章节习题空态明确一般流程说明
+
+- 用户反馈：空章页截图显示「本章暂无习题 / 这份章节源里没有可归入章节习题的条目；源文补充习题后重新打开即可。」用户要求这里明确加上说明：一般流程是打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。
+- 修改：`chapter-exercise-home.js` 空章 `.cx-empty-state` 文案改为：标题「本章暂无习题」；流程行「一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。」；补充行「当前这份章节源里还没有可读出的习题；完成上述流程后重新打开本页即可。」`chapter-exercise-home-assets.js` 添加 `.cx-empty-state .cx-empty-flow` 行距/字重（沿用 `--tb-*` token）。只改空态说明，不改正常习题总览、生成数据或入口。
+- 缓存：这是生成 HTML 的内容变化，`CHAPTER_BANK_RENDERER_VERSION` **3→4**；实际空章旧 `.pdfdesk/exercises/.../chapter.html` 会下次 GET 自动重写，不需要手工删缓存。`test/chapter-exercise-bank.test.mjs` 更新版本及空态断言（**27 checks** exit0）。
+- 验证：`node test/chapter-exercise-bank.test.mjs`（27 checks）、`chapter-exercise-route.test.mjs`（35 checks）通过；无头 Edge 真实主栏宽 1216×903 渲染空态截图 `.dsh-scratch/chapter-exercises/empty-workflow-guide.png`，流程单行可读、不溢出；最终全量 **239/239 文件 exit 0，78.6s**。未改 client.js、不升版/未 push。
+- 风险：无业务数据变化；仅文案/版本。需重载/刷新让插件读新 Host 模块（实际空章再开即可命中新渲染版本）。
+- CHANGELOG 草稿：章节习题为空时现在会直接告诉你正确流程：先打开 PDF、聊天里建立前缀与 OCR、生成笔记，再回来读取章节习题。
 
 ## T-20261219-H5 · 手测口径修正：问 AI 只走未发送引用；旧稿题名/星级/元数据随可信迁移补齐
 

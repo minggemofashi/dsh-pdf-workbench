@@ -2288,3 +2288,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H5；仅本地提交，未 push/未升版/未发布。需重载 DSH 后手测引用 chip 和真实模型问答。
 - 内容：旧 bank `ask-ai` 通过 readActMessage 后，reader 改为 `askQuoteFromAct`→既有 `addQuoteToChat` 写进答疑未发送草稿通用 quote chip，reveal chat；不 queueChatAct、不填正文、不自动发、不写文件；pane `HTML_ACT_TURN_ACTIONS` 不放 ask-ai。无 sidecar 旧解答迁移时，除答案/拆解外还用可信 anchors 读取旧 md 真实 `##` 题名与 `:::stmt` 开头 ★★★★★，旧 catalog 有值优先、previous 更丰富摘要/标签不被部分条目清空，不编造缺失 summary/tags。
 - 验证：真实 c17 只读构建 `answers=7,meta=7,scaffolds=1`；旧页 bank-data 前3题题名与星级 `3/2/2` 星、第3题 same=true；旧首页7个已解行星。最终全量239/239 exit0（79.3s）；`textbook-ask`96、`exercise-quiz`101、`workspace-split`361；client.js 3,206,273 bytes SHA-256 790ED86D…D6FB。未调用真实模型，需用户重载后确认引用出现且不自动发送。
+
+## T-20261220-H6 · 章节习题空态明确一般流程说明（待用户验收）
+
+- 状态：**待用户验收**；仅本地改动，未升版/未 push/未发布。无需改 client.js；重载/刷新后打开空章即可。
+- 内容：空态标题下方明示「一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。」并提示当前源尚无读出习题、完成流程后重新打开本页。只改空态说明，正常总览/数据/入口不变。`CHAPTER_BANK_RENDERER_VERSION` 3→4，旧空章缓存自动失效重写。
+- 验证：`chapter-exercise-bank`27、`chapter-exercise-route`35；真实主栏宽1216×903无头Edge空态截图 `.dsh-scratch/chapter-exercises/empty-workflow-guide.png`；最终全量239/239 exit0（78.6s）。
