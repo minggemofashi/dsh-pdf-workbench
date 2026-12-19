@@ -26,25 +26,6 @@ import { errorText, request } from '../../shared/api.js'
 import { EXTENSION_ACTION_EVENT, HTML_ACTION_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
-import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
-
-    /**
-     * Whether one page act is the new chapter page's direct 「生成解答」 press
-     * (2026-12-19, 片 B).
-     *
-     * With the add-on on, the old 习题 picker is retired: every `exercise-solve`
-     * page act becomes a chat turn. The new page names the pressed question in
-     * `exercises` and the whole section in `group`; a stale old page's act is
-     * still a usable solve request for whatever scope it names. With the add-on
-     * off nothing changes: the old picker path stays exactly as it was.
-     * @param {*} payload - the read act, tagged with its chapter.
-     * @param {boolean} figureAddon - the optional math-figure gate.
-     * @returns {boolean} true for the chapter page's direct solve.
-     */
-    function isTextbookSolveAct(payload, figureAddon) {
-      return figureAddon === true && payload !== null && typeof payload === 'object'
-        && payload.action === 'exercise-solve'
-    }
 
     /**
      * The reader half of the page, or nothing while the shelf is showing.
@@ -420,28 +401,18 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
       }, [book, openAtPage, openReader])
 
       /**
-       * Open or focus this chapter's reserved 「课本习题」 tab at one address
-       * (2026-12-19, 片 B).
-       *
-       * Used when the optional math-figure add-on is live and a page act still
-       * asks for an old exercise entry. The tab is placed in the focused pane
-       * of the live layout (the same shape the open-exercise branch uses); the
-       * address is delivered through the existing pending-focus bridge, so a
-       * freshly opened frame receives it when its script registers.
-       * @param {*} address - the pressed question/entry address, or '' for home.
-       * @returns {boolean} true when the tab was opened/focused.
+       * D3's add-on page can ask to open one of its exercise layers. The legacy
+       * per-section artifacts do not expose their `.addresses.json` through the
+       * artifact listing, so the workbench cannot choose the right old page by
+       * address without inventing a mapping. Keep the click honest: explain
+       * where the old pages live instead of opening the removed chapter page.
+       * @returns {void}
        */
-      const openTextbookAt = useCallback(address => {
-        if (reader === null || reader === undefined) return false
-        const key = layoutKey(bookId, code)
-        if (key === '') return false
-        const live = chapterLayout(getWorkspace(), key)
-        const tab = { kind: 'html', name: TEXTBOOK_EXERCISES_TAB }
-        const target = live.focus === 1 ? 1 : 0
-        for (const step of placeTabActions(live, key, tab, target)) dispatchWorkspace(step)
-        if (typeof address === 'string' && address !== '') requestFrameFocus('html', bookId, code, address)
-        return true
-      }, [bookId, code, reader])
+      const explainLegacyExerciseJump = useCallback(() => {
+        if (typeof showNotice === 'function') {
+          showNotice('请从章节页打开旧的「习题X 解答」产物，再从目录进入对应题；导图暂不直接定位旧分节。')
+        }
+      }, [showNotice])
 
       /**
        * Open the 习题 picker for one press (2026-12-14, T-111).
@@ -457,12 +428,6 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
        */
       const openExercisePicker = useCallback(payload => {
         if (payload === null || typeof payload !== 'object') return false
-        // 2026-12-19 (片 B): with the optional math-figure add-on live the old
-        // 习题 picker is retired. A stale cached page (or an old artifact page)
-        // that still sends `exercise-solve`/`exercise-ask` is routed to the
-        // reserved 「课本习题」 tab at the pressed address instead of exposing
-        // the old "select problems first" flow beside the new page.
-        if (figureAddon && openTextbookAt(payload.address)) return true
         const address = typeof payload.address === 'string' ? payload.address : ''
         const pressBook = typeof payload.bookId === 'string' ? payload.bookId : ''
         const pressCode = typeof payload.code === 'string' ? payload.code : ''
@@ -486,7 +451,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           label: typeof payload.text === 'string' ? payload.text.trim() : '',
         })
         return true
-      }, [figureAddon, openTextbookAt])
+      }, [])
 
       /**
        * The picker's submit: the frozen two-step 习题 contract (2026-12-14, T-111).
@@ -816,11 +781,6 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
         // no message. The panel's submit is the only door to the chat, and it
         // parks the `exercise-solve` act itself.
         if (action === 'exercise-solve') {
-          // 2026-12-19 (片 B): while the add-on owns the exercise entry, the
-          // old picker is retired. Answer false so the message listener above
-          // can hand this solve act to the chat path (the pane itself never
-          // queues a turn); gate off keeps the old picker.
-          if (isTextbookSolveAct(payload, figureAddon)) return false
           openExercisePicker(payload)
           return true
         }
@@ -1224,11 +1184,8 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
         }
         // `open-exercise`: the act names the product by its bare stem, and the
         // chapter's folded product list is what says which file its page is.
-        // 2026-12-19 (片 B): with the optional math-figure add-on live that
-        // page is replaced by the chapter's reserved 「课本习题」 tab, addressed
-        // by the act's own address. Gate off keeps the old product lookup.
         const entry = artifacts === null || artifacts === undefined ? undefined : artifacts[key]
-        const tab = exerciseTabOf(chatProducts(entry), payload.link, figureAddon)
+        const tab = exerciseTabOf(chatProducts(entry), payload.link)
         if (tab === null) {
           // A chapter whose products were never listed asks the Host once; the
           // next click finds the page.
@@ -1243,7 +1200,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
         for (const step of placeTabActions(live, key, tab, target)) dispatchWorkspace(step)
         requestFrameFocus('html', bookId, code, address)
         return true
-      }, [artifacts, loadArtifacts, openExercisePicker, showNotice, figureAddon])
+      }, [artifacts, loadArtifacts, openExercisePicker, showNotice])
 
       /**
        * 2026-12-14 (片 E): 读者作答 on a quiz block. The note page sends the
@@ -1378,15 +1335,12 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           if (frame === null) return
           const payload = { ...act, kind: frame.kind, bookId: frame.bookId, code: frame.code }
           if (dispatchPaneAct(payload)) return
-          // 2026-12-19 (片 B): the chapter page's direct solve is the one
-          // html-frame act that is a chat turn; `dispatchPaneAct` deliberately
-          // answered false for it above. Every other pane act still stops here.
-          if (frame.kind !== 'note' && !isTextbookSolveAct(payload, figureAddon)) return
+          if (frame.kind !== 'note') return
           dispatchHtmlAction(payload)
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [dispatchHtmlAction, dispatchPaneAct, submitQuizAnswer, submitReflection, figureAddon])
+      }, [dispatchHtmlAction, dispatchPaneAct, submitQuizAnswer, submitReflection])
 
       /**
        * The `视图` pick. The split picture's halves are placement targets: the
@@ -1647,10 +1601,9 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           name: litTab.name,
           title: typeof litTab.title === 'string' ? litTab.title : '',
           index: -1,
-          // The add-on's open-exercise message reuses the one textbook-tab
-          // opener: the reserved 课本习题 html tab in the focused pane, then the
-          // pending focus bridge delivers the address when the frame mounts.
-          onOpenExercise: openTextbookAt,
+          // The old per-section exercise artifacts remain the only exercise
+          // pages; a layer click explains where to open them.
+          onOpenExercise: explainLegacyExerciseJump,
         })
         : null
 
@@ -1730,9 +1683,8 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           onNotice: showNotice,
           // The page's 给简单题 act broadcasts from here; the chat handles it.
           onHtmlAction: dispatchHtmlAction,
-          // D3: an add-on page's open-exercise message opens the reserved
-          // textbook tab through the same helper as the old exercise entries.
-          onOpenExercise: openTextbookAt,
+          // D3: an add-on page's exercise-layer click explains the legacy entry.
+          onOpenExercise: explainLegacyExerciseJump,
           onExit: exitSplit,
           onShelf: () => {
             closeReader()

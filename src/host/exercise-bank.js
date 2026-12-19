@@ -647,6 +647,7 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
       + `<section class="bank-statement" aria-label="题干"><div class="bank-sectionlabel"><span>题干</span><i>PROBLEM STATEMENT</i></div><div class="bank-prose bank-statement-prose">${statementHtml}</div></section>`
       + '<div class="bank-actbar">'
       + `<button type="button" class="bank-cta bank-reveal" data-bank-reveal aria-expanded="false">显示解答</button>`
+      + '<button type="button" class="bank-cta bank-askai" data-bank-ask-ai>问 AI 这道题</button>'
       + `<div class="bank-tabs" role="tablist" aria-label="题内子页">${tabsHtml}</div>`
       + '</div>'
       + answerPanel + scaffoldPanels.join('')

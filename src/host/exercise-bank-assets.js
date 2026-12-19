@@ -509,6 +509,8 @@ p.bank-qkicker { margin: 0 0 9px; color: var(--bk-muted); font: 600 10px/1.4 var
 .bank-actbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; margin: 28px 0 0; padding-top: 20px; border-top: 1px solid var(--bk-line); }
 .bank-reveal { min-width: 108px; padding: 10px 20px; font-size: 13px; }
 .bank-reveal[aria-expanded="true"] { background: transparent; color: var(--bk-ink); }
+.bank-askai { padding: 10px 18px; border-color: var(--bk-line-strong); background: transparent; color: var(--bk-ink); font-size: 13px; }
+.bank-askai:hover:not(:disabled) { border-color: var(--bk-accent); background: var(--bk-soft); color: var(--bk-ink); filter: none; }
 .bank-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--bk-line); border-radius: 999px; }
 .bank-tab {
   appearance: none; border: 0; border-radius: 999px; padding: 7px 13px; background: transparent;
@@ -938,6 +940,20 @@ export const BANK_SCRIPT = String.raw`(function () {
       text: String(text || ''), link: String(data.pageStem || '')
     }, '*');
   }
+  function askAiAbout(question) {
+    var host = parentWindow();
+    if (host === null || question === null) return;
+    var statement = String(question.actText || '').trim();
+    if (statement.length > 3000) statement = statement.slice(0, 3000) + '…';
+    var title = String(question.title || '').trim();
+    var nl = String.fromCharCode(10);
+    var prompt = '请只读下面这道课本习题，帮我理解题意和解题思路；先不要给完整答案，除非我明确要求。' + nl + nl
+      + (title === '' ? '' : title + '：' + nl) + statement;
+    host.postMessage({
+      type: 'pdfdesk:act', action: 'ask-ai', address: question.address,
+      label: '问 AI 这道题', prompt: prompt
+    }, '*');
+  }
   function requestScaffold(tab) {
     var question = currentQuestion();
     if (state.view !== 'question' || question === null || tab === 'answer' || hasContent(question, tab)) return;
@@ -1334,6 +1350,10 @@ export const BANK_SCRIPT = String.raw`(function () {
     if (target.closest('[data-bank-generate-answer]') !== null) {
       var q = currentQuestion();
       if (q !== null) postAct('exercise-solve', q, data.groupLabel || '');
+      return;
+    }
+    if (target.closest('[data-bank-ask-ai]') !== null) {
+      askAiAbout(currentQuestion());
       return;
     }
     if (target.closest('[data-bank-open-note]') !== null) {

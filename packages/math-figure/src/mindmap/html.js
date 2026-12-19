@@ -412,13 +412,6 @@ function normalizeView(raw, overrideMode) {
     ? src.initialMapId
     : atlasId
   const theme = src.theme === 'dark' ? 'dark' : 'light'
-  const exerciseUrlBaseRaw = str(src.exerciseUrlBase, '/pdfdesk/chapter-exercises')
-  // Only same-origin relative paths are accepted, so an external URL can never
-  // leak into the self-contained page (and export stays network-free).
-  const exerciseUrlBase = exerciseUrlBaseRaw.startsWith('/') && !exerciseUrlBaseRaw.startsWith('//')
-    ? exerciseUrlBaseRaw
-    : '/pdfdesk/chapter-exercises'
-
   return {
     book: str(src.book),
     code: str(src.code),
@@ -434,7 +427,6 @@ function normalizeView(raw, overrideMode) {
     searchIndex: normalizeSearchIndex(src.searchIndex, maps),
     generator: sanitizeGenerator(src.generator),
     sourceHash: str(src.sourceHash),
-    exerciseUrlBase,
   }
 }
 
@@ -800,7 +792,7 @@ function renderLayersRail(norm, mode) {
         }
         const meta = [`地址 ${item.address || '—'}`]
         if (item.sectionId) meta.push(`节 ${item.sectionId}`)
-        if (app && layerKind === 'exr') meta.push('点击打开章课本习题')
+        if (app && layerKind === 'exr') meta.push('点击查看旧习题入口说明')
         if (!app) meta.push('点击展开/收起摘要')
         detail.push(`<p class="mm-layer-meta">${esc(meta.join(' · '))}</p>`)
         const aria = `${num}：${oneLine(displayText, 120)}`
@@ -1068,7 +1060,6 @@ export function renderMindmapPage(view, opts = {}) {
     searchRich: buildSearchRich(norm.searchIndex),
     generator: norm.generator,
     sourceHash: norm.sourceHash,
-    exerciseUrlBase: norm.exerciseUrlBase,
     fragments,
     state: buildState(norm.maps),
   }

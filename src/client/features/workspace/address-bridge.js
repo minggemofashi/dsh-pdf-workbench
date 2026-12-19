@@ -65,7 +65,6 @@ import { addAttachment, attachmentsOf, quoteAttachmentOf } from '../chat/attachm
 import { attachmentDraftKey, readDrafts, writeDrafts } from '../chat/draft-store.js'
 import { QA_SLOT } from '../chat/questions-inbox.js'
 import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
-import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
 
     /** The message the Host page sends when a card/section/link is clicked. */
     const BRIDGE_OPEN_TYPE = 'pdfdesk:open-address'
@@ -690,7 +689,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, group?: string, figure?: string, source?: string, label?: string, prompt?: string, ref?: { bookId: string, code: string, address: string } | null } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, figure?: string, source?: string, label?: string, prompt?: string, ref?: { bookId: string, code: string, address: string } | null } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -729,12 +728,6 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
       if (askAct && (askPrompt === '' || askBookId === '' || askCode === ''
         || !isBridgeAddress(data.address))) return null
       const exercises = bridgeActExercises(data.exercises)
-      // 2026-12-19 (片 B): the new question page may name the whole section a
-      // single question belongs to, so the solving request can ask the model
-      // for metadata for every problem while solving only the pressed one.
-      // This is the picker's own `group` string; a malformed value is dropped
-      // and every act without it keeps exactly the old key list.
-      const group = bridgeActExercises(data.group)
       // 2026-12-15: the illustration a figure card opens. The field is optional
       // and validated by itself; a bad id never refuses the act.
       const figure = bridgeActFigure(data.figure)
@@ -757,9 +750,6 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
         answer: bridgeActAnswer(data.answer),
         // Only a 习题 circle names a run; every other act keeps the shape it had.
         ...(exercises === '' ? {} : { exercises }),
-        // Only the new textbook question page names the whole section; older
-        // acts keep exactly the key list they always had.
-        ...(group === '' ? {} : { group }),
         // Only a 重载 press may carry the page's KaTeX report; every other act
         // keeps exactly its old key list.
         ...(katex === '' ? {} : { katex }),
@@ -1209,17 +1199,9 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
      * listing instead of inventing a file name.
      * @param {Array<{ name?: string, kind?: string }> | null | undefined} products - the chapter's folded products.
      * @param {*} link - the act's stem.
-     * @param {boolean} [textbookTab] - the optional math-figure add-on is live:
-     *   an exercise link opens the reserved chapter 课本习题 tab instead of the
-     *   stem's old product page. Off/absent keeps the old product lookup.
      * @returns {{ kind: string, name: string } | null} the html tab, or null.
      */
-    function exerciseTabOf(products, link, textbookTab = false) {
-      // 2026-12-19 (片 B): with the add-on live the old exercise product pages
-      // are replaced by the one chapter page. The act still names a product
-      // stem; resolving it to the reserved tab keeps stale note/exercise pages
-      // (and the historical product list) inside the new flow.
-      if (textbookTab === true) return { kind: 'html', name: TEXTBOOK_EXERCISES_TAB }
+    function exerciseTabOf(products, link) {
       const stem = typeof link === 'string' ? link : ''
       if (stem === '' || !Array.isArray(products)) return null
       for (const product of products) {

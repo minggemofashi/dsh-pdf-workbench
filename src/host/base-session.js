@@ -359,6 +359,7 @@ export function sumSessionUsage(events) {
  *   ocrText?: string,
  *   pending?: { put: Function, remove: Function },
  *   atSeqOf: (boundary: object) => number,
+ *   ocrAppendAnchor?: { bytes: number, sha256: string } | null,
  * }} options - the services, the chapter identity and the model the base runs on.
  *   `scan` reads the PDF pages through `pdf_page` instead of the extracted text;
  *   it writes a temporary pending record so that tool is visible to the hidden
@@ -369,6 +370,8 @@ export function sumSessionUsage(events) {
  *   too long.
  *   Rejects with `no-model` when no selection is given and with `base-failed` /
  *   `no-boundary` when the read turn did not complete, so a broken base is never recorded.
+ *   `ocrAppendAnchor` is evidence from a verified embedded OCR package that the
+ *   current PDF only appended to the original bytes; see chapterSessionsStale.
  * @returns {Promise<{ manifest: object, created: boolean, sessionId: string, mapText?: string, usage?: object | null }>} the map, the base id, a scan's quick-browse map, and the base turn's token usage.
  */
 export async function ensureBaseSession(options) {
@@ -379,7 +382,7 @@ export async function ensureBaseSession(options) {
   // A scan base is only reusable when it was created by this quick-browse
   // path; an older full-read base has no map and must be rebuilt once.
   const reusableScan = options.scan !== true || (existing !== null && existing.scan === true && typeof existing.scanText === 'string')
-  if (existing !== null && !chapterSessionsStale(existing, pdf) && reusableScan) {
+  if (existing !== null && !chapterSessionsStale(existing, pdf, options.ocrAppendAnchor ?? null) && reusableScan) {
     return {
       manifest: existing,
       created: false,

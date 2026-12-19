@@ -23,7 +23,7 @@ import { Shelf } from '../features/shelf/shelf.js'
 import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY, PREVIEW_PDF_KEY, DELETE_NON_PDF_KEY, RAIL_SIDE_KEY, ROUGHNESS_KEY } from '../shared/storage-keys.js'
 import { useArchivedIds } from '../features/sessions/host.js'
 import { journalEnabled, writeJournalEnabled } from '../features/journal/journal.js'
-import { figureAddonAvailable, useAddons } from '../features/settings/addons.js'
+import { useAddons } from '../features/settings/addons.js'
 import { useArtifactPanel } from '../features/artifacts/panel.js'
 import { useDigest } from '../features/sessions/digest.js'
 import { useImportFlow } from '../features/shelf/import.js'
@@ -1172,12 +1172,6 @@ import { setSettingsHandler } from './settings-request.js'
         refreshAddons,
       } = useAddons({ showNotice })
 
-      // One gate for every illustration/exercise companion surface: the same
-      // `figureAddonAvailable(addons)` the reader and note views use. With the
-      // add-on live the chapter page's entries route through the reserved
-      // 「课本习题」 tab; with it off the old entries stay untouched.
-      const figureAddon = figureAddonAvailable(addons)
-
       // The Settings dialog is where the add-on state is read, so re-read it
       // whenever that dialog opens: an add-on installed, enabled or disabled in
       // the DSH Plugin Manager while this page stayed mounted is then seen by
@@ -1481,7 +1475,6 @@ import { setSettingsHandler } from './settings-request.js'
       } else if (book !== null) {
         body = h(BookSheet, {
           book,
-          figureAddon,
           expanded,
           headingRef,
           sessionIndex,

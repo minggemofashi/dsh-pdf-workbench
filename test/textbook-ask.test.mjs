@@ -3,13 +3,14 @@
  *
  *   node test/textbook-ask.test.mjs
  *
- * The B page posts one `pdfdesk:act` with `action:'ask-ai'` and — unlike every
- * chat act before it — no `text`: the question lives in `prompt`, with a
- * visible `label`, a whitelisted `source` and a `{bookId, code, address}` ref.
+ * The legacy per-section question page posts one `pdfdesk:act` with
+ * `action:'ask-ai'` and — unlike every chat act before it — no `text`: the
+ * question lives in `prompt` with a visible `label`. ArtifactHtmlStage tags the
+ * act with its bookId/code after the bridge accepts it.
  * Pinned here without a browser:
  *
- *   1. the B page's own literal message shape (source seam), including the
- *      absence of `text` and of any answer text;
+ *   1. the legacy bank page's own literal message shape (source seam),
+ *      including the absence of `text`, bookId/code and any answer text;
  *   2. `readActMessage` accepts exactly that shape (P4 address, non-empty
  *      bookId/code, non-blank prompt cut to 4000, label cut to 40, whitelisted
  *      source, a fresh three-key ref or null) and refuses bad variants; every
@@ -83,7 +84,8 @@ const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', imp
 const queueText = readFileSync(new URL('../src/client/features/chat/act-queue.js', import.meta.url), 'utf8')
 const splitText = readFileSync(new URL('../src/client/features/workspace/split.js', import.meta.url), 'utf8')
 const paneReaderText = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
-const bankText = readFileSync(new URL('../src/host/chapter-exercise-assets.js', import.meta.url), 'utf8')
+const bankText = readFileSync(new URL('../src/host/exercise-bank-assets.js', import.meta.url), 'utf8')
+const bankPageText = readFileSync(new URL('../src/host/exercise-bank.js', import.meta.url), 'utf8')
 
 /** One fake iframe window. */
 function fakeFrame() {
@@ -95,35 +97,38 @@ function actEvent(source, data) {
   return { source, data }
 }
 
-/* ------------------------------------- 0. the B page's literal message ------- */
-const askAt = bankText.indexOf('function askCurrent()')
-const askEnd = askAt < 0 ? -1 : bankText.indexOf('function parseHashTarget()', askAt)
+/* ------------------------------- 0. the legacy bank's literal message ------- */
+const askAt = bankText.indexOf('function askAiAbout(question)')
+const askEnd = askAt < 0 ? -1 : bankText.indexOf('function requestScaffold(', askAt)
 const askBlock = askAt < 0 || askEnd < 0 ? '' : bankText.slice(askAt, askEnd)
-ok('the B page still has the askCurrent message block', askBlock !== '')
-ok('the B page posts the frozen ask-ai message shape (action/source/address/bookId/code/label/prompt/ref)',
-  askBlock.includes("type: 'pdfdesk:act', action: 'ask-ai', source: 'textbook-exercise'")
-  && askBlock.includes('address: question.address, bookId: data.bookId || \'\', code: data.code || \'\'')
+ok('the legacy bank page still has the askAiAbout message block', askBlock !== '')
+ok('the legacy bank posts the frozen ask-ai shape (type/action/address/label/prompt)',
+  askBlock.includes("type: 'pdfdesk:act', action: 'ask-ai', address: question.address")
   && askBlock.includes("label: '问 AI 这道题'")
   && askBlock.includes('prompt: prompt')
-  && askBlock.includes("ref: { bookId: data.bookId || '', code: data.code || '', address: question.address }"),
+  && askBlock.includes('}, \'*\');'),
   askBlock.slice(0, 500))
-ok('the B page ask message has no text field (the question travels in prompt)',
-  askBlock !== '' && !/\btext\s*:/u.test(askBlock), askBlock)
-ok('the B page prompt is built from the current statement only, never the answer',
-  askBlock.includes("var statement = typeof question.statement === 'string' ? question.statement.trim() : ''")
-  && !askBlock.includes('data-textbook-answer') && !askBlock.includes('.answer')
-  && !askBlock.includes('index.answers'),
+ok('the legacy bank ask message has no text/source/bookId/code/ref (the stage adds the chapter, the prompt carries the question)',
+  askBlock !== '' && !/\b(?:text|source|bookId|code|ref)\s*:/u.test(askBlock), askBlock)
+ok('the legacy bank prompt is built from the current statement and title only, never the answer',
+  askBlock.includes("var statement = String(question.actText || '').trim()")
+  && askBlock.includes("var title = String(question.title || '').trim()")
+  && !askBlock.includes('data-bank-answer') && !askBlock.includes('.answer')
+  && !askBlock.includes('solution'),
   askBlock)
-ok('the B page ask button/click are wired to askCurrent',
-  bankText.includes("if (target.closest('[data-textbook-ask]') !== null) { askCurrent(); return; }"))
-ok('the B page label/source/address fit the bridge whitelist and bounds',
+ok('the legacy bank ask button is in the single-question action bar and click is wired',
+  bankPageText.includes('class="bank-cta bank-askai" data-bank-ask-ai>问 AI 这道题</button>')
+  && bankPageText.includes('data-bank-reveal aria-expanded="false">显示解答</button>')
+  && bankText.includes("if (target.closest('[data-bank-ask-ai]') !== null) {")
+  && bankText.includes('askAiAbout(currentQuestion());'))
+ok('the legacy bank label fits the bridge whitelist and bounds; stale source is omitted',
   BRIDGE_ACT_ASK_SOURCES.includes('textbook-exercise')
   && Array.from('问 AI 这道题').length <= BRIDGE_ACT_ASK_LABEL_MAX
   && BRIDGE_ACT_ASK_ACTION === 'ask-ai' && BRIDGE_ACT_ASK_PROMPT_MAX === 4000
   && BRIDGE_ACT_ASK_LABEL_MAX === 40 && BRIDGE_ACT_ASK_ID_MAX === 200
   && Object.isFrozen(BRIDGE_ACT_ASK_SOURCES))
 
-/* ----------------------------- 1. readActMessage: the B shape accepted ------ */
+/* ----------------------- 1. readActMessage: tagged legacy ask accepted ------ */
 const askPrompt = '请只读下面这道课本习题，帮我理解题意和解题思路；先不要给完整答案，除非我明确要求。\n\n'
   + '习题二 第 3 题：\n设 $f$ 在 $[a,b]$ 上连续，证明 $f$ 有界。'
 const rawAsk = {
@@ -137,7 +142,7 @@ const rawAsk = {
   prompt: askPrompt,
   ref: { bookId: 'book', code: 'c02', address: 'thm-exr-3-s2' },
 }
-ok('the fixture message names exactly the fields the B page posts (type plus the eight ask fields)',
+ok('the stage-tagged legacy fixture names type plus the eight bridge fields',
   JSON.stringify(Object.keys(rawAsk)) === JSON.stringify([
     'type', 'action', 'source', 'address', 'bookId', 'code', 'label', 'prompt', 'ref',
   ]), Object.keys(rawAsk))
@@ -145,7 +150,7 @@ ok('the fixture message names exactly the fields the B page posts (type plus the
 const askFrame = fakeFrame()
 const offAsk = registerAddressFrame(askFrame, { kind: 'html', bookId: 'book', code: 'c02' })
 const ask = readActMessage(actEvent(askFrame, rawAsk), askFrame)
-ok('readActMessage accepts the B ask-ai shape without any text',
+ok('readActMessage accepts the stage-tagged legacy ask-ai shape without any text',
   ask !== null && ask.action === 'ask-ai' && ask.address === 'thm-exr-3-s2' && ask.text === '', ask)
 ok('the ask-ai act carries exactly the old core keys plus its four own fields',
   ask !== null && JSON.stringify(Object.keys(ask)) === JSON.stringify([
@@ -157,6 +162,15 @@ ok('prompt, label, source and ref pass through unchanged',
   && ask.source === 'textbook-exercise' && JSON.stringify(ask.ref) === JSON.stringify(rawAsk.ref), ask)
 ok('the chapter stays out of the act (it comes from the frame, never the message)',
   ask !== null && ask.bookId === undefined && ask.code === undefined && !('bookId' in ask) && !('code' in ask))
+const legacyTagged = readActMessage(actEvent(askFrame, {
+  type: BRIDGE_ACT_TYPE, action: 'ask-ai', address: 'thm-exr-1',
+  bookId: 'book', code: 'c02', label: '问 AI 这道题', prompt: askPrompt,
+}), askFrame)
+ok('the legacy bank raw message passes once ArtifactHtmlStage tags its bookId/code',
+  legacyTagged !== null && legacyTagged.action === 'ask-ai' && legacyTagged.address === 'thm-exr-1'
+  && legacyTagged.prompt === askPrompt && legacyTagged.label === '问 AI 这道题'
+  && legacyTagged.text === '' && legacyTagged.source === '' && legacyTagged.ref === null
+  && !('bookId' in legacyTagged) && !('code' in legacyTagged), legacyTagged)
 ok('ask-ai is neither a bridge chat-list action nor a pane action',
   isBridgePaneAct('ask-ai') === false && BRIDGE_ACT_ACTIONS.includes('ask-ai') === false
   && isBridgeExtensionAct('ask-ai') === false)
@@ -176,14 +190,6 @@ ok('a legacy chat act keeps exactly its old eight keys and values',
   old)
 ok('no ask-ai key leaks onto a legacy act',
   old !== null && !('source' in old) && !('label' in old) && !('prompt' in old) && !('ref' in old))
-const grouped = readActMessage(actEvent(askFrame, {
-  type: BRIDGE_ACT_TYPE, action: 'exercise-solve', address: 'thm-exr-1.1', text: '习题一',
-  exercises: 'thm-exr-1.1,thm-exr-1.2', group: 'thm-exr-1.1,thm-exr-1.2',
-}), askFrame)
-ok('the textbook solve act keeps its old shape (eight core keys + exercises + group)',
-  grouped !== null && JSON.stringify(Object.keys(grouped)) === JSON.stringify([
-    'action', 'address', 'text', 'block', 'blocks', 'link', 'pages', 'answer', 'exercises', 'group',
-  ]), grouped === null ? null : Object.keys(grouped))
 const ignoredAskFields = readActMessage(actEvent(askFrame, {
   ...rawAsk, action: 'scaffold-auto', text: '题干', prompt: '不该透传', label: 'x', source: 'textbook-exercise',
 }), askFrame)

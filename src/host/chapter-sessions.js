@@ -134,18 +134,68 @@ export async function writeChapterSessions(libraryDir, book, code, value) {
 
 /**
  * Whether a recorded map still matches the PDF it was made from.
+ *
+ * A page prefix reads the book's content. The OCR vault may later append its
+ * own package, or an invisible OCR layer, to that same PDF: the visible pages
+ * and the original byte prefix do not change, only the file's size/mtime.
+ * `verifiedOcrAnchor` is the optional proof for that one case: the caller has
+ * checked the embedded package against the current PDF and hands over its
+ * original-prefix anchor. When the prefix was recorded for exactly those
+ * original bytes, it is still the same book content and remains usable. Any
+ * other stat change still makes it stale; without the proof nothing changes.
  * @param {object | null} manifest - the stored map.
  * @param {{ size: number, mtimeMs: number }} pdf - the PDF's current identity.
+ * @param {{ bytes: number, sha256: string } | null} [verifiedOcrAnchor] - verified append-only OCR anchor.
  * @returns {boolean} true when the PDF changed (or the map is unusable).
  */
-export function chapterSessionsStale(manifest, pdf) {  if (manifest === null || typeof manifest !== 'object') return true
+export function chapterSessionsStale(manifest, pdf, verifiedOcrAnchor = null) {
+  if (manifest === null || typeof manifest !== 'object') return true
   if (manifest.format !== CHAPTER_SESSIONS_FORMAT) return true
   if (typeof manifest.base !== 'object' || manifest.base === null) return true
   if (typeof manifest.base.id !== 'string' || manifest.base.id === '') return true
   if (typeof manifest.base.atSeq !== 'number' || manifest.base.atSeq < 1) return true
   const known = manifest.pdf
   if (typeof known !== 'object' || known === null) return true
-  return known.size !== pdf.size || known.mtimeMs !== pdf.mtimeMs
+  if (known.size === pdf.size && known.mtimeMs === pdf.mtimeMs) return false
+  const anchor = verifiedOcrAnchor !== null && typeof verifiedOcrAnchor === 'object' ? verifiedOcrAnchor : null
+  return anchor === null
+    || !Number.isInteger(anchor.bytes) || anchor.bytes <= 0
+    || typeof anchor.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(anchor.sha256)
+    || known.size !== anchor.bytes
+    || pdf.size <= anchor.bytes
+}
+
+/**
+ * Carry one chapter's prefix identity across our own append-only OCR embed.
+ *
+ * Only a manifest that names the exact pre-embed PDF is renewed. The new
+ * identity is the file we just wrote; a missing/other manifest is untouched,
+ * and a failure here never fails the paid OCR save.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ size: number, mtimeMs: number }} before - PDF stat before the embed.
+ * @param {{ size: number, mtimeMs: number }} after - PDF stat after the embed.
+ * @returns {Promise<boolean>} true when the manifest was renewed.
+ */
+export async function renewChapterSessionsAfterAppend(libraryDir, book, code, before, after) {
+  try {
+    if (before === null || typeof before !== 'object' || after === null || typeof after !== 'object') return false
+    if (!(Number(after.size) > Number(before.size))) return false
+    const manifest = await readChapterSessions(libraryDir, book, code)
+    if (manifest === null || manifest.format !== CHAPTER_SESSIONS_FORMAT) return false
+    if (manifest.base === null || typeof manifest.base !== 'object' || typeof manifest.base.id !== 'string' || manifest.base.id === '') return false
+    if (typeof manifest.base.atSeq !== 'number' || manifest.base.atSeq < 1) return false
+    if (manifest.pdf === null || typeof manifest.pdf !== 'object') return false
+    if (manifest.pdf.size !== before.size || manifest.pdf.mtimeMs !== before.mtimeMs) return false
+    await writeChapterSessions(libraryDir, book, code, {
+      ...manifest,
+      pdf: { size: after.size, mtimeMs: after.mtimeMs },
+    })
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**

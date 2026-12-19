@@ -97,7 +97,6 @@ function makeFixture() {
     searchIndex: S.buildSearchIndex(withLayers),
     generator: bundle.generator,
     sourceHash: bundle.sourceHash,
-    exerciseUrlBase: '/pdfdesk/chapter-exercises',
   }
   return { view, chainId }
 }

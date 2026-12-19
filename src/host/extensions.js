@@ -45,12 +45,7 @@ function actionsOf(list, withIcon) {
  * Build the in-memory registry. Registration returns its own disposer; a later
  * registration with the same id replaces the earlier one without disturbing
  * unrelated companions.
- *
- * `has(id)` is the liveness check for a companion whose registration happens
- * only while its bundle is enabled (`math-figure` registers in its `apply`): the
- * Host asks it before warming the exercise index for the new bank, so a
- * disabled add-on leaves no new data behind.
- * @returns {{ register: Function, has: Function, noteActions: Function, pageActions: Function }} the registry.
+ * @returns {{ register: Function, noteActions: Function, pageActions: Function }} the registry.
  */
 export function createExtensionRegistry() {
   /** @type {Map<string, { id: string, noteActions: object[], pageActions: object[] }>} */
@@ -84,18 +79,8 @@ export function createExtensionRegistry() {
     return out
   }
 
-  /**
-   * Whether a companion with this id is registered right now.
-   * @param {unknown} id - extension id (`math-figure`).
-   * @returns {boolean} true when a live registration carries the id.
-   */
-  function has(id) {
-    return typeof id === 'string' && rows.has(id)
-  }
-
   return {
     register,
-    has,
     noteActions: () => flatten('noteActions'),
     pageActions: () => flatten('pageActions'),
   }

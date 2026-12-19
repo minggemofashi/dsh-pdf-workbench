@@ -26,7 +26,7 @@ import { ALL_MODES } from '../../shared/session-modes.js'
 
     /**
      * One chapter row plus its expanded detail.
-     * @param {{ bookId: string, bookTitle: string, chapter: object, open: boolean, groups: object | undefined, artifacts: object | undefined, counts: object | undefined, cache: object | undefined, creatingMode: string, createError: string, errorSession: string | null, loaded: boolean, available: boolean, figureAddon?: boolean, onClick: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onLoadCache: Function, onRebuildCache: Function, onCopyPath: Function, registerRef: Function, registerFileRef: Function }} props - chapter state and handlers; `figureAddon` is the optional math-figure gate.
+     * @param {{ bookId: string, bookTitle: string, chapter: object, open: boolean, groups: object | undefined, artifacts: object | undefined, counts: object | undefined, cache: object | undefined, creatingMode: string, createError: string, errorSession: string | null, loaded: boolean, available: boolean, onClick: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onLoadCache: Function, onRebuildCache: Function, onCopyPath: Function, registerRef: Function, registerFileRef: Function }} props - chapter state and handlers.
      * @returns {import('react').ReactElement} the row.
      */
     /** Which inline view an attachment name gets in the drawer. */
@@ -410,9 +410,6 @@ import { ALL_MODES } from '../../shared/session-modes.js'
             onCopyPath: props.onCopyPath,
             registerRef: props.registerFileRef,
             onNewSession: props.onNewSession,
-            // 2026-12-19 (片 B): the optional math-figure add-on swaps the old
-            // 习题 entries for the one 「课本习题」 reserved-tab entry.
-            figureAddon: props.figureAddon === true,
           })
         ) : null
       )
@@ -420,7 +417,7 @@ import { ALL_MODES } from '../../shared/session-modes.js'
 
     /**
      * One book's chapter list.
-     * @param {{ book: object, expanded: string[], sessionIndex: object, artifacts: object, counts: object, caches: object, onLoadCache: Function, onRebuildCache: Function, creatingKey: string, creatingMode: string, createError: object | null, onClickRow: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onCopyPath: Function, registerChapterRef: Function, registerFileRef: Function, headingRef?: object, onSplit?: Function, onArtifactSession?: Function, onTraceProducts?: Function, canRender?: boolean, onEnvRequired?: Function, allowNonPdfDelete?: boolean, onOpenQuestion?: Function, sessionAvailable?: boolean, onArchiveSession?: Function, onDigest?: Function, onRenderArtifact?: Function, onTrashArtifact?: Function, onRevealArtifact?: Function, onPrint?: Function, renaming?: { bookId: string, code: string } | null, onImport?: Function, onUnlink?: Function, onStartRename?: Function, onRenameInput?: Function, onCommitRename?: Function, onCancelRename?: Function, figureAddon?: boolean }} props - book, expanded codes, session and artifact state, handlers; `headingRef` focuses the sheet title, `onSplit` splits a whole-file book, `sessionAvailable`/`allowNonPdfDelete`/`canRender` are the environment flags, `figureAddon` is the optional math-figure gate, and `renaming` is the chapter whose inline rename box is open.
+     * @param {{ book: object, expanded: string[], sessionIndex: object, artifacts: object, counts: object, caches: object, onLoadCache: Function, onRebuildCache: Function, creatingKey: string, creatingMode: string, createError: object | null, onClickRow: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onCopyPath: Function, registerChapterRef: Function, registerFileRef: Function, headingRef?: object, onSplit?: Function, onArtifactSession?: Function, onTraceProducts?: Function, canRender?: boolean, onEnvRequired?: Function, allowNonPdfDelete?: boolean, onOpenQuestion?: Function, sessionAvailable?: boolean, onArchiveSession?: Function, onDigest?: Function, onRenderArtifact?: Function, onTrashArtifact?: Function, onRevealArtifact?: Function, onPrint?: Function, renaming?: { bookId: string, code: string } | null, onImport?: Function, onUnlink?: Function, onStartRename?: Function, onRenameInput?: Function, onCommitRename?: Function, onCancelRename?: Function }} props - book, expanded codes, session and artifact state, handlers; `headingRef` focuses the sheet title, `onSplit` splits a whole-file book, `sessionAvailable`/`allowNonPdfDelete`/`canRender` are the environment flags, and `renaming` is the chapter whose inline rename box is open.
      * @returns {import('react').ReactElement} the book sheet.
      */
     function BookSheet(props) {
@@ -505,7 +502,6 @@ import { ALL_MODES } from '../../shared/session-modes.js'
                 onRetryRename: props.onRetryRename,
                 onDigest: props.onDigest,
                 onOpenArtifact: props.onOpenArtifact,
-                figureAddon: props.figureAddon === true,
                 onRenderArtifact: props.onRenderArtifact,
                 onTrashArtifact: props.onTrashArtifact,
                 onRevealArtifact: props.onRevealArtifact,

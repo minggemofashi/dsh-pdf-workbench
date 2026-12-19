@@ -1227,7 +1227,6 @@
     if (resp.generator !== undefined) data.generator = resp.generator
     if (typeof resp.sourceHash === 'string') data.sourceHash = resp.sourceHash
     if (resp.state && typeof resp.state === 'object') data.state = resp.state
-    if (typeof resp.exerciseUrlBase === 'string' && resp.exerciseUrlBase.charAt(0) === '/' && resp.exerciseUrlBase.slice(0, 2) !== '//') data.exerciseUrlBase = resp.exerciseUrlBase
     if (resp.theme === 'light' || resp.theme === 'dark') {
       data.theme = resp.theme
       doc.documentElement.setAttribute('data-theme', resp.theme)
@@ -1482,20 +1481,18 @@
   function openExercise(item) {
     var address = item.getAttribute('data-mm-address') || ''
     var sectionId = item.getAttribute('data-mm-section-id') || ''
-    var base = typeof data.exerciseUrlBase === 'string' ? data.exerciseUrlBase : '/pdfdesk/chapter-exercises'
     var msg = {
       type: 'pdfdesk-ext:mindmap',
       action: 'open-exercise',
       bookId: data.book || '',
       code: data.code || '',
       address: address,
-      url: base + '?book=' + encodeURIComponent(data.book || '') + '&code=' + encodeURIComponent(data.code || '') + (address ? '#addr-' + encodeURIComponent(address) : ''),
     }
     if (sectionId) msg.sectionId = sectionId
     var target = window
     try { if (window.parent && window.parent !== window) target = window.parent } catch (_) { target = window }
     try { target.postMessage(msg, '*') } catch (_) {}
-    if (target === window) notify('已请求打开章课本习题：' + (address || sectionId || ''))
+    if (target === window) notify('请从章节页打开旧的「习题X 解答」产物，再从目录进入对应题。')
   }
 
   /* ---- actions ---------------------------------------------------------- */

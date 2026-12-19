@@ -21,6 +21,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
+import { renewChapterSessionsAfterAppend } from './chapter-sessions.js'
 import { chapterCacheDir } from './chapter-text.js'
 
 /** The one OCR endpoint; the client never spells it again. */
@@ -489,6 +490,7 @@ export async function hydrateOcrFromVault(vault, libraryDir, book, code, source,
  * @returns {Promise<object>} the updated sidecar.
  */
 export async function embedOcrCopy(vault, libraryDir, book, code, source, sidecar, markdown, embedOptions) {
+  const before = await stat(source)
   const written = await vault.embed(source, sidecar, embedOptions)
   const info = await stat(source)
   const layer = written.package?.data?.layer
@@ -505,7 +507,46 @@ export async function embedOcrCopy(vault, libraryDir, book, code, source, sideca
     ...(layer !== undefined ? { layer } : {}),
   }
   await writeOcr(ocrPaths(libraryDir, book, code), updated, markdown)
+  // Appending our own package never changes the chapter's content. If a
+  // shared prefix was recorded for exactly the pre-embed file, carry its
+  // identity to the file we just wrote so OCR recognition alone never asks
+  // the reader to rebuild that prefix. Any other manifest is left untouched.
+  await renewChapterSessionsAfterAppend(
+    libraryDir,
+    book,
+    code,
+    { size: before.size, mtimeMs: Math.round(before.mtimeMs) },
+    { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+  )
   return updated
+}
+
+/**
+ * The verified append-only anchor of a PDF's embedded OCR package, or null.
+ *
+ * The vault's `readVerified` checks the package's SHA-256 against the original
+ * byte prefix of this exact PDF before returning. Callers use this only when a
+ * prefix's stat identity no longer matches, so an unavailable/damaged vault
+ * simply keeps the old stale behaviour.
+ * @param {{ readVerified?: Function } | null | undefined} vault - OCR vault bridge.
+ * @param {string} source - chapter PDF path.
+ * @param {{ size: number, mtimeMs: number, pages?: number }} pdf - current PDF identity.
+ * @returns {Promise<{ bytes: number, sha256: string } | null>} the verified anchor, or null.
+ */
+export async function verifiedOcrAnchor(vault, source, pdf) {
+  const bridge = vault !== null && vault !== undefined ? vault : null
+  if (bridge === null || typeof bridge.readVerified !== 'function') return null
+  try {
+    const found = await bridge.readVerified(source, pdf)
+    const anchor = found !== null && found !== undefined ? found.anchor : null
+    if (anchor === null || anchor === undefined || typeof anchor !== 'object') return null
+    const bytes = Number(anchor.bytes)
+    const sha256 = typeof anchor.sha256 === 'string' ? anchor.sha256 : ''
+    if (!Number.isInteger(bytes) || bytes <= 0 || !/^[a-f0-9]{64}$/u.test(sha256)) return null
+    return { bytes, sha256 }
+  } catch {
+    return null
+  }
 }
 
 /**

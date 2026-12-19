@@ -2161,9 +2161,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 验证：真实 `ReaderView` 工具栏 UI 改样式→刷新→控件仍保持（27/27 PASS）；多面板真实 hook + `useInkEditorState`（6/6 PASS）；全仓 **222/222 文件 exit 0**；`client-build` 16、`events` 23、`arch-snapshot` 零 diff、`check-routes`、`client-modules` 9、`hook-bindings` 33、`build-host-ui` 无 diff、`node --check` 全过；`client.js` 3,172,923 bytes，SHA-256 `C7D0AD4BE5A466797FC86D700FA17007CBAEE961429D2C0FDF46082C69B078C8`。连续模式/选字回归夹具 4 PASS。
 - 未覆盖：真实 DSH 桌面窗口需刷新/重启后手测；已绘制对象逐对象填充/线型/opacity 不改为全局默认；旧单用途键保留作迁移，回滚旧 build 再写会丢新字段。
 
-## T-20261219-A · 章级课本习题索引数据层（A 片，待用户验收）
+## T-20261219-A · 章级课本习题索引数据层（A 片，已撤回）
 
-- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-A；仅本地提交，未 push/未升版/未发布。
+- 状态：**已撤回（2026-12-19 H，用户要求）**；相关代码/测试已删除，不随本批发布；以下为历史记录，详见 `docs/changes/next.md` T-20261219-H。
 - 用户可感知：暂无 UI 变化；打开笔记时后台静默建立/刷新 `<library>/.pdfdesk/exercises/<book>/<code>/index.json`（仅 `dsh-math-figure` 附加插件启用时），按地址归并旧答案（c02 3 条、c18 13 条），题干只取章节源数据。
 - 入口：`src/host/routes/notes.js`（note-html 成功响应后 `quizService.schedule`）、`src/host/exercise-quiz.js`、`src/host/exercise-legacy.js`、`src/host/exercise-quiz-service.js`、`extensions.js`（`has`）、`book-rename.js`/`book-ids.js`（`.pdfdesk/exercises` 随书改名）。
 - 验证：`node test/exercise-quiz.test.mjs`(97)、`node test/exercise-quiz-route.test.mjs`(24)、`note-html`(125)、`routes-notes`(152)、`arch-snapshot`/`check-routes` 均 exit 0；真实 c02/c18 只读核对见 next.md。
@@ -2209,9 +2209,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 验证：`mindmap-ask`(74)、`mindmap-f-actions`(60)、`mindmap-html`(181)、`mindmap-service`(247)、`mindmap-core`(383)、`check-routes`、`arch-snapshot`、`mindmap-d2-smoke`(7) 均 exit 0；真实 Edge headless：`edge-f1` **27/27**、`edge-verify` **143/143**，exit 0。
 - 未覆盖：真实 provider 的 system 行为（无真实模型调用；服务端无图写入路径）；超时后后台流可能自然结束（结果丢弃）；问 AI 仅节点级、纯文本回答；DSH 宿主内嵌与真实下载未在完整宿主里手测（D3 接）。
 
-## T-20261219-B · 章课本习题三层 HTML + 入口门控（B 片，待用户验收）
+## T-20261219-B · 章课本习题三层 HTML + 入口门控（B 片，已撤回）
 
-- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-B；仅本地提交，未 push/未升版/未发布。
+- 状态：**已撤回（2026-12-19 H，用户要求）**；相关代码/测试已删除，不随本批发布；以下为历史记录，详见 `docs/changes/next.md` T-20261219-H。
 - 用户可感知：启用 `dsh-math-figure` 后，章节/书页的旧习题入口变为「课本习题」标签：章级按节星系图 + 全部题题干直列 → 点星系 1 秒模糊过场 → 该节星图（全部题）→ 单题页（题干常显、未解答显示「暂无解答」、旧答案按地址挂回、星级/短标题/标签/摘要仅生成后显示、题内生成解答/问 AI 挂点）；关闭 addon 完全保持旧行为。
 - 入口：`src/host/chapter-exercise-bank.js`、`chapter-exercise-assets.js`、`chapter-exercise-service.js`；`src/host/routes/notes.js`（2 新路由）；`src/host/note-projection.js`（`hideExercises`）；客户端 `shared/textbook.js`/`api.js`/`tabs.js`/`split.js`/`artifacts.js`/`diagnostics.js`/`use-workbench.js`/`reader.js`/`address-bridge.js`/`html-view.js`/`chat/pane.js`/`shared/events.js`；`client.js` 重建；新增 `test/chapter-exercise-bank.test.mjs`(40)、`chapter-exercise-route.test.mjs`(33)、`chapter-exercise-gating.test.mjs`(29)；`arch/snapshot.json` routes 146→148。
 - 验证：上述测试 + `note-html`(125)/`routes-notes`(152)/`exercise-quiz-route`(26)/`workspace-split`(361)/`illustration-gating`/`client-build`/`events`/`client-modules`/`note-view`/`note-projection`/`html-tab`/`artifact-html`/`arch-snapshot`/`check-routes` 均 exit 0；真实 c02/c18 只读核对通过；真实 Edge headless **47/47**（10 张截图 `.dsh-scratch/chapter-exercises/browser-*.png`）。
@@ -2220,7 +2220,8 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 ## T-20261219-D3 · 宿主 addon 标签 + 新思维导图入口 + 旧预览「在标签中打开」（D3 片，待用户验收）
 
 - 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-D3；仅本地提交，未 push/未升版/未发布。
-- 用户可感知：启用 `dsh-math-figure` 后，笔记页「本章思维导图」不再弹旧浮层，而是在工作区开一个「思维导图」标签（直接显示章 Atlas，不自动生成；随宿主亮/暗主题切换不重载；两栏可各一份共享服务端版本；标签里点习题打开/定位本章「课本习题」页）；旧「数学插图」浮层照旧可用，顶栏多一个 SVG「在标签中打开」按钮；关 addon 后遗留标签显示「附加插件未启用」占位不报错不请求。
+- 2026-12-19 H 更新：标签/导图页保留；导图习题层点击不再打开新章页，改为提示从旧「习题X 解答」产物进入；删除内部 `exerciseUrlBase`/旧页 `url`。
+- 用户可感知：启用 `dsh-math-figure` 后，笔记页「本章思维导图」不再弹旧浮层，而是在工作区开一个「思维导图」标签（直接显示章 Atlas，不自动生成；随宿主亮/暗主题切换不重载；两栏可各一份共享服务端版本；标签里点习题层只提示从旧分节习题产物进入，不再打开已删除的章级页）；旧「数学插图」浮层照旧可用，顶栏多一个 SVG「在标签中打开」按钮；关 addon 后遗留标签显示「附加插件未启用」占位不报错不请求。
 - 入口：`src/client/features/workspace/addon-registry.js`（新）、`workspace/{layout,tabs,split}.js`、`app/plugin.js`、`app/panes/reader.js`、`features/reader/reader.js`、`shared/locale.js`、`packages/math-figure/{client.js,ui.html}`；`client.js` 重建；新增 `test/workspace-addon-tab.test.mjs`(108)。
 - 验证：`workspace-addon-tab`(108) + 20 条相关回归 + `address`/`chat-question-inject`（旧断言更新）、`arch-snapshot`（zh/en 1826）、`check-routes`、`client-build`(16)、`build:host-ui` 均 exit 0；真实 Edge headless **31/31**（7 张截图 `.dsh-scratch/addon-tab/browser-*.png`）。
 - 未覆盖：真 `ReaderView`/`SplitWorkspace` React 壳未在浏览器跑（harness 用真实 client.js/ui.html/renderMindmapPage 页/B 页 + 近似 stage）；仅 sectionId 无 address 的 open-exercise 只开首页；addon 页同源（trusted addon）。
@@ -2228,14 +2229,15 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 ## T-20261219-F2 · 课本习题「问 AI 这道题」只读通道接通（F2 片，待用户验收）
 
 - 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-F2；仅本地提交，未 push/未升版/未发布。
-- 用户可感知：在「课本习题」单题页点「问 AI 这道题」，会在该章习题对话里以可见的「问 AI 这道题」气泡发起只读提问（带当前题题干，隐藏只读要求：不改题干/答案/文件、不生成解答产物）；重开对话仍显示为这一句可见提问。
-- 入口：`src/client/features/workspace/address-bridge.js`（`readActMessage` ask-ai）、`src/client/features/chat/act-queue.js`（签名/字段）、`src/client/features/chat/pane.js`（`HTML_ACT_TURN_ACTIONS`/`htmlActKindOf`/`htmlActRequest`/`injectedRequestLabel`）；`client.js` 重建；新增 `test/textbook-ask.test.mjs`(93) + `.dsh-scratch/textbook-ask/chain-check.mjs`(18)。
+- 2026-12-19 H 更新：入口改挂旧按节单题页「显示解答」旁的「问 AI 这道题」，F2 协议/队列/只读提示不变；旧页原始消息由 ArtifactHtmlStage 补章身份；浏览器实测按钮消息 10/10、协议 93 checks。
+- 用户可感知：在旧按节单题页点「问 AI 这道题」，会在该章习题对话里以可见的「问 AI 这道题」气泡发起只读提问（带当前题题干，隐藏只读要求：不改题干/答案/文件、不生成解答产物）；重开对话仍显示为这一句可见提问。
+- 入口：`src/host/exercise-bank.js`（按钮）+ `src/host/exercise-bank-assets.js`（`askAiAbout`）；`src/client/features/workspace/address-bridge.js`（`readActMessage` ask-ai）、`src/client/features/chat/act-queue.js`（签名/字段）、`src/client/features/chat/pane.js`（`HTML_ACT_TURN_ACTIONS`/`htmlActKindOf`/`htmlActRequest`/`injectedRequestLabel`）；`client.js` 重建；`test/textbook-ask.test.mjs`(93) + `.dsh-scratch/textbook-ask/chain-check.mjs`(18)。
 - 验证：`textbook-ask`(93)、`chain-check`(18)、`act-bridge`(76)、`html-act-kinds`(39)、`chat-act-queue`(63)、`chat-card`(338)、`chat-pane`(428)、`chat-question-inject`(38)、`chat-message`(81)、`chat-action`(72)、`workspace-split`(361)、`workspace-addon-tab`(108)、`client-modules`、`hook-bindings`、`events`、`settings-tabs`、`arch-snapshot`、`check-routes`、`client-build` 均 exit 0。
 - 未覆盖：未跑真实浏览器/模型；只读靠 prompt+客户端不写回（非服务端工具禁用）；ask-ai 落在既有习题会话；同地址不同问题气泡首行可能相同。
 
-## T-20261219-G1 · 习题解答写回 canonical + 旧习题产物从「过往产物」收起（G1 片，待用户验收）
+## T-20261219-G1 · 习题解答写回 canonical + 旧习题产物从「过往产物」收起（G1 片，已撤回）
 
-- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-G1；仅本地提交，未 push/未升版/未发布。
+- 状态：**已撤回（2026-12-19 H，用户要求）**；相关代码/测试已删除，不随本批发布；以下为历史记录，详见 `docs/changes/next.md` T-20261219-H。
 - 用户可感知：在「课本习题」生成解答后，答案直接写进章级 canonical 索引（不再只存在于旧 `.md/.solutions.json`；旧链仍写以兼容回退）；启用 math-figure 时章节页「过往产物」不再列旧习题 MD/HTML/PDF（文件仍在磁盘，关 addon 可见），其它文件照常。
 - 入口：`src/host/routes/notes.js`（新 `POST /pdfdesk/chapter-exercises/answers`）；`src/client/features/chat/pane.js`（`writeSolutions` 双写/失败隔离/事件保留）；`src/client/features/artifacts/artifacts.js`（`withoutLegacyExerciseArtifacts`/`ChapterEntries`）；`client.js` 重建；新增 `test/chapter-answers.test.mjs`(58)；snapshot routes 148→149 / endpoints 124→125。
 - 验证：`chapter-answers`(58)、`chapter-exercise-bank`(40)、`route`(33)、`gating`(29)、`exercise-quiz`(97)、`quiz-route`(26)、`exercise-page`(125)、`exercise-bank`(56)、`note-html`(125)、`routes-notes`(152)、`chat-act-queue`(63)、`chat-pane`(428)、`chat-card`(338)、`chat-question-inject`(38)、`workspace-split`(361)、`client-modules`、`hook-bindings`、`events`、`arch-snapshot`、`check-routes`、`client-build` 均 exit 0。
@@ -2248,3 +2250,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`packages/math-figure/src/mindmap/{schema,guide,service}.js`；新增 `test/mindmap-layer-repair.test.mjs`(16)、`test/mindmap-json-repair.test.mjs`(15)。
 - 验证：真实 c02 e2e：atlas 26 节点/26 边/5 链入口通过；链图 8 节点/7 边通过；问 AI 真实回答 200；图层次轮真实回复经修复后 32 例+54 习题全通过（85/86 有知识节点引用）；真实渲染 1.57 MB、搜索索引 206；headless 截图 7 张（`.dsh-scratch/mindmap-real/shots/`）。A/B 记录 `.dsh-scratch/mindmap-ab/report.md`。测试 `layer-repair`(16)、`json-repair`(15)、`mindmap-core`(383)、`service`(247)、`html`(181)、`ask`(74) 等均 exit 0。
 - 未覆盖：其它模型地址错法仍会报错；LaTeX-safe 解析对合法 `\n` 换行有字面化取舍；A/B 模型为 opencode-go deepseek-v4.1-flash（非 deepseek-account/deepseek-flash 默认）；未在真实 DSH 窗口里点生成（e2e+真实页面截图覆盖）；真实库暂无 mm-p1 图。
+
+## T-20261219-H · 恢复旧按节习题 + 问 AI；删除章级习题新路径；OCR 追加封装续用前缀（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H；仅本地提交，未 push/未升版/未发布。用户需重启/重载 DSH 后手测。
+- 用户可感知：启停附加插件都恢复旧按节习题入口/旧产物列表；旧单题页「显示解答」旁新增「问 AI 这道题」，复用只读 ask-ai；生成解答只写旧链。新章级课本习题页/索引/路由/写回全部删除，真实库旧缓存不删但不读；导图标签保留、习题层点击提示走旧产物。OCR 内嵌仅追加原 PDF 字节时自动续用前缀，c17 不再提示重建。
+- 入口：`src/host/exercise-bank.js`、`exercise-bank-assets.js`、`routes/notes.js`（恢复 A 前）、`chapter-sessions.js`（`chapterSessionsStale`/`renewChapterSessionsAfterAppend`）、`ocr.js`（`verifiedOcrAnchor`/`embedOcrCopy`）、`base-session.js`、`routes/chapter.js`、`note-task.js`、`app/panes/reader.js`、`features/chat/pane.js`、`features/workspace/address-bridge.js`、D3 的 mindmap `service.js/html.js/html-client.js`；`client.js` 重建；新增 `test/prefix-append-renewal.test.mjs`，更新受影响的 exercise-bank/chapter-entries/textbook-ask/workspace-addon-tab/workspace-split/mindmap 断言，删除 6 个章级新路径测试、快照 routes 149→146/endpoints 125→124。
+- 验证：旧 c17 旧产物真实渲染→无头 Edge 旧星图/单题/按钮/消息 **10/10**；`prefix-append-renewal` **25**、`exercise-bank` **59**、`textbook-ask` **93**、`chapter-entries` **15**；全量测试、arch/check-routes、构建结果见 next.md。
+- 未覆盖：真实模型回答未调用；真实 DSH 桌面窗口需重启后手测；D3 习题层不直接定位旧分节；旧 `.pdfdesk/exercises` 磁盘缓存保留但不读不写。

@@ -18,7 +18,7 @@ import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuildin
 import { buildSourceRecord, PARSER_VERSION } from '../chapter-source.js'
 import { chapterTextPath, prepareChapterText, textQualityOf } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
-import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow } from '../ocr.js'
+import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from '../ocr.js'
 import { printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
 import { readSource, writeSource } from '../stores/source.js'
@@ -450,7 +450,7 @@ export function createChapterRoutes(context) {
             return
           }
           const info = await stat(source)
-          const pdfIdentity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+          let pdfIdentity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
           // The PDF exists now. Start the in-memory flag before the slow
           // extraction: a client that clicks 新建前缀与 OCR and leaves at once
           // must read "building" from GET chapter-prefix for the whole build,
@@ -483,6 +483,12 @@ export function createChapterRoutes(context) {
           // the quality gate without an allowance, or over the size limit)
           // keeps the existing page-image path unchanged.
           const ocrText = scan ? await scanOcrText(library.libraryDir, book, code, pdfIdentity, options?.ocrVault ?? null, source) : ''
+          // Loading/embedding a cached OCR package may append to this PDF.
+          // Re-stat before comparing it with the prefix manifest below.
+          if (scan) {
+            const currentInfo = await stat(source)
+            pdfIdentity = { size: currentInfo.size, mtimeMs: Math.round(currentInfo.mtimeMs) }
+          }
           let chapterText = !scan && section && typeof text.path === 'string' && text.path !== ''
             ? await readFile(text.path, 'utf8')
             : ''
@@ -503,6 +509,11 @@ export function createChapterRoutes(context) {
           const bookTitle = resolved.ok ? String(resolved.book.title ?? '') : ''
           const chapterTitle = resolved.ok ? String(resolved.chapter.title ?? '') : ''
           const agentOptions = typeof services.agentOptions === 'function' ? services.agentOptions(choice) : null
+          const existingPrefix = await readChapterSessions(library.libraryDir, book, code)
+          let ocrAppendAnchor = null
+          if (existingPrefix !== null && chapterSessionsStale(existingPrefix, pdfIdentity)) {
+            ocrAppendAnchor = await verifiedOcrAnchor(options?.ocrVault ?? null, source, pdfIdentity)
+          }
           const base = await ensureBaseSession({
             agents: services.agents,
             workspace: services.workspace,
@@ -518,6 +529,7 @@ export function createChapterRoutes(context) {
             textPath: text.path,
             scan,
             ocrText,
+            ocrAppendAnchor,
             pdfPath: source,
             pageCount: text.pageCount,
             pending,
@@ -656,6 +668,15 @@ export function createChapterRoutes(context) {
             allowEmpty: true,
           })
           const scan = text.quality === 'low'
+          const service = options !== null && options !== undefined ? options.ocr : null
+          const job = service !== null && service !== undefined && typeof service.status === 'function'
+            ? service.status(book, code)
+            : null
+          const existing = (await loadOcrDurable(options?.ocrVault ?? null, library.libraryDir, book, code, source, identity)).existing
+          // A lazy embed above may have appended our OCR package to the PDF.
+          // Compare the manifest with the file's identity after that read.
+          const currentInfo = await stat(source)
+          const currentIdentity = { size: currentInfo.size, mtimeMs: Math.round(currentInfo.mtimeMs) }
           const manifest = await readChapterSessions(library.libraryDir, book, code)
           const storedBase = manifest !== null && typeof manifest.base === 'object' && manifest.base !== null
             && typeof manifest.base.id === 'string' && manifest.base.id !== ''
@@ -663,10 +684,19 @@ export function createChapterRoutes(context) {
             ? manifest.base
             : null
           // A stale map still answers with its base and branches: the chat shows
-          // "rebuild the prefix" without losing what it already knows.
+          // "rebuild the prefix" without losing what it already knows. The one
+          // exception is an OCR package we appended ourselves: its verified
+          // anchor proves the prefix's original PDF bytes are still the current
+          // PDF's prefix, so the content it read has not changed.
           let prefix = 'missing'
           if (manifest !== null) {
-            prefix = chapterSessionsStale(manifest, identity) ? 'stale' : storedBase === null ? 'missing' : 'ready'
+            let appendAnchor = null
+            if (chapterSessionsStale(manifest, currentIdentity)) {
+              appendAnchor = await verifiedOcrAnchor(options?.ocrVault ?? null, source, currentIdentity)
+            }
+            prefix = chapterSessionsStale(manifest, currentIdentity, appendAnchor)
+              ? 'stale'
+              : storedBase === null ? 'missing' : 'ready'
           }
           const storedBranches = manifest !== null && typeof manifest.branches === 'object' && manifest.branches !== null
             ? manifest.branches
@@ -675,11 +705,6 @@ export function createChapterRoutes(context) {
           for (const [mode, sessionId] of Object.entries(storedBranches)) {
             if (typeof sessionId === 'string' && sessionId !== '') branches[mode] = sessionId
           }
-          const service = options !== null && options !== undefined ? options.ocr : null
-          const job = service !== null && service !== undefined && typeof service.status === 'function'
-            ? service.status(book, code)
-            : null
-          const existing = (await loadOcrDurable(options?.ocrVault ?? null, library.libraryDir, book, code, source, identity)).existing
           // The sidecar is the durable truth; only a job that is actually
           // running outranks it. An error is reported only when nothing finished.
           let state = 'missing'

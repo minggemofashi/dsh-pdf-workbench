@@ -298,9 +298,6 @@ const SIDECAR_DIRS = [
   ['.pdfdesk', 'bookmarks'],
   ['.pdfdesk', 'attachments'],
   ['.pdfdesk', 'cache'],
-  // The canonical chapter exercise index (片 A) carries the book id in its path
-  // and its rows; it must follow an externally renamed book like the rest.
-  ['.pdfdesk', 'exercises'],
   ['产物'],
 ]
 

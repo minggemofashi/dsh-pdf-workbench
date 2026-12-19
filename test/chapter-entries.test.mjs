@@ -104,6 +104,19 @@ const loadingHtml = renderToStaticMarkup(createElement(ChapterEntries, loadingPr
 ok('a loading listing does not pretend there are no exercises yet',
   !loadingHtml.includes('chapterExerciseGenerate') && loadingHtml.includes('artifactsLoading'), loadingHtml.slice(0, 700))
 
+// 2026-12-19: the chapter-level textbook page was removed. Even when the
+// math-figure add-on is live, the old per-section exercise rows, generation
+// action and past-artifact listing are the only entries again.
+const addonHtml = renderToStaticMarkup(createElement(ChapterEntries, { ...baseProps(), figureAddon: true }))
+ok('with the add-on on, the legacy exercise quick-open and past products are restored',
+  addonHtml.includes('md-chapter-exercise-open') && addonHtml.includes('书 第一章 习题一 解答')
+  && addonHtml.includes('md-artifacts') && addonHtml.includes('pastArtifacts')
+  && !addonHtml.includes('md-chapter-exercise-textbook') && !addonHtml.includes('课本习题'), addonHtml.slice(0, 900))
+const addonNoExerciseHtml = renderToStaticMarkup(createElement(ChapterEntries, { ...noExerciseProps, figureAddon: true }))
+ok('with the add-on on and no old product, the legacy generate-exercises action is offered',
+  addonNoExerciseHtml.includes('md-chapter-exercise-start') && addonNoExerciseHtml.includes('chapterExerciseGenerate')
+  && !addonNoExerciseHtml.includes('md-chapter-exercise-open'), addonNoExerciseHtml.slice(0, 700))
+
 const artifactsText = readFileSync(new URL('../src/client/features/artifacts/artifacts.js', import.meta.url), 'utf8')
 const diagnosticsText = readFileSync(new URL('../src/client/features/env/diagnostics.js', import.meta.url), 'utf8')
 const localeText = readFileSync(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')

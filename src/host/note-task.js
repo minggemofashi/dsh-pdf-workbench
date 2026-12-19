@@ -80,7 +80,7 @@ import {
 } from './note-cards.js'
 import { readNoteLog, writeNoteLog } from './note-log.js'
 import { effectiveSectionsOf, projectNoteMarkdown } from './note-projection.js'
-import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow } from './ocr.js'
+import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from './ocr.js'
 import { maskIncompletePages } from './reading-units.js'
 import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
@@ -4762,7 +4762,14 @@ async function beginNoteTask(input) {
     && Number(manifest.base.atSeq) >= 1
     ? manifest.base
     : null
-  if (manifest === null || storedBase === null || chapterSessionsStale(manifest, identity)) {
+  let appendAnchor = null
+  if (manifest !== null && storedBase !== null && chapterSessionsStale(manifest, identity)) {
+    // An OCR package appended by this plugin leaves the pages the prefix read
+    // unchanged. Its verified anchor is the only alternative proof accepted;
+    // a real PDF replacement still falls through to the refusal below.
+    appendAnchor = await verifiedOcrAnchor(input.vault ?? null, pdfPath, identity)
+  }
+  if (manifest === null || storedBase === null || chapterSessionsStale(manifest, identity, appendAnchor)) {
     return refuse(409, 'need-prefix', '这一章还没有共享前缀：先打开一次本章（完成通读）后再生成笔记')
   }
   // 2. A usable chapter source. A scan needs OCR that passes the quality gate;

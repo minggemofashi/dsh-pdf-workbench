@@ -554,6 +554,21 @@ ok('artifactHtmlUrl appends only the two whitelisted themes',
   && artifactHtmlUrl('b', 'c01', 'a.html') === '/pdfdesk/artifact-html?book=b&code=c01&name=a.html'
   && artifactHtmlUrl('b', 'c01', 'a.html', 'dark" onclick') === '/pdfdesk/artifact-html?book=b&code=c01&name=a.html')
 
+// 2026-12-19: the legacy single-question page gets only one additive action
+// beside 显示解答 / the old tabs. It reuses the existing F2 ask-ai channel.
+ok('each legacy single-question action bar adds a 问 AI 这道题 button beside 显示解答 and before the old tabs',
+  (docBody.match(/data-bank-ask-ai/gu) ?? []).length === 3
+  && /显示解答<\/button><button type="button" class="bank-cta bank-askai" data-bank-ask-ai>问 AI 这道题<\/button><div class="bank-tabs"/u.test(docBody)
+  && docBody.includes('class="bank-cta bank-askai"'))
+ok('the legacy bank script defines one askAiAbout click path posting ask-ai without a synthetic solve or text field',
+  text.includes('function askAiAbout(question)')
+  && text.includes("if (target.closest('[data-bank-ask-ai]') !== null) {")
+  && text.includes("type: 'pdfdesk:act', action: 'ask-ai', address: question.address")
+  && text.includes("label: '问 AI 这道题', prompt: prompt")
+  && text.includes('String.fromCharCode(10)'))
+ok('print-only legacy pages stay inert without the interactive script',
+  !printOnly.includes('function askAiAbout(question)') && printOnly.includes('data-bank-ask-ai'))
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`EXERCISE BANK FAILED (${failures})`)

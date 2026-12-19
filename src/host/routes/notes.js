@@ -16,15 +16,11 @@ import { join } from 'node:path'
 import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolveNoteAddress } from '../answer-card.js'
 import { parseScaffold, scaffoldNameOf, SCAFFOLD_FORMAT, SCAFFOLD_MODES } from '../artifact-scaffold.js'
 import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
-import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
+import { chapterArtifactDir, listArtifacts, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
-import { catalogNameOf, mergeCatalog, normalizeCatalogItem, readCatalog } from '../exercise-catalog.js'
-import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
-import { exerciseProductsOf } from '../exercise-legacy.js'
-import { createExerciseQuizService } from '../exercise-quiz-service.js'
-import { CANONICAL_ANSWER_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
-import { createChapterExerciseService } from '../chapter-exercise-service.js'
+import { catalogNameOf, mergeCatalog, readCatalog } from '../exercise-catalog.js'
+import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseHeadingCount, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, inferredExerciseAnchors, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, deleteReflection, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, saveReflection, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
@@ -135,25 +131,107 @@ function sendNoteHtml(response, body) {
 }
 
 /**
- * Answer with one complete chapter textbook-exercise HTML document.
- *
- * The page is self-contained like the note page (inline CSS/JS, inlined KaTeX
- * fonts, no network) and is shown in the same sandboxed tab frame, so it gets
- * the note page's exact headers: no-store, the no-network CSP and the UTF-8
- * length. It is not an artifact and never carries a path/name from the caller.
- * @param {import('node:http').ServerResponse} response - outbound response.
- * @param {Buffer} body - UTF-8 document bytes.
- * @returns {void}
+ * The produced files that may stand for an exercise product: the HTML page the
+ * pane opens, or the Markdown it was built from (the sidecar sits beside that
+ * one). Any other format names no page to open.
  */
-function sendChapterExercisesHtml(response, body) {
-  if (response.writableEnded || response.destroyed) return
-  response.writeHead(200, {
-    'content-type': 'text/html; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-length': body.length,
-    'content-security-policy': NOTE_PREVIEW_CSP,
-  })
-  response.end(body)
+const EXERCISE_PRODUCT = /\.(?:html|md|markdown)$/iu
+
+/** The schema marker of `<stem>.addresses.json`; any other number is not ours. */
+const ADDRESSES_FORMAT = 1
+
+/**
+ * The addresses one exercise product covers, from its `.addresses.json` sidecar.
+ *
+ * A missing, damaged, foreign or hand-edited sidecar reads as no addresses
+ * instead of an error: the note page degrades to the pre-grouping projection.
+ * The sidecar belongs to one chapter and one product (the writer stamps both),
+ * so a file copied from another chapter is refused as a whole. With no
+ * sidecar the caller falls back to the stem's 习题 label and the chapter source
+ * (T-132, `inferredExerciseAnchors`), never to a guessed address.
+ * @param {string} dir - the chapter's artifact directory.
+ * @param {string} stem - the product's file name without its extension.
+ * @param {{ book: { id: string }, chapter: { code: string } }} match - the requested chapter.
+ * @returns {Promise<string[]>} the P4 addresses, in file order, without duplicates.
+ */
+async function exerciseAddressesOf(dir, stem, match) {
+  if (typeof dir !== 'string' || dir === '') return []
+  const text = await readFile(join(dir, `${stem}.addresses.json`), 'utf8').catch(() => null)
+  if (typeof text !== 'string') return []
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return []
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return []
+  if (parsed.format !== ADDRESSES_FORMAT) return []
+  if (parsed.book !== match.book.id || parsed.code !== match.chapter.code) return []
+  if (!Array.isArray(parsed.items)) return []
+  const addresses = []
+  const seen = new Set()
+  for (const item of parsed.items) {
+    if (item === null || typeof item !== 'object') continue
+    const address = typeof item.address === 'string' ? item.address.trim() : ''
+    if (!isNoteAddress(address) || seen.has(address)) continue
+    seen.add(address)
+    addresses.push(address)
+  }
+  return addresses
+}
+
+/**
+ * The chapter's produced exercise pages, for the note page's one link row.
+ *
+ * Both note routes discover the products the same way: list the chapter's
+ * produced files, keep the pages whose name carries a 习题 number, and read the
+ * sidecar beside each one. A page that names a 习题 group but has no sidecar
+ * (a model wrote it directly with `article_pdf`, T-132) is still discovered
+ * when its `##` count equals the group's problem count — the same inference
+ * the renderer uses. A library without an `artifactDir` (a test harness, an
+ * old entry) or an unreadable directory answers `[]`.
+ * @param {object | null} library - the active library.
+ * @param {{ book: object, chapter: object }} match - the requested chapter.
+ * @returns {Promise<Array<{ stem: string, label: string, addresses: string[] }>>} the products.
+ */
+async function exerciseProductsOf(library, match) {
+  if (library === null || typeof library !== 'object') return []
+  if (typeof library.artifactDir !== 'string' || library.artifactDir === '') return []
+  let listing
+  try {
+    listing = await listArtifacts(library, match.book, match.chapter)
+  } catch {
+    return []
+  }
+  const seen = new Set()
+  const exercises = []
+  let sourceRecord = null
+  let sourceRead = false
+  for (const artifact of listing.artifacts) {
+    const name = artifact !== null && typeof artifact === 'object' && typeof artifact.name === 'string'
+      ? artifact.name
+      : ''
+    if (!EXERCISE_PRODUCT.test(name)) continue
+    const stem = name.replace(/\.[^.]+$/u, '')
+    if (stem === '' || seen.has(stem)) continue
+    seen.add(stem)
+    const label = exerciseLabelFromStem(stem)
+    if (label === '') continue
+    let addresses = await exerciseAddressesOf(listing.dir, stem, match)
+    if (addresses.length === 0) {
+      const markdown = (await readFile(join(listing.dir, `${stem}.md`), 'utf8').catch(() => null))
+        ?? (await readFile(join(listing.dir, `${stem}.markdown`), 'utf8').catch(() => null))
+      if (typeof markdown !== 'string') continue
+      if (!sourceRead) {
+        sourceRecord = await readSource(library, match.book.id, match.chapter.code).catch(() => null)
+        sourceRead = true
+      }
+      addresses = inferredExerciseAnchors(sourceRecord, stem, exerciseHeadingCount(markdown)).map(item => item.address)
+    }
+    if (addresses.length === 0) continue
+    exercises.push({ stem, label, addresses })
+  }
+  return exercises
 }
 
 /**
@@ -331,42 +409,6 @@ function mergeExerciseSolutions(stored, adopted, fresh, now) {
 }
 
 /**
- * One canonical `meta` row (A's index shape) merged with one normalized catalog
- * item of the new answers write (片 G1, 2026-12-19).
- *
- * The canonical index keeps metadata by address with the five fields the bank
- * reads: `{ shortTitle, stars, tags, summary, summaryTemplate }` (no
- * `address`). A fresh item may mention only some of them; a field it did not
- * really give keeps what the row already held, so a title-only refresh never
- * wipes the stars, tags or summary written earlier. A normalized item that
- * carries nothing (`{ address }` alone) changes no row at all.
- *
- * The mystery sentence is the one `normalizeCatalogItem` built from the tags
- * (the model never writes it); it is stored together with its template.
- * @param {unknown} previous - the row already in `index.meta`, if any.
- * @param {{ shortTitle: string, stars: number, tags: string[], summary: string, summaryTemplate: number }} item - one normalized catalog item.
- * @returns {{ shortTitle: string, stars: number, tags: string[], summary: string, summaryTemplate: number } | null} the merged row, or null when nothing was given and no row existed.
- */
-function mergeCanonicalMeta(previous, item) {
-  const base = previous !== null && typeof previous === 'object' ? /** @type {Record<string, unknown>} */ (previous) : {}
-  const previousStars = Number(base.stars)
-  const previousTemplate = Number(base.summaryTemplate)
-  const gave = item.shortTitle !== '' || item.stars > 0 || item.tags.length > 0 || item.summary !== ''
-  if (!gave && (previous === null || previous === undefined)) return null
-  return {
-    shortTitle: item.shortTitle !== '' ? item.shortTitle : (typeof base.shortTitle === 'string' ? base.shortTitle : ''),
-    stars: item.stars > 0 ? item.stars : (Number.isFinite(previousStars) ? previousStars : 0),
-    tags: item.tags.length > 0
-      ? item.tags
-      : (Array.isArray(base.tags) ? base.tags.filter(tag => typeof tag === 'string') : []),
-    summary: item.summary !== '' ? item.summary : (typeof base.summary === 'string' ? base.summary : ''),
-    summaryTemplate: item.summary !== ''
-      ? item.summaryTemplate
-      : (Number.isFinite(previousTemplate) ? previousTemplate : 0),
-  }
-}
-
-/**
  * The answers one request's `items` field carries, read like a fenced answer.
  *
  * A client that already parsed the model's answer may hand the pairs over
@@ -414,120 +456,6 @@ export function createNoteRoutes(context) {
     } catch {
       return []
     }
-  }
-
-  /**
-   * Whether an optional companion with this extension id is live in the Host.
-   *
-   * The registry only holds a companion whose bundle is enabled and whose
-   * `apply` ran, so this is the Host-side `math-figure` gate (the client uses
-   * `figureAddonAvailable` on the same condition). A registry without `has`
-   * reads as off: an old harness keeps its previous behaviour.
-   * @param {string} id - extension id (`math-figure`).
-   * @returns {boolean} true only when the companion is registered now.
-   */
-  function extensionActive(id) {
-    const registry = options !== null && options !== undefined ? options.extensions : null
-    if (registry === null || registry === undefined || typeof registry.has !== 'function') return false
-    try {
-      return registry.has(id) === true
-    } catch {
-      return false
-    }
-  }
-
-  /**
-   * The background writer of the chapter exercise index (片 A, 2026-12-19).
-   *
-   * One per route table unless a test injects `options.exerciseQuiz`. The note
-   * page never awaits it: `schedule` queues the refresh and the response has
-   * already been sent; every failure is only a warning.
-   */
-  const quizService = options !== null && options !== undefined
-    && options.exerciseQuiz !== null && typeof options.exerciseQuiz === 'object'
-    && typeof options.exerciseQuiz.schedule === 'function'
-    ? options.exerciseQuiz
-    : createExerciseQuizService()
-
-  /** Log one background warning without letting a broken logger reach a request. */
-  function warnBackground(message) {
-    try {
-      if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn(message)
-    } catch {
-      // ignore
-    }
-  }
-
-  /**
-   * The HTML cache of the chapter textbook-exercise page (片 B, 2026-12-19).
-   *
-   * One per route table; tests may inject `options.chapterExerciseService`.
-   * It reads the index A already warmed and writes only
-   * `.pdfdesk/exercises/<book>/<code>/chapter.html` + `bank.meta.json`.
-   */
-  const chapterExerciseService = options !== null && options !== undefined
-    && options.chapterExerciseService !== null && typeof options.chapterExerciseService === 'object'
-    && typeof options.chapterExerciseService.ensure === 'function'
-    ? options.chapterExerciseService
-    : createChapterExerciseService()
-
-  /**
-   * Make sure the canonical exercise index of one matched chapter exists and
-   * return it (片 B). The source is read exactly like `note-html` reads it, so
-   * the address space and the question statements are the note page's own;
-   * A's `quizService.ensure` is awaited here because the page cannot render
-   * without the index. It re-reads the chapter's legacy sidecars on every
-   * call, so an answer written by the old `exercise-page` chain is picked up
-   * (and invalidates the chapter HTML hash) on the next page load.
-   *
-   * `ensure` never rejects: a failed refresh warns and falls back to the last
-   * stored index. A chapter with no source at all still gets an (empty) index.
-   * @param {{ ok: true, book: object, chapter: object }} match - the chapter row pair.
-   * @returns {Promise<{ library: object, index: object | null }>} the library and the canonical index.
-   */
-  async function ensureChapterQuizFor(match) {
-    const library = await activeLibrary()
-    let prepared = null
-    try {
-      prepared = await readNotePreviewSource({
-        library,
-        book: match.book.id,
-        code: match.chapter.code,
-        chapterPdf,
-        vault: options !== null && options !== undefined ? (options.ocrVault ?? null) : null,
-      })
-    } catch {
-      prepared = null
-    }
-    let source
-    let chosen = null
-    if (prepared !== null && prepared !== undefined && prepared.ok === true) {
-      source = prepared.source
-      chosen = prepared.chosen ?? null
-    } else {
-      source = await readSource(library, match.book.id, match.chapter.code).catch(() => null)
-    }
-    /** @type {{ library: object, book: string, code: string, source?: object, chosen?: object }} */
-    const input = { library, book: match.book.id, code: match.chapter.code }
-    if (source !== undefined && source !== null) input.source = source
-    if (chosen !== null && chosen !== undefined) input.chosen = chosen
-    let ensured = null
-    try {
-      // A's service is the single flight/queue for this chapter; tests that
-      // inject a schedule-only spy still work through the same entry.
-      if (typeof quizService.ensure === 'function') ensured = await quizService.ensure(input)
-      else if (typeof quizService.schedule === 'function') ensured = await quizService.schedule(input)
-    } catch (error) {
-      warnBackground(`[pdfdesk:chapter-exercises] index refresh failed: ${String(error && error.message ? error.message : error)}`)
-    }
-    let index = ensured !== null && ensured !== undefined && ensured.ok === true
-      && ensured.index !== null && typeof ensured.index === 'object'
-      ? ensured.index
-      : null
-    if (index === null) {
-      index = await readChapterQuiz({ library, book: match.book.id, code: match.chapter.code }).catch(() => null)
-    }
-    return { library, index }
   }
 
   /**
@@ -1632,10 +1560,6 @@ export function createNoteRoutes(context) {
               view: 'full',
               exercises,
               skeleton: true,
-              // 2026-12-19 (片 B): with the math-figure add-on live the chapter
-              // page's 「课本习题」 owns the exercise entry, so the old 待写 习题
-              // rows / 生成解答 circles are not drawn on this preview either.
-              hideExercises: extensionActive('math-figure'),
               pendingAnswers: pendingAnswers(match.book.id, match.chapter.code),
             },
           )
@@ -1727,10 +1651,6 @@ export function createNoteRoutes(context) {
             view,
             exercises,
             skeleton: true,
-            // 2026-12-19 (片 B): while the optional math-figure add-on is live
-            // the new 「课本习题」 entry replaces the old 习题 rows and their
-            // 生成解答 circle. Gate off is byte-identical to the old page.
-            hideExercises: extensionActive('math-figure'),
             // The saved page is what the 按例子的证明 / 生成习题 press re-reads
             // while its answer task runs; draw the same 「正在生成…」 card the
             // live preview does, so the wait has a face here too.
@@ -1843,57 +1763,6 @@ export function createNoteRoutes(context) {
             return
           }
           sendNoteHtml(response, bytes)
-          // 2026-12-19 (片 A): warm the chapter exercise index for the new
-          // three-level exercise bank, in the background. Gated on the same
-          // `math-figure` add-on the client uses — off means no folder and no
-          // write. Never awaited: a slow or failing refresh must not affect this
-          // response, the notebook or the source; it only writes
-          // `.pdfdesk/exercises/<book>/<code>/index.json`.
-          if (extensionActive('math-figure')) {
-            try {
-              const pending = quizService.schedule({
-                library,
-                book: match.book.id,
-                code: match.chapter.code,
-                source,
-                chosen: prepared !== null && prepared !== undefined && prepared.ok === true
-                  ? (prepared.chosen ?? null)
-                  : null,
-                products: exercises,
-              })
-              if (pending !== null && typeof pending === 'object' && typeof pending.then === 'function') {
-                // 2026-12-19 (B follow-up): 「加载笔记时顺便加载/刷新章课本章习题索引
-                // 和 HTML」 — once the canonical index refresh lands, warm the
-                // deterministic chapter HTML (light theme) in the same
-                // background chain. Still never awaited, still code-only, and
-                // a failed/skipped refresh simply leaves the on-demand route to
-                // render it later. `ensure` itself never rejects.
-                pending.then(result => {
-                  if (result === null || typeof result !== 'object' || result.ok !== true
-                    || result.index === null || result.index === undefined) return undefined
-                  return chapterExerciseService.ensure({
-                    library,
-                    book: match.book.id,
-                    code: match.chapter.code,
-                    index: result.index,
-                    bookTitle: typeof match.book.title === 'string' ? match.book.title : '',
-                    chapterTitle: typeof match.chapter.title === 'string' ? match.chapter.title : '',
-                    theme: 'light',
-                    assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
-                  }).then(rendered => {
-                    if (rendered !== null && rendered !== undefined && rendered.ok !== true) {
-                      warnBackground(`[pdfdesk:chapter-exercises] background HTML refresh failed: ${String(rendered.error || 'render failed')}`)
-                    }
-                    return undefined
-                  })
-                }).catch(error => {
-                  warnBackground(`[pdfdesk:exercise-quiz] background refresh failed: ${String(error && error.message ? error.message : error)}`)
-                })
-              }
-            } catch (error) {
-              warnBackground(`[pdfdesk:exercise-quiz] background refresh failed: ${String(error && error.message ? error.message : error)}`)
-            }
-          }
         } catch (error) {
           fail(response, 500, 'note-html-failed', String(error && error.message ? error.message : error))
         }
@@ -2312,217 +2181,6 @@ export function createNoteRoutes(context) {
           })
         } catch (error) {
           fail(response, 500, 'write-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-      // 2026-12-19 (片 B): one chapter's textbook-exercise HTML, the body of
-      // the reserved `课本习题` tab. It is not an artifact under `产物/` and
-      // has no add-on gate at the route itself: the page is harmless to
-      // render, and every entrance to it is gated on the client (plus the
-      // note page's old exercise rows on the Host side). An explicit
-      // `?theme=dark` is honoured; anything else is the light page.
-      //
-      // The route first awaits A's `quizService.ensure` — unlike note-html,
-      // which only schedules it — because the page cannot be rendered without
-      // the canonical index. The index is then rendered into
-      // `<library>/.pdfdesk/exercises/<book>/<code>/chapter.html` (cached by
-      // indexHash + renderer + theme + titles) and answered with the same
-      // no-store/no-network headers as the note page. No model, no network,
-      // no write to source/notebook/`产物/`.
-    {
-      path: `${PREFIX}/chapter-exercises`,
-      async handler(request, response, url) {
-        if (!allows(request, response, 'GET')) return
-        const match = await chapterFromQuery(url)
-        if (match.ok !== true) {
-          fail(response, match.status, match.code, match.message)
-          return
-        }
-        const theme = (url.searchParams.get('theme') ?? '') === 'dark' ? 'dark' : 'light'
-        try {
-          const { library, index } = await ensureChapterQuizFor(match)
-          if (index === null) {
-            fail(response, 500, 'chapter-exercises-failed', '章节习题索引不可用')
-            return
-          }
-          const rendered = await chapterExerciseService.ensure({
-            library,
-            book: match.book.id,
-            code: match.chapter.code,
-            index,
-            bookTitle: typeof match.book.title === 'string' ? match.book.title : '',
-            chapterTitle: typeof match.chapter.title === 'string' ? match.chapter.title : '',
-            theme,
-            assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
-          })
-          if (rendered.ok !== true) {
-            fail(response, 500, 'chapter-exercises-failed', rendered.error || '章节习题页面生成失败')
-            return
-          }
-          sendChapterExercisesHtml(response, Buffer.from(rendered.html, 'utf8'))
-        } catch (error) {
-          fail(response, 500, 'chapter-exercises-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-      // Debug/read-only view of the canonical index the chapter page was built
-      // from (B tests and later slices both use it). It runs the same
-      // ensure-then-read step as the HTML route, so calling it also warms the
-      // index; it never renders or writes the HTML cache.
-    {
-      path: `${PREFIX}/chapter-exercises/index`,
-      async handler(request, response, url) {
-        if (!allows(request, response, 'GET')) return
-        const match = await chapterFromQuery(url)
-        if (match.ok !== true) {
-          fail(response, match.status, match.code, match.message)
-          return
-        }
-        try {
-          const { index } = await ensureChapterQuizFor(match)
-          if (index === null) {
-            fail(response, 500, 'chapter-exercises-failed', '章节习题索引不可用')
-            return
-          }
-          sendJson(response, 200, {
-            ok: true,
-            book: match.book.id,
-            code: match.chapter.code,
-            index,
-          })
-        } catch (error) {
-          fail(response, 500, 'chapter-exercises-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-      // 2026-12-19 (片 G1): the canonical answer write of one exercise group.
-      //
-      // The chat pane posts the same `pdfdesk-solutions` fence here as to the
-      // old `exercise-page` route. This route owns the canonical half: the
-      // answers are merged by address straight into A's chapter index
-      // (`answers[address] = { body, updatedAt, origin: 'canonical' }`), so a
-      // later rebuild from source + legacy sidecars keeps them even when the
-      // old `.md` / `.solutions.json` product is gone. It never writes source,
-      // notebook or `产物/`; only `index.json` and the light `chapter.html` /
-      // `bank.meta.json` beside it.
-      //
-      // Only answers of the addressed group are accepted (the group's addresses
-      // are recomputed from the chapter source, never taken from the request).
-      // Structured catalog metadata rides along: known question addresses only,
-      // fields the item does not give keep the row's previous value.
-      //
-      // The write is the response: once `index.json` landed the route answers
-      // 200 even if the HTML rebuild failed (`rendered: false` with a safe
-      // `renderError`); the next GET rebuilds the page. Internal error text
-      // (which may name a local path) is never put into the response.
-    {
-      path: `${PREFIX}/chapter-exercises/answers`,
-      async handler(request, response) {
-        if (!allows(request, response, 'POST')) return
-        const body = await mutationBody(request, response, NOTE_TASK_BODY_MAX_BYTES)
-        if (body === undefined) return
-        const record = bodyRecord(body)
-        // Shape checks first: a missing or wrongly typed field is a 400, never a
-        // silent empty write. `catalog` is optional; `null` counts as absent.
-        if (typeof record.book !== 'string' || record.book.trim() === ''
-          || typeof record.code !== 'string' || record.code.trim() === ''
-          || typeof record.address !== 'string' || record.address.trim() === '') {
-          fail(response, 400, 'bad-request', '缺少 book、code 或 address（须为字符串）')
-          return
-        }
-        if (typeof record.text !== 'string' || record.text.trim() === '') {
-          fail(response, 400, 'bad-text', '缺少解答正文（text）')
-          return
-        }
-        if (record.catalog !== undefined && record.catalog !== null && !Array.isArray(record.catalog)) {
-          fail(response, 400, 'bad-catalog', 'catalog 必须是数组')
-          return
-        }
-        try {
-          const target = await exerciseTargetOf({
-            book: record.book.trim(),
-            code: record.code.trim().toLowerCase(),
-            address: record.address.trim(),
-            section: '',
-          })
-          if (target.ok !== true) {
-            fail(response, target.status, target.code, target.message)
-            return
-          }
-          const book = target.match.book.id
-          const code = target.match.chapter.code
-          const { library, index } = await ensureChapterQuizFor(target.match)
-          if (index === null) {
-            fail(response, 500, 'chapter-exercises-failed', '章节习题索引不可用')
-            return
-          }
-          const questionAddresses = new Set(index.questions.map(question => question.address))
-          const groupAddresses = new Set(target.group.addresses)
-          // The fence is the contract: only answers that are both this group's
-          // and a current question of the index are accepted. Anything else
-          // (another group, a vanished address) is dropped, not guessed into a
-          // row.
-          const fresh = parseSolutionsAnswer(record.text)
-            .filter(item => groupAddresses.has(item.address) && questionAddresses.has(item.address))
-          if (fresh.length === 0) {
-            fail(response, 422, 'no-solutions', '回答里没有这一组习题的 pdfdesk-solutions 围栏或地址标记')
-            return
-          }
-          const now = new Date().toISOString()
-          const answers = { ...index.answers }
-          for (const item of fresh) {
-            answers[item.address] = { body: item.body, updatedAt: now, origin: CANONICAL_ANSWER_ORIGIN }
-          }
-          const meta = { ...index.meta }
-          if (Array.isArray(record.catalog)) {
-            for (const raw of record.catalog) {
-              const item = normalizeCatalogItem(raw)
-              if (item === null || !questionAddresses.has(item.address)) continue
-              const merged = mergeCanonicalMeta(meta[item.address], item)
-              if (merged !== null) meta[item.address] = merged
-            }
-          }
-          const nextIndex = { ...index, answers, meta, generatedAt: now }
-          const written = await writeChapterQuiz({ library, book, code, index: nextIndex })
-          // Serve the rebuilt page from what actually landed on disk (the write
-          // is atomic; a read-back mismatch falls back to the in-memory index).
-          const stored = await readChapterQuiz({ library, book, code }) ?? nextIndex
-          let rendered = false
-          let renderError = ''
-          try {
-            const result = await chapterExerciseService.ensure({
-              library,
-              book,
-              code,
-              index: stored,
-              bookTitle: typeof target.match.book.title === 'string' ? target.match.book.title : '',
-              chapterTitle: typeof target.match.chapter.title === 'string' ? target.match.chapter.title : '',
-              theme: 'light',
-              assetDir: noteAssetDir(library, book, code),
-            })
-            rendered = result !== null && result !== undefined && result.ok === true
-            if (!rendered) renderError = '章节习题页面暂未重建，下次打开时会自动重试'
-          } catch {
-            // `ensure` is not supposed to reject; a broken injected service still
-            // must not turn a landed answer write into an error.
-            rendered = false
-            renderError = '章节习题页面暂未重建，下次打开时会自动重试'
-          }
-          const payload = {
-            ok: true,
-            written: fresh.length,
-            addresses: fresh.map(item => item.address),
-            hash: written.hash,
-            rendered,
-          }
-          if (!rendered) payload.renderError = renderError
-          sendJson(response, 200, payload)
-        } catch (error) {
-          warnBackground(`[pdfdesk:chapter-answers] canonical write failed: ${String(error && error.message ? error.message : error)}`)
-          fail(response, 500, 'chapter-answers-failed', '解答写回失败，请稍后重试')
         }
         return
       },
