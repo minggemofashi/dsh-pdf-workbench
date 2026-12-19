@@ -355,7 +355,7 @@ ok('host documents with the fixed bridge also ship the independent inner-scroll 
   && htmlRender.includes('parentWindow === window')
   && !(/const INNER_SCROLL_SCRIPT = `([\s\S]*?)`\n/u.exec(htmlRender)?.[1] ?? '').includes('innerHTML'))
 ok('the HTML renderer cache version is bumped so existing produced pages upgrade to the new reporter',
-    artifactsRoute.includes('const HTML_RENDERER_VERSION = 25'))
+    artifactsRoute.includes('const HTML_RENDERER_VERSION = 26'))
 
 /* ------------------------------------------------- setting: divider + switch -- */
 

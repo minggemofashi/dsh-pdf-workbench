@@ -2258,3 +2258,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/exercise-bank.js`、`exercise-bank-assets.js`、`routes/notes.js`（恢复 A 前）、`chapter-sessions.js`（`chapterSessionsStale`/`renewChapterSessionsAfterAppend`）、`ocr.js`（`verifiedOcrAnchor`/`embedOcrCopy`）、`base-session.js`、`routes/chapter.js`、`note-task.js`、`app/panes/reader.js`、`features/chat/pane.js`、`features/workspace/address-bridge.js`、D3 的 mindmap `service.js/html.js/html-client.js`；`client.js` 重建；新增 `test/prefix-append-renewal.test.mjs`，更新受影响的 exercise-bank/chapter-entries/textbook-ask/workspace-addon-tab/workspace-split/mindmap 断言，删除 6 个章级新路径测试、快照 routes 149→146/endpoints 125→124。
 - 验证：旧 c17 旧产物真实渲染→无头 Edge 旧星图/单题/按钮/消息 **10/10**；`prefix-append-renewal` **25**、`exercise-bank` **59**、`textbook-ask` **93**、`chapter-entries` **15**；全量测试、arch/check-routes、构建结果见 next.md。
 - 未覆盖：真实模型回答未调用；真实 DSH 桌面窗口需重启后手测；D3 习题层不直接定位旧分节；旧 `.pdfdesk/exercises` 磁盘缓存保留但不读不写。
+
+## T-20261219-H1 · 手测补丁：渲染器版本 25→26，旧题库缓存重渲染出问 AI 入口（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H1；仅本地提交，未 push/未升版/未发布。
+- 根因：真实 c17 旧产物 HTML 是改动前（18:18 本地）生成的 `renderer:25` 缓存，不含新按钮；源 Markdown 未变，`/artifact-html` 判定缓存仍有效，直接返回旧 HTML。
+- 修复：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION` 25→26；旧缓存下次请求自动重渲染；同步 artifact-html/chrome-autohide 断言。全量测试 233/233 exit0（71.8 s），artifact-html 123、chrome-autohide 94、exercise-bank 59。需用户重载 DSH 后再测「问 AI」入口。

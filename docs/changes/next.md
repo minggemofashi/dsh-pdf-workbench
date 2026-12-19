@@ -23,6 +23,14 @@
 - CHANGELOG 草稿：习题页回到熟悉的按节星图与单题页，启用数学插图时也不再被替换或收起旧习题产物；单题页在「显示解答」旁新增「问 AI 这道题」，可直接在该章习题会话里发起只读提问。已删除未采用的章级课本习题新页面/入口与索引写回；导图标签保留，导图层点习题会提示从旧分节产物进入。已做过 OCR 内嵌且原始 PDF 字节经锚校验未变的章节会自动沿用共享前缀，不再被误提示重新「建立前缀与 OCR」。
 - 最终验证记录（2026-12-19 晚，仓库根目录）：全量测试 **233/233 文件 exit 0**（73.5 s，含新增 `prefix-append-renewal.test.mjs`；已删除 6 个新路径测试文件）；`node --check client.js`、`node --check index.js`、全部 `src/host/*.js` 与 `src/host/routes/*.js` → exit 0；`node scripts/arch-snapshot.mjs` → `snapshot ok (routes=146 source=modules prefix=3 zh=1826 en=1826 localStorage=53 endpoints=124)`；`node scripts/check-routes.mjs` → `route modules ok (35 files, 37 context names)`；`client-modules` 9、`hook-bindings` 33、`events` 23、`shelf-tree` 68、`client-build` 16 全 exit 0；`npm.cmd run build:client` → 3,199,278 bytes（3124.3 KB），SHA-256 `EAA3192B8356ACBE830F03B0E72FF94587F30C312014BBEB200F56D4A9F715D1`；`npm.cmd run build:host-ui`（经批准放行 esbuild 子进程）→ `host-ui.cjs` 151,713 B / `host-ui.css` 18,804 B；`build-dist.ps1` → `dist/dsh-pdf-workbench-2.1.1.zip` 构建成功、release guard clean（打包在最终文档定稿后重跑）。未升版、未 push、未发布。
 
+### T-20261219-H1 · 手测补丁：让旧题库缓存 HTML 重渲染出「问 AI」入口
+
+- 用户可见：重启/重载 DSH 后，第一次打开已有的旧「习题X 解答」页会自动按新版重渲染一次，切到单题即可看到「显示解答」旁的「问 AI 这道题」；不需要删除旧 HTML 或 Markdown。
+- 原因（2026-12-19 第二轮手测，用户截图单题页只有「收起解答/解答/同逻辑/按逻辑/自动」）：真实 c17 旧产物 HTML 的 mtime 为 16:18:20 本地（元数据 `renderer:25`），早于 21:4x 的本轮改动，文件内没有 `data-bank-ask-ai`；`/pdfdesk/artifact-html` 只按 Markdown/scaffold/catalog 的 stat 与 `HTML_RENDERER_VERSION` 判定缓存是否有效，源 Markdown 未变，所以直接返回了旧 HTML，新按钮和脚本一直没下发。不是 DSH 未重启或按钮被CSS隐藏。
+- 入口：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION` 25→26；已有旧 HTML 的 meta.renderer 25 与新版本不符，下一次请求自动重渲染并原子替换缓存，随后包含新按钮。`test/artifact-html.test.mjs` 三处 renderer 断言、`test/chrome-autohide.test.mjs` 一处版本断言同步到 26（非放宽）；不改路由/存储 schema/客户端。
+- 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
+- 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
+
 ## T-20261219-A · 课本习题新增章级 canonical 索引，笔记页打开时后台预热（A 片，暂不可见，B 片接 UI）
 
 - 状态：**已撤回（2026-12-19 H）**，以下为历史记录，不随本批发布。

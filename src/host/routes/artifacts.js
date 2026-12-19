@@ -73,7 +73,7 @@ const HTML_META_FORMAT = 1
  * existing print button group. A page rendered by 24 keeps the old toolbar and
  * is rendered again on its next open; old files are never edited in place.
  */
-const HTML_RENDERER_VERSION = 25
+const HTML_RENDERER_VERSION = 26
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
