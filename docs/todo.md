@@ -2216,3 +2216,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/chapter-exercise-bank.js`、`chapter-exercise-assets.js`、`chapter-exercise-service.js`；`src/host/routes/notes.js`（2 新路由）；`src/host/note-projection.js`（`hideExercises`）；客户端 `shared/textbook.js`/`api.js`/`tabs.js`/`split.js`/`artifacts.js`/`diagnostics.js`/`use-workbench.js`/`reader.js`/`address-bridge.js`/`html-view.js`/`chat/pane.js`/`shared/events.js`；`client.js` 重建；新增 `test/chapter-exercise-bank.test.mjs`(40)、`chapter-exercise-route.test.mjs`(33)、`chapter-exercise-gating.test.mjs`(29)；`arch/snapshot.json` routes 146→148。
 - 验证：上述测试 + `note-html`(125)/`routes-notes`(152)/`exercise-quiz-route`(26)/`workspace-split`(361)/`illustration-gating`/`client-build`/`events`/`client-modules`/`note-view`/`note-projection`/`html-tab`/`artifact-html`/`arch-snapshot`/`check-routes` 均 exit 0；真实 c02/c18 只读核对通过；真实 Edge headless **47/47**（10 张截图 `.dsh-scratch/chapter-exercises/browser-*.png`）。
 - 未覆盖：题内生成解答写回仍走旧 `exercise-page`（`.solutions.json`/旧 `.md`）再重建；旧产物/旧会话「加载习题」仍是历史入口；`ask-ai` 的 chat 处理待 F2；真实 DSH 宿主内完整交互未手测；c18 页约 5.8 MiB。
+
+## T-20261219-D3 · 宿主 addon 标签 + 新思维导图入口 + 旧预览「在标签中打开」（D3 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-D3；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：启用 `dsh-math-figure` 后，笔记页「本章思维导图」不再弹旧浮层，而是在工作区开一个「思维导图」标签（直接显示章 Atlas，不自动生成；随宿主亮/暗主题切换不重载；两栏可各一份共享服务端版本；标签里点习题打开/定位本章「课本习题」页）；旧「数学插图」浮层照旧可用，顶栏多一个 SVG「在标签中打开」按钮；关 addon 后遗留标签显示「附加插件未启用」占位不报错不请求。
+- 入口：`src/client/features/workspace/addon-registry.js`（新）、`workspace/{layout,tabs,split}.js`、`app/plugin.js`、`app/panes/reader.js`、`features/reader/reader.js`、`shared/locale.js`、`packages/math-figure/{client.js,ui.html}`；`client.js` 重建；新增 `test/workspace-addon-tab.test.mjs`(108)。
+- 验证：`workspace-addon-tab`(108) + 20 条相关回归 + `address`/`chat-question-inject`（旧断言更新）、`arch-snapshot`（zh/en 1826）、`check-routes`、`client-build`(16)、`build:host-ui` 均 exit 0；真实 Edge headless **31/31**（7 张截图 `.dsh-scratch/addon-tab/browser-*.png`）。
+- 未覆盖：真 `ReaderView`/`SplitWorkspace` React 壳未在浏览器跑（harness 用真实 client.js/ui.html/renderMindmapPage 页/B 页 + 近似 stage）；仅 sectionId 无 address 的 open-exercise 只开首页；addon 页同源（trusted addon）。

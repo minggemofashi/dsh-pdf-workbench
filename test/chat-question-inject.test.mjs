@@ -127,7 +127,7 @@ ok('the retired text announcement is gone, not just unreferenced',
 
 /* ------------------------------------------ pane: listen, gate, write it -- */
 ok('the pane imports the event and the pure rules',
-  /import \{ HTML_ACTION_EVENT, QUESTION_INJECT_EVENT \} from '\.\.\/\.\.\/shared\/events\.js'/u.test(paneText)
+  /import \{[\s\S]{0,200}HTML_ACTION_EVENT,[\s\S]{0,160}QUESTION_INJECT_EVENT[\s\S]{0,80}\} from '\.\.\/\.\.\/shared\/events\.js'/u.test(paneText)
   && /import \{[\s\S]{0,120}appendQuestionText,[\s\S]{0,120}questionInboxTarget,[\s\S]{0,40}\} from '\.\/questions-inbox\.js'/u.test(paneText))
 ok('the pane registers one listener and removes it on unmount',
   /window\.addEventListener\(QUESTION_INJECT_EVENT, onQuestionInject\)\s*\n\s*return \(\) => window\.removeEventListener\(QUESTION_INJECT_EVENT, onQuestionInject\)/u.test(paneText))

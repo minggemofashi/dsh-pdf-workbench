@@ -3238,6 +3238,39 @@ function acceptedJob(overrides = {}) {
     })
 }
 
+{
+  // D3 (2026-12-19): the old preview's 「在标签中打开」 button asks the host for
+  // this chapter's mindmap workspace tab. It never closes the preview, never
+  // starts a generation and never touches the selected figure: the same old
+  // preview stays open and usable behind the message.
+  const wb = bootWorkbench(request => {
+    const url = new URL(request.path, 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/math-figure/figures') {
+      return { status: 200, body: { ok: true, items: [], targets: TARGETS, trashCount: 0 } }
+    }
+    return undefined
+  })
+  ok('before a chapter is opened the 在标签中打开 button is hidden', wb.el('btnOpenTab').hidden === true)
+  await wb.open(CARD_PAYLOAD)
+  const openTab = wb.el('btnOpenTab')
+  ok('after opening a chapter the 在标签中打开 button is visible and accessible',
+    openTab.hidden === false && openTab.getAttribute('aria-label') === '在标签中打开'
+    && String(openTab.title).includes('在标签中打开') && openTab.disabled !== true,
+    { hidden: openTab.hidden, aria: openTab.getAttribute('aria-label'), title: openTab.title })
+  wb.parentMessages.length = 0
+  await wb.click('btnOpenTab')
+  const posted = wb.parentMessages.filter(message => message.data && message.data.type === 'pdfdesk-ext:open-mindmap-tab')
+  ok('clicking 在标签中打开 asks the parent for this chapter’s mindmap tab',
+    posted.length === 1 && posted[0].data.bookId === CARD_PAYLOAD.bookId && posted[0].data.code === CARD_PAYLOAD.code
+    && posted[0].targetOrigin === '*' && Object.keys(posted[0].data).sort().join(',') === 'bookId,code,type',
+    wb.parentMessages.map(message => message.data))
+  ok('the click does not close the old preview, generate anything or hide the old entry',
+    wb.parentMessages.every(message => !message.data || message.data.type !== 'pdfdesk-ext:close')
+    && wb.calls('POST', '/math-figure/generate').length === 0
+    && wb.el('btnMindmap').hidden === false && wb.el('btnOpenTab').hidden === false,
+    { generate: wb.calls('POST', '/math-figure/generate').length, messages: wb.parentMessages.map(message => message.data) })
+}
+
 /* ------------------------------------------------------------------- done -- */
 
 console.log(`\n${passed} checks`)

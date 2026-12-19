@@ -53,8 +53,10 @@ ok('ReaderView accepts blankStage as a main-column stage and hides the PDF top b
   && reader.includes('const blankStage = props.blankStage === null || props.blankStage === undefined ? null : props.blankStage')
   && reader.includes("'data-blank-stage': blankStage === null ? undefined : 'true'"))
 ok('the blank stage replaces the PDF stage and stays in the main render priority',
-  reader.includes('noteStage === null && htmlStage === null && chatStage === null && blankStage === null')
-  && reader.includes(': noteStage ?? htmlStage ?? chatStage ?? blankStage,'))
+  // D3 added the add-on stage as one more main-column stage in the same
+  // chain; the blank stage keeps its slot and still comes before the PDF.
+  reader.includes('noteStage === null && htmlStage === null && chatStage === null && blankStage === null && addonStage === null')
+  && reader.includes(': noteStage ?? htmlStage ?? chatStage ?? blankStage ?? addonStage,'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -10,6 +10,7 @@ import { WorkbenchRoot } from './workbench.js'
 import { requestDeskSettings } from './settings-request.js'
 import { JournalBridge } from '../features/journal/journal.js'
 import { startReadingPresence } from '../features/reader/presence.js'
+import { ADDON_TABS_GLOBAL, createAddonTabBridge } from '../features/workspace/addon-registry.js'
 import { PANEL_ID } from '../features/sessions/host.js'
 import { setSessionsService } from '../features/sessions/state.js'
 import { DeskIcon } from '../features/shell/chrome.js'
@@ -24,6 +25,7 @@ import { trace, traceRing } from '../shared/trace.js'
      * @typedef {Window & {
      *   __pdfdeskTrace?: string[],
      *   pdfdeskOpenSettings?: (tab?: string) => void,
+     *   __pdfdeskAddonTabs?: ReturnType<typeof createAddonTabBridge>,
      * }} PdfDeskWindow
      */
 
@@ -114,6 +116,22 @@ import { trace, traceRing } from '../shared/trace.js'
           if (win.pdfdeskOpenSettings === bridge) delete win.pdfdeskOpenSettings
         }
       }, 'pdfdesk: settings bridge')
+
+      // The optional companions' tab bridge (D3, 2026-12-19): a companion
+      // client plugin registers its provider on this object and the workspace
+      // renders its page from the provider's `urlOf`. The workbench hard-codes
+      // no companion name or route. Removed with the plugin, so a reloaded
+      // bundle never sees a dead registry.
+      ctx.effect(() => {
+        if (typeof window === 'undefined') return () => {}
+        const win = /** @type {PdfDeskWindow} */ (window)
+        const bridge = createAddonTabBridge()
+        win[ADDON_TABS_GLOBAL] = bridge
+        return () => {
+          if (win[ADDON_TABS_GLOBAL] === bridge) delete win[ADDON_TABS_GLOBAL]
+          bridge.dispose()
+        }
+      }, 'pdfdesk: addon tabs bridge')
 
       ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
         name: 'sidebar.panellist',

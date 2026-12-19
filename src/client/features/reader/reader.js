@@ -98,7 +98,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * are rendered by the page and placed here; the reader does not own them.
      * `notebook` (B1) is the saved-notes stage the page derives from the layout;
      * while it is handed in it stands in for the document's stages.
-     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, figureAddon?: boolean, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode, htmlStage?: import('react').ReactNode, chatStage?: import('react').ReactNode, blankStage?: import('react').ReactNode,
+      * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, figureAddon?: boolean, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode, htmlStage?: import('react').ReactNode, chatStage?: import('react').ReactNode, blankStage?: import('react').ReactNode, addonStage?: import('react').ReactNode,
      *   railSide?: 'left' | 'right', roughness?: number, wholeBook?: boolean,
      *   chapterPages?: string, onAddress?: Function,
      *   canExport?: boolean, canTranslate?: boolean, fitMode?: boolean, translateModel?: object,
@@ -140,7 +140,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const [toolsOpen, setToolsOpen] = useState(false)
       const hasHtmlStage = props.htmlStage !== null && props.htmlStage !== undefined
       const hasBlankStage = props.blankStage !== null && props.blankStage !== undefined
-      const hideTopBar = hasHtmlStage || hasBlankStage || props.immersiveNote === true
+      // D3 (2026-12-19): an add-on page owns its own top bar exactly like an
+      // HTML product page, so the PDF toolbar folds for it too.
+      const hasAddonStage = props.addonStage !== null && props.addonStage !== undefined
+      const hideTopBar = hasHtmlStage || hasBlankStage || props.immersiveNote === true || hasAddonStage
       // 2026-12-16: a produced HTML page is the whole page being read; the
       // PDF toolbar above it would only talk about a hidden document. Fold
       // the top bar for HTML, show it again for every other tab. The tab row
@@ -3344,6 +3347,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // A worksheet fills the main column from its own inline stage; its own
       // rail replaces the PDF tool row exactly like the notebook's own bar.
       const blankStage = props.blankStage === null || props.blankStage === undefined ? null : props.blankStage
+      // D3 (2026-12-19): an add-on page (the math-figure mindmap first) is the
+      // lit tab's content in the 100% column, the same way HTML is: it replaces
+      // the document's stages while the reader behind it keeps its page.
+      const addonStage = props.addonStage === null || props.addonStage === undefined ? null : props.addonStage
       const planeBoundsLayer = h(PlaneBounds, { margins: planeMargins, onExpand: expandPlane })
       const readerPane = h(PaperInvertProvider, { value: inverted }, h('section', {
         className: 'md-reader',
@@ -3360,6 +3367,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         'data-bar-motion': barMotion === null ? undefined : barMotion,
         'data-chat-stage': chatStage === null ? undefined : 'true',
         'data-blank-stage': blankStage === null ? undefined : 'true',
+        'data-addon-stage': addonStage === null ? undefined : 'true',
         tabIndex: -1,
         ref: props.paneRef,
         onPointerMove: onRailPointer,
@@ -3821,7 +3829,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         // document. When the page hands its stage in, that stage takes the
         // document's place; the reader's own document, its page and its ink
         // wait untouched behind the tab.
-        noteStage === null && htmlStage === null && chatStage === null && blankStage === null
+        noteStage === null && htmlStage === null && chatStage === null && blankStage === null && addonStage === null
           ? cover && translatedDoc === null
             ? h('div', { className: 'md-reader-stage' },
               h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
@@ -3907,7 +3915,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   }),
                   overlayPage: inkPage,
                 })
-          : noteStage ?? htmlStage ?? chatStage ?? blankStage,
+          : noteStage ?? htmlStage ?? chatStage ?? blankStage ?? addonStage,
         diag
           ? h(DiagPanel, {
             lines: [

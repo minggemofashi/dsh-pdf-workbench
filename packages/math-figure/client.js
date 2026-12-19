@@ -15,6 +15,52 @@ window.__ModuleLoader__.load({
     const EXTENSION_EVENT = 'pdfdesk:extension-action'
     const NOTEBOOK_CHANGED_EVENT = 'pdfdesk:notebook-changed'
     const THEME_MESSAGE = 'pdfdesk-ext:theme'
+    // D3 (2026-12-19): the host's generic add-on tab bridge. When it is present
+    // the mindmap opens as a workspace tab; an older host without the bridge
+    // keeps the old overlay behavior below unchanged.
+    const ADDON_TABS_GLOBAL = '__pdfdeskAddonTabs'
+    const ADDON_TAB_NAME = 'math-figure:mindmap'
+    const ADDON_TAB_LABEL = '思维导图'
+    const ADDON_TAB_MESSAGE_TYPE = 'pdfdesk-ext:mindmap'
+    const MINDMAP_ACTION = 'ext-math-figure-mindmap'
+    const OPEN_MINDMAP_TAB_MESSAGE = 'pdfdesk-ext:open-mindmap-tab'
+    // Bounded retries for a host whose main client plugin applies after this
+    // one: the bridge may not exist at apply time yet.
+    const TAB_REGISTRATION_RETRY_MS = [0, 100, 300, 800, 1500, 3000]
+
+    /**
+     * The page the mindmap tab loads: the chapter's Atlas page, with the theme
+     * the host asked for. Opening it never generates anything — the page's own
+     * button does that.
+     * @param {{ bookId?: string, code?: string, theme?: string }} params - the chapter and scheme.
+     * @returns {string} the same-origin `/math-figure/map` URL.
+     */
+    function mindmapTabUrl(params) {
+      const value = params !== null && params !== undefined && typeof params === 'object' ? params : {}
+      const book = typeof value.bookId === 'string' ? value.bookId : ''
+      const code = typeof value.code === 'string' ? value.code : ''
+      const theme = value.theme === 'dark' ? 'dark' : 'light'
+      return '/math-figure/map?book=' + encodeURIComponent(book)
+        + '&code=' + encodeURIComponent(code)
+        + '&theme=' + theme
+    }
+
+    /** The one provider this companion registers with the host. */
+    const MINDMAP_TAB_PROVIDER = Object.freeze({
+      name: ADDON_TAB_NAME,
+      label: ADDON_TAB_LABEL,
+      messageType: ADDON_TAB_MESSAGE_TYPE,
+      urlOf: mindmapTabUrl,
+    })
+
+    /** The host bridge, when this host has one. @returns {object|null} */
+    function addonTabsBridge() {
+      if (typeof window === 'undefined' || window === null) return null
+      const bridge = window[ADDON_TABS_GLOBAL]
+      if (bridge === null || typeof bridge !== 'object') return null
+      if (typeof bridge.register !== 'function') return null
+      return bridge
+    }
 
     /**
      * The shell's current scheme, read the same way the reader's own
@@ -95,6 +141,71 @@ window.__ModuleLoader__.load({
       let themeObserver = null
       let themeOff = null
       let themeMediaOff = null
+      // The host add-on tab registration this bridge owns: `{ bridge, off }`.
+      let tabRegistration = null
+      let tabRetryTimer = null
+
+      /**
+       * Make sure this companion's provider is registered on the current host
+       * bridge. Called at apply and again from every open path, so a host that
+       * loads its main plugin later still gets the tab provider. Never throws.
+       * @returns {object|null} the host bridge when one is available.
+       */
+      const syncTabProvider = () => {
+        const bridge = addonTabsBridge()
+        if (bridge === null) return null
+        if (tabRegistration !== null && tabRegistration.bridge === bridge) return bridge
+        if (tabRegistration !== null && typeof tabRegistration.off === 'function') {
+          try { tabRegistration.off() } catch { /* the old bridge is gone */ }
+        }
+        let off = null
+        try { off = bridge.register(MINDMAP_TAB_PROVIDER) } catch { off = null }
+        tabRegistration = { bridge, off: typeof off === 'function' ? off : null }
+        return bridge
+      }
+
+      /**
+       * The deferred registration attempt. The main plugin installs the bridge
+       * in its own apply; whichever plugin loads first, the provider lands as
+       * soon as the bridge exists.
+       * @param {number} attempt - index into {@link TAB_REGISTRATION_RETRY_MS}.
+       * @returns {void}
+       */
+      const retryTabRegistration = attempt => {
+        if (syncTabProvider() !== null) return
+        if (attempt >= TAB_REGISTRATION_RETRY_MS.length) return
+        if (typeof window.setTimeout !== 'function') return
+        tabRetryTimer = window.setTimeout(() => {
+          tabRetryTimer = null
+          retryTabRegistration(attempt + 1)
+        }, TAB_REGISTRATION_RETRY_MS[attempt])
+      }
+
+      /**
+       * Open (or focus) this chapter's mindmap workspace tab through the host
+       * bridge. Returns false when there is no usable bridge (old host, wrong
+       * shape) or the request was refused, so the caller can fall back to the
+       * old overlay.
+       * @param {*} bookId - canonical book id.
+       * @param {*} code - canonical chapter code.
+       * @returns {boolean} true when the host accepted the tab open.
+       */
+      const openMindmapTab = (bookId, code) => {
+        const book = typeof bookId === 'string' ? bookId.trim() : ''
+        const chapter = typeof code === 'string' ? code.trim() : ''
+        if (book === '' || chapter === '') return false
+        const bridge = syncTabProvider()
+        if (bridge === null || typeof bridge.openTab !== 'function') return false
+        try {
+          return bridge.openTab({ name: ADDON_TAB_NAME, bookId: book, code: chapter }) !== false
+        } catch {
+          return false
+        }
+      }
+
+      // Register right away when the host is already up; otherwise a bounded
+      // retry catches the main plugin's later apply.
+      retryTabRegistration(0)
 
       const postTheme = () => {
         if (mounted === null || mounted.frame.contentWindow === null) return
@@ -205,10 +316,21 @@ window.__ModuleLoader__.load({
         const detail = event !== null && typeof event === 'object' ? event.detail : null
         const action = detail !== null && typeof detail === 'object' && typeof detail.action === 'string' ? detail.action : ''
         if (!action.startsWith('ext-math-figure-')) return
+        const bookId = typeof detail.bookId === 'string' ? detail.bookId : ''
+        const code = typeof detail.code === 'string' ? detail.code : ''
+        // D3: 「本章思维导图」 now opens the chapter's Atlas page in a workspace
+        // tab (never generates). An old host without the bridge keeps the old
+        // overlay path, and every other action is unchanged.
+        if (action === MINDMAP_ACTION && openMindmapTab(bookId, code)) {
+          // The tab is now the visible place; an old preview still open from
+          // an earlier press gets out of its way.
+          closeOverlay()
+          return
+        }
         openOverlay({
           action,
-          bookId: typeof detail.bookId === 'string' ? detail.bookId : '',
-          code: typeof detail.code === 'string' ? detail.code : '',
+          bookId,
+          code,
           address: typeof detail.address === 'string' ? detail.address : '',
           text: typeof detail.text === 'string' ? detail.text : '',
           figureId: typeof detail.figureId === 'string' ? detail.figureId : '',
@@ -219,6 +341,16 @@ window.__ModuleLoader__.load({
         if (mounted === null || event.source !== mounted.frame.contentWindow) return
         const data = event.data !== null && typeof event.data === 'object' ? event.data : null
         if (data === null) return
+        // D3: the old preview's 「在标签中打开」 button asks for the same
+        // chapter's mindmap tab. With a host bridge the tab opens and the
+        // overlay gets out of its way; without one the press is a no-op (the
+        // old preview itself stays open and usable).
+        if (data.type === OPEN_MINDMAP_TAB_MESSAGE) {
+          const bookId = typeof data.bookId === 'string' ? data.bookId : ''
+          const code = typeof data.code === 'string' ? data.code : ''
+          if (openMindmapTab(bookId, code)) closeOverlay()
+          return
+        }
         if (data.type === 'pdfdesk-ext:close') {
           closeOverlay()
           return
@@ -251,6 +383,14 @@ window.__ModuleLoader__.load({
         window.removeEventListener(EXTENSION_EVENT, onExtensionAction)
         window.removeEventListener('message', onMessage)
         window.removeEventListener('keydown', onKeyDown)
+        if (tabRetryTimer !== null && typeof window.clearTimeout === 'function') {
+          try { window.clearTimeout(tabRetryTimer) } catch { /* already gone */ }
+        }
+        tabRetryTimer = null
+        if (tabRegistration !== null && typeof tabRegistration.off === 'function') {
+          try { tabRegistration.off() } catch { /* the host bridge is gone */ }
+        }
+        tabRegistration = null
         if (themeObserver !== null) themeObserver.disconnect()
         if (typeof themeOff === 'function') {
           try { themeOff() } catch { /* already gone */ }

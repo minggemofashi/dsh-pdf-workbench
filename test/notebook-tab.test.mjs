@@ -236,7 +236,7 @@ ok('the other pane\'s notebook does not change the document hand-over',
     return target !== null && target.name === '' && target.bookId === 'book' && target.page === 33
   })(), true)
 ok('the exit skips a notebook or html page instead of falling back to the PDF beside it',
-  /if \(tab\.kind === 'notebook' \|\| tab\.kind === 'html' \|\| tab\.kind === 'chat' \|\| tab\.kind === 'blank'\) return null/u.test(splitText), true)
+  /if \(tab\.kind === 'notebook' \|\| tab\.kind === 'html' \|\| tab\.kind === 'chat' \|\| tab\.kind === 'blank' \|\| tab\.kind === 'addon'\) return null/u.test(splitText), true)
 
 /* -------------------------------------------------------- 4. the label -- */
 
@@ -476,8 +476,8 @@ ok('the strip follows a real document jump but not a pane switch',
 
 ok('the reader draws the notebook instead of the document stages',
   /const noteStage = props\.notebook === null \|\| props\.notebook === undefined \? null : props\.notebook/u.test(readerText)
-  && /noteStage === null && htmlStage === null && chatStage === null && blankStage === null\s*\n\s*\? cover && translatedDoc === null/u.test(readerText)
-  && /: noteStage \?\? htmlStage \?\? chatStage \?\? blankStage,/u.test(readerText), true)
+  && /noteStage === null && htmlStage === null && chatStage === null && blankStage === null && addonStage === null\s*\n\s*\? cover && translatedDoc === null/u.test(readerText)
+  && /: noteStage \?\? htmlStage \?\? chatStage \?\? blankStage \?\? addonStage,/u.test(readerText), true)
 ok('the top-bar entry asks the page for the tab and shows its state',
   /onOpen: props\.onOpenNotebook,\s*\n\s*active: noteStage !== null,/u.test(readerText), true)
 ok('the reader stage is the same sandboxed frame', readerText.includes("from '../notes/view.js'"), true)

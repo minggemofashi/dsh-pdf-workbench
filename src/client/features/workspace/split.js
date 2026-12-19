@@ -28,6 +28,7 @@ import { ChatPane } from '../chat/pane.js'
 import { QuotePickButton } from '../chat/attachments.js'
 import { NoteViewStage, fetchNoteHtml } from '../notes/view.js'
 import { addQuoteToChat, counterpartHtmlTab, isBridgeAddress, isBridgeExtensionAct, isBridgePaneAct, readActMessage, readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, requestFrameFocus, restoreScrollPosition, scrollMemoryKey } from './address-bridge.js'
+import { addonProviderOf, subscribeAddonTabs, useAddonTabRevision } from './addon-registry.js'
 import { bankViewKey, bankViewOf, readBankViewMessage, rememberBankView, restoreBankView } from './html-view.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
@@ -352,7 +353,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         // focused pane preserves what the user was looking at, rather than
         // replacing it with another pane's PDF.
         if (target === null) {
-          if (tab.kind === 'notebook' || tab.kind === 'html' || tab.kind === 'chat' || tab.kind === 'blank') return null
+          if (tab.kind === 'notebook' || tab.kind === 'html' || tab.kind === 'chat' || tab.kind === 'blank' || tab.kind === 'addon') return null
           continue
         }
         if (tab.kind === 'reader' || tab.kind === 'translated') {
@@ -979,6 +980,217 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
+     * Read one message from an add-on frame (D3, 2026-12-19): only this
+     * frame's own `contentWindow`, only the provider's own envelope, and only
+     * messages about this chapter. Returns a small action record or null; the
+     * stage owns what each action does.
+     * @param {*} event - the window `message` event.
+     * @param {*} win - this stage's `iframe.contentWindow`.
+     * @param {{ messageType?: string, bookId?: string, code?: string }} meta - the frame's contract.
+     * @returns {{ action: 'ready' } | { action: 'open-exercise', address: string, sectionId: string } | null} the action.
+     */
+    function readAddonStageMessage(event, win, meta) {
+      if (win === null || win === undefined || event === null || typeof event !== 'object' || event.source !== win) return null
+      const around = meta !== null && meta !== undefined && typeof meta === 'object' ? meta : {}
+      const messageType = typeof around.messageType === 'string' ? around.messageType : ''
+      if (messageType === '') return null
+      const location = typeof window !== 'undefined' && window !== null ? window.location : null
+      const origin = location !== null && location !== undefined && typeof location.origin === 'string' ? location.origin : ''
+      // The frame is same-origin in the real host; a page that navigated to
+      // another origin is not this stage's page any more, even if the window
+      // object is the same. A missing origin (a test event) is left to the
+      // source check above.
+      if (origin !== '' && origin !== 'null' && typeof event.origin === 'string' && event.origin !== '' && event.origin !== origin) return null
+      const data = event.data
+      if (data === null || typeof data !== 'object' || data.type !== messageType) return null
+      if (data.action === 'ready') return { action: 'ready' }
+      if (data.action !== 'open-exercise') return null
+      // Chapter-local: a page may only send the workbench to the chapter the
+      // tab belongs to, never another book's or chapter's exercises.
+      if (data.bookId !== around.bookId || data.code !== around.code) return null
+      const address = typeof data.address === 'string' ? data.address : ''
+      const sectionId = typeof data.sectionId === 'string' ? data.sectionId : ''
+      if (address !== '' && !isBridgeAddress(address)) return null
+      if (sectionId !== '' && !isBridgeAddress(sectionId)) return null
+      // Nothing to focus: the page does not ask for a chapter-wide open.
+      if (address === '' && sectionId === '') return null
+      return { action: 'open-exercise', address, sectionId }
+    }
+
+    /**
+     * One add-on page (D3, 2026-12-19): the optional companion's own screen in
+     * a workspace tab — the math-figure mindmap is the first one.
+     *
+     * The workbench stores only `{ kind: 'addon', name, bookId, code, title? }`
+     * and never names a companion route. A registered provider builds the URL
+     * from the chapter and the theme, and the page is embedded same-origin so
+     * it can fetch its own `/math-figure/*` routes. The frame is sandboxed
+     * (`allow-scripts allow-modals allow-same-origin` is the contract's set:
+     * same-origin is what lets those relative fetches and the page's own
+     * `localStorage` work) and the workbench only listens to that frame's own
+     * `window.postMessage`:
+     *
+     *   - `ready`           → reply with the current theme;
+     *   - `open-exercise`   → open/focus this chapter's reserved 课本习题 tab at
+     *                          the pressed address (the parent owns the tab);
+     *   - anything else     → ignored.
+     *
+     * The first URL carries the scheme that was live at mount. A later theme
+     * flip is one `theme` postMessage, never a new `src`: reloading would lose
+     * the page's zoom, breadcrumb and selection. With no provider (companion
+     * disabled or not loaded) the stage is a quiet placeholder and makes no
+     * request.
+     * @param {{
+     *   bookId: string, code: string, name: string, index?: number, title?: string,
+     *   onOpenExercise?: (address: string, sectionId: string) => void,
+     * }} props - the chapter the tab belongs to, its provider name and the parent verb.
+     * @returns {import('react').ReactElement} the stage.
+     */
+    function AddonTabStage(props) {
+      const themeDark = useThemeDark()
+      const theme = themeDark ? 'dark' : 'light'
+      const iframe = useRef(null)
+      // The page sets this when its own listener is running. Theme changes
+      // before that are already covered by the URL, so they are not posted.
+      const ready = useRef(false)
+      const themeNow = useRef(theme)
+      themeNow.current = theme
+      const [provider, setProvider] = useState(() => addonProviderOf(props.name))
+      useEffect(() => {
+        setProvider(addonProviderOf(props.name))
+        return subscribeAddonTabs(() => setProvider(addonProviderOf(props.name)))
+      }, [props.name])
+      // The URL is built for the scheme on screen when the provider becomes
+      // known. `theme` is deliberately not a dependency: a later flip must not
+      // change `src` (that would reload the frame and lose its view).
+      const built = useMemo(() => {
+        if (provider === null || typeof provider.urlOf !== 'function') return { src: '' }
+        let raw = ''
+        try {
+          raw = provider.urlOf({ bookId: props.bookId, code: props.code, theme: themeNow.current })
+        } catch {
+          return { src: '' }
+        }
+        if (typeof raw !== 'string') return { src: '' }
+        const src = raw.trim()
+        // A provider names a page on this workbench: a same-origin path only.
+        if (src === '' || !src.startsWith('/') || src.startsWith('//')) return { src: '' }
+        return { src }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [provider, props.bookId, props.code])
+      const src = built.src
+      const messageType = provider !== null && typeof provider.messageType === 'string' ? provider.messageType : ''
+
+      /**
+       * Post one host message into this stage's own frame. The frame is
+       * same-origin, so its origin is the page's origin; `'*'` is only the
+       * fallback for a page with no usable origin (a test shim).
+       */
+      const postToFrame = useCallback(message => {
+        const node = iframe.current
+        const win = node === null || node === undefined ? null : node.contentWindow
+        if (win === null || win === undefined || typeof win.postMessage !== 'function') return false
+        const location = typeof window !== 'undefined' && window !== null ? window.location : null
+        const origin = location !== null && location !== undefined && typeof location.origin === 'string' && location.origin !== '' && location.origin !== 'null'
+          ? location.origin
+          : '*'
+        try {
+          win.postMessage(message, origin)
+          return true
+        } catch {
+          return false
+        }
+      }, [])
+
+      // A new document (a different src) has to say ready again before it is
+      // sent theme messages.
+      useEffect(() => {
+        ready.current = false
+      }, [src])
+
+      // A live theme flip: one message, no reload. The page flips its own
+      // `data-theme` and keeps its zoom / map / selection.
+      useEffect(() => {
+        if (messageType === '' || !ready.current) return
+        postToFrame({ type: messageType, action: 'theme', theme })
+      }, [theme, messageType, postToFrame])
+
+      useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        if (messageType === '') return undefined
+        const onMessage = event => {
+          const node = iframe.current
+          const win = node === null || node === undefined ? null : node.contentWindow
+          // Only this stage's own frame is heard. A sibling pane, another
+          // add-on tab or the workbench itself can never steer this chapter.
+          const message = readAddonStageMessage(event, win, {
+            messageType,
+            bookId: props.bookId,
+            code: props.code,
+          })
+          if (message === null) return
+          if (message.action === 'ready') {
+            ready.current = true
+            postToFrame({ type: messageType, action: 'theme', theme: themeNow.current })
+            return
+          }
+          if (typeof props.onOpenExercise !== 'function') return
+          props.onOpenExercise(message.address, message.sectionId)
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+      }, [messageType, props.bookId, props.code, props.onOpenExercise, postToFrame])
+
+      const frameStyle = {
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        flex: '1 1 auto',
+        minWidth: 0,
+        minHeight: 0,
+      }
+      if (provider === null || src === '') {
+        // The companion is off or did not supply a usable page. A tab left in
+        // storage stays visible and closable; nothing is requested.
+        return h('div', { className: 'md-addon-stage md-addon-stage--empty', 'data-addon-name': props.name, style: frameStyle },
+          h('div', { className: 'md-pane-empty md-addon-empty', role: 'status' },
+            h('div', { className: 'md-addon-empty-title', style: { fontSize: '13px', fontWeight: 600 } }, format('addonUnavailable')),
+            h('p', { className: 'md-pane-empty-hint', style: { margin: 0, maxWidth: '38ch', textAlign: 'center', lineHeight: 1.6 } }, format('addonUnavailableHint'))))
+      }
+      const ownTitle = typeof props.title === 'string' ? props.title.trim() : ''
+      // Same priority as the tab strip: the provider's own label first, then
+      // the title stored with the tab, then the generic add-on word.
+      const label = provider.label !== '' ? provider.label : (ownTitle !== '' ? ownTitle : format('addonTabFallback'))
+      return h('div', { className: 'md-addon-stage', 'data-addon-name': props.name, style: frameStyle },
+        h('iframe', {
+          // One frame per tab: switching tabs drops the page (and its script
+          // state) instead of reusing the element. The theme is NOT in the key:
+          // a theme flip is postMessage'd, not a reload.
+          key: `${props.index ?? 0}|${layoutTabId({ kind: 'addon', name: props.name, bookId: props.bookId, code: props.code })}`,
+          className: 'md-addon-frame',
+          src,
+          title: label,
+          'aria-label': label,
+          ref: iframe,
+          onLoad: () => {
+            // A page that never says ready (older companion) still gets the
+            // current scheme; one that does will also get it on ready.
+            if (messageType !== '') postToFrame({ type: messageType, action: 'theme', theme: themeNow.current })
+          },
+          // The page fetches its own same-origin routes. `allow-same-origin`
+          // is what keeps those relative fetches (and the page's own storage)
+          // working, so the companion page is trusted add-on code; the stage
+          // still only reads what it posts, never its DOM, and only from this
+          // frame's window. No top navigation / popups / pointer lock.
+          sandbox: 'allow-scripts allow-modals allow-same-origin',
+          // Same single-feature delegation as the html tab: a real click may
+          // move focus inside the page; no other permission is granted.
+          allow: 'focus-without-user-activation *',
+          style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
+        }))
+    }
+
+    /**
      * One pane: its tab strip and either the document or the empty state.
      * @param {{
      *   chapter: object, index: number, bookId: string, code: string, title: string,
@@ -1000,6 +1212,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   noteRevision?: number, onNoteWritten?: Function,
      *   figureAddon?: boolean,
      *   artifactRevision?: number, onArtifactWritten?: Function,
+     *   onOpenExercise?: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -1201,6 +1414,21 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                     onHtmlAction: props.onHtmlAction,
                     onOpenAddress: props.onOpenAddress,
                   })
+                  // D3 (2026-12-19): an optional companion's own screen (the
+                  // math-figure mindmap first). The tab carries its chapter
+                  // and the provider name; the stage asks the registry for the
+                  // URL, so no companion route is spelled here. With no
+                  // provider registered it draws a quiet placeholder instead.
+                  : tab.kind === 'addon'
+                    ? h(AddonTabStage, {
+                      key: `${props.index}|${layoutTabId(tab)}`,
+                      bookId: typeof tab.bookId === 'string' ? tab.bookId : props.bookId,
+                      code: typeof tab.code === 'string' ? tab.code : props.code,
+                      name: tab.name,
+                      title: typeof tab.title === 'string' ? tab.title : '',
+                      index: props.index,
+                      onOpenExercise: props.onOpenExercise,
+                    })
                   // B1 (2026-12-11): the chapter's saved notebook is a tab like
                   // any other, so a pane can hold it beside the PDF in the other
                   // half. It owns no document and asks the Host for its page;
@@ -1286,11 +1514,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   noteRevision?: number, onNoteWritten?: Function,
      *   figureAddon?: boolean,
      *   artifactRevision?: number, onArtifactWritten?: Function,
+     *   onOpenExercise?: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
     function SplitWorkspace(props) {
       useT()
+      // A restored add-on tab may render before its companion registers its
+      // provider; the revision re-reads the label and re-renders the stage.
+      useAddonTabRevision()
       // P3-2b: the chat's chapter session list (the page's one Record model)
       // and its create verbs travel to whichever pane hosts the chat tab.
       const { sessionRecords, onCreateChatSession, onCreateChatPrefix } = props
@@ -2082,6 +2314,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenAddress: openAddress,
             onOpenPage: openChatPage,
             onHtmlAction: props.onHtmlAction,
+            onOpenExercise: props.onOpenExercise,
             onOpenNotebook: openNotebook,
             onStartChat: startChat,
           }),
@@ -2148,6 +2381,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenAddress: openAddress,
             onOpenPage: openChatPage,
             onHtmlAction: props.onHtmlAction,
+            onOpenExercise: props.onOpenExercise,
             onOpenNotebook: openNotebook,
             onStartChat: startChat,
           })))
@@ -2175,6 +2409,8 @@ export {
   PaneAddMenu,
   PaneTabStrip,
   ArtifactHtmlStage,
+  AddonTabStage,
+  readAddonStageMessage,
   SplitPane,
   SplitWorkspace,
 }

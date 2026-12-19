@@ -769,6 +769,9 @@
         <button type="button" class="btn btn-secondary" id="btnCommutative" hidden>交换图</button>
         <button type="button" class="btn btn-secondary" id="btnMindmap" hidden>本章思维导图</button>
       </div>
+      <button type="button" class="icon-btn open-tab-btn" id="btnOpenTab" aria-label="在标签中打开" title="在标签中打开（本章思维导图）" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="btnClose" aria-label="关闭" title="关闭">×</button>
     </header>
 
@@ -995,6 +998,7 @@
         btnArgument: byId('btnArgument'),
         btnCommutative: byId('btnCommutative'),
         btnMindmap: byId('btnMindmap'),
+        btnOpenTab: byId('btnOpenTab'),
         btnClose: byId('btnClose'),
         banner: byId('banner'),
         bannerText: byId('bannerText'),
@@ -1556,6 +1560,9 @@
         els.btnArgument.hidden = !ready;
         els.btnCommutative.hidden = !ready;
         els.btnMindmap.hidden = !ready;
+        // D3 (2026-12-19): 「在标签中打开」 only exists for a chapter context;
+        // before an open message there is no book/code to open.
+        els.btnOpenTab.hidden = !ready;
         var disabled = !!state.busy || !ready;
         els.btnArgument.disabled = disabled || state.targetAddress === '';
         els.btnCommutative.disabled = disabled || state.targetAddress === '';
@@ -3058,6 +3065,25 @@
       }
 
       /**
+       * Ask the host to open this chapter's mindmap in a workspace tab (D3,
+       * 2026-12-19). The old preview keeps its own figure, edits and job:
+       * the companion bridge decides whether the host has an add-on tab and
+       * only then opens it (and hides the overlay). No book/code, no message.
+       */
+      function notifyParentOpenMindmapTab() {
+        if (!contextReady() || !window.parent || window.parent === window) return;
+        try {
+          window.parent.postMessage({
+            type: 'pdfdesk-ext:open-mindmap-tab',
+            bookId: state.context.bookId,
+            code: state.context.code,
+          }, '*');
+        } catch (_) {
+          // A detached parent must not break the preview that is still open.
+        }
+      }
+
+      /**
        * Insert the selected figure beneath the chosen target card.
        *   a. save draft; b. add a figure block through the notebook API;
        *   c. save confirmed; d. re-read usedIn so the UI shows where it went.
@@ -3501,6 +3527,10 @@
       els.btnMindmap.addEventListener('click', function () {
         if (state.busy) return;
         void generateNew('mindmap');
+      });
+      els.btnOpenTab.addEventListener('click', function () {
+        if (!contextReady()) return;
+        notifyParentOpenMindmapTab();
       });
       els.btnClose.addEventListener('click', function () {
         window.parent.postMessage({ type: 'pdfdesk-ext:close' }, '*');

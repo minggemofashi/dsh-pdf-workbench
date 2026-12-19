@@ -11,6 +11,7 @@
  */
 
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOwnerOf, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace, tabChapterOf } from './layout.js'
+import { addonProviderOf, useAddonTabRevision } from './addon-registry.js'
 import { TabItem, useTabDrag } from './tab-drag.js'
 import { annotIcon } from '../reader/icons.js'
 import { KitButton } from '../../shared/kit.js'
@@ -57,6 +58,18 @@ import { createPortal } from 'react-dom'
       if (tab.kind === 'chat') return format('chatTabLabel')
       if (tab.kind === 'notebook') return format('noteGroup')
       if (tab.kind === 'html' && tab.name === TEXTBOOK_EXERCISES_TAB) return TEXTBOOK_EXERCISES_LABEL
+      // An add-on tab (D3, 2026-12-19) is named by the companion that
+      // registered its provider. A tab restored before the companion loads (or
+      // left behind after it was disabled) falls back to the title stored with
+      // the tab, then to the generic add-on word: it is still a tab and can
+      // still be closed, never a blank label.
+      if (tab.kind === 'addon') {
+        const provider = addonProviderOf(tab.name)
+        const label = provider !== null && typeof provider.label === 'string' ? provider.label.trim() : ''
+        if (label !== '') return label
+        if (typeof tab.title === 'string' && tab.title.trim() !== '') return tab.title.trim()
+        return format('addonTabFallback')
+      }
       return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.(?:pdf|html)$/iu, '')
     }
 
@@ -174,6 +187,9 @@ import { createPortal } from 'react-dom'
      */
     function WorkspaceTabs(props) {
       useT()
+      // A restored add-on tab may render before its companion registers a
+      // provider; the revision re-reads the label as soon as that happens.
+      useAddonTabRevision()
       const chapter = useChapterLayout(props.bookId, props.code)
       const key = layoutKey(props.bookId, props.code)
       const paneIndex = chapter.focus === 1 ? 1 : 0
@@ -211,6 +227,9 @@ import { createPortal } from 'react-dom'
         // also re-states the reader's PDF behind it, so a later documentId
         // change must not steal the lit tab back to the PDF.
         if (lit !== undefined && lit.kind === 'html') return
+        // The same holds for an add-on stage (D3): the main column draws it
+        // directly, so the PDF behind it must not take the light back.
+        if (lit !== undefined && lit.kind === 'addon') return
         dispatchWorkspace({ type: 'openTab', chapter: key, pane: paneIndex, tab: documentTab })
       }, [key, paneIndex, documentTab.kind, documentTab.name])
       const base = {
@@ -222,7 +241,7 @@ import { createPortal } from 'react-dom'
       // A blank/chat tab has no reader target, so the single layout cannot
       // show it; it stays stored for the split (P1.5b). The notebook and a
       // produced HTML page are drawn by the reader where the document would be.
-      const showable = tab => tab.kind === 'notebook' || tab.kind === 'html' || layoutTabTarget(tab, base) !== null
+      const showable = tab => tab.kind === 'notebook' || tab.kind === 'html' || tab.kind === 'addon' || layoutTabTarget(tab, base) !== null
       const shown = pane.tabs
         .map((tab, index) => ({ tab, index }))
         .filter(entry => showable(entry.tab))
@@ -255,6 +274,12 @@ import { createPortal } from 'react-dom'
         if (tab.kind === 'html') {
           // The column derives the HTML iframe stage from the lit tab, like
           // the notebook; the PDF behind it keeps its page and ink.
+          dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index })
+          return
+        }
+        if (tab.kind === 'addon') {
+          // An add-on page is a main-column stage like HTML (D3): lighting the
+          // tab is the whole switch; the PDF behind it keeps its page and ink.
           dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index })
           return
         }
@@ -291,6 +316,13 @@ import { createPortal } from 'react-dom'
           return
         }
         if (nextTab.kind === 'html') {
+          if (nextIndex !== nextPane.active) {
+            dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index: nextIndex })
+          }
+          return
+        }
+        if (nextTab.kind === 'addon') {
+          // The add-on stage takes the main column without touching the PDF.
           if (nextIndex !== nextPane.active) {
             dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index: nextIndex })
           }

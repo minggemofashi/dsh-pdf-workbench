@@ -1285,7 +1285,8 @@ const switchViewAt = paneText.indexOf('const switchView = (mode, pane) => {')
 const switchViewBody = switchViewAt < 0 ? '' : paneText.slice(switchViewAt, paneText.indexOf('const openBilingual', switchViewAt))
 ok('switching the visible chat, blank, notebook or HTML stage to split places that visible stage, not the hidden PDF',
   switchViewBody.includes("shownTab.kind === 'notebook' || shownTab.kind === 'chat' || shownTab.kind === 'blank'")
-  && /const tab = shownTab !== undefined[\s\S]{0,220}\? shownTab\s*\n\s*: layoutTabOfDocument/u.test(switchViewBody)
+  && switchViewBody.includes("shownTab.kind === 'addon'")
+  && /const tab = shownTab !== undefined[\s\S]{0,320}\? shownTab\s*\n\s*: layoutTabOfDocument/u.test(switchViewBody)
   && !/shownTab\.kind === 'html'[\s\S]{0,120}\? \{ kind: 'html', name: shownTab\.name \}/u.test(switchViewBody)
   && /for \(const action of placeTabActions\(chapter, key, tab, pane\)\) dispatchWorkspace\(action\)/u.test(switchViewBody))
 ok('the split keeps one instance per tab', /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}`/u.test(splitText), true)
@@ -1413,7 +1414,7 @@ ok('the blank cards and their CSS are gone',
   && !/md-blank-card|md-blank-grip|--md-blank-pane/u.test(themeText)
   && !/pdfdesk:edit-blank|EDIT_BLANK_EVENT/u.test(eventsText), true)
 ok('the single strip hides split-only tabs, and shows the notebook (B1)',
-  /const showable = tab => tab\.kind === 'notebook' \|\| tab\.kind === 'html' \|\| layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
+  /const showable = tab => tab\.kind === 'notebook' \|\| tab\.kind === 'html' \|\| tab\.kind === 'addon' \|\| layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
   && /filter\(entry => showable\(entry\.tab\)\)/u.test(tabsText)
   && /showableIndex\(nextPane\.tabs, nextPane\.active, showable\)/u.test(tabsText), true)
 

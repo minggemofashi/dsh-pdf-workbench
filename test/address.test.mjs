@@ -281,8 +281,8 @@ const theme = readFileSync(new URL('../src/client/app/theme.js', import.meta.url
 
 ok('the 100% reader mounts the one shared index drawer trigger', reader.includes('h(IndexDrawer, {'))
 ok('the reader chip jumps with the reader origin', reader.includes("origin: 'reader'"))
-ok('the reader chip waits for the PDF page count',
-  reader.includes("enabled: reader.name === '' && reader.phase === 'ready'"))
+ok('the reader chip waits for the PDF page count and yields the shortcut when the PDF bar is hidden (note search)',
+  reader.includes("enabled: !hideTopBar && reader.name === '' && reader.phase === 'ready'"))
 ok('the reader index uses the existing address-aware / page writers',
   reader.includes('onJump: target => {')
   && reader.includes('props.onAddress({ page: target.page')

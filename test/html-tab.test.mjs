@@ -282,8 +282,11 @@ ok('the 100% column mounts the same HTML stage when an html tab is lit',
   && /\n\s*htmlStage,/u.test(paneText), true)
 ok('ReaderView renders the html stage instead of the PDF stage while it is lit',
   /const htmlStage = props\.htmlStage === null \|\| props\.htmlStage === undefined/u.test(readerText)
-  && /noteStage === null && htmlStage === null && chatStage === null && blankStage === null/u.test(readerText)
-  && /: noteStage \?\? htmlStage \?\? chatStage \?\? blankStage,/u.test(readerText), true)
+  && /noteStage === null && htmlStage === null && chatStage === null && blankStage === null && addonStage === null/u.test(readerText)
+  // D3: the add-on stage joins the same `??` chain (only one stage is ever
+  // non-null for the lit tab); the HTML stage still wins its own slot exactly
+  // as before.
+  && /: noteStage \?\? htmlStage \?\? chatStage \?\? blankStage \?\? addonStage,/u.test(readerText), true)
 ok('the tab strip effect does not let the PDF behind an html tab steal its light',
   /if \(lit !== undefined && lit\.kind === 'html'\) return/u.test(source('features/workspace/tabs.js')), true)
 ok('the single-column top bar names the focused tab and folds for HTML',

@@ -32,9 +32,26 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * product (S2b); `notebook` is the chapter's saved notes page (B1,
      * 2026-12-11), one per chapter and shown in either surface.
      */
-    const TAB_KINDS = new Set(['reader', 'note', 'blank', 'translated', 'chat', 'html', 'notebook'])
+    const TAB_KINDS = new Set(['reader', 'note', 'blank', 'translated', 'chat', 'html', 'notebook', 'addon'])
     /** Kinds whose tab names one file; the others are the chapter itself. */
     const NAMED_KINDS = new Set(['note', 'chat', 'html'])
+    /**
+     * The shape of an add-on tab's name: `<provider>:<view>` (D3, 2026-12-19).
+     * The workbench only stores and renders the name; the optional add-on owns
+     * what it means, its label and the page URL behind it.
+     */
+    const ADDON_TAB_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u
+    /** Longest stored page title for an add-on tab. */
+    const ADDON_TAB_TITLE_MAX = 120
+
+    /**
+     * Whether a value is a well-formed add-on tab name (`provider:view`).
+     * @param {*} value - the candidate.
+     * @returns {boolean} true when it names one provider view.
+     */
+    function isAddonTabName(value) {
+      return typeof value === 'string' && ADDON_TAB_NAME_PATTERN.test(value)
+    }
 
     /**
      * A ratio inside `[0.25, 0.75]`, rounded to three decimals so a drag cannot
@@ -101,6 +118,23 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       if (tab === null || typeof tab !== 'object') return null
       const kind = typeof tab.kind === 'string' ? tab.kind : ''
       if (!TAB_KINDS.has(kind)) return null
+      // An add-on tab (D3, 2026-12-19) is named `<provider>:<view>` and keeps
+      // the chapter it belongs to: the page it draws is per chapter, so one
+      // add-on view in chapter 2 is not the same tab as the same view in
+      // chapter 3. A bad name or a missing chapter drops the whole tab; the
+      // rest of the stored record survives.
+      if (kind === 'addon') {
+        const name = typeof tab.name === 'string' ? tab.name : ''
+        if (!isAddonTabName(name)) return null
+        if (typeof tab.bookId !== 'string' || tab.bookId === '') return null
+        if (typeof tab.code !== 'string' || tab.code === '') return null
+        const title = typeof tab.title === 'string'
+          ? tab.title.replace(/\s+/gu, ' ').trim().slice(0, ADDON_TAB_TITLE_MAX)
+          : ''
+        return title === ''
+          ? { kind, name, bookId: tab.bookId, code: tab.code }
+          : { kind, name, bookId: tab.bookId, code: tab.code, title }
+      }
       if (kind === 'reader' || kind === 'blank') {
         const owner = chapterOwnerOf(tab)
         if (owner === null) return { kind }
@@ -125,6 +159,7 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       const owner = chapterOwnerOf(tab)
       if (owner !== null) return `${tab.kind}|${owner.bookId}|${owner.code}`
       if (tab.kind === 'reader' || tab.kind === 'blank') return `${tab.kind}|`
+      if (tab.kind === 'addon') return `${tab.kind}|${tab.name ?? ''}|${tab.bookId ?? ''}|${tab.code ?? ''}`
       return `${tab.kind}|${tab.name ?? ''}`
     }
 
@@ -275,13 +310,18 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       const actions = []
       if (source !== null) {
         const id = layoutTabId(source)
-        for (let index = 0; index < panes.length; index += 1) {
-          if (index === target) continue
-          const tabs = Array.isArray(panes[index].tabs) ? panes[index].tabs : []
-          const found = tabs.findIndex(item => layoutTabId(item) === id)
-          if (found >= 0) {
-            actions.push({ type: 'closeTab', chapter: key, pane: index, index: found })
-            break
+        // An add-on view may sit in both panes at once (D3): placing it in one
+        // pane must not close the copy the other pane owns. Every other content
+        // keeps the chapter-wide one-copy rule and is closed in the other pane.
+        if (source.kind !== 'addon') {
+          for (let index = 0; index < panes.length; index += 1) {
+            if (index === target) continue
+            const tabs = Array.isArray(panes[index].tabs) ? panes[index].tabs : []
+            const found = tabs.findIndex(item => layoutTabId(item) === id)
+            if (found >= 0) {
+              actions.push({ type: 'closeTab', chapter: key, pane: index, index: found })
+              break
+            }
           }
         }
         actions.push({ type: 'openTab', chapter: key, pane: target, tab: source })
@@ -731,10 +771,18 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
         const tab = validTab(action.tab)
         if (tab === null) return chapter
         const id = layoutTabId(tab)
-        for (let position = 0; position < chapter.panes.length; position += 1) {
+        // Every chapter content keeps one copy per record — except an add-on
+        // view (D3, 2026-12-19): the same provider view may sit in both panes
+        // (each pane polls the same server bundle, so the two frames share one
+        // version). Within the target pane the one-copy rule still holds:
+        // opening it again focuses the existing tab instead of adding another.
+        const candidates = tab.kind === 'addon'
+          ? [pane]
+          : chapter.panes.map((item, position) => position)
+        for (const position of candidates) {
           const found = chapter.panes[position].tabs.findIndex(item => layoutTabId(item) === id)
           if (found < 0) continue
-          // The same content lives in one pane only: opening it again focuses
+          // Within a pane the content lives once: opening it again focuses
           // that pane and its tab instead of adding a second copy.
           if (chapter.focus === position && chapter.panes[position].active === found) return chapter
           const panes = chapter.panes.map((item, index) => (index === position ? { ...item, active: found } : item))
@@ -847,6 +895,9 @@ export {
   RATIO_MAX,
   LAYOUT_SINGLE,
   LAYOUT_SPLIT,
+  ADDON_TAB_NAME_PATTERN,
+  ADDON_TAB_TITLE_MAX,
+  isAddonTabName,
   clampRatio,
   layoutKey,
   chapterOwnerOf,

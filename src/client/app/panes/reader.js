@@ -6,8 +6,9 @@
 
 import { ReaderView } from '../../features/reader/reader.js'
 import { useSplitPaneShortcutScope } from '../../features/reader/panel.js'
-import { ArtifactHtmlStage, SplitWorkspace, bilingualActions, chapterHasNotebook, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chapterOwnerOf, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, openChapterOptions, placeTabActions } from '../../features/workspace/layout.js'
+import { AddonTabStage, ArtifactHtmlStage, SplitWorkspace, bilingualActions, chapterHasNotebook, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chapterOwnerOf, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, notebookOpenActions, openChapterOptions, placeTabActions } from '../../features/workspace/layout.js'
+import { useAddonTabRevision } from '../../features/workspace/addon-registry.js'
 import { ViewMenu, WorkspaceTabs, tabDisplayOf, useChapterLayout } from '../../features/workspace/tabs.js'
 import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js'
 import { artifactScaffoldName } from '../../features/chat/card.js'
@@ -123,6 +124,10 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
       // page buttons) belong to the optional dsh-math-figure bundle: only show
       // them while the add-on list says it is installed and enabled.
       const figureAddon = figureAddonAvailable(addons)
+      // D3 (2026-12-19): an add-on tab's provider may register after this pane
+      // first rendered (the companion client loads separately); the revision
+      // re-renders the tab title and the stage as soon as it does.
+      useAddonTabRevision()
       // The chapter's printed page range (`11-17`) lives in the catalog, not in
       // the reader's state: the address menu reads it from here to show the
       // book's own page beside the chapter's. A book without a row (a produced
@@ -1403,7 +1408,8 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           const shownTab = shown !== undefined && Array.isArray(shown.tabs) ? shown.tabs[shown.active] : undefined
           const tab = shownTab !== undefined && shownTab !== null
             && (shownTab.kind === 'html' && typeof shownTab.name === 'string'
-              || shownTab.kind === 'notebook' || shownTab.kind === 'chat' || shownTab.kind === 'blank')
+              || shownTab.kind === 'notebook' || shownTab.kind === 'chat' || shownTab.kind === 'blank'
+              || shownTab.kind === 'addon')
             ? shownTab
             : layoutTabOfDocument({ name: reader.name, variant: reader.variant })
           for (const action of placeTabActions(chapter, key, tab, pane)) dispatchWorkspace(action)
@@ -1628,6 +1634,25 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           code: blankChapter === null ? code : blankChapter.code,
         })
         : null
+      // D3 (2026-12-19): an add-on page is a first-class main-column stage too
+      // (the math-figure mindmap first). Like HTML it replaces the PDF stage
+      // while keeping the PDF's page, zoom and ink behind it; the add-on's own
+      // provider builds the URL and the stage embeds it same-origin.
+      const addonActive = litTab !== undefined && litTab !== null && litTab.kind === 'addon'
+      const addonStage = addonActive
+        ? h(AddonTabStage, {
+          key: `addon-main|${layoutTabId(litTab)}`,
+          bookId: typeof litTab.bookId === 'string' && litTab.bookId !== '' ? litTab.bookId : bookId,
+          code: typeof litTab.code === 'string' && litTab.code !== '' ? litTab.code : code,
+          name: litTab.name,
+          title: typeof litTab.title === 'string' ? litTab.title : '',
+          index: -1,
+          // The add-on's open-exercise message reuses the one textbook-tab
+          // opener: the reserved 课本习题 html tab in the focused pane, then the
+          // pending focus bridge delivers the address when the frame mounts.
+          onOpenExercise: openTextbookAt,
+        })
+        : null
 
       const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })
       // 2026-12-16: the top bar names the page that is actually focused, not
@@ -1705,6 +1730,9 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           onNotice: showNotice,
           // The page's 给简单题 act broadcasts from here; the chat handles it.
           onHtmlAction: dispatchHtmlAction,
+          // D3: an add-on page's open-exercise message opens the reserved
+          // textbook tab through the same helper as the old exercise entries.
+          onOpenExercise: openTextbookAt,
           onExit: exitSplit,
           onShelf: () => {
             closeReader()
@@ -1732,6 +1760,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           htmlStage,
           chatStage,
           blankStage,
+          addonStage,
           // B2: the 100% bar's 生成本章笔记 uses the same opener, so the entry
           // opens/focuses the notebook beside the document instead of mounting
           // the N2c panel; the other half keeps the PDF being read.
