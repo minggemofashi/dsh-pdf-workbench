@@ -35,6 +35,7 @@ import {
   figureType,
 } from './src/types.js'
 import { ILLUSTRATION_EXTENSION, ILLUSTRATION_PREFIX, createIllustrationService } from './src/illustration-service.js'
+import { createMindmapService, isMindmapPath } from './src/mindmap/service.js'
 
 /**
  * The public registry shape accepted by `ctx.tools.include({ get, getAll })`.
@@ -368,10 +369,17 @@ export async function apply(ctx) {
   }
   if (webServer !== undefined && webServer !== null && typeof webServer.register === 'function') {
     const illustrations = createIllustrationService(ctx)
+    // The new mindmap routes (`/math-figure/map` and `/math-figure/map-*`) are
+    // intercepted here, before the old illustration handler. Everything else
+    // under the prefix (health/ui/figures/trash/figure/job/generate/save/…)
+    // still goes to `illustrations.handle` unchanged.
+    const mindmaps = createMindmapService(ctx)
     ctx.effect(() => webServer.register({
       kind: 'prefix',
       path: ILLUSTRATION_PREFIX,
-      handler: illustrations.handle,
+      handler: (request, response) => (isMindmapPath(request?.url)
+        ? mindmaps.handle(request, response)
+        : illustrations.handle(request, response)),
     }), 'math-figure: illustration routes')
   }
 }

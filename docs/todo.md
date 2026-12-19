@@ -2184,3 +2184,19 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/note-reader.js`（顶栏按钮/查找行/`NOTE_READER_SCRIPT` 查找控制器）、`src/host/html-render.js`（仅 noteReader 页 `data-pdfdesk-tex`）、`src/client/features/notes/view.js`（父级 Ctrl+F 转发）、`src/client/features/reader/reader.js`（`!hideTopBar`）、`src/client/features/workspace/split.js`（`focused`）；`client.js` 重建；新增 `test/note-search.test.mjs`。
 - 验证：`note-search`(53)、`note-reader`(65)、`note-html`(125)、`note-view`(111)、`note-title-math`(77)、`note-live-tab`(137)、`html-render`(568)、`client-modules`(9)、`workspace-split`(360)、`client-build`(16)、`arch-snapshot`、`check-routes`、`build:host-ui` 均 exit 0；真实 Edge headless 验收 **42/42**（截图 13 张：`.dsh-scratch/note-search/*.png`）。
 - 未覆盖：子串匹配非语义（`\dfrac`≠`\frac` 等）；跨块不命中；搜索状态不持久；live preview/打印页无搜索；真实 DSH 桌面窗口未手测。
+
+## T-20261219-D2 · 新思维导图服务/路由/后台任务（D2 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-D2；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：新导图数据与后台能力就绪（`/math-figure/map*`）：章总览/链图/内图按需生成、后台继续、失败保留旧图可重试、缓存复用、修改/撤销/删除、图层自动生成、整章自包含导出；旧数学插图/旧导图路由不受影响。
+- 入口：`packages/math-figure/src/mindmap/service.js`；`packages/math-figure/index.js`（仅 prefix 先分发 `/math-figure/map*`）；测试 `test/mindmap-service.test.mjs`。
+- 验证：`mindmap-service`(247)、`mindmap-core`(383)、`math-figure-service`(51)、`workbench-jobs`(89)、`math-figure-illustration`(172)、`illustration-gating`(90)、`events`(23)、`check-routes`、`arch-snapshot` 均 exit 0；真实渲染 smoke 7/7。真实 Edge 端到端由 D-page 的 mock 验收 143/143 覆盖。
+- 未覆盖：`/map-ask`（F1）；真实 provider abort/跨进程锁；单图重生成后的旧 generator stale 判定；图层生成/重试 UI。
+
+## T-20261219-D-page · 新思维导图交互式 HTML 页面（D-page 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-D-page；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：导图标签页可用：总览/链图/内图按需生成且后台继续、平移缩放（10–800%/光标锚定/拖拽/适合窗口/100%）、小地图、专注、面包屑、入口卡独立生成按钮、状态徽标、图层、整包搜索（Ctrl+F）、可折叠编辑（标题/修改要求/高级 JSON/撤销）、删除重建、深色/窄屏、离线只读导出。
+- 入口：`packages/math-figure/src/mindmap/{html.js,html-client.js,html-style.js}`；测试 `test/mindmap-html.test.mjs`。
+- 验证：`mindmap-html`(181)、`mindmap-core`、`math-figure-illustration`、`check-routes`、`arch-snapshot` 均 exit 0；真实 Edge headless 验收 **143/143**（截图 14 张：`.dsh-scratch/mindmap-samples/shots/`）。
+- 未覆盖：真实模型输出质量（手造 fixture）；宿主内嵌（D3）；图层生成/重试按钮；问 AI（F1）。
