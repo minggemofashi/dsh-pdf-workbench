@@ -2168,3 +2168,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/routes/notes.js`（note-html 成功响应后 `quizService.schedule`）、`src/host/exercise-quiz.js`、`src/host/exercise-legacy.js`、`src/host/exercise-quiz-service.js`、`extensions.js`（`has`）、`book-rename.js`/`book-ids.js`（`.pdfdesk/exercises` 随书改名）。
 - 验证：`node test/exercise-quiz.test.mjs`(97)、`node test/exercise-quiz-route.test.mjs`(24)、`note-html`(125)、`routes-notes`(152)、`arch-snapshot`/`check-routes` 均 exit 0；真实 c02/c18 只读核对见 next.md。
 - 未覆盖：章级 HTML/入口（B 片）、写回与问 AI（B2/E/F）；真机 add-on 启停待 B/E 一并验证。
+
+## T-20261219-D1 · 新思维导图内核（D1 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-D1；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：暂无 UI 变化；新增独立的新思维导图内核模块（`dsh.mindmap/1` schema、确定性布局、章节材料投影、提示词、bundle 原子存储/撤销/失效标记）；旧数学插图与旧思维导图不变。
+- 入口：`packages/math-figure/src/mindmap/{schema,layout,project,guide,store}.js`；测试 `test/mindmap-core.test.mjs`。
+- 验证：`mindmap-core`(383)、`math-figure-illustration`(172)、`check-routes`、`arch-snapshot` 均 exit 0；真实 c02/c18 投影预算见 next.md。
+- 未覆盖：服务/路由/jobs（D2）、交互式 HTML 页面（D-page）、宿主导图标签（D3）、图层（E）、问 AI/导出（F）待后续分片。
