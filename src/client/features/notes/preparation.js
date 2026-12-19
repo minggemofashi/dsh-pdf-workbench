@@ -52,7 +52,7 @@ export function NotePreparation(props) {
     h('div', { className: 'md-note-prep-sheet' },
       h('p', { className: 'md-note-prep-eyebrow' }, '笔记'),
       h('h2', { className: 'md-note-prep-title' }, '准备生成本章笔记'),
-      h('p', { className: 'md-note-prep-flow' }, '一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。'),
+      h('p', { className: 'md-note-prep-flow' }, '一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。'),
       h('p', { className: 'md-note-prep-body' }, '前缀与 OCR 每章只需建立一次。这里的按钮和聊天页的「建立前缀与 OCR」调用同一套流程，两边生成的结果完全互用。'),
       h('p', { className: 'md-note-prep-body' }, action === 'prefix'
         ? '当前还没有可共用的前缀与 OCR。先建立，再回到笔记页生成内容。'

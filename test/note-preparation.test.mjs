@@ -30,6 +30,9 @@ ok('the preparation sheet reuses the chat prefix hook and its action/phase helpe
   /import \{ chatPrefixAction, chatPrefixPhase, useChatPrefix \} from '\.\.\/chat\/prefix\.js'/u.test(prep)
   && /onCreatePrefix: props\.onCreatePrefix/u.test(prep)
   && /prefix\.create\('prefix', 'qa'\)/u.test(prep))
+ok('the preparation sheet names the final step “提取原文为卡片”, not “读取出习题”',
+  prep.includes('一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。')
+  && !prep.includes('读取出习题'))
 ok('the only started operation is the existing shared prefix/OCR creation, never a note task',
   prep.includes("prefix.create('prefix', 'qa')")
   && !/startNoteTask|beginExerciseTurn|createSession\s*\(/u.test(prep))

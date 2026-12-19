@@ -2302,3 +2302,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 内容：新 `notes/preparation.js` 直接复用聊天 `useChatPrefix/chatPrefixAction/chatPrefixPhase` 与 `createChatPrefix` callback；无卡片且前缀未 ready 时显示准备页，ready 后回旧笔记骨架；没有调用任何 note task/模型。空习题页按钮发内部 `open-note-prep` pane 动作（仅打开笔记准备页），渲染版本5。`.md-note-prep*` 仅用允许 token，按钮accent描边。
 - 验证：新增 `note-preparation`（修复后9）；全量 **240/240 exit0，80.0s**；`act-bridge`、`address-bridge`、`chapter-exercise-bank`、`hook-bindings`33、`client-modules`9、`events`24、`arch-snapshot`、`check-routes`、`check-keys`、`check-deps`、`release-guard-test`通过；修复后 client.js 3,212,007 B SHA-256 `5F1102FF…22BB6`；build:client/build:host-ui exit0。无头 Edge 静态样张 6 张1280/1600/1920 明暗在 `.dsh-scratch/note-prep/prep-{light,dark}-{1280,1600,1920}.png`，空习题页1216 `.dsh-scratch/note-prep/exercise-empty-1216.png`；这是静态主题对照非真实 DSH 运行页。需用户重载后点测三链路与聊天/笔记共享结果。
 - 首版 `7df6b4a` 运行时把 hook 放在了错误组件，用户重载遇到 `notePrefix is not defined`；已移到 `NoteViewStage` 内并加作用域回归检查。当前待再次重载手测，未实际调用 OCR/前缀。
+
+## T-20261220-H8 · 流程末步改为「提取原文为卡片」；三版浅色视觉待用户选择
+
+- 状态：文案已改；**视觉三选一待用户选择**，未改正式样式，未调模型/OCR。
+- 文案：`preparation.js` 和章节习题空态改为「打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。」渲染版本6；`note-preparation`10、`chapter-exercise-bank`28通过；client.js 3,212,013 B SHA-256 `644CADD8…0618`。仍需重载验证最终文案。
+- 三版浅色样张在 `.dsh-scratch/note-prep/variants/`：A-paper（纸本正文，米绿纸面无卡）、B-proof（校样卡，奶白卡+编号流程）、C-margin（高亮旁批，深绿侧栏+荧光标题）；每版1600×1000 PNG同目录。等用户挑 A/B/C 后再单轮替换 `.md-note-prep*` 并处理深色/窄屏/构建。

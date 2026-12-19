@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **当前口径（2026-12-20 凌晨 H7）**：用户反馈点空笔记「生成笔记」只打开 c00 前置封面目录的骨架页。确认根因后，新增**笔记准备页**（笔记风格 + 同一流程说明 + 复用聊天页的同一套前缀/OCR 创建按钮）；**点击入口不启动模型，也不直接生成笔记**。空章节习题页加同一准备入口；前缀/OCR 沿用聊天页 `useChatPrefix` / `createChatPrefix` / GET `chapter-prefix`，不另写一套。详见 H7；H6 的流程文案与空态按钮继续有效。
+> **当前口径（2026-12-20 凌晨 H8）**：用户手测看到准备页，指出末步应写 **「提取原文为卡片」**（不是「读取出习题」），并要求先看**三版浅色视觉**再选。H8 已把笔记准备页与空习题页流程末步改为「提取原文为卡片」，渲染版本6；三版浅色稿只放在 `.dsh-scratch/note-prep/variants/` 供选择，**尚未替换正式页面 style**，等用户选择。H7 的共享前缀/OCR 接线继续有效。
+
+> **已归档的上一条口径（2026-12-20 凌晨 H7）**：新增笔记准备页与空习题页入口，复用聊天页同一套前缀/OCR；仅文案由 H8 微调，样式待用户选稿。
 
 > **已归档的上一条口径（2026-12-20 凌晨 H6）**：章节习题空态明确一般流程，当前已由 H7 增加「准备笔记：建立前缀与 OCR」按钮，共用笔记准备页。
 
@@ -40,6 +42,17 @@
 - 入口：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION` 25→26；已有旧 HTML 的 meta.renderer 25 与新版本不符，下一次请求自动重渲染并原子替换缓存，随后包含新按钮。`test/artifact-html.test.mjs` 三处 renderer 断言、`test/chrome-autohide.test.mjs` 一处版本断言同步到 26（非放宽）；不改路由/存储 schema/客户端。
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
+
+## T-20261220-H8 · 准备流程末步改为「提取原文为卡片」；出三版浅色稿待选
+
+- 用户截图：H7 准备页已可见（无运行时报错）；要求把流程末步改为「提取原文为卡片」，且指出当前白色卡片风格没有和笔记对齐，要求先发三版浅色看看。
+- 已改正式文案：`notes/preparation.js` 流程行与 `chapter-exercise-home.js` 空态流程改为「打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → **提取原文为卡片**。」空态补句改为「还没有可提取的卡片」；渲染版本5→6；`note-preparation.test` 加禁止旧词断言（10 checks）；`chapter-exercise-bank` 28 checks。其它行为/共享回调不变。
+- 三版浅色稿（只在 `.dsh-scratch/note-prep/variants/`，不纳入 git，未改正式样式）：依据真实笔记 light token（`note-reader-theme.js` 的 `--note-bg:#edf0df` 米绿纸面、`--note-heading:#17231e` 深松绿衬线标题、`--note-link:#2b4cff` 电气蓝、`--co-bg:#fbfbf3` 奶白校样卡、`#dce9a0` 柔黄绿高亮）做三版同内容同视口1600×1000：
+  - A「纸本正文」：全页米绿纸面、无外卡；深绿衬线大标题+粗规则线；流程放在浅绿旁注带（左侧绿线）；电气蓝描边按钮。最接近笔记正文/节的阅读页。
+  - B「校样卡」：米绿纸面上一张奶白校样卡+「记」字印；五步流程编号圆点横排；深松绿实心按钮；更像教材夹页/校样。
+  - C「高亮旁批」：左侧深松绿目录式侧栏+右侧正文，高亮黄绿落在标题后半；五步竖排编号，电气蓝实心按钮；最像笔记封面/TOC+高亮正文。
+- 三版截图：`.dsh-scratch/note-prep/variants/A-paper-1600.png`、`B-proof-1600.png`、`C-margin-1600.png`。仅静态设计样张，不是已实现页面，也未调用模型/OCR。等用户挑选后再单轮把选中方案落到 `.md-note-prep*`（届时保持深色已有实现不改到不可用）。
+- 验证（文案修改）：`note-preparation`10、`chapter-exercise-bank`28 exit0；client-build16 exit0；重建 client.js=3,212,013 B SHA-256 `644CADD80A7EA80D70904F6FEB89C6AA6CB867E612146E7B957BAF86FAEA0618`。正式样式未动，不重新讨论 H7 runtime 修复。CHANGELOG 草稿：准备笔记的流程说明现在明确写出最后一步是“提取原文为卡片”。
 
 ## T-20261220-H7 · 笔记准备页：复用聊天页前缀/OCR，空习题页同一入口
 

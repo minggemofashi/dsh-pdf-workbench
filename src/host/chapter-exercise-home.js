@@ -25,7 +25,7 @@ import { renderExerciseBankHtml } from './exercise-bank.js'
 import { CHAPTER_HOME_CSS, CHAPTER_HOME_SCRIPT } from './chapter-exercise-home-assets.js'
 
 /** Bump when the generated overview or its inline CSS/JS changes. */
-export const CHAPTER_BANK_RENDERER_VERSION = 5
+export const CHAPTER_BANK_RENDERER_VERSION = 6
 export const CHAPTER_EXERCISES_TITLE = '章节习题'
 const CHAPTER_HOME_PAGE_SIZE = 5
 const CHAPTER_HOME_POSITIONS = Object.freeze({
@@ -351,7 +351,7 @@ export async function renderChapterExerciseHtml(index, options = {}) {
     + '<div class="cx-sky-glow" aria-hidden="true"></div>'
     + (groups.length === 0 ? '' : chapterHomeSkySvg() + homePagesHtml)
     + (groups.length === 0
-      ? '<div class="cx-empty-state"><div class="tb-empty"><p class="tb-empty-title">本章暂无习题</p><p class="cx-empty-flow">一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 读取出习题。</p><p>当前这份章节源里还没有可读出的习题；完成上述流程后重新打开本页即可。</p><div class="cx-empty-actions"><button type="button" class="cx-open-note-prep" data-cx-open-note-prep>准备笔记：建立前缀与 OCR</button></div></div></div>'
+      ? '<div class="cx-empty-state"><div class="tb-empty"><p class="tb-empty-title">本章暂无习题</p><p class="cx-empty-flow">一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。</p><p>当前这份章节源里还没有可提取的卡片；完成上述流程后重新打开本页即可。</p><div class="cx-empty-actions"><button type="button" class="cx-open-note-prep" data-cx-open-note-prep>准备笔记：建立前缀与 OCR</button></div></div></div>'
       : `<div class="cx-field-foot"><span data-cx-field-label>ORBITAL FIELD / 01</span><span data-cx-field-count>${pad2(firstHomePage.length)} GALAXIES · ONE SYSTEM EACH</span></div>`)
     + '<footer class="cx-home-foot"><div class="cx-foot-note"><b>STUDY SHEET</b> · ' + pad2(groups.length) + ' 个分节 · ' + pad2(questions.length) + ' 道习题</div><div class="cx-foot-end"><span class="cx-foot-hint">点击星系进入分节星图 · 点 <b>⊛</b> 直达 <i aria-hidden="true">→</i></span>' + pagerHtml + '</div></footer>'
     + (homeEdge === '' ? '' : `<span class="cx-edge-label" aria-hidden="true">${escapeHtml(homeEdge)}</span>`)
