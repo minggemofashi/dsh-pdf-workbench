@@ -521,3 +521,22 @@
   3. 其它 reading PDF 不走 `MATH_DESK_TRANSLATED_READING`，标题版式不变；双语/覆盖共用同一 reading PDF，所以两处都受新字号。OCR 回退面板、引用到聊天按钮路径未改（后者本轮未单独点击，仅确认按钮可点）。
   4. 仅 Serre c09 做了真实产物转图人工查看；其它章节首次打开 r4 自动重排一次，不调模型。仅本地提交，未 push/未升版/未发布。
 - 给 CHANGELOG 的草稿：双语对照/覆盖翻译的章节标题字号收小并拉开区别（章标题 12.6pt、节标题 10.8pt、三级标题 9.72pt，正文 9pt）；「选中文字」又能正常拖选并在浮出的操作条里复制原文/引用到聊天了。
+
+## T-20261219-07 · 连续模式打开后页码不更新（待用户验收）
+
+- 状态：**待用户验收**；仅本地提交，未 push、未升版、未发布。
+- 用户可感知：主阅读器记住为「连续」模式后，重新打开/重载章节（先显示加载态再出现 PDF）时，直接滚动整章会实时更新工具栏页码输入框；打开「选择文字」后拖选或继续滚动，页码仍随当前页更新。此前只有再切一次单页/连续或手动点一次翻页，页码才恢复跟踪。问题与「选择文字」本身无关，选字只是暴露它的入口。
+- 根因：`src/client/features/reader/reader.js` 的连续滚动上报 effect 读取 `props.stageRef.current` 并在为空时直接 `return`，但依赖只有 `[reader.mode, reader.page, props.stageRef]`。加载中的 `ReaderView` 只渲染加载态、没有 `.md-reader-stage`；若打开章节时全局记住的模式已经是 `continuous`，从 `phase='loading'` 到 `'ready'` 期间 `reader.mode` 与 `reader.page` 都不变，该 effect 不会重跑，滚动监听便从未挂到新出现的 stage 上。于是 `readerVisible` 一直不触发，页码停在初始值。只有在就绪后手动切模式、翻页等改变 mode/page 的操作才碰巧重新挂上。
+- 修复 / 入口：
+  - `src/client/features/reader/reader.js`：连续滚动上报 effect 的依赖数组加入 `reader.phase`，并补注释说明 stage 在加载完成后才挂载，必须随 `loading -> ready` 重新执行并绑定滚动监听。不改滚动判定、去抖时长、冒泡/回声抑制、共享页状态协议或其他视图。
+  - `client.js`：`node scripts/build-client.mjs --out client.js` 重建，**3,169,190 bytes**，SHA-256 `41D075C12B5A64F8F99BC25C300BF01CBA3401613CB36012A95C760DDC6D1848`。`build:host-ui` exit 0 且无 diff。
+  - 测试：新增 `test/reader-continuous-scroll.test.mjs`（3 checks）：连续滚动 effect 在 stage 未挂载时会提前返回、依赖含 `reader.phase`、仍只上报与当前页不同的页码。
+- 契约：无新路由、locale 键、存储键、schema、`package.json` 或跨模块事件改动；arch snapshot 不变：`routes=146/source=modules/prefix=3/zh=en=1823/localStorage=53/endpoints=124`。
+- 验证：
+  - 修复前（`.dsh-scratch/continuous-probe/before-fix-browser.log`，run4）：无头浏览器真实挂载 `useReaderPanel + ReaderView` 和真实 Serre c09 原 PDF（mock Host JSON），预置记住的 `continuous` 模式，加载完从第 1 页滚动到第 4、第 5、第 6 页；工具栏输入框与 `reader.page`、共享 `view.page` 全停在 1（`cause:'sync'`），页可视区已滚到第 2/4/5/6 页。说明不是单选字导致。
+  - 修复后（`.dsh-scratch/continuous-probe/verify-fixed.log`，`CONTINUOUS PROBE OK (0 failures)`，4 PASS）：同一夹具初始连续模式第 1 页；滚到第 4 页后 DOM 页码=`4`、`reader.page=4`、`view.page=4`（`cause:'report'`）；打开「选择文字」挂上文本层后滚到第 5 页→`5`，再滚到第 6 页→`6`，文本层保持挂载。截图 `shots/c08-text-p6.png` 显示 `6 / 6`。
+  - `node test/reader-continuous-scroll.test.mjs` → exit 0（3/3）；`node test/pdf-text-select.test.mjs` → exit 0（18/18）；`node test/client-build.test.mjs` → exit 0（16 checks）。
+  - `node --check src/client/features/reader/reader.js`、`node --check client.js` → exit 0；`node scripts/arch-snapshot.mjs`、`node scripts/check-routes.mjs`、`node test/client-modules.test.mjs`（9 checks）、`node test/hook-bindings.test.mjs`（33 checks）→ 均 exit 0；`node scripts/build-host-ui.mjs` → exit 0 且无 diff。
+  - 仓库全量 `node test/*.test.mjs` → **222/222 文件 exit 0**。
+- 风险／未覆盖：① 无头夹具是一个真实源 PDF + mock Host JSON 页面；真实 DSH 桌面窗口仍需用户刷新/重启加载新 `client.js` 后手测，尤其确认重开连续模式章节时页码立即跟随，以及切到「选择文字」后继续滚动。② 仅验证连续模式（含打开选择文字）的上报；单页、译文/双语、分屏路径未改也不受本依赖数组影响。③ 连续滚动仍沿用既有 180ms 去抖 + `jumpUntil` 程序滚动窗口；本次没改这些时序，快速跳页后的短时间不发布是原有设计。
+- 给 CHANGELOG 的草稿：连续模式下滚动整章时，顶部页码会正常跟随当前页更新了；即使重新打开章节直接进入连续模式，或打开「选择文字」复制原文，页码也不会再卡在旧的一页。

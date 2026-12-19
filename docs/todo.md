@@ -2142,3 +2142,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`tools/md2typst.py`（`MATH_DESK_TRANSLATED_READING` 分支 + preamble 绝对字号）；`src/host/routes/translation.js`（env + `TRANSLATED_RENDER_REVISION='r4'`）；`src/host/translate-job.js`（env）；`src/client/features/reader/text-select.js`（删 selecting 守卫）；`src/client/app/theme.js`（删 `.selecting .endOfContent` 规则）；`test/translation-headings.test.mjs` 17、`test/pdf-text-select.test.mjs` 18、`test/latex-to-typst.test.mjs` 22。
 - 验证：真实 c09 `_translated.pdf` 6 页、260,994 bytes、SHA-256 `A993AC67091C274BA84C5E5250A1802A3C0745AF5E3D5AFBEAF13DE5DE6FC827`、warn 0；PyMuPDF 实测 9.0/12.60/10.80/9.72pt，转图看 p1/p6 正常；`client.js` 重建 3,169,176 bytes / SHA-256 `72E7557EBA45ECD69A818E986C1760C9F24CE24A0B84D88F0AA1073F435EC676`，`build:host-ui` 无 diff；`check-routes`/`arch-snapshot` exit 0；无头真实 ReaderView 夹具 `verify-text-select.mjs` run7 通过（真实鼠标拖选多行、操作条出现、点击复制后状态已复制、clipboard.readText 与选区一致；修复前同夹具 selection 为空；临时禁用 .selecting 规则后选区恢复）；全仓 221/221（中间一次 `ocr.test.mjs` 偶发失败，单独重跑 65/65；重跑整套见本轮最终结果）。
 - 未覆盖：真实 DSH 窗口需刷新/重开加载新 client 后验收；r4 字号比例如需再调可改 1.40/1.20/1.08 三个数并再 bump revision；`.selecting` 移除后若极端拖出页面重现扩选需另做边界方案（不要恢复 top:0）；其它 reading PDF 不受影响；「引用到聊天」按钮本轮未单独点击。
+
+## T-20261219-07 · 连续模式打开后页码不更新（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-07；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：记住为「连续」模式的章节重新打开/重载后，滚动整章会实时更新工具栏页码；打开「选择文字」后继续滚动也照常更新。之前页码停在初始值，需手动切模式或翻页才恢复。
+- 根因：连续滚动上报 effect 依赖 `[reader.mode, reader.page, props.stageRef]`，但加载中的 `ReaderView` 没有渲染 stage，effect 首次运行因 `stageRef.current` 为空直接返回；记住的连续模式从 loading→ready 时 mode/page 不变，effect 不重跑，滚动监听从未挂上。
+- 入口：`src/client/features/reader/reader.js` 该 effect 依赖加入 `reader.phase`；重建 `client.js`（3,169,190 bytes，SHA-256 `41D075C12B5A64F8F99BC25C300BF01CBA3401613CB36012A95C760DDC6D1848`）；新增 `test/reader-continuous-scroll.test.mjs` 3 checks。
+- 验证：无头真实 `useReaderPanel + ReaderView` + Serre c09 夹具预置 remembered continuous，修复前滚到 p4/p5/p6 页码全停 1；修复后 p4→4、开「选择文字」p5→5、p6→6（`CONTINUOUS PROBE OK`，4 PASS）。`reader-continuous-scroll` 3/3、`pdf-text-select` 18/18、`client-build` 16、`arch-snapshot`/`check-routes`/`client-modules`/`hook-bindings`/`build:host-ui`/`node --check` 均 exit 0；全仓 **222/222 文件 exit 0**。
+- 未覆盖：真实 DSH 窗口需刷新/重开加载新 client 后手测；无头夹具 mock Host JSON、仅真实 PDF；未改单页/译文/分屏/共享页协议。

@@ -2378,6 +2378,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // page over while the reader was still looking at the middle of the old
       // one, so the number (and the question layer that follows it) moved
       // before the previous page had scrolled out.
+      // `phase` must be a dependency: the stage only exists after loading, so
+      // a chapter that opens straight into a remembered continuous mode keeps
+      // the same mode and page while loading -> ready and must still re-run
+      // this effect to attach its scroll listener to the newly mounted stage.
       useEffect(() => {
         if (reader.mode !== 'continuous') return undefined
         const stage = props.stageRef.current
@@ -2415,7 +2419,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           stage.removeEventListener('scroll', onScroll)
           if (timer !== null) clearTimeout(timer)
         }
-      }, [reader.mode, reader.page, props.stageRef])
+      }, [reader.mode, reader.page, reader.phase, props.stageRef])
 
       const commitPage = () => {
         const value = Number.parseInt(pageText, 10)
