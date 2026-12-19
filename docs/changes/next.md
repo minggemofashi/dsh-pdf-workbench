@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **待发布批次状态（2026-12-19 晚，第三轮：方案 A 实装后）**：用户在看过三版设计后确认**第一版（原星轨直译）就是本意并要求实装到插件内**，同时明确：① 章级「章节习题」统一入口要保留，但旧产物（含附件/复制/截图题）不能折叠；② 上一版章级收集内核没问题——笔记建好时就应先有整章习题文件/内容，笔记习题卡片要能跳转；③ 打印只提供节级。故 **T-20261219-H2 取代 H 中“删除章级路径/导图提示旧入口”的口径**：A/B/G1 的章级习题收集内核重新启用并改版为方案 A；旧按节产物/自定义题流程保持。H 与 H1 中仍有效的部分：旧单题页「问 AI」入口及 `HTML_RENDERER_VERSION=26` 缓存失效、OCR 追加封装前缀续期。其下 A/B/G1 旧条目仍为历史记录，当前实现见 H2。
+> **当前口径（2026-12-19 深夜，H3：用户手测驳回 H2 的内部视图后修正）**：H2 的章级星系总览、统一入口、自动预建、旧产物保留、笔记跳转继续有效；但 **H2 新搭的 `tb-section` / `tb-question` 节内与单题页面已删除，不再使用**。用户明确：“点击星图打开的就是以前节的那个首页”。当前点击星系/⊛ 导航到由 canonical 索引自动生成的**成熟旧版按节首页**（`renderExerciseBankHtml`）；同时修回弹滚动与分节标题 LaTeX。H2 下方提到 `tb-section/tb-question`、F2 新页按钮等描述是初版历史，以本 H3 记录为准。H2 之前的以下 A/B/G1 条目仍为历史记录。
+
+> **已归档的上一条口径（2026-12-19 晚，第三轮：方案 A 初版实装后）**：用户在看过三版设计后确认第一版（原星轨直译）就是本意并要求实装到插件内，同时明确统一入口、旧产物保留、章级收集内核与节点级打印；H2 据此实装但把节内入口误接成上一版新建的 tb 页面，已于 H3 修正。
 
 ## T-20261219-H · 恢复旧按节习题并加「问 AI」；删除章级习题新路径；OCR 追加封装自动续用前缀（历史阶段，已由 H2 修订）
 
@@ -31,7 +33,29 @@
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
 
-## T-20261219-H2 · 方案 A 实装：章节习题统一星系总览 + 章级收集内核 + 笔记卡片跳转
+## T-20261219-H3 · 手测驳回后的修正：星系进入旧版按节首页；总览停止回弹；标题 KaTeX；撤掉误建的 tb 节/题页面
+
+- 用户反馈与责任：H2 交付后用户真实 c18 截图显示三处错误：① 下滑会回弹；② 分节标题里的 `$^{\text{①}}$` 原样显示；③ 点星系后进去的是上一版新搭的 `tb-section/tb-question`，不是用户要的旧版按节首页；④ 新单题页点「问 AI 这道题」没有响应。用户明确批评未再次确认就搭了整套内部页面。根因是 H2 把“上一版章级收集内核没问题”误当成“上一版内部 UI 可继续用”；并且只验证了新页发出的原始消息，没有验证真实 DSH 的点击结果。H3 仅保留用户选择的“保留新章级总览，只按确认范围修”，其余不动。
+- 用户可见变化：
+  1. **星系现在是真实链接**：顶部 `⊛` 与每个星系都是 `<a href="?book=…&code=…&section=<sectionId>">`。点击不再在总览页内切到 `tb-section`，而是服务器返回该分节的**成熟旧版 `pdfdesk-bank` 首页**：大写 `习题一/二/…`、旧星图行星、顶部 `*` 直达、旧悬赏单→开始调查→旧单题阅读器、原目录/标签页/打印全部或本页/导出/问 AI/生成解答都原样保留。章级文件不再含任何 `tb-view`/`tb-planet`/`tb-question` 标记或题目文本。
+  2. **旧首页由 canonical 自动生成，不用模型、不依赖旧产物**：`chapter-exercise-service.ensure` 在写 `chapter.html` 同时为每个 group 写 `sections/section-01.html…`（旧 `renderExerciseBankHtml` 渲染）。索引里的题干、canonical/旧稿答案、meta 短标题/星级/标签/摘要、scaffold same/steps/auto 全部按 headingIndex→address 传入；没答案的题仍待生成。旧按节页面新增一个底部居中的小返回链接「← 章节习题」，只由生成的分节页传 `backHref`；旧常规产物默认不添加，字节默认路径不变。
+  3. **回弹根治**：原总览 html/body 仍可滚，body 为 `overflow:auto`，在 DSH iframe 一屏高的内容下滚轮仍会链到父页面形成回弹。H3 在桌面有效尺寸（`min-width:861px` 且 `min-height:720px`）锁 `html/body/article/home` 为 `height:100%; min-height:0; overflow:hidden; overscroll-behavior-y:none`；窄屏/矮屏继续允许纵向滚动，避免裁内容。真实 c18 主栏1216×903 下实测 inner=scroll=903，html/body computed overflow hidden、overscroll none；在 iframe 内实际派发滚轮后 frame scrollY 与 DSH parent scrollY 均保持0。
+  4. **标题 LaTeX**：分节标题不再 `escapeHtml` 当纯文本，改为对每个 `group.title` 调 `renderMarkdownFragment` 取 inline 片段（去外层 `<p>`）写入 `.cx-cap-sub`；章标题/副标题也同走 inline Markdown。只要有 `.katex` 就带 `katexStylesheet`。真实 c18“与傅里叶$^{\text{①}}$级数有关…”已显示 KaTeX 上标①，可见 caption 无 `$\^{`/`\text` 原样。CSS 为 `.cx-cap-sub .katex` 继承颜色保证明暗正常。
+  5. **问 AI**：误建的 B 单题视图及其按钮整块删除，避免第二套未验证的发送路径。生成的分节旧首页直接运行成熟 `BANK_SCRIPT` 的 `data-bank-ask-ai`/`askAiAbout`：点问 AI 按钮发送既有 legacy raw `pdfdesk:act action:'ask-ai' address label prompt`（无 text/source/bookId/code/ref）；ArtifactHtmlStage 照旧为它补 chapter 身份，`readActMessage`→`dispatchHtmlAction`→chat 只读队列是 F2/H 已验证并保留的链路。`node test/textbook-ask.test.mjs` 93 checks exit0。实际模型响应未调用，需用户重载后手测确认。
+  6. **生成解答不丢统一写回**：生成旧首页的 `postAct` 仅在该页 `bank-data.canonicalSolve===true` 且 action=`exercise-solve` 时，追加 `exercises`=该节全部 canonical addresses（逗号分隔）与 `group`=旧 `groupLabel`。`reader.isTextbookSolveAct` 原本只认 `exercise-solve + 非空 exercises + 非空 group`（旧文档/自定义产物无这些字段仍走旧 picker）；于是旧首页「生成解答」进入 G1 canonical/旧链双写，成品刷新会重新生成总览和旧首页。旧产物页面默认 `canonicalSolve` 不在 data 中，不追加字段，行为不变。
+- 入口/实现：
+  - 新增 `src/host/chapter-exercise-home.js`：新章级总览渲染（`renderChapterExerciseHtml`，版本升到 **3**，输出仅 `.cx-home`）+ `chapterExerciseSectionsOf` + `renderChapterSectionHtml(index, sectionId, options)`（canonical→`buildExerciseMarkdown`→旧 `renderExerciseBankHtml`）。
+  - 新增 `src/host/chapter-exercise-home-assets.js`：复用 `CHAPTER_BANK_CSS` 作基底，追加视口锁/overscroll/`.katex`/链接样式与只负责翻页的 `CHAPTER_HOME_SCRIPT`（不再有 `goSection` / B 的切换状态与 bank-view 记忆）。
+  - `src/host/chapter-exercise-bank.js` 改为兼容汇出文件，**删除 H2 的整个旧新渲染器**；不再导出/使用 `chapterAnswerBodyOf`、`chapterGalaxyGeometry` 等 B 内部 helper（原对应旧测试已按最终口径重写）。旧 `src/host/chapter-exercise-assets.js` 删除了 `CHAPTER_BANK_SCRIPT`（B 的三层切换脚本，减少约27KB），仅作为基础 CSS 来源保留。
+  - `src/host/chapter-exercise-service.js`：`CHAPTER_BANK_SECTIONS_DIR='sections'`；ensure 生成/校验每节 HTML，缓存命中需 home hash 对且所有节文件存在；meta/renderer version 3 使真实旧 B 缓存自动重写。`src/host/routes/notes.js` 的既有 GET `/pdfdesk/chapter-exercises` 增加可选 `section` query：找到就读取该旧首页返回，未知名返回404 `unknown-exercise-section`；不新增路由、不新增端点。
+  - `src/host/exercise-bank.js` + `exercise-bank-assets.js`：可选 `backHref/backLabel`（只由生成节页传）用既有 `documentHtml({beforeArticle})` 加返回按钮与仅在生成页存在的 `canonicalSolve`/`canonicalExercises` bank-data；`postAct` 对 canonical 标记页追加 solve scope。旧 `renderExerciseBankHtml` 现有调用默认不传这些项，除脚本行外旧行为/测试保持。
+  - 测试：重写 `test/chapter-exercise-bank.test.mjs`（23 checks：只总览、7组5+2、假链接真 href、KaTeX、视口锁、旧首页完整形态/canonical scope/无新增对普通产物影响）；更新 `chapter-exercise-route.test.mjs`（35 checks：生成 `sections/`、按 section GET 旧页面、旧答案/新写回、主题/renderer/tamper/cache、unknown-section）、`chapter-answers.test.mjs`（58 checks：写入后重新生成旧分区页并显示 canonical答案/元数据/未解状态）、`exercise-quiz-route.test.mjs`（10 checks：笔记成功后 prebuild home+sections）。`exercise-bank.test` 59、`chapter-exercise-gating`29、`textbook-ask`93 通过。
+- 契约影响：公开路由集合/路径、client endpoint、事件名、locale/localStorage、包字段、`.pdfdesk/exercises` 根下 index/meta/home 名称全部不变；既有 GET 路由只新增可选 `section` query；内部章节缓存新增子目录 `sections/`；`CHAPTER_BANK_RENDERER_VERSION` **2→3**（旧缓存自动失效）；生成的分节 HTML 的 `bank-data` 新增 `canonicalSolve/canonicalExercises`（仅 generated 页 true；普通旧页 false空串，不改变既有字段语义）；旧 `exercise-bank.js` 新选项都是可选。`client.js` 源码未改（hash F3AA…不变）。未升版/未 push/未发布。
+- 验证：全量 `node test/*.test.mjs` **239/239 文件 exit0，77.8s**；新增/更新单项见上。真实 lib c18 只读 index→临时 render 的最终页面，无头 Edge headless 在 **1216×903、1280×900、1600×1000、1920×1080 × light/dark 共8档各11/11**；另把父壳故意设为200vh可滚动后重跑1216×903 light仍 **11/11**。实测：总览3星系/⊛3/无旧tb DOM/无题干、caption KaTeX①无raw、`inner=scroll=height`且overflow hidden/overscroll none、实际滚轮后frame/parent scrollY=0（父壳可滚动也不动）、点星系加载 `?section=s-1` 的 `.bank-home` 旧首页（12行星、12 `*`、旧问AI按钮）、旧行星→悬赏单→开始调查→单题阅读器、点问AI发出 legacy raw act（prompt含真题干、无text/source/bookId）、生成解答 act含正确 exercises13地址+group习题二、返回按钮回总览、⊛直达旧习题二首页（13行星且 pending诚实）。截图文件 `.dsh-scratch/chapter-exercises/oldhome-{light,dark}-{width}-home.png` 等（scratch不进 git）。真实 c18 旧缓存未手工改；重载后首次 GET 会因 renderer3 自动重写索引旁缓存。
+- 风险/未覆盖：需重启/重载 DSH 手测（本轮没有在运行中实例里代用户点真实模型）。「问 AI」只验证到旧银行脚本原始消息+完整测试链（真实模型未调用、未测回答延迟/失败提示）；生成解答验证到消息字段和既有路由/双写测试，未在真实模型跑完整生成。Canvas/JS 物理环境依赖 Edge；继续只读真实库，不修改用户源/产物。H2 已知 c17 无 addresses sidecar 的旧稿答案不强行合并边界仍保留。
+- CHANGELOG 草稿：章节习题总览更稳了：修掉了下滑回弹，分节标题里的公式也能正常显示。点星系或 ⊛ 现在直接进入旧版按节习题首页，行星、悬赏单、单题、打印、问 AI、生成解答都沿用熟悉流程；旧首页由整章习题索引自动生成，笔记里的习题卡片和统一写回保持接通。
+
+## T-20261219-H2 · 方案 A 实装：章节习题统一星系总览 + 章级收集内核 + 笔记卡片跳转（初版，已由 H3 修正）
 
 - 用户可见：
   1. 章节详情本来每节一个的习题快捷入口，收成**唯一**的「章节习题」主按钮；这是核心功能，不依赖 `dsh-math-figure` 附加插件是否启用，也不等产物列表加载。无旧产物也可用。旧的按节习题/解答不再作为快捷入口列在这一行；`过往产物` 则完整保留，旧习题 HTML/MD/PDF、附件题、复制题、截图题对应的产物一个不折、不删、不改，仍可点开走原流程。

@@ -2404,6 +2404,19 @@ export function createNoteRoutes(context) {
             fail(response, 500, 'chapter-exercises-failed', rendered.error || '章节习题页面生成失败')
             return
           }
+          const sectionId = (url.searchParams.get('section') ?? '').trim()
+          if (sectionId !== '') {
+            const section = Array.isArray(rendered.sections)
+              ? rendered.sections.find(item => item.sectionId === sectionId)
+              : undefined
+            if (section === undefined) {
+              fail(response, 404, 'unknown-exercise-section', '这一分节不在本章习题中')
+              return
+            }
+            const sectionHtml = await readFile(section.path, 'utf8')
+            sendChapterExercisesHtml(response, Buffer.from(sectionHtml, 'utf8'))
+            return
+          }
           sendChapterExercisesHtml(response, Buffer.from(rendered.html, 'utf8'))
         } catch (error) {
           fail(response, 500, 'chapter-exercises-failed', String(error && error.message ? error.message : error))

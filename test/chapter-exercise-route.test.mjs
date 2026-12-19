@@ -246,25 +246,37 @@ try {
     && first.headers['content-security-policy'] === CSP
     && first.headers['content-length'] === first.bytes.length,
     first.headers)
-  ok('every synthetic question is in the page; 3 groups → 3 section views and 6 planets',
-    first.text.includes('data-textbook-question="thm-exr-1"')
-    && (first.text.match(/class="tb-view tb-question"/gu) ?? []).length === 6
-    && (first.text.match(/data-textbook-section-view="/gu) ?? []).length === 3
-    && (first.text.match(/class="tb-planet"/gu) ?? []).length === 6,
-    { questions: (first.text.match(/class="tb-view tb-question"/gu) ?? []).length })
-  ok('the old md answer hangs back on the right question; the other five say 暂无解答',
-    articleOf(first.text, 'thm-exr-1').includes(LEGACY_BODY) && !articleOf(first.text, 'thm-exr-1').includes('暂无解答')
-    && articleOf(first.text, 'thm-exr-2').includes('暂无解答')
-    && (first.text.match(/data-textbook-answer="present"/gu) ?? []).length === 1
-    && (first.text.match(/data-textbook-answer="pending"/gu) ?? []).length === 5,
-    { present: (first.text.match(/data-textbook-answer="present"/gu) ?? []).length })
-  ok('the route wrote exactly index.json + chapter.html + bank.meta.json under .pdfdesk/exercises',
-    JSON.stringify((await readdir(exercisesDir)).sort()) === '["bank.meta.json","chapter.html","index.json"]'
+  ok('the chapter page is only the approved galaxy overview: 3 galaxy links, no retired section/question DOM or statements',
+    (first.text.match(/class="cx-galaxy"/gu) ?? []).length === 3
+    && (first.text.match(/class="cx-shortcut"/gu) ?? []).length === 3
+    && !first.text.includes('class="tb-view') && !first.text.includes('class="tb-planet"')
+    && !first.text.includes('data-textbook-question=') && !first.text.includes('证明 $1+1=2$'),
+    { galaxies: (first.text.match(/class="cx-galaxy"/gu) ?? []).length })
+  ok('the route wrote the canonical index, overview and one section-cache folder under .pdfdesk/exercises',
+    JSON.stringify((await readdir(exercisesDir)).sort()) === '["bank.meta.json","chapter.html","index.json","sections"]'
+    && JSON.stringify((await readdir(join(exercisesDir, 'sections'))).sort()) === '["section-01.html","section-02.html","section-03.html"]'
     && await exists(chapterQuizPath(library, BOOK, CODE)),
     await readdir(exercisesDir))
   const meta1 = parseChapterBankMeta(await readFile(metaPath, 'utf8'))
   const storedIndex1 = await readChapterQuiz({ library, book: BOOK, code: CODE })
   const html1 = await readFile(htmlPath, 'utf8')
+  const firstGroup = storedIndex1.groups[0]
+  const firstSection = await getHtml(harness, `?book=${BOOK}&code=${CODE}&section=${encodeURIComponent(firstGroup.sectionId)}`)
+  const sectionText1 = firstSection.text
+  const presentInSection = () => (sectionText1.match(/data-bank-planet="[^"]*" data-solved="true"/gu) ?? []).length
+  const sectionQuery = `?book=${BOOK}&code=${CODE}&section=${encodeURIComponent(firstGroup.sectionId)}`
+  const solvedPlanets = text => (text.match(/data-bank-planet="[^"]*" data-solved="true"/gu) ?? []).length
+  ok('clicking the first galaxy link serves the mature old-bank homepage for that section, not a tb-section/tb-question page',
+    firstSection.statusCode === 200 && sectionText1.includes('data-bank-root') && sectionText1.includes('class="bank-home"')
+    && sectionText1.includes('class="bank-title"') && sectionText1.includes(firstGroup.label)
+    && !sectionText1.includes('class="tb-section"') && !sectionText1.includes('class="tb-question"')
+    && sectionText1.includes('href="?book=' + BOOK) && sectionText1.includes('class="bank-atlas-back"'),
+    { status: firstSection.statusCode, group: firstGroup.label })
+  ok('the generated old homepage carries the section source questions/legacy answer by canonical address',
+    (sectionText1.match(/data-bank-planet="/gu) ?? []).length === firstGroup.addresses.length
+    && sectionText1.includes(LEGACY_BODY) && presentInSection() === 1
+    && sectionText1.includes('data-bank-ask-ai') && sectionText1.includes('data-bank-generate-answer'),
+    { planets: (sectionText1.match(/data-bank-planet="/gu) ?? []).length, solved: presentInSection() })
   ok('bank.meta.json records format/renderer/indexHash/htmlHash/theme/renderKey/generatedAt',
     meta1 !== null && meta1.format === 1 && meta1.renderer === CHAPTER_BANK_RENDERER_VERSION && meta1.theme === 'light'
     && /^[0-9a-f]{64}$/u.test(meta1.indexHash) && /^[0-9a-f]{64}$/u.test(meta1.htmlHash)
@@ -306,18 +318,18 @@ try {
     items: [{ address: 'thm-exr-2', body: SOLVED_BODY, updatedAt: '2026-12-19T00:00:00.000Z' }],
   }))
   const afterAnswer = await getHtml(harness)
+  const afterAnswerSection = await getHtml(harness, sectionQuery)
   const meta2 = parseChapterBankMeta(await readFile(metaPath, 'utf8'))
   const storedIndex2 = await readChapterQuiz({ library, book: BOOK, code: CODE })
   ok('a new .solutions.json answer changes the index hash and invalidates the cached HTML',
     afterAnswer.statusCode === 200 && meta2 !== null && meta1 !== null
     && meta2.indexHash !== meta1.indexHash && renders === beforeRenderCount + 3,
     { before: meta1?.indexHash, after: meta2?.indexHash, renders: renders - beforeRenderCount })
-  ok('the new answer is rendered in the rebuilt page; the old md answer is preserved by address',
-    articleOf(afterAnswer.text, 'thm-exr-2').includes('新写回的合成解答')
-    && !articleOf(afterAnswer.text, 'thm-exr-2').includes('暂无解答')
-    && articleOf(afterAnswer.text, 'thm-exr-1').includes(LEGACY_BODY)
-    && (afterAnswer.text.match(/data-textbook-answer="present"/gu) ?? []).length === 2,
-    { present: (afterAnswer.text.match(/data-textbook-answer="present"/gu) ?? []).length })
+  ok('the new answer is rendered in the rebuilt old-bank section; the old md answer is preserved by address',
+    afterAnswerSection.statusCode === 200 && afterAnswerSection.text.includes('新写回的合成解答')
+    && afterAnswerSection.text.includes(LEGACY_BODY) && solvedPlanets(afterAnswerSection.text) === 2
+    && !afterAnswer.text.includes('新写回的合成解答') && !afterAnswer.text.includes('暂无解答'),
+    { status: afterAnswerSection.statusCode, solved: solvedPlanets(afterAnswerSection.text) })
   ok('the stored index now holds both answers and is hash-consistent',
     storedIndex2 !== null && Object.keys(storedIndex2.answers).length === 2
     && storedIndex2.hash === chapterQuizHash(storedIndex2) && storedIndex2.hash === meta2?.indexHash
@@ -337,12 +349,13 @@ try {
   built2.updatedAt = Date.now() + 5000
   await writeSource(library, BOOK, CODE, built2)
   const afterSource = await getHtml(harness)
+  const afterSourceSection = await getHtml(harness, sectionQuery)
   const meta3 = parseChapterBankMeta(await readFile(metaPath, 'utf8'))
-  ok('a changed chapter source changes the index hash and the rendered statement',
+  ok('a changed chapter source changes the index hash and the rendered old-bank statement',
     afterSource.statusCode === 200 && meta3 !== null && meta3.indexHash !== meta2?.indexHash
-    && afterSource.text.includes('修订')
-    && articleOf(afterSource.text, 'thm-exr-1').includes('修订')
-    && articleOf(afterSource.text, 'thm-exr-1').includes(LEGACY_BODY)
+    && !afterSource.text.includes('修订') && afterSourceSection.statusCode === 200
+    && afterSourceSection.text.includes('修订') && afterSourceSection.text.includes(LEGACY_BODY)
+    && solvedPlanets(afterSourceSection.text) === 2
     && renders === beforeRenderCount + 4,
     { before: meta2?.indexHash, after: meta3?.indexHash, renders: renders - beforeRenderCount })
 
@@ -457,6 +470,10 @@ try {
     { status: unknown.statusCode, text: unknown.text.slice(0, 120) })
   const missing = await getHtml(harness, '?book=&code=')
   ok('missing book/code answers 400', missing.statusCode === 400, { status: missing.statusCode, text: missing.text.slice(0, 120) })
+  const unknownSection = await getHtml(harness, `?book=${BOOK}&code=${CODE}&section=not-a-section`)
+  ok('an unknown section id on the chapter route answers 404 and never renders an arbitrary page',
+    unknownSection.statusCode === 404 && JSON.parse(unknownSection.text).error.code === 'unknown-exercise-section',
+    { status: unknownSection.statusCode, text: unknownSection.text.slice(0, 120) })
   const wrongMethod = await call(harness.html, `?book=${BOOK}&code=${CODE}`, 'POST')
   const wrongIndexMethod = await call(harness.index, `?book=${BOOK}&code=${CODE}`, 'POST')
   ok('POST is refused with 405 on both routes; the debug route reflects the same 404',
@@ -464,7 +481,7 @@ try {
     && (await getIndex(harness, '?book=nope&code=c99')).statusCode === 404,
     { wrongMethod: wrongMethod.statusCode, wrongIndexMethod: wrongIndexMethod.statusCode })
   ok('the route writes no temporary files and never adds a 产物/ entry',
-    JSON.stringify((await readdir(exercisesDir)).sort()) === '["bank.meta.json","chapter.html","index.json"]'
+    JSON.stringify((await readdir(exercisesDir)).sort()) === '["bank.meta.json","chapter.html","index.json","sections"]'
     && JSON.stringify((await readdir(legacyDir)).sort()) === JSON.stringify([...legacyBefore, `${LEGACY_STEM}.solutions.json`].sort()),
     { exercises: await readdir(exercisesDir), legacy: await readdir(legacyDir) })
   ok('the source record and notebook are still untouched by every GET (only the source-change test wrote them)',

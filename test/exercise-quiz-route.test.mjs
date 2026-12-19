@@ -188,8 +188,10 @@ try {
     && withAddon.text.includes('章节习题'), { rows: rowsIn(withAddon.text), status: withAddon.statusCode, snippets: rowSnippet(withAddon.text) })
 
   const htmlFiles = (await readdir(chapterDir)).sort()
-  ok('the chapter exercise folder contains exactly the canonical index and the warm overview, not files in 产物',
-    JSON.stringify(htmlFiles) === JSON.stringify(['bank.meta.json', 'chapter.html', 'index.json']), htmlFiles)
+  ok('the chapter exercise folder contains the canonical index, warm overview and all generated old-bank section pages, not files in 产物',
+    JSON.stringify(htmlFiles) === JSON.stringify(['bank.meta.json', 'chapter.html', 'index.json', 'sections'])
+    && JSON.stringify((await readdir(join(chapterDir, 'sections'))).sort()) === JSON.stringify(['section-01.html', 'section-02.html', 'section-03.html'])
+    && (await readFile(join(chapterDir, 'sections', 'section-01.html'), 'utf8')).includes('data-bank-root'), htmlFiles)
   const routeSource = await readFile(new URL('../src/host/routes/notes.js', import.meta.url), 'utf8')
   const taskSource = await readFile(new URL('../src/host/note-task.js', import.meta.url), 'utf8')
   ok('successful note generation eagerly invokes the same exercise warmer through afterNoteReady',

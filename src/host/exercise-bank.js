@@ -395,6 +395,8 @@ function skySvg(layout, count, pageNumber) {
 export async function renderExerciseBankHtml(markdown, options = {}) {
   const assetDir = typeof options.assetDir === 'string' ? options.assetDir : ''
   const printAll = options.print === 'all'
+  const backHref = typeof options.backHref === 'string' ? options.backHref.trim() : ''
+  const canonicalSolve = options.canonicalSolve === true
   const pageStem = typeof options.pageStem === 'string' ? options.pageStem : ''
   const groupLabel = typeof options.groupLabel === 'string' && options.groupLabel.trim() !== ''
     ? options.groupLabel.trim() : '习题'
@@ -669,6 +671,8 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
   const bankData = {
     groupLabel,
     pageStem,
+    canonicalSolve,
+    canonicalExercises: canonicalSolve ? questions.map(question => question.address).join(',') : '',
     pages: pages.map(page => ({ index: page.pageIndex, start: page.start, end: page.end, count: page.indexes.length })),
     questions: questions.map(question => ({
       index: question.index,
@@ -692,10 +696,19 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
     + `<script type="application/json" id="bank-data">${dataJson}</script>`
   const mathCss = body.includes('class="katex') ? await katexStylesheet(body, options.inlineFonts !== false) : ''
   const docTitle = options.title || `${bookTitle} · ${chapterTitle} · ${groupLabel}`
+  const atlasBackHtml = backHref === ''
+    ? ''
+    : `<a class="bank-atlas-back" href="${escapeAttr(backHref)}" title="返回章节习题总览">← ${escapeHtml(typeof options.backLabel === 'string' && options.backLabel !== '' ? options.backLabel : '章节习题')}</a>`
+  const atlasCss = backHref === '' ? '' : `
+.bank-atlas-back { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 250; display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 6px 14px; border: 1px solid var(--bk-line-strong); border-radius: 999px; background: var(--bk-panel); color: var(--bk-ink); text-decoration: none; font: 600 12px/1.3 var(--bk-sans); letter-spacing: .04em; box-shadow: var(--bk-shadow); white-space: nowrap; }
+.bank-atlas-back:hover, .bank-atlas-back:focus-visible { border-color: var(--bk-accent); color: var(--bk-accent); }
+@media print { .bank-atlas-back { display: none !important; } }
+`
   return documentHtml(docTitle, body, mathCss, {
     bridge: !printAll,
-    extraCss: BANK_CSS,
+    extraCss: BANK_CSS + atlasCss,
     extraScript: printAll ? '' : BANK_SCRIPT,
+    beforeArticle: atlasBackHtml,
     articleClass: 'pdfdesk-bank',
     articleAttributes: printAll
       ? 'data-bank-root data-view="home" data-galaxy-page="0" data-print="all" data-print-tab="all"'

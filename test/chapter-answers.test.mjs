@@ -284,6 +284,11 @@ try {
     return response
   }
   const getHtml = (harness, query = `?book=${BOOK}&code=${CODE}`) => call(harness.html, { query })
+  const sectionQuery = sectionId => `?book=${BOOK}&code=${CODE}&section=${encodeURIComponent(sectionId)}`
+  const bankDataOf = html => {
+    const match = /<script type="application\/json" id="bank-data">([\s\S]*?)<\/script>/u.exec(html)
+    return match === null ? null : JSON.parse(match[1])
+  }
   const postAnswers = (harness, body) => call(harness.answers, { method: 'POST', body })
   const postRaw = (harness, raw) => call(harness.answers, { method: 'POST', raw })
 
@@ -299,8 +304,12 @@ try {
   const initialBankMeta = parseChapterBankMeta(await readFile(metaPath, 'utf8'))
   const initialHtml = await readFile(htmlPath, 'utf8')
   const initialMetaText = await readFile(metaPath, 'utf8')
-  ok('before the write the page is built from the legacy answers (md + solutions)',
-    first.statusCode === 200 && first.text.includes(LEGACY_MD_BODY) && first.text.includes(LEGACY_SOLUTIONS_BODY)
+  const firstSectionId = initialStored.groups.find(group => group.addresses.includes('thm-exr-1')).sectionId
+  const initialSection = await getHtml(harness, sectionQuery(firstSectionId))
+  ok('before the write the chapter page is only the galaxy overview; its old-bank section is built from the legacy answers (md + solutions)',
+    first.statusCode === 200 && !first.text.includes(LEGACY_MD_BODY) && !first.text.includes('class="tb-question"')
+    && initialSection.statusCode === 200 && initialSection.text.includes('data-bank-root')
+    && initialSection.text.includes(LEGACY_MD_BODY) && initialSection.text.includes(LEGACY_SOLUTIONS_BODY)
     && initialStored !== null && initialStored.answers['thm-exr-1']?.origin === 'md'
     && initialStored.answers['thm-exr-2']?.origin === 'solutions'
     && initialBankMeta !== null,
@@ -435,21 +444,22 @@ try {
   ok('a catalog item whose address is not a current question is dropped', !('thm-exr-99' in stored1.meta))
 
   const html1 = await readFile(htmlPath, 'utf8')
+  const section1 = await getHtml(harness, sectionQuery(firstSectionId))
+  const bank1 = bankDataOf(section1.text)
   const bankMeta1 = parseChapterBankMeta(await readFile(metaPath, 'utf8'))
-  ok('chapter.html + bank.meta.json were rebuilt from the canonical index (new indexHash, light)',
+  ok('chapter.html + bank.meta.json + its generated old-bank section pages were rebuilt from the canonical index (new indexHash, light)',
     bankMeta1 !== null && bankMeta1.indexHash === stored1.hash && bankMeta1.indexHash !== initialBankMeta.indexHash
-    && bankMeta1.theme === 'light' && bankMeta1.htmlHash === sha256(html1),
+    && bankMeta1.theme === 'light' && bankMeta1.htmlHash === sha256(html1)
+    && section1.statusCode === 200 && bank1 !== null && bank1.canonicalSolve === true,
     { bank: bankMeta1, stored: stored1.hash })
-  ok('the rebuilt page carries the canonical answers and no legacy answer for the rewritten questions',
-    articleOf(html1, 'thm-exr-1').includes(CANONICAL_BODY_1)
-    && !articleOf(html1, 'thm-exr-1').includes(LEGACY_MD_BODY)
-    && articleOf(html1, 'thm-exr-2').includes(CANONICAL_BODY_2)
-    && !articleOf(html1, 'thm-exr-2').includes(LEGACY_SOLUTIONS_BODY),
-    { h1: articleOf(html1, 'thm-exr-1').length, h2: articleOf(html1, 'thm-exr-2').length })
-  ok('the rebuilt question carries its short title, summary and tags from the merged meta',
-    articleOf(html1, 'thm-exr-1').includes('第一题规范短标题')
-    && articleOf(html1, 'thm-exr-1').includes('第一题规范摘要')
-    && articleOf(html1, 'thm-exr-1').includes('证明题'))
+  ok('the rebuilt old-bank section carries the canonical answers and no legacy answer for the rewritten questions',
+    section1.text.includes(CANONICAL_BODY_1) && !section1.text.includes(LEGACY_MD_BODY)
+    && section1.text.includes(CANONICAL_BODY_2) && !section1.text.includes(LEGACY_SOLUTIONS_BODY)
+    && !html1.includes(CANONICAL_BODY_1) && bank1 !== null,
+    { bank: bank1 === null ? null : bank1.questions.slice(0, 2).map(item => ({ title: item.title, solved: item.solved })) })
+  ok('the rebuilt old-bank question carries its short title, summary and tags from the merged meta',
+    bank1 !== null && bank1.questions[0].title === '第一题规范短标题'
+    && bank1.questions[0].summary === '第一题规范摘要' && bank1.questions[0].tags.includes('#证明题'))
 
   /* -------------------------------------- a later ensure keeps canonical -- */
   const reEnsured = await quizService.ensure({ library, book: BOOK, code: CODE })
@@ -488,12 +498,14 @@ try {
     && stored3.meta['thm-exr-3']?.shortTitle === '第三题规范短标题',
     metaAfterPartial)
   const html2 = await readFile(htmlPath, 'utf8')
+  const section2 = await getHtml(harness, sectionQuery(firstSectionId))
+  const bank2 = bankDataOf(section2.text)
   const bankMeta2 = parseChapterBankMeta(await readFile(metaPath, 'utf8'))
-  ok('the repeated write rebuilds the light page with the updated short title',
+  ok('the repeated write rebuilds the light overview and old-bank section with the updated short title',
     bankMeta2 !== null && bankMeta2.indexHash === stored3.hash && bankMeta2.theme === 'light'
-    && articleOf(html2, 'thm-exr-1').includes('改后的短标题')
-    && !articleOf(html2, 'thm-exr-1').includes('第一题规范短标题')
-    && articleOf(html2, 'thm-exr-1').includes(CANONICAL_BODY_1))
+    && bankMeta2.htmlHash === sha256(html2) && bank2 !== null
+    && bank2.questions[0].title === '改后的短标题' && bank2.questions[0].title !== '第一题规范短标题'
+    && section2.text.includes(CANONICAL_BODY_1) && !html2.includes(CANONICAL_BODY_1))
 
   /* ----------------------------- a failed HTML rebuild still answers 200 -- */
   const brokenHarness = makeHarness({
@@ -531,10 +543,14 @@ try {
     { status: throwingWrite.statusCode, text: throwingWrite.text.slice(0, 400) })
 
   const afterFailure = await getHtml(harness)
-  ok('the next GET rebuilds the light page from the stored canonical index and shows the new answers',
-    afterFailure.statusCode === 200
-    && articleOf(afterFailure.text, 'thm-exr-1-s2.2').includes(CANONICAL_BODY_3)
-    && articleOf(afterFailure.text, 'thm-exr-2-s2.2').includes(CANONICAL_BODY_4),
+  const secondSectionId = initialStored.groups.find(group => group.addresses.includes('thm-exr-1-s2.2')).sectionId
+  const afterFailureSection = await getHtml(harness, sectionQuery(secondSectionId))
+  ok('the next GET rebuilds the overview and old-bank section from the stored canonical index and shows the new answers',
+    afterFailure.statusCode === 200 && afterFailureSection.statusCode === 200
+    && !afterFailure.text.includes(CANONICAL_BODY_3)
+    && afterFailureSection.text.includes(CANONICAL_BODY_3)
+    && afterFailureSection.text.includes(CANONICAL_BODY_4)
+    && afterFailureSection.text.includes('data-bank-root'),
     { status: afterFailure.statusCode })
 
   const debugIndex = await call(harness.index, { query: `?book=${BOOK}&code=${CODE}` })
@@ -555,8 +571,9 @@ try {
     && await readFile(addressesPath, 'utf8') === legacyAddressesBefore
     && await readFile(solutionsPath, 'utf8') === legacySolutionsBefore,
     { legacy: legacyFilesAfter })
-  ok('only index.json + chapter.html + bank.meta.json live under .pdfdesk/exercises/<book>/<code> (no temp files)',
-    JSON.stringify((await readdir(exercisesDir)).sort()) === '["bank.meta.json","chapter.html","index.json"]'
+  ok('only the canonical index/cache and generated sections live under .pdfdesk/exercises/<book>/<code> (no temp files)',
+    JSON.stringify((await readdir(exercisesDir)).sort()) === '["bank.meta.json","chapter.html","index.json","sections"]'
+    && (await readdir(join(exercisesDir, 'sections'))).every(name => /^section-\d{2}\.html$/u.test(name))
     && await exists(chapterQuizPath(library, BOOK, CODE)),
     await readdir(exercisesDir))
   const finalIndex = await readChapterQuiz({ library, book: BOOK, code: CODE })

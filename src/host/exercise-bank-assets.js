@@ -935,10 +935,15 @@ export const BANK_SCRIPT = String.raw`(function () {
   function postAct(action, question, text) {
     var host = parentWindow();
     if (host === null || question === null) return;
-    host.postMessage({
+    var payload = {
       type: 'pdfdesk:act', action: action, address: question.address,
       text: String(text || ''), link: String(data.pageStem || '')
-    }, '*');
+    };
+    if (data.canonicalSolve === true && action === 'exercise-solve') {
+      payload.exercises = String(data.canonicalExercises || '');
+      payload.group = String(data.groupLabel || '');
+    }
+    host.postMessage(payload, '*');
   }
   function askAiAbout(question) {
     var host = parentWindow();

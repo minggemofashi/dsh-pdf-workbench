@@ -31,7 +31,9 @@ import { join } from 'node:path'
 
 import {
   CHAPTER_BANK_RENDERER_VERSION,
+  chapterExerciseSectionsOf,
   renderChapterExerciseHtml,
+  renderChapterSectionHtml,
 } from './chapter-exercise-bank.js'
 import { chapterQuizDir, chapterQuizHash } from './exercise-quiz.js'
 import { writeTextAtomic } from './exercise-page.js'
@@ -44,6 +46,9 @@ export const CHAPTER_BANK_HTML_NAME = 'chapter.html'
 
 /** File name of the small cache descriptor beside it. */
 export const CHAPTER_BANK_META_NAME = 'bank.meta.json'
+
+/** Subfolder holding one mature old-bank homepage per canonical section. */
+export const CHAPTER_BANK_SECTIONS_DIR = 'sections'
 
 /** A plain object record (never null and never an array). */
 function isRecord(value) {
@@ -71,7 +76,7 @@ function messageOf(error) {
  * @param {object | string} library - the active library (or its root).
  * @param {string} book - catalog book id.
  * @param {string} code - canonical chapter code.
- * @returns {{ dir: string, html: string, meta: string } | null} the paths, or null for an unusable segment.
+ * @returns {{ dir: string, html: string, meta: string, sections: string } | null} the paths, or null for an unusable segment.
  */
 export function chapterExercisePaths(library, book, code) {
   const dir = chapterQuizDir(library, book, code)
@@ -80,6 +85,7 @@ export function chapterExercisePaths(library, book, code) {
     dir,
     html: join(dir, CHAPTER_BANK_HTML_NAME),
     meta: join(dir, CHAPTER_BANK_META_NAME),
+    sections: join(dir, CHAPTER_BANK_SECTIONS_DIR),
   }
 }
 
@@ -138,12 +144,13 @@ export function parseChapterBankMeta(text) {
 
 /**
  * Build the chapter HTML service.
- * @param {{ render?: Function, rendererVersion?: number, warn?: (message: string) => void, now?: () => string }} [options] - injectable renderer/version for tests, a logger and a clock.
+ * @param {{ render?: Function, renderSection?: Function, rendererVersion?: number, warn?: (message: string) => void, now?: () => string }} [options] - injectable renderers/version for tests, a logger and a clock.
  * @returns {{ ensure: (input: object) => Promise<object>, idle: () => Promise<void> }} the service (`ensure` never rejects).
  */
 export function createChapterExerciseService(options = {}) {
   const config = isRecord(options) ? options : {}
   const render = typeof config.render === 'function' ? config.render : renderChapterExerciseHtml
+  const renderSection = typeof config.renderSection === 'function' ? config.renderSection : renderChapterSectionHtml
   const requestedRenderer = Number(config.rendererVersion)
   const renderer = Number.isInteger(requestedRenderer) && requestedRenderer >= 1
     ? requestedRenderer
@@ -213,6 +220,11 @@ export function createChapterExerciseService(options = {}) {
     const bookTitle = trimOf(value.bookTitle)
     const chapterTitle = trimOf(value.chapterTitle)
     const renderKey = chapterExerciseRenderKey({ renderer, indexHash, theme, bookTitle, chapterTitle, book, code })
+    const sectionTargets = chapterExerciseSectionsOf(index).map(target => ({
+      ...target,
+      path: join(paths.sections, target.fileName),
+    }))
+    const sectionRefs = () => sectionTargets.map(target => ({ sectionId: target.sectionId, path: target.path }))
 
     return withLock(`${book}\u0000${code}`, async () => {
       try {
@@ -225,6 +237,9 @@ export function createChapterExerciseService(options = {}) {
           && cachedMeta.renderKey === renderKey) {
           const cachedHtml = await readFile(paths.html, 'utf8').catch(() => null)
           if (typeof cachedHtml === 'string' && sha256(cachedHtml) === cachedMeta.htmlHash) {
+            const cachedSections = await Promise.all(sectionTargets.map(target =>
+              readFile(target.path, 'utf8').then(text => typeof text === 'string' && text !== '').catch(() => false)))
+            if (cachedSections.every(Boolean)) {
             return {
               ok: true,
               html: cachedHtml,
@@ -234,7 +249,9 @@ export function createChapterExerciseService(options = {}) {
               renderer,
               indexHash,
               theme,
+              sections: sectionRefs(),
               written: false,
+            }
             }
           }
         }
@@ -249,6 +266,21 @@ export function createChapterExerciseService(options = {}) {
         })
         if (typeof html !== 'string' || html.trim() === '') throw new Error('renderer returned no HTML')
         const htmlHash = sha256(html)
+        await mkdir(paths.sections, { recursive: true })
+        const sectionHtml = []
+        for (const target of sectionTargets) {
+          const rendered = await renderSection(index, target.sectionId, {
+            bookTitle,
+            chapterTitle,
+            book,
+            code,
+            theme,
+            assetDir: typeof value.assetDir === 'string' ? value.assetDir : '',
+            inlineFonts: value.inlineFonts !== false,
+          })
+          if (typeof rendered !== 'string' || rendered.trim() === '') throw new Error(`section renderer returned no HTML: ${target.sectionId}`)
+          sectionHtml.push(rendered)
+        }
         const meta = {
           format: CHAPTER_BANK_META_FORMAT,
           renderer,
@@ -262,6 +294,9 @@ export function createChapterExerciseService(options = {}) {
         // descriptor pointing at a different index/hash, so the pair cannot be
         // mistaken for a valid cache entry.
         await writeTextAtomic(paths.html, html)
+        for (let at = 0; at < sectionTargets.length; at += 1) {
+          await writeTextAtomic(sectionTargets[at].path, sectionHtml[at])
+        }
         await writeTextAtomic(paths.meta, `${JSON.stringify(meta, null, 2)}\n`)
         return {
           ok: true,
@@ -272,6 +307,7 @@ export function createChapterExerciseService(options = {}) {
           renderer,
           indexHash,
           theme,
+          sections: sectionRefs(),
           written: true,
         }
       } catch (error) {
