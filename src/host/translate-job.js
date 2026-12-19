@@ -69,7 +69,7 @@ function capture(script, args, env) {
 }
 
 /** Body font class for the chapter's own point size. */
-function fontClassOf(fontPt) {
+export function fontClassOf(fontPt) {
   if (fontPt >= 12.5) return '12pt'
   if (fontPt >= 11.2) return '11pt'
   if (fontPt >= 10) return '10pt'

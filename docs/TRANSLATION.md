@@ -28,7 +28,7 @@
 
 两份共享同一份块翻译结果，**不重复调用 API**。
 
-`_translated.pdf` 也可以从缓存的逐页译文重渲（`POST /pdfdesk/rebuild-translated`，v0.49.4）：打开双语/叠加时自动检查，缓存目录里的 `.render-version` 与插件版本一致就跳过，因此改渲染器不用重新付费翻译。
+`_translated.pdf` 也可以从缓存的逐页译文重渲（`POST /pdfdesk/rebuild-translated`，v0.49.4）：打开双语/叠加时自动检查，缓存目录里的 `.render-version` 与插件版本、引擎和渲染修订号（`TRANSLATED_RENDER_REVISION`）一致就跳过；重排沿用翻译任务的原书字号类（`MATH_DESK_FONTSIZE`），因此改渲染器不用重新付费翻译。
 
 ### 2.3 叠加层排版规则（v0.49.3 起为实现口径）
 - 块顶部对齐到原 bbox 顶部，`x` 先做同排避让：与同一行的左邻块 x 重叠时右移；

@@ -2108,8 +2108,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 验证：pdf-text-select 18/18、	heme-scope 17 checks、client-build 16；client.js 3094.8 KB；全仓 218/218 通过。
 - 未覆盖：需用户刷新 DSH 后手测。
 
-## 2026-12-19 待修 · Serre c09 翻译 Typst 空底数上标（交接见 GENERAL-CHAT-HANDOFF §28）
+## T-20261219-03 · Serre c09 译文公式恢复排版、页数回到 6 页、叠加 layout 补齐（待用户验收）
 
-- 现象：翻译 PDF 公式全部退回原始 LaTeX、6 页变 9 页；page-004/005 无 layout，界面说 2 页没按块翻译。
-- 已定位：tools/latex_to_typst.py 把 `{}^{s}` 转成 `""^(s)` 导致 Typst `unexpected hat`；同因导致全章 279 公式回退与两页 overlay layout 失败。
-- 下一步：修空底数上下标转换并补测试→重建 c09 translated/overlay 核验 6 页/公式渲染/6 页 layout 全有→全仓测试→仅本地提交。详见 GENERAL-CHAT-HANDOFF §28。
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-03；仅本地提交，未 push、未升版、未发布。
+- 用户可感知：Serre c09 的 `_translated.pdf` 与 `_overlay.pdf` 已用逐页译文缓存重排（零模型调用），两份都是 **6 页** 与原文相等，第 7 页不再被页数相等约束挡住；translated warn 0 字节（此前 815 字节、279 处公式退回原始 LaTeX），`{}^sH` 等公式正常排版；`page-004/005.layout.json` 生成，6 页 layout 齐全、块数一致、无 overflow。
+- 根因（两个）：① `tools/latex_to_typst.py` `Converter.parse_sequence` 空底数保护只看「前面是否出现过非空片段」，`R({}^sH)` 因此输出 `R(^(s) H)` → Typst `unexpected hat`（`""^(s)` 本身合法，是交接 §28 的误判）；改为只看紧邻 `out[-1]`，空组/空锚前补 `""`。② `src/host/routes/translation.js` 的 `rebuild-translated` 漏传 `MATH_DESK_FONTSIZE`，用默认 11pt 覆盖了翻译任务的 9pt（源文 9.786pt），修好转换器仍 7 页；`translate-job.js` 导出 `fontClassOf` 复用，路由读 `pdf_fontsize.py` 后传字号 → 6 页。renderTag 追加 `TRANSLATED_RENDER_REVISION='r2'`。
+- 入口：`tools/latex_to_typst.py`；`src/host/translate-job.js`（export fontClassOf）；`src/host/routes/translation.js`（TRANSLATED_RENDER_REVISION、rebuild-translated）；新增 `test/latex-to-typst.test.mjs` 22 checks（无 Python/Typst 时 SKIP 执行项）；`docs/TRANSLATION.md` 缓存说明。
+- 验证：`node test/latex-to-typst.test.mjs` 22/22；全仓 `test/*.test.mjs` **219/219**；`check-routes`/`arch-snapshot` 无 diff（routes=146 zh=en=1823 localStorage=53 endpoints=124）；`node --check` 两 Host 文件、`py_compile` exit 0；临时路由集成 `rebuild-route-test.mjs` 9/9（旧标记触发重排、输出 10pt、warn 空、写 r2、二次 skipped）；真实 c09 重排 translated/overlay 均 6 页、warn 0、layout 1–6 全有且 overflow/scale 正常，已转图人工看 translated p3/p4/p5 与 overlay p4/p5；`translate-job-typst-test`、`translate-ai-route-test`、`typeset-route-test` exit 0；`translation-cache-test` exit 1 仅既有陈旧断言（期望 `chapterCacheDir(` 5 次，HEAD 本身就是 6 次，与本单元无关）。
+- 未覆盖：真实 DSH 窗口未手测；Host 重载前实际缓存 `.render-version` 故意保留旧值 `2.1.0-typst`，让运行中的旧路由跳过、不把已修好的 6 页覆盖回 7 页；重载后首次打开会按 `r2` 自动重排一次并写新标记（其它旧标记章节首次打开也会重排一次，不调模型；LaTeX 引擎多一次编译）。其余章节未逐个验证，翻译质量/速度未改提示词或调用量。

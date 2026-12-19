@@ -319,12 +319,15 @@ class Converter:
             if ch in "^_":
                 self.i += 1
                 arg = self.parse_script_argument()
-                # Typst's ^ / _ must hang on an atom. A formula may start with a
-                # script (books set footnote markers as $^{1)}$), and a group may
-                # start with one too; Typst then fails the whole chapter with
-                # "unexpected hat". An empty string is the empty atom that keeps
-                # the script legal and prints exactly the script.
-                if not any(piece.strip() for piece in out):
+                # Typst's ^ / _ must hang on the preceding atom. A formula may
+                # start with a script (books set footnote markers as $^{1)}$),
+                # and an empty group is a valid base too (${}^sH$, $R({}^sH)$);
+                # without an atom Typst fails the whole chapter with
+                # "unexpected hat". Only the piece right before the script can
+                # be its base: when it is an empty group (or there is nothing
+                # yet), insert an empty string as the empty atom that keeps the
+                # script legal and prints exactly the script.
+                if not out or not out[-1].strip():
                     out.append('""')
                 out.append(ch + "(" + arg + ")")
                 continue

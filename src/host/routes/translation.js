@@ -20,7 +20,7 @@ import { ocrTranslationBlocks } from '../ocr-translation-source.js'
 import { loadOcrDurable, ocrAllowFor, readOcrAllow } from '../ocr.js'
 import { renderMarkdown } from '../render.js'
 import { translatePage } from '../translate.js'
-import { startChapterJob } from '../translate-job.js'
+import { fontClassOf, startChapterJob } from '../translate-job.js'
 import { chapterCacheDir, legacyTranslationRoot, translationRoot } from '../translation-cache.js'
 import { PREFIX } from '../contracts.js'
 import { imageBytesOf } from './covers.js'
@@ -33,6 +33,15 @@ import { bodyRecord } from './shared.js'
  * bitmap, so a cleanup must leave them in place too.
  */
 const KEPT_PAGE_CACHE = /^(?:page-\d+\.(?:md|blocks\.json|layout\.json)|translation-target\.json)$/
+
+/**
+ * Bump when the translated-PDF renderer changes the shape of its output.
+ * `.render-version` records it, so a cache from an older renderer is re-rendered
+ * once (from the paid page cache, no model call) instead of being kept stale.
+ * r2: the rebuild honours the chapter's body font size and the converter fix
+ * for empty-base scripts; r1 markers only named the plugin version and engine.
+ */
+const TRANSLATED_RENDER_REVISION = 'r2'
 
 /**
  * OCR pages a chapter's translation may use: only when the sidecar passed the
@@ -551,7 +560,7 @@ export function createTranslationRoutes(context) {
           const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'translated')
           // Re-render only when the renderer (or its engine) changed: the marker
           // keeps re-opening bilingual mode from spending seconds in a compiler.
-          const renderTag = `${PLUGIN_VERSION}-${typeof options.overlayName === 'string' && options.overlayName.includes('typst') ? 'typst' : 'latex'}`
+          const renderTag = `${PLUGIN_VERSION}-${typeof options.overlayName === 'string' && options.overlayName.includes('typst') ? 'typst' : 'latex'}-${TRANSLATED_RENDER_REVISION}`
           const marker = join(cacheDir, '.render-version')
           let rendered = ''
           try {
@@ -575,6 +584,18 @@ export function createTranslationRoutes(context) {
           } catch {
             paper = ''
           }
+          // The reading PDF must keep the chapter's own body size, exactly as
+          // the translation job renders it (`translate-job.js`). Without this a
+          // rebuild silently fell back to the 11pt default and grew the chapter
+          // (Serre c09: 6 pages -> 9/7), so later pages could not be paired
+          // with the source.
+          let fontClass = ''
+          try {
+            const fontPt = Number(JSON.parse(await toolOutput(join(config.toolsDir, 'pdf_fontsize.py'), [source]))) || 0
+            fontClass = fontClassOf(fontPt)
+          } catch {
+            fontClass = ''
+          }
           const draft = join(cacheDir, `.render-${renderTag}.md`)
           await writeFile(draft, chunks.join('\n\n\\newpage\n\n'), 'utf8')
           try {
@@ -587,6 +608,7 @@ export function createTranslationRoutes(context) {
                 // No generated heading: the pages carry the book's own one.
                 MATH_DESK_NO_TITLE: '1',
                 ...(paper === '' ? {} : { MATH_DESK_PAPER: paper }),
+                ...(fontClass === '' ? {} : { MATH_DESK_FONTSIZE: fontClass }),
               }
             )
           } finally {

@@ -410,3 +410,35 @@
 - 验证：`pdf-text-select.test.mjs` 18/18；`theme-scope.test.mjs` 17 checks；`client-build.test.mjs` 16；`npm run build:client` 重建 3094.8 KB；全仓 `test/*.test.mjs` 218/218 通过；`arch-snapshot` 通过。仅本地提交，未 push/未发布。
 - 风险：未在真实 DSH 窗口重新手测按钮点击和再次拖选（用户将手测）；OCR 回退面板为页级文本面板，不在原版面坐标。用户需刷新/重开 DSH 生效。
 - 给 CHANGELOG 的草稿：PDF 选字后的「复制原文 / 引用到聊天」按钮现在能正常点击，拖选不会再把整页内容一起带进来。
+
+
+## T-20261219-03 · Serre c09 译文公式恢复排版、页数回到 6 页、叠加 layout 补齐
+
+- 状态：**已完成（待用户验收）**；仅本地提交，未 push、未升版、未发布。
+- 用户可感知：Serre 表示论 c09 的 `_translated.pdf` 与 `_overlay.pdf` 已用逐页译文缓存重排（**没有调用翻译模型**）：两份都是 **6 页**，与原文页数相等，第 7 页不再被「原/译页数必须相等」挡住。译文 PDF 不再出现「原始 LaTeX 照排」：warn 从 815 字节变为 0 字节，279 处公式按 Typst 数学排版，包括 `${}^sH=sHs^{-1}$` 这种左肩标。第 4、5 页的 `page-004.layout.json` / `page-005.layout.json` 已生成，叠加层 6 页全有 layout，块数与 blocks.json 一致、无 overflow。其它被旧渲染标记占着的已翻译章节，在 Host 重载新代码后首次打开双语/叠加会从已付费的逐页缓存自动重排一次（新的 `.render-version` 修订号 `r2`），之后按新标记跳过。
+- 根因（两个独立问题叠加）：
+  1. `tools/latex_to_typst.py` 的 `Converter.parse_sequence` 对 `^`/`_` 的空底数保护用了 `if not any(piece.strip() for piece in out)`——只要前面出现过**任何**非空片段就不补空原子。`{}^sH` 在公式开头时侥幸通过（输出 `""^(s) H`，经 Typst 0.15.1 实际编译确认合法），但在 `R({}^sH)` 里 `out` 已有 `R`、`(`，空组 `{}` 产出空串后 `^` 直接挂在 `(` 后面，生成 **`R(^(s) H)`**，Typst 报 `error: unexpected hat`（全章 doc.typ 253:100）。首次编译失败 → 去强调纯文本仍失败 → 全章 279 处公式退回原始 LaTeX 照排；overlay 第 4、5 页同因失败并回退整页重排（`tr-mxtthre1.json` 记录 `overlayReflowPages:[4,5]`、`page-004/005.layout.json` 缺失）。**交接 §28 猜测的 `""^(s)` 本身并不非法**；已用 Typst 0.15.1 直接编译 `$""^(s) H = s H s^(- 1)$` 退出码 0，并用负对照确认 `$R(^(s) H)$` 才报 `unexpected hat`。修复：改为检查紧挨在脚本前面那一段 `if not out or not out[-1].strip(): out.append('""')`；`\chi-{}^s\chi` 也由挂在减号上的 `-^(s)` 变为 `- ""^(s)`（语义更接近 LaTeX 的 `-{}^s\chi`）。
+  2. `POST /pdfdesk/rebuild-translated`（`src/host/routes/translation.js`）重排时只传 `MATH_DESK_NO_TITLE` / `MATH_DESK_PAPER`，漏传了翻译任务（`src/host/translate-job.js`）渲染时用的 `MATH_DESK_FONTSIZE`。翻译任务按原书正文 9.7857pt 取 `9pt` 类；客户端打开双语时会自动调用 rebuild-translated，路由用默认 11pt 重排并覆盖了任务产物——所以即使只修转换器，重排后仍是 **7 页**（page-004 末尾两行溢出到第 5 页，随后整体错位）。修复：`fontClassOf` 从 `src/host/translate-job.js` 导出，路由读 `pdf_fontsize.py` 并传 `MATH_DESK_FONTSIZE`（与任务同一映射），重排后回到 **6 页**。
+  - 为让旧的 `2.1.0-typst` 缓存标记失效，`renderTag` 追加修订号：`${PLUGIN_VERSION}-${engine}-${TRANSLATED_RENDER_REVISION}`（当前 `2.1.0-typst-r2` / `2.1.0-latex-r2`），相关草稿文件名同键。实际书库缓存的 `.render-version` **暂保留旧值 `2.1.0-typst`**：若正在运行的 Host 还没重载新路由，旧代码看到旧标记会跳过，不会把已修好的 6 页译文用 11pt 覆盖回 7 页；Host 重载后新代码会按 `r2` 与新字号自动重排一次并写新标记。本轮手动重排的产物已等于新代码预期产物（9pt、无警告、6 页）。
+- 入口：
+  - `tools/latex_to_typst.py` `Converter.parse_sequence`（空底数脚本保护条件）。
+  - `src/host/translate-job.js` `fontClassOf`（改为 `export`，逻辑不变）。
+  - `src/host/routes/translation.js` `TRANSLATED_RENDER_REVISION = 'r2'`、`rebuild-translated` 处理器的 renderTag、`pdf_fontsize.py` / `MATH_DESK_FONTSIZE`。
+  - `test/latex-to-typst.test.mjs`（新增，22 checks：静态守卫、真实 Python 转换 10 例、fontClassOf 映射、Typst 编译正/负对照；没有 Python / Typst 的机器会明确 SKIP 执行项，静态项仍通过，退出码 0）。
+  - `docs/TRANSLATION.md` 缓存说明同步「版本 + 引擎 + 渲染修订号」与字号类。
+  - 验证产物（书库 `_产出`，不进 git）：`Serre表示论_c09_第九章_ArtinsTheorem_p075-080_translated.pdf`（6 页，245,807 bytes，SHA-256 `194B090602241891DCBF6C153148CBAC54BE7CA127E48C42BD709207B5CBB5CD`）、同名 `.warn`（0 字节）、`..._overlay.pdf`（6 页，483,381 bytes，SHA-256 `3A2220ADEE5E67A417765FD30FC7DC870B5A28BEB2EE88C66F6043EACC730AA7`）、缓存 `page-001..006.layout.json`。重排前备份在 `.dsh-scratch/typst-fix-serre/backup-before/`（不进 git）。
+- 契约：无新路由、新 locale 键、新存储、新 schema、无 `package.json` 改动、无客户端改动（`client.js` 未重建，3,169,053 bytes / SHA-256 `69B7EA298E6B97179D7DDC0E7ACDB920C1EC7975DB73F31F10F869DB0C68F9B7`）。`.render-version` 缓存标记值格式增加渲染修订后缀（cache-only，不属用户数据）；`fontClassOf` 增加内部导出（package exports 未动）。arch snapshot 不变：`routes=146/source=modules/prefix=3/zh=en=1823/localStorage=53/endpoints=124`。
+- 验证：
+  - `node test/latex-to-typst.test.mjs` → exit 0，22 checks（含 Python 真实转换与 Typst 编译）；负对照 `R(^(s) H)` 确实被 Typst 以 `unexpected hat` 拒绝。
+  - 全仓 `test/*.test.mjs` → **219/219 文件 exit 0**（旧 218 + 新 1；逐文件运行汇总 TOTAL files=219 failed=0）。
+  - `node scripts/check-routes.mjs` exit 0；`node scripts/arch-snapshot.mjs` exit 0 无 diff；`node --check src/host/routes/translation.js`、`node --check src/host/translate-job.js` exit 0；`python -m py_compile tools/latex_to_typst.py` exit 0。
+  - 临时真实路由集成测试 `.dsh-scratch/typst-fix-serre/rebuild-route-test.mjs`（`danger-full-access` 起 Python 子进程）→ **9 checks, 0 failures**：旧 r1 标记不跳过 → 重排 200；输出 PDF 正文字号中位约 10pt（不是默认 11pt）；warn 为空（未退回 LaTeX）；标记写为 `2.1.0-typst-r2`；第二次调用 skipped=true；夹具 1 页。
+  - 真实 c09 重排（书库缓存 → 书库 `_产出`，零模型调用）：translated 6 页 439.4×666.2，warn 0 字节（之前 815 字节、279 处公式照排）；overlay 6 页；layout 1–6 全部存在，块数 10/21/20/18/20/12 与 blocks.json 一致，6 页 `overflow>0` 全为 0、`scale<1` 全为 0。转图人工查看 translated p3/p4/p5 与 overlay p4/p5：`{}^sH=sHs^{-1}`、`{}^s\chi`、`R({}^sH)` 等按公式排版，第 4 页在 9pt 下完整落在单页，p5 的总和/分段公式正常；overlay p4 全 18 块、p5 全 20 块都在，无缺页无整页重排。
+  - 临时既有测试：`translate-job-typst-test.mjs` exit 0（TRANSLATE JOB OK）；`translate-ai-route-test.mjs` exit 0（TRANSLATE AI ROUTE OK）；`typeset-route-test.mjs` exit 0。`translation-cache-test.mjs` exit 1 仅卡在既有陈旧断言「五个缓存读写点用新助手」（它期望 routes 源码里 `chapterCacheDir(` 出现 5 次，实际 `HEAD` 已是 6 次，本改动前后都是 6 次，与本单元无关）。`host-test.mjs` 本轮未跑。
+- 风险／未覆盖：
+  1. **真实 DSH 窗口未手测**；Host 需重载新路由代码。重载前打开 c09 因标记仍是旧值旧路由会跳过重排，看到的是已修好的磁盘产物；重载后首次打开会用新逻辑重排一次并写 r2 标记。
+  2. 其它旧标记的已翻译章节在 Host 重载后首次打开双语/叠加会各自动重排一次（typst 与 latex 引擎均如此；只用逐页缓存，不再调翻译模型；latex 引擎会多花一次 XeLaTeX 编译时间）；从未打开双语的旧缓存保持原样直到打开。
+  3. 只对 Serre c09 做了真实产物重排与转图人工查看；其余章节未逐个验证。PDF 中已有的小瑕疵（个别标题在 overlay 中换行、`#box` 行内公式两端略宽的间距）不在本单元范围，未改。
+  4. 新增测试在无 Python 的机器上只跑 9 条静态检查并 SKIP 执行项；Typst 不在时再 SKIP 编译项。本机 Python 3.10.8 与 Typst 0.15.1 下 22 条全过。
+  5. 翻译慢/良品率还受模型与提示词影响，本轮未改提示词或模型调用量。仅本地提交，未 push/未升版/未发布。
+- 给 CHANGELOG 的草稿：修复了部分译本公式全部退回 LaTeX 原码、页数变多以及叠加层缺页的问题：这类译本现在会按公式正确排版、页数与原文一致，叠加译文逐块贴合原页；已缓存的译本第一次打开时会自动重排一次，不会重新请求翻译。
