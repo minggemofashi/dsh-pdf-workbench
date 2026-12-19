@@ -3423,29 +3423,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 onClick: nextPage,
               }, '›')
             ),
-            h(IndexDrawer, {
-              bookId: reader.bookId,
-              code: reader.code,
-              page: reader.page,
-              // The catalog's printed range for this chapter (`11-17`); the
-              // menu pairs its page with the book's own page when it is known.
-              pages: props.chapterPages,
-              origin: 'reader',
-              // A produced PDF has its own pagination; the chapter source's
-              // page numbers would name the wrong section there. Until the PDF
-              // is ready its page count is unknown, and the page box's writer
-              // would clamp a jump to page 1.
-              enabled: reader.name === '' && reader.phase === 'ready',
-              // A search result names only a page. TOC rows also carry their
-              // row id/title; the drawer reports the target uniformly.
-              onJump: target => {
-                if (typeof props.onAddress === 'function') {
-                  props.onAddress({ page: target.page, title: target.title ?? '' })
-                  return
-                }
-                props.onPage(target.page)
-              },
-            }),
             // 2026-12-14: the two note entries left this row for the tool row
             // below, beside 聊天 (`md-reader-section[data-label="笔记"]`). This
             // row holds paging, the 定理/定义 chip and zoom and never wraps; the
@@ -3697,7 +3674,32 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               disabled: redoAvailable <= 0,
               title: format('redoHint'), 'aria-label': format('redo'),
               onClick: redoEither,
-            }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3'))
+            }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
+            // The index SVG trigger lives in the annotation group (主栏), next
+            // to the marking tools, instead of taking room in the top bar.
+            h(IndexDrawer, {
+              bookId: reader.bookId,
+              code: reader.code,
+              page: reader.page,
+              // The catalog's printed range for this chapter (`11-17`); the
+              // menu pairs its page with the book's own page when it is known.
+              pages: props.chapterPages,
+              origin: 'reader',
+              // A produced PDF has its own pagination; the chapter source's
+              // page numbers would name the wrong section there. Until the PDF
+              // is ready its page count is unknown, and the page box's writer
+              // would clamp a jump to page 1.
+              enabled: reader.name === '' && reader.phase === 'ready',
+              // A search result names only a page. TOC rows also carry their
+              // row id/title; the drawer reports the target uniformly.
+              onJump: target => {
+                if (typeof props.onAddress === 'function') {
+                  props.onAddress({ page: target.page, title: target.title ?? '' })
+                  return
+                }
+                props.onPage(target.page)
+              },
+            })
           )),
           typeof props.onStartChat === 'function'
             ? h('div', { className: 'md-reader-section', 'data-label': format('chatTabLabel') },

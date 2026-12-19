@@ -1655,11 +1655,12 @@ ok('a split bar stacks its top and marking rows, with the notes in the marking r
   && (sideText.match(/className: 'md-side-row md-side-row-annot'/gu) ?? []).length === 1
   && !sideText.includes('md-side-row-notes')
   && !sideText.includes('md-side-notes-zone'), true)
-ok('the top row keeps paging, five boxes, the shared index entry and the menu tail, with no inline jump',
+ok('the top row keeps paging, five boxes and the menu tail; the shared index entry moved to the marking row, with no inline jump',
   topRowText.includes("className: 'md-side-pager'")
   && !topRowText.includes("className: 'md-question-jump'")
   && !topRowText.includes('h(AddressChip,')
-  && topRowText.includes('indexEntry,')
+  && !topRowText.includes('indexEntry,')
+  && annotRowText.includes('indexEntry,')
   && sideText.includes('h(IndexDrawer, {')
   && topRowText.includes("className: 'md-side-gap'")
   && !topRowText.includes("title: format('sideHideToolbar')")

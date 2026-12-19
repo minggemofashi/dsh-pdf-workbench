@@ -3382,7 +3382,7 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
    reader and every split pane. Only existing --pdf-* tokens; the PDF stage is
    never resized by the drawer. */
 .md-index-wrap { display: inline-flex; align-items: center; flex: 0 0 auto; }
-.md-reader .md-reader-bar .md-index-trigger,
+.md-reader .md-reader-drawbar .md-index-trigger,
 .md-side .md-index-trigger {
   box-sizing: border-box; width: 32px; min-width: 32px; height: 32px; min-height: 32px;
   padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;

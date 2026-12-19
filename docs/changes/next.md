@@ -473,3 +473,22 @@
   3. 真实 DSH 窗口未手测；r3 是缓存修订号，旧章节首次打开可能会重排一次（不调模型，拉丁/西里尔等非中文标题判定不受影响）。
   4. 只对 Serre c09 做了真实产物转图人工查看；其他章节未逐个验证。仅本地提交，未 push/未升版/未发布。
 - 给 CHANGELOG 的草稿：双语对照和覆盖翻译里的章节标题现在会像框选翻译一样加粗分级，长文章的结构一眼能看出来；框选翻译的拖框也做了加固，避免浏览器把拖拽当成原生拖选，并让翻页/拖动后的每一页都能连续拖出多个取词框。
+
+
+## T-20261219-05 · 索引 SVG 按钮移入「标注」工具条（主栏、分栏/右栏预览都改）
+
+- 状态：**已完成并本地提交（待用户验收）**；未 push、未升版、未发布。
+- 用户可感知：主栏阅读器顶栏（页码/缩放那一排）里原来的索引 SVG 按钮不再出现在顶栏，移到展开的工具条里的「标注」分组末尾，排在撤销/重做图标之后；右栏预览与分栏 PDF 面板的同一索引 SVG 按钮也从会折叠的顶栏行移到了下方「标注」标注工具行，排在疑问工具之后、笔记入口之前。按钮的图标、`aria-label`（索引）、`aria-expanded`、打开目录/书签/搜索、Ctrl/Cmd+F、点击跳转的行为都不变。
+- 入口：
+  - `src/client/features/reader/reader.js`：把 `h(IndexDrawer, { … origin: 'reader' … })` 从 `.md-reader-bar` 的页码下一项位置移到 `readerSectionAnnot` 的 `.md-reader-drawbar` 中、重做（redo）图标之后。
+  - `src/client/features/reader/side.js`：顶行 `md-side-row-top` 去掉 `indexEntry,`，改放到 `.md-side-row-annot` 的 `md-side-section[data-label=标注]` 内、疑问工具之后、`notesRow` 之前（分栏的两个 PDF 面板与右栏预览共用 `SidePdfView`，因此一并生效）。
+  - `src/client/app/theme.js`：索引触发器尺寸/颜色规则从 `.md-reader .md-reader-bar .md-index-trigger` 改到 `.md-reader .md-reader-drawbar .md-index-trigger`（右栏的 `.md-side .md-index-trigger` 不变）。
+  - 测试：`test/index-drawer.test.mjs` 新增两条位置断言（主栏 in drawbar & not topbar；分栏/右栏 indexEntry 在 annot row 之后），共 16/16；`test/workspace-split.test.mjs` 把旧的「顶行含 indexEntry」断言改为「顶行不再含 indexEntry、标注行含 indexEntry」，360 checks 仍过。
+  - 重建：`client.js` 3,170,006 bytes / 3,095.7 KB，SHA-256 `DB3A08D580D783F785FDF409D557044F4C209F44B138AB3BF44F4D5427608019`；`build-host-ui` 无 diff。
+- 契约：无新路由、locale 键、存储键、schema、`package.json` 改动；仅调整现有组件的摆放位置与对应 CSS 选择器。arch snapshot 不变：`routes=146/source=modules/prefix=3/zh=en=1823/localStorage=53/endpoints=124`。
+- 验证：
+  - 全仓 `test/*.test.mjs` → **221/221 文件 exit 0**；`test/index-drawer.test.mjs` 16/16；`test/workspace-split.test.mjs` 360 checks；`node --check` reader.js/side.js/client.js exit 0；`check-routes`、`arch-snapshot` exit 0。
+  - 无头真实 `ReaderView` 夹具（`.dsh-scratch/mask-bug/verify-mask.mjs`，真实 c09 + mock Host JSON，真实 DOM 点击 `.md-tools-toggle` 展开工具条）：`.md-index-trigger` 的 `closest('.md-reader-drawbar')` 为真、`closest('.md-reader-bar')` 为假、顶栏 `.md-reader-bar .md-index-trigger` 不存在；展开后触发器 32×32、位置 x=1399/y=72，位于 `drawbar`（x=1104/y=72/w=327/h=32）之内，label=索引、含 `<svg>`；截图 `shots/01b-tools-open.png` 已人工查看：标注组末尾可见索引图标，顶栏页码/缩放区域不再有它、无重叠裁切。
+  - 分栏/右栏位置由 `index-drawer.test.mjs`/`workspace-split.test.mjs` 静态断言 + 同一 `SidePdfView` 组件覆盖（未单独做右栏浏览器截图）。
+- 风险／未覆盖：真实 DSH 窗口未手测（需刷新/重启加载新 client）；右栏/分栏的按钮位于 `md-side-section[data-label=标注]` 内，其 32px 方框沿用既有 `.md-side .md-index-trigger` 规则，未单独做窄栏截图验证换行。抽屉门户仍通过 `triggerRef.current.closest('.md-reader, .md-side')` 找根节点，移动后触发器的祖先仍是同一根，Ctrl/Cmd+F 与门户定位不变。仅本地提交，未 push/未升版/未发布。
+- 给 CHANGELOG 的草稿：索引图标从阅读顶栏挪进了「标注」工具组里，主栏、分栏和右栏预览保持一致；打开目录/书签/搜索的用法不变。

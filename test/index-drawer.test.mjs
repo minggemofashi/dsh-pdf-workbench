@@ -57,6 +57,20 @@ const locale = readFileSync(new URL('../src/client/shared/locale.js', import.met
 ok('main reader and split pane both mount the same IndexDrawer and no old AddressChip',
   reader.includes('h(IndexDrawer, {') && !reader.includes('h(AddressChip, {')
   && side.includes('h(IndexDrawer, {') && !side.includes('h(AddressChip, {'))
+ok('the main reader index SVG trigger sits inside the annotation drawbar, not in the top bar', (() => {
+  const drawbar = reader.indexOf("className: 'md-reader-drawbar'")
+  const index = reader.indexOf('h(IndexDrawer, {')
+  const nextSection = reader.indexOf("format('chatTabLabel')", drawbar)
+  return drawbar >= 0 && index > drawbar && nextSection > drawbar && index < nextSection
+    && /\.md-reader \.md-reader-drawbar \.md-index-trigger/u.test(theme)
+    && !theme.includes('.md-reader .md-reader-bar .md-index-trigger')
+})())
+ok('the split pane / right preview index SVG trigger sits inside the annotation section, not the top row', (() => {
+  const top = side.indexOf("className: 'md-side-row md-side-row-top'")
+  const annot = side.indexOf("className: 'md-side-row md-side-row-annot'")
+  const index = side.indexOf('indexEntry,', top)
+  return top >= 0 && annot > top && index > annot
+})())
 ok('the old bookmark toolbar button and centered BookmarkDialog mount are retired',
   !reader.includes('format(\'bookmarksToggle\')') && !dialogs.includes('h(BookmarkDialog, {'))
 ok('directory single click selects/toggles while double click and Enter jump, and jumps keep the drawer open',

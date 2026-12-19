@@ -2931,7 +2931,6 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             // and address chip used to unfold here and wrapped a narrow pane's
             // top row, so each is a title box now (boss 2026-12-11 15:2x).
             groupBox('question'),
-            indexEntry,
             groupBox('readerSectionRead'),
             groupBox('readerSectionTranslate'),
             groupBox('undo'),
@@ -3030,6 +3029,9 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
                 'aria-label': format('questionTool'),
                 onClick: () => toggleTool('question'),
               }, annotIcon('M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01')),
+              // The index SVG trigger sits in the annotation group (split pane
+              // and right preview alike), not in the folding top row.
+              indexEntry,
               // Boss 2026-12-11 17:5x: the notes entries belong to this same
               // section, after the marking tools; a second section read as a
               // second toolbar row. `notesRow` is the zero-box group above.
