@@ -1190,6 +1190,24 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
     }
 
     /**
+     * Turn one validated `ask-ai` act into the text the generic quote chip
+     * should show. The old bank prefixes its prompt with one instruction line;
+     * the remaining title/statement opening is the natural chip label. Only a
+     * quote/address is returned — the prompt is never sent as a turn here.
+     * @param {*} act - a readActMessage result carrying `prompt`.
+     * @returns {{ text: string, address: string } | null} quote input, or null.
+     */
+    function askQuoteFromAct(act) {
+      if (act === null || typeof act !== 'object' || act.action !== BRIDGE_ACT_ASK_ACTION) return null
+      const address = typeof act.address === 'string' && isBridgeAddress(act.address) ? act.address : ''
+      const prompt = typeof act.prompt === 'string' ? act.prompt.trim() : ''
+      if (address === '' || prompt === '') return null
+      const lines = prompt.split(/\r?\n/u).map(line => line.trim()).filter(line => line !== '')
+      const text = (lines.length > 1 ? lines.slice(1).join(' ') : prompt).trim()
+      return text === '' ? null : { text, address }
+    }
+
+    /**
      * The first produced-HTML tab of the pane opposite the one that asked
      * (v1: the exercise page of this chapter). A note card can only be clicked
      * while its stage is the lit tab, so its counterpart cannot be lit in the
@@ -1313,6 +1331,7 @@ export {
   requestFrameFocus,
   takePendingFocus,
   addQuoteToChat,
+  askQuoteFromAct,
   counterpartHtmlTab,
   exerciseTabOf,
   resetAddressFrames,

@@ -20,7 +20,7 @@ import { startNoteTaskFor } from '../../features/notes/task-store.js'
 import { ExercisePicker, pickerActBody, pickerSubmitBody } from '../../features/notes/exercise-picker.js'
 import { figureAddonAvailable } from '../../features/settings/addons.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
-import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
+import { BRIDGE_ACT_PANE_ACTIONS, addQuoteToChat, askQuoteFromAct, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
 import { readReflectionMessage } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
 import { EXTENSION_ACTION_EVENT, HTML_ACTION_EVENT } from '../../shared/events.js'
@@ -688,6 +688,16 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
        */
       const dispatchHtmlAction = useCallback(payload => {
         if (payload === null || typeof payload !== 'object') return
+        // 「问 AI 这道题」only quotes the textbook question into the unsent
+        // 答疑 draft (the same generic quote chip as a selected passage).
+        // It never queues or sends a model turn; the reader types and sends
+        // their own question when ready.
+        if (payload.action === 'ask-ai') {
+          const quote = askQuoteFromAct(payload)
+          if (quote !== null && addQuoteToChat(payload.bookId, payload.code, quote)
+            && typeof revealChatNow.current === 'function') revealChatNow.current()
+          return
+        }
         // 2026-12-14 (T-111): a note page cached before the picker still sends
         // the old `exercise-ask` value (and the split's html half forwards an
         // act straight here). It is the same press as `exercise-solve` now, so

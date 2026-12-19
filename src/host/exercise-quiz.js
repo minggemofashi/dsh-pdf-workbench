@@ -443,9 +443,20 @@ export function buildChapterQuizIndex(input = {}) {
   const meta = {}
   for (const question of questions) {
     let entry = legacyMeta.get(question.address)
-    if (entry === undefined && isRecord(previous?.meta)) {
-      const prior = metaOf(previous.meta[question.address])
+    const prior = isRecord(previous?.meta) ? metaOf(previous.meta[question.address]) : null
+    if (entry === undefined) {
       if (prior !== null) entry = prior
+    } else if (prior !== null) {
+      // Legacy catalog data wins for the fields it carries. A partial entry
+      // recovered from old Markdown (heading title/star only) keeps richer
+      // previously persisted fields instead of erasing them.
+      entry = {
+        shortTitle: entry.shortTitle !== '' ? entry.shortTitle : prior.shortTitle,
+        stars: entry.stars > 0 ? entry.stars : prior.stars,
+        tags: entry.tags.length > 0 ? entry.tags : prior.tags,
+        summary: entry.summary !== '' ? entry.summary : prior.summary,
+        summaryTemplate: entry.summary !== '' ? entry.summaryTemplate : prior.summaryTemplate,
+      }
     }
     if (entry !== undefined) meta[question.address] = entry
   }

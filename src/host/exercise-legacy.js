@@ -34,6 +34,7 @@ import { addressesNameOf, readHeadingAnchors } from './artifact-addresses.js'
 import { readScaffold, scaffoldNameOf } from './artifact-scaffold.js'
 import { chapterArtifactDir, listArtifacts } from './artifacts.js'
 import { catalogNameOf, readCatalog } from './exercise-catalog.js'
+import { bankBoxBodyOf, bankGenericHeadingOf, bankLegacyStarsOf, bankSectionsOf } from './exercise-bank.js'
 import { exerciseHeadingCount, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, inferredExerciseAnchors, readSolutions } from './exercise-page.js'
 import { isNoteAddress } from './note-cards.js'
 import { readSource } from './stores/source.js'
@@ -303,22 +304,57 @@ export async function readLegacyExerciseProducts(input = {}) {
       unmapped.push('prf:no-anchors')
     }
 
-    const meta = new Map()
+    // 2026-12-19 compatibility: old products written before catalog metadata
+    // existed still carried a real heading and a printed ★★★★★ difficulty in
+    // their Markdown. Recover both through the same trusted anchors that now
+    // attribute answers/scaffolds; the original statement itself stays from
+    // the canonical source. Missing fields stay missing (no invented summary/tags).
+    const markdownMeta = new Map()
+    if (markdown !== null && anchors.length > 0) {
+      const mdSections = bankSectionsOf(markdown.text)
+      for (const anchor of anchors) {
+        const section = mdSections[anchor.headingIndex]
+        if (section === undefined) continue
+        const statementSource = bankBoxBodyOf(section.body, 'stmt')
+        const legacyStars = bankLegacyStarsOf(statementSource)
+        const shortTitle = bankGenericHeadingOf(section.heading, anchor.headingIndex + 1)
+          ? ''
+          : trimOf(section.heading)
+        if (shortTitle === '' && legacyStars === null) continue
+        markdownMeta.set(anchor.address, {
+          shortTitle,
+          stars: legacyStars === null ? 0 : legacyStars.stars,
+          tags: [],
+          summary: '',
+          summaryTemplate: 0,
+        })
+      }
+    }
+    const meta = new Map(markdownMeta)
     const catalog = await readCatalog(join(dir, catalogNameOf(`${stem}.md`)), { book, code })
     if (catalog !== null) {
       const covered = new Set([...addresses, ...answers.keys()])
+      const catalogSeen = new Set()
       for (const item of catalog.items) {
         if (!covered.has(item.address)) {
           unmapped.push(`catalog:${item.address}`)
           continue
         }
-        if (meta.has(item.address)) continue
-        meta.set(item.address, {
+        if (catalogSeen.has(item.address)) continue
+        catalogSeen.add(item.address)
+        const fallback = meta.get(item.address)
+        meta.set(item.address, fallback === undefined ? {
           shortTitle: item.shortTitle,
           stars: item.stars,
           tags: item.tags,
           summary: item.summary,
           summaryTemplate: item.summaryTemplate,
+        } : {
+          shortTitle: item.shortTitle !== '' ? item.shortTitle : fallback.shortTitle,
+          stars: item.stars > 0 ? item.stars : fallback.stars,
+          tags: item.tags.length > 0 ? item.tags : fallback.tags,
+          summary: item.summary !== '' ? item.summary : fallback.summary,
+          summaryTemplate: item.summary !== '' ? item.summaryTemplate : fallback.summaryTemplate,
         })
       }
     }

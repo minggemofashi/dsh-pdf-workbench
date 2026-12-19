@@ -352,6 +352,22 @@ try {
       built.scaffolds['thm-exr-1']?.same?.steps?.[0]?.title === '新拆解', built.scaffolds['thm-exr-1'])
     ok('previous scaffolds fill an address the legacy side does not cover',
       built.scaffolds['thm-exr-2']?.same?.steps?.[0]?.title === '保留拆解', built.scaffolds['thm-exr-2'])
+    const partialLegacy = reportOf(productOf({
+      meta: new Map([['thm-exr-1', { shortTitle: '旧稿题名', stars: 4, tags: [], summary: '', summaryTemplate: 0 }]]),
+    }))
+    const richPrevious = {
+      ...previous,
+      meta: {
+        ...previous.meta,
+        'thm-exr-1': { shortTitle: '前次题名', stars: 2, tags: ['旧'], summary: '上次摘要', summaryTemplate: 1 },
+      },
+    }
+    const partial = buildChapterQuizIndex({ book: BOOK, code: CODE, source: SOURCE, legacy: partialLegacy, previous: richPrevious })
+    ok('a partial legacy row recovered from Markdown wins its title/stars and keeps richer previous summary/tags',
+      partial.meta['thm-exr-1']?.shortTitle === '旧稿题名' && partial.meta['thm-exr-1']?.stars === 4
+      && JSON.stringify(partial.meta['thm-exr-1']?.tags) === '["旧"]'
+      && partial.meta['thm-exr-1']?.summary === '上次摘要'
+      && partial.meta['thm-exr-1']?.summaryTemplate === 1, partial.meta['thm-exr-1'])
   }
 
   // Hash: volatile fields out, every rendered part in.
@@ -514,7 +530,7 @@ try {
   // 1 heading, 1 problem in 习题三: the stem/count fallback CAN name the cover
   // address, but without a `.addresses.json` the prf must NOT become an answer.
   await writeLegacyProduct(STEM_C, {
-    entries: [{ answer: '丙题一 md 解答' }],
+    markdown: ['## 1. 丙题旧标题', '', '::: stmt', '★★★☆☆ 合成题干。', ':::', '', '::: prf', '丙题一 md 解答', ':::', ''].join('\n'),
   })
   // A current sidecar is required to anchor md proofs: a stale one anchors nothing.
   await writeLegacyProduct(STEM_STALE, {
@@ -586,6 +602,12 @@ try {
       && c.answers.get('thm-exr-1-s3')?.body === '丙题一 md 解答' && c.answers.get('thm-exr-1-s3')?.origin === 'md'
       && !c.unmapped.includes('prf:no-anchors'),
       c === undefined ? 'missing product' : { answers: [...c.answers.entries()], addresses: c.addresses, unmapped: c.unmapped })
+    ok('the same sidecar-less old product migrates its real Markdown heading and printed stars as metadata',
+      c?.meta.get('thm-exr-1-s3')?.shortTitle === '1. 丙题旧标题'
+      && c?.meta.get('thm-exr-1-s3')?.stars === 3
+      && JSON.stringify(c?.meta.get('thm-exr-1-s3')?.tags) === '[]'
+      && c?.meta.get('thm-exr-1-s3')?.summary === '',
+      c?.meta.get('thm-exr-1-s3'))
     ok('a present-but-stale .addresses.json is never overridden by inference; its md proofs stay unmapped',
       stale !== undefined
       && stale.answers.size === 0
@@ -632,8 +654,11 @@ try {
       && !JSON.stringify(built.answers).includes('丙题一 md 解答')
       && !JSON.stringify(built.answers).includes('过期锚'),
       built.answers)
-    same('catalog metadata lands under the address keys (and only those)',
-      Object.keys(built.meta), ['thm-exr-1', 'thm-exr-2'])
+    same('catalog metadata plus recovered old heading/stars lands under the address keys (and only those)',
+      Object.keys(built.meta), ['thm-exr-1', 'thm-exr-2', 'thm-exr-1-s3'])
+    ok('the recovered metadata reaches the canonical index without inventing summary or tags',
+      built.meta['thm-exr-1-s3']?.shortTitle === '1. 丙题旧标题' && built.meta['thm-exr-1-s3']?.stars === 3
+      && built.meta['thm-exr-1-s3']?.tags.length === 0 && built.meta['thm-exr-1-s3']?.summary === '')
     same('scaffolds land under the address keys with their modes',
       Object.keys(built.scaffolds), ['thm-exr-1', 'thm-exr-2', 'thm-exr-3'])
     ok('the index statements still come from the source, not the generated legacy md',
@@ -649,6 +674,7 @@ try {
       built.legacy)
     ok('the compatibility migration is visible on the canonical c17-shaped product (no sidecar, exact label/count)',
       built.legacy.products.find(product => product.stem === STEM_C)?.answers === 1
+      && built.legacy.products.find(product => product.stem === STEM_C)?.meta === 1
       && built.legacy.products.find(product => product.stem === STEM_STALE)?.answers === 0)
 
     // The built index keeps an answer whose question the source dropped.
@@ -919,7 +945,7 @@ try {
     ok('the service with the default legacy reader builds the full index end to end',
       result.ok === true && result.written === true && index !== null
       && Object.keys(index.answers).length === 6
-      && Object.keys(index.meta).length === 2
+      && Object.keys(index.meta).length === 3
       && Object.keys(index.scaffolds).length === 3
       && index.legacy.products.length === 5
       && index.legacy.unmapped.length === 4

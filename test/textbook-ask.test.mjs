@@ -16,17 +16,11 @@
  *      source, a fresh three-key ref or null) and refuses bad variants; every
  *      old act keeps its exact key list and values, and unknown actions stay
  *      refused;
- *   3. `queueChatAct` parks prompt/label/source/ref on an ask-ai act only,
- *      keeps them through peek/take, and the signature includes prompt/label
- *      (two questions at one address are two acts, the same click one);
- *   4. `htmlActKindOf`/`htmlActRequest`/`injectedRequestLabel`/
- *      `htmlActionInChapter`/`hideInjectedUserMessage`: ask-ai is its own kind,
- *      its request is `marker + visible opener + read-only rule + prompt`
- *      (bounded at 6000), the visible label is recovered from the first line
- *      on a reopened session, and the answer stays plain chat text;
- *   5. the seams that hand the fields along: the reader's dispatch → queue,
- *      the html stage forwarding non-pane acts, and the pane's queue effect
- *      passing the whole parked act into `htmlActRequest`.
+ *   3. low-level legacy queue/request helpers still retain their frozen shape
+ *      tests, but the runtime auto-turn gate excludes ask-ai;
+ *   4. `askQuoteFromAct` + existing `addQuoteToChat` now produce an unsent
+ *      generic quote attachment from the same raw message; the reader dispatch
+ *      intercepts ask-ai into that path and never queues or sends a turn.
  *
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/textbook-ask
@@ -41,6 +35,7 @@ import {
   BRIDGE_ACT_ASK_PROMPT_MAX,
   BRIDGE_ACT_ASK_SOURCES,
   BRIDGE_ACT_TYPE,
+  askQuoteFromAct,
   bridgeActAskLabel,
   bridgeActAskPrompt,
   bridgeActAskRef,
@@ -223,6 +218,14 @@ ok('an unregistered frame can never borrow ask-ai chapter identity when the raw 
   readActMessage(actEvent(fakeFrame(), {
     type: BRIDGE_ACT_TYPE, action: 'ask-ai', address: 'thm-exr-1', label: '问 AI 这道题', prompt: askPrompt,
   }), undefined) === null)
+const quoteFromAsk = askQuoteFromAct(legacyBare)
+ok('ask-ai is converted to a generic quote selection: address retained, instruction line removed from the visible label text',
+  quoteFromAsk !== null && quoteFromAsk.address === 'thm-exr-1'
+  && quoteFromAsk.text.startsWith('习题二 第 3 题：') && quoteFromAsk.text.includes('设 $f$ 在 $[a,b]$ 上连续')
+  && !quoteFromAsk.text.includes('请只读下面这道课本习题')
+  && askQuoteFromAct({ ...legacyBare, action: 'exercise-solve' }) === null
+  && askQuoteFromAct({ ...legacyBare, address: 'bad address' }) === null
+  && askQuoteFromAct({ ...legacyBare, prompt: '   ' }) === null, quoteFromAsk)
 ok('an ask-ai act with a missing, non-string or blank prompt is refused',
   [undefined, '', '  \n\t ', 7, null, {}, []].every(prompt => askWith({ prompt }) === null))
 ok('an ask-ai act with too long a bookId/code is refused',
@@ -516,9 +519,9 @@ ok('two asks about the same address with different labels paint differently afte
 
 /* ------------------------------------------- 8. chapter gate allows ask-ai --- */
 const c02 = { bookId: 'book', code: 'c02' }
-ok('htmlActionInChapter accepts ask-ai for its own chapter',
-  htmlActionInChapter({ ...ask, kind: 'html', bookId: 'book', code: 'c02' }, c02) === true)
-ok('htmlActionInChapter still refuses ask-ai from another chapter/book or without one',
+ok('the pane auto-turn gate no longer accepts ask-ai, even for its own chapter (it is quote-only now)',
+  htmlActionInChapter({ ...ask, kind: 'html', bookId: 'book', code: 'c02' }, c02) === false)
+ok('the pane gate still refuses other chapters, invalid actions and empty values',
   htmlActionInChapter({ ...ask, kind: 'html', bookId: 'book', code: 'c03' }, c02) === false
   && htmlActionInChapter({ ...ask, kind: 'html', bookId: 'other', code: 'c02' }, c02) === false
   && htmlActionInChapter({ ...ask, kind: 'html' }, c02) === false
@@ -534,8 +537,9 @@ const chainRead = readActMessage(actEvent(chainFrame, rawAsk), chainFrame)
 const chainDetail = { ...chainRead, kind: 'html', bookId: 'book', code: 'c02' }
 const chainParked = queueChatAct(chainDetail)
 const chainText = htmlActRequest(chainParked)
-ok('the full chain read → tag → queue → request → label runs on the real helpers',
-  chainDetail.action === 'ask-ai' && htmlActionInChapter(chainDetail, c02) === true
+ok('the read → tag result is quote-convertible; the old queue/request builders remain pure helpers but the pane turn gate rejects automatic ask-ai',
+  chainDetail.action === 'ask-ai' && htmlActionInChapter(chainDetail, c02) === false
+  && askQuoteFromAct(chainDetail)?.address === 'thm-exr-3-s2'
   && chainParked !== null && chainParked.prompt === askPrompt
   && chainText === `\u2063问 AI 这道题\n${ASK_RULE}\n${askPrompt}`
   && injectedRequestLabel(chainText) === '问 AI 这道题'
@@ -548,23 +552,29 @@ ok('the chain spends the parked ask unchanged',
 resetAddressFrames()
 
 /* ------------------------------------------- 10. wiring seams ---------------- */
-ok('HTML_ACT_TURN_ACTIONS adds ask-ai beside the picker submit',
-  paneText.includes("const HTML_ACT_TURN_ACTIONS = new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve', 'ask-ai'])"))
+ok('the auto-turn whitelist no longer contains ask-ai: queued turns cannot send a question directly',
+  paneText.includes("const HTML_ACT_TURN_ACTIONS = new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve'])")
+  && !paneText.includes("new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve', 'ask-ai'])"))
 ok('the pane queue effect builds the request from the whole parked act (fields ride along)',
   paneText.includes('const text = htmlActRequest(act)')
   && paneText.includes('beginExerciseTurn(text, { address, act: armedAct.current, slot, kind, link })')
   && paneText.includes('const act = peekChatAct(chatChapter.bookId, chatChapter.code)'))
-ok('the reader tags the ask with its frame chapter, parks it and announces it',
+ok('the reader intercepts ask-ai as an unsent quote: it adds the chip and reveals chat, never queues or sends a turn',
   (() => {
     const start = paneReaderText.indexOf('const dispatchHtmlAction = useCallback')
     const end = paneReaderText.indexOf('const dispatchPaneAct = useCallback')
     const body = start < 0 || end < 0 ? '' : paneReaderText.slice(start, end)
-    return body.includes('queueChatAct(payload)')
+    const at = body.indexOf("if (payload.action === 'ask-ai')")
+    const endBranch = at < 0 ? -1 : body.indexOf('// 2026-12-14 (T-111)', at)
+    const branch = at < 0 || endBranch < 0 ? '' : body.slice(at, endBranch)
+    return branch.includes('const quote = askQuoteFromAct(payload)')
+      && branch.includes('addQuoteToChat(payload.bookId, payload.code, quote)')
+      && branch.includes('return') && !branch.includes('queueChatAct') && !branch.includes('HTML_ACTION_EVENT')
+      && body.includes('queueChatAct(payload)')
       && body.includes('window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: payload }))')
       && body.indexOf('queueChatAct(payload)') < body.indexOf('window.dispatchEvent')
       && body.includes('if (startScaffoldTask(payload)) return')
       && body.indexOf('if (startScaffoldTask(payload)) return') < body.indexOf('queueChatAct(payload)')
-      && !body.includes("action === 'ask-ai'") // no separate branch: the shared chat door takes it
   })(), paneReaderText.slice(paneReaderText.indexOf('const dispatchHtmlAction = useCallback'), paneReaderText.indexOf('const dispatchHtmlAction = useCallback') + 300))
 ok('the ask is not caught by the scaffold task (its kind is not scaffold)',
   htmlActKindOf('ask-ai', 'thm-exr-3').kind !== 'scaffold'
@@ -590,7 +600,7 @@ ok('the queue stores the ask-only fields behind an ask-ai branch and puts prompt
   queueText.includes("...(action === 'ask-ai' ? {")
   && queueText.includes('textOf(act.prompt)') && queueText.includes('textOf(act.label)'))
 ok('the chat whitelist and bridge still keep ask-ai out of the bridge chat list',
-  paneText.includes("'exercise-solve', 'ask-ai'") && BRIDGE_ACT_ACTIONS.includes('ask-ai') === false)
+  paneText.includes("'exercise-solve'])") && BRIDGE_ACT_ACTIONS.includes('ask-ai') === false)
 
 clearChatActs()
 console.log(`\n${checks} checks`)

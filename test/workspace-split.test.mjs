@@ -1173,7 +1173,7 @@ ok('a quiz write re-reads the note page, and a refusal is a line plus a log',
 ok('a quiz sheet with no card address is never written to a guessed card',
   quizBody.includes("warn('no address')") && quizBody.indexOf("warn('no address')") < quizBody.indexOf("'answer-quiz'"), quizBody.slice(0, 700))
 ok('the quiz gate and its message type come from the bridge module',
-  /import \{ BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus \} from '\.\.\/\.\.\/features\/workspace\/address-bridge\.js'/u.test(paneText), true)
+  /import \{ BRIDGE_ACT_PANE_ACTIONS, addQuoteToChat, askQuoteFromAct, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus \} from '\.\.\/\.\.\/features\/workspace\/address-bridge\.js'/u.test(paneText), true)
 ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
   // Canonical note rows resolve to the reserved tab inside exerciseTabOf;
   // legacy/custom stems still resolve to their own old product page.

@@ -2277,8 +2277,14 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 范围：用户明确选择“保留章级总览，只按确认范围修”。新章级总览保留；点击星系/⊛ 改为服务器返回由 canonical 自动生成的**成熟旧版按节首页**，旧的 `tb-section/tb-question` 页面从最终产品移除。修了总览桌面视口锁/overscroll（不再回弹）、分节标题 KaTeX（真实 c18 上标①）、旧首页生成解答 canonical 双写范围。旧首页仍能按行星→悬赏单→开始调查→单题→问AI/生成/打印/导出。
 - 验证：全量 239/239 exit0；真实 c18 在 1216×903、1280×900、1600×1000、1920×1080 明/暗各 11/11；`textbook-ask`93、`chapter-exercise-bank`23、`chapter-exercise-route`35、`chapter-answers`58、`exercise-bank`59 均 exit0；真实模型未调用，需用户重载手测。
 
-## T-20261219-H4 · 复测根因修复：真实指针命中、旧 ask 身份继承、旧解答兼容、切屏位置记忆、题目内分段（待用户验收）
+## T-20261219-H4 · 复测根因修复：真实指针命中、旧 ask 身份继承、旧解答兼容、切屏位置记忆、题目内分段（初版，ask 消费/旧题信息已由 H5 调整）
 
-- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H4；仅本地提交，未 push/未升版/未发布。需要重启/重载 DSH 后手测真实模型回复。
+- 状态：**已由 H5 调整**。真实命中、旧解答迁移、切屏位置与分段修继续有效；H4 的 ask 自动只读发问不是用户想要，H5 改为未发送引用；旧解答迁移还补了旧题名/星级。当前验收看 H5。
 - 根因/修法：`⊛` 同时被 `.cx-page` 与 H1 大标题行盒盖住 → pointer-events + 快捷符层叠；旧 bank ask-ai raw 无 bookId/code，在 ArtifactHtmlStage 补身份前就被 readActMessage 拒 → 只对缺省字段从已注册 frame 继承；无 addresses sidecar 的旧解答被忽略 → 仅在 sidecar 缺失且题名编号/题数严格相等时复用推断 anchors，stale 仍拒绝；切屏丢失 sectionId/address/tab/scroll → 新总览与旧页通过既有 bank-view/restore 回复合，返回链接 reset=1 清位置；题目源单换行被 CommonMark 合并 → 仅生成旧版页面时把非结构正文/公式行分段，保护表格/列表/公式块。
 - 验证：全量239/239、78.1s；真实 c18 Edge 1216明暗/1280明各15/15（真实鼠标坐标 hit-test与点击、旧页问AI raw、生成act、状态回报、重挂恢复）；真实 c02 memory 7/7；真实 c17 旧稿无 sidecar 的7道解答迁移且旧首页7颗solved planet；`chapter-exercise-bank`26、`exercise-quiz`98、`textbook-ask`95。未调用真实模型，需用户重载手测。
+
+## T-20261219-H5 · 手测口径修正：问 AI 只走未发送引用；旧稿题名/星级/元数据随可信迁移补齐（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H5；仅本地提交，未 push/未升版/未发布。需重载 DSH 后手测引用 chip 和真实模型问答。
+- 内容：旧 bank `ask-ai` 通过 readActMessage 后，reader 改为 `askQuoteFromAct`→既有 `addQuoteToChat` 写进答疑未发送草稿通用 quote chip，reveal chat；不 queueChatAct、不填正文、不自动发、不写文件；pane `HTML_ACT_TURN_ACTIONS` 不放 ask-ai。无 sidecar 旧解答迁移时，除答案/拆解外还用可信 anchors 读取旧 md 真实 `##` 题名与 `:::stmt` 开头 ★★★★★，旧 catalog 有值优先、previous 更丰富摘要/标签不被部分条目清空，不编造缺失 summary/tags。
+- 验证：真实 c17 只读构建 `answers=7,meta=7,scaffolds=1`；旧页 bank-data 前3题题名与星级 `3/2/2` 星、第3题 same=true；旧首页7个已解行星。最终全量239/239 exit0（79.3s）；`textbook-ask`96、`exercise-quiz`101、`workspace-split`361；client.js 3,206,273 bytes SHA-256 790ED86D…D6FB。未调用真实模型，需用户重载后确认引用出现且不自动发送。

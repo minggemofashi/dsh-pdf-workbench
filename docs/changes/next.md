@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **当前口径（2026-12-19 第四轮手测后的 H4）**：H3 的章级总览、自动预建的旧版按节首页、旧产物保留、笔记跳转与打印继续有效；H4 又修了用户复测指出的五处根因：① `⊛` 看似可点却被 `.cx-page` 及 H1 标题行盒遮挡真实鼠标；② 旧 bank 的 ask-ai raw 没有 bookId/code，`readActMessage` 在 ArtifactHtmlStage 补身份前就拒收；③ 无 `.addresses.json` 的旧已解答案不迁移；④ 切屏后只记住 tab 内旧 index，没有 sectionId/address，且新总览不再上报恢复状态；⑤ 题目源单换行被 CommonMark 合并导致小问挤在一起。详细证据与修法见 H4。H3 以下记录（含 c17 不迁移、DOM `.click` 验收等）是当时历史，以 H4 为准。
+> **当前口径（2026-12-19 第五轮手测后的 H5）**：H4 的真实命中、旧 ask 身份继承、旧解答迁移、切屏记忆、内部分段继续有效；H5 按用户新的明确口径改两处：①「问 AI 这道题」**不再自动发给模型**，点击只把该题作为通用「引用」chip 放入未发送的答疑草稿，用户自己输入并发送；H4 中让旧 raw ask 进入自动只读队列的接线不再可达，相关旧的纯 helper 仅保留冻结形状测试。②旧无 sidecar 迁移答案后还缺习题信息：旧 c17 的 `catalog.json items=[]`，但 `.md` 的 `##` 标题与题干开头 `★★★★☆` 是真实已有信息；现复用可信 anchors 迁移短标题与星级，并保留已有摘要/标签等更丰富字段，不编造旧数据里没有的 summary/tags。详见 H5。H4 以下关于自动 ask 队列/c17 仅答案迁移等是当时记录。
+
+> **已归档的上一条口径（2026-12-19 第四轮手测后的 H4）**：H3 的章级总览、自动预建的旧版按节首页、旧产物保留、笔记跳转与打印继续有效；H4 修了五处根因：`⊛` 被 `.cx-page` 及 H1 行盒遮挡、旧 ask raw 无 bookId/code 被验证顺序拒绝、无 addresses sidecar 旧答案未迁移、切屏丢 sectionId/address/tab/scroll、题目行被 CommonMark 合并。H4 中「ask-ai 自动只读问答」已由 H5 改为只引用不发送；其它根因修复继续有效。
 
 > **已归档的上一条口径（2026-12-19 深夜，H3：用户手测驳回 H2 的内部视图后修正）**：H2 的章级星系总览、统一入口、自动预建、旧产物保留、笔记跳转继续有效；H2 新搭的 tb-section/tb-question 已删除；点击星系/⊛进入自动生成的成熟旧版按节首页（renderExerciseBankHtml）；修回弹与分节标题 LaTeX。H2 下方提到 tb 页面、F2 新页按钮等描述是初版历史。H2 之前的 A/B/G1 条目仍为历史记录。
 
@@ -35,7 +37,25 @@
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
 
-## T-20261219-H4 · 复测根因修复：真实指针命中、旧 ask 身份继承、无 sidecar 解答迁移、跨切屏阅读位置、题目内分段
+## T-20261219-H5 · 手测口径修正：问 AI 只走未发送引用；旧稿题名/星级/元数据随可信迁移补齐
+
+- 用户反馈：H4 后用户指出「问 AI 这道题不要直接发，不是说好走引用的吗？」，并反馈 c17 旧答案迁移后「习题信息、星星之类的都没跟上」。H5 先只读核查真实 c17 旧产物再改。
+- 问 AI 走引用：
+  - 原行为错在 `reader.dispatchHtmlAction` 把 `ask-ai` 送进 `queueChatAct`，pane 随后 `htmlActRequest` 生成只读请求并 `beginExerciseTurn` 自动发送。H4 解决的是“消息被拒收”，但没有纠正产品交互。
+  - H5 在 `reader.js` 的 `dispatchHtmlAction` 最前拦截 `payload.action==='ask-ai'`：用 `address-bridge.askQuoteFromAct(payload)` 从合法 raw prompt 取地址并去掉第一行系统式指令，以剩余题名/题干开头作为通用引用文本；调用既有 `addQuoteToChat(payload.bookId,payload.code,{text,address})` 写进本章**答疑未发送草稿**的通用 `quote` chip（与选区引用同一通道 `QUESTION_INJECT_EVENT`），再 `revealChatNow` 展示聊天，不填正文、不建会话、不入队、不触发模型/不写文件。用户输入自己的问题并点发送后，既有附件上下文按 quote 的 address 让模型查原题。
+  - `pane.js` 的 `HTML_ACT_TURN_ACTIONS` 移除了 `ask-ai`；即使有残留排队 act，pane 自动轮次 gate 也不接受。旧 F2 的纯辅助函数（ask queue signature/request builder/隐藏标记）仅为历史形状测试保留，不再从点击路径可达。
+  - 真实旧 bank 按钮/消息形状未变，因此 H4 已修的 registered-frame 身份继承继续用于通过 `readActMessage`，随后立刻走引用。新增纯测 `askQuoteFromAct`：去指令行、保留地址和题目标题/题干，错误 action/address/prompt 返回 null；`textbook-ask.test` 现 **96 checks exit0**，并断言 reader 的 ask 分支含 `addQuoteToChat`、无 `queueChatAct`/`HTML_ACTION_EVENT`，pane 白名单不含 ask-ai。
+- 旧题信息/星星补齐：
+  - 真实 c17 只读核查：旧产物 `.catalog.json` 的 `items=[]`（没有摘要/标签/catalog 题名），但 `.md` 每个 `##` 是真实短标题（如 `## 1. 一致收敛与积分极限`），每个 `::: stmt` 开头有真实五格难度（如 `★★★☆☆`）；`.scaffold.json` 有 1 条 `same` 拆解。H4 之前 canonical `answers=7, meta=0, scaffolds=1`；生成旧页时 `buildExerciseMarkdown` 只能写通用 `## 第 N 题`，导致旧题名丢失，stars 元数据缺省。
+  - `exercise-legacy.js` 在可信 anchors（sidecar 或 H4 的无 sidecar 严格推断）下，用旧 bank 同一套解析（`bankSectionsOf` / `bankBoxBodyOf` / `bankLegacyStarsOf` / `bankGenericHeadingOf`）读取每个 heading：非通用的真实 heading 作为 `shortTitle`，`::: stmt` 的 ★★★★★ 作为 `stars`；旧 catalog item 有值时照旧优先，缺失字段才用 Markdown 恢复；摘要/标签旧稿里没有就保持空，不凭空生成。canonical 索引合并时若 legacy 条目只是部分恢复，保留 previous 已有的摘要/标签/星级等更丰富字段（legacy 非空字段仍优先），避免回退覆盖。
+  - 真实 c17 只读构建现在 `answers=7, metadata=7, scaffolds=1`；生成旧版习题一 bank-data 前三题：`1. 一致收敛与积分极限 / ★★★☆☆ / solved:true / same:false`、`2. 对称平均的可微性 / ★★☆☆☆`、`3. 对数积分的恒等式 / ★★☆☆☆ / same:true`；全 7 题已解行星仍为7。旧 c17 没有已生成 summary/tags，因此这两类仍诚实显示占位，不伪造。视觉验证截图 `.dsh-scratch/chapter-exercises/fixed-c17-section-s1.png`。
+- 入口：`src/client/app/panes/reader.js`（ask-ai quote branch）、`src/client/features/workspace/address-bridge.js`（askQuoteFromAct export）、`src/client/features/chat/pane.js`（turn whitelist removed ask-ai）、`src/host/exercise-bank.js`（导出 bankGenericHeadingOf/bankLegacyStarsOf）、`src/host/exercise-legacy.js`（Markdown-derived metadata merge）、`src/host/exercise-quiz.js`（partial legacy vs previous field merge）。测试 `test/textbook-ask.test.mjs`96、`test/exercise-quiz.test.mjs`101、`test/workspace-split.test.mjs`361 等更新。`client.js` 最终重建 3,206,273 bytes，SHA-256 `790ED86D08EECC6056B7D1E0EAB6D7B4583185A4621F61E775D6F7079615D6FB`，client-build 16 checks exit0。
+- 契约：`ask-ai` bridge 消息格式与 readActMessage 验证不变（仅消费端改引用）；无新增事件/路由/存储键。引用复用的既有 quote attachment 形状不变（address only）。canonical `meta` 仅新增从真实旧 Markdown 恢复的非空标题/星级；旧 catalog 有值字段优先，previous 的丰富字段不被部分恢复清空。旧产物文件不改，产物/仍只读；canonical `.pdfdesk/exercises/.../index.json` 在下次 ensure 因 hash 变更自动重建。
+- 验证记录（H5 最终状态）：`textbook-ask`96 checks exit0、`exercise-quiz`101 exit0、`workspace-split`361 exit0；最终全量 **239/239 文件 exit0，79.3s**。真实 c17 只读报告 answers=7/meta=7/scaffolds=1 与旧页 titles/stars/same 正确；旧版首页截图已记录。真实 c18 的旧 homepage/pointer/memory 验收入 H4 继续成立（H5 未改其相关 host 逻辑，client 重建后需重载）。
+- 风险/未覆盖：未调用真实模型（新的引用交互只测到纯 quote-draft 写入/reader 拦截静态接线；已有 quote 附件发送链由既有测试覆盖），需用户重载 DSH 后确认输题、引用 chip 出现且不自动发；旧 c17 缺失的 summary/tags 无数据可迁，仍是占位，若用户要求必须生成需另开模型任务并明确范围。真实 DSH 窗口未由自动脚本重启。
+- CHANGELOG 草稿：「问 AI 这道题」现在只把题目放进输入框的引用，不再擅自发送；旧习题的题名、星级和拆解信息会随旧解答一起兼容进来，不再显示成 待生成。
+
+## T-20261219-H4 · 复测根因修复：真实指针命中、旧 ask 身份继承、无 sidecar 解答迁移、跨切屏阅读位置、题目内分段（初版，ask 消费方式已由 H5 改为引用）
 
 - 用户复测：H3 交付后用户确认仍有「`⊛` 点击不跳转」「问 AI 点击没反应」，并明确要求已有解答直接兼容、题目内分段做好、章节页记住上次阅读位置（每次切屏回首页）。用户特别要求先用第一性原理定位，不要急改。H4 先停手复现每项，再按根因做最小修；以下为最终实现（不同于中途候选）。
 - 根因与原位修复：

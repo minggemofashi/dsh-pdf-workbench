@@ -738,4 +738,6 @@ export {
   sectionsOf as bankSectionsOf,
   boxBodyOf as bankBoxBodyOf,
   starsLabel as bankStarsLabel,
+  genericHeadingOf as bankGenericHeadingOf,
+  legacyStarsOf as bankLegacyStarsOf,
 }

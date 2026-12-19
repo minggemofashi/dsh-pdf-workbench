@@ -460,12 +460,12 @@ import {
      * while the bridge still keeps it off its own chat list (no page ever sends
      * it as a chat act).
      *
-     * 2026-12-19 (片 F2): `ask-ai` is the textbook question page's read-only
-     * 「问 AI 这道题」. It is not in the bridge's frozen chat list either (its
-     * message has no `text`); the chapter gate and listener accept it here so
-     * its queued turn can be sent in the 习题 slot.
+     * 2026-12-19 后续用户口径：`ask-ai` never auto-sends. The reader turns it
+     * into an unsent generic quote chip; it is intentionally absent from this
+     * auto-turn whitelist. The pure request builders below remain for the
+     * existing queue-format tests only and are not reachable from a click.
      */
-    const HTML_ACT_TURN_ACTIONS = new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve', 'ask-ai'])
+    const HTML_ACT_TURN_ACTIONS = new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve'])
 
     /** The read-only ask action value (2026-12-19, 片 F2). */
     const HTML_ACT_ASK_ACTION = 'ask-ai'
