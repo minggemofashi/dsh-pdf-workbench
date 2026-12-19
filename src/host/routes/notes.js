@@ -1825,8 +1825,32 @@ export function createNoteRoutes(context) {
                   : null,
                 products: exercises,
               })
-              if (pending !== null && typeof pending === 'object' && typeof pending.catch === 'function') {
-                pending.catch(error => {
+              if (pending !== null && typeof pending === 'object' && typeof pending.then === 'function') {
+                // 2026-12-19 (B follow-up): 「加载笔记时顺便加载/刷新章课本章习题索引
+                // 和 HTML」 — once the canonical index refresh lands, warm the
+                // deterministic chapter HTML (light theme) in the same
+                // background chain. Still never awaited, still code-only, and
+                // a failed/skipped refresh simply leaves the on-demand route to
+                // render it later. `ensure` itself never rejects.
+                pending.then(result => {
+                  if (result === null || typeof result !== 'object' || result.ok !== true
+                    || result.index === null || result.index === undefined) return undefined
+                  return chapterExerciseService.ensure({
+                    library,
+                    book: match.book.id,
+                    code: match.chapter.code,
+                    index: result.index,
+                    bookTitle: typeof match.book.title === 'string' ? match.book.title : '',
+                    chapterTitle: typeof match.chapter.title === 'string' ? match.chapter.title : '',
+                    theme: 'light',
+                    assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
+                  }).then(rendered => {
+                    if (rendered !== null && rendered !== undefined && rendered.ok !== true) {
+                      warnBackground(`[pdfdesk:chapter-exercises] background HTML refresh failed: ${String(rendered.error || 'render failed')}`)
+                    }
+                    return undefined
+                  })
+                }).catch(error => {
                   warnBackground(`[pdfdesk:exercise-quiz] background refresh failed: ${String(error && error.message ? error.message : error)}`)
                 })
               }

@@ -459,8 +459,39 @@ import {
      * already-lit chat hears. So the chapter gate and the listener accept it,
      * while the bridge still keeps it off its own chat list (no page ever sends
      * it as a chat act).
+     *
+     * 2026-12-19 (片 F2): `ask-ai` is the textbook question page's read-only
+     * 「问 AI 这道题」. It is not in the bridge's frozen chat list either (its
+     * message has no `text`); the chapter gate and listener accept it here so
+     * its queued turn can be sent in the 习题 slot.
      */
-    const HTML_ACT_TURN_ACTIONS = new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve'])
+    const HTML_ACT_TURN_ACTIONS = new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve', 'ask-ai'])
+
+    /** The read-only ask action value (2026-12-19, 片 F2). */
+    const HTML_ACT_ASK_ACTION = 'ask-ai'
+
+    /** The visible opener of an ask-ai request when the act named no label. */
+    const HTML_ACT_ASK_LABEL = '问 AI 这道题'
+
+    /** The fixed visible prefix every ask-ai first line starts with, so a reopened session can paint it. */
+    const HTML_ACT_ASK_PREFIX = /^问\s*AI/u
+
+    /** The most characters of visible label one ask-ai request may show. */
+    const HTML_ACT_ASK_LABEL_MAX = 40
+
+    /**
+     * The read-only rule every ask-ai request carries (2026-12-19, 片 F2): answer
+     * only from the exercise below, change nothing, call no write tool and make
+     * no solution product; say so when the information is not enough.
+     */
+    const HTML_ACT_ASK_REQUIREMENT = '只读要求：只依据下面这道题回答；不修改题干/答案/任何文件，不调用写工具，不生成解答产物；信息不足请说明。'
+
+    /**
+     * The total character ceiling of one ask-ai request (hidden marker, visible
+     * opener, requirement and prompt). The prompt is cut to fit, never the
+     * marker or the rule, so the request can never grow with a stale message.
+     */
+    const HTML_ACT_ASK_REQUEST_MAX = 6000
 
     /** The address prefix of an exercise section: the only address a 拆解 act names. */
     const EXERCISE_ADDRESS_PREFIX = 'thm-exr'
@@ -556,13 +587,16 @@ import {
      * `pdfdesk-solutions` fence, not an `article_pdf` product.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
-     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`/`exercise-product`/`exercise-solution` ('' when the act asks for none of them), `mode` is `same`/`steps`/`auto`.
+     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`/`exercise-product`/`exercise-solution`/`ask-ai` ('' when the act asks for none of them), `mode` is `same`/`steps`/`auto`.
      */
     function htmlActKindOf(action, address) {
       // The legacy `exercise-ask` keeps its old kind: a cached page that still
       // reaches this path (an old session's queued act) asks for the page.
       if (action === 'exercise-ask') return { kind: 'exercise-product', mode: '' }
       if (action === 'exercise-solve') return { kind: 'exercise-solution', mode: '' }
+      // 2026-12-19 (片 F2): the textbook question page's read-only ask is its
+      // own family — no fence, no write, no mode.
+      if (action === HTML_ACT_ASK_ACTION) return { kind: 'ask-ai', mode: '' }
       const mode = typeof action === 'string'
         && Object.prototype.hasOwnProperty.call(HTML_ACT_SCAFFOLD_MODES, action)
         ? HTML_ACT_SCAFFOLD_MODES[action]
@@ -756,7 +790,14 @@ import {
      * (`帮我解答一下习题一的 1、3 题`) because this request is painted, not
      * hidden; the invisible marker still rides in front of it so a reopened
      * session can recognise the turn.
-     * @param {*} detail - the window event's `detail` (`{ action, address, text }`).
+     *
+     * 2026-12-19 (片 F2): `ask-ai` is the textbook question page's read-only
+     * 「问 AI 这道题」. The page already wrote the question in `detail.prompt`;
+     * the request adds the visible first line the bubble shows, the fixed
+     * read-only requirement, and the hidden marker in front. The whole request
+     * is bounded at {@link HTML_ACT_ASK_REQUEST_MAX} characters — the prompt is
+     * what gets cut — and a blank prompt builds nothing.
+     * @param {*} detail - the window event's `detail` (`{ action, address, text, prompt?, label? }`).
      * @returns {string} the prompt, or '' when the act is unusable.
      */
     function htmlActRequest(detail) {
@@ -765,6 +806,24 @@ import {
       if (address === '' || !isBridgeAddress(address)) return ''
       const act = htmlActKindOf(detail.action, address)
       if (act.kind === '') return ''
+      if (act.kind === 'ask-ai') {
+        const raw = typeof detail.prompt === 'string' ? detail.prompt.trim() : ''
+        if (raw === '') return ''
+        const rawLabel = typeof detail.label === 'string' ? detail.label.replace(/\s+/gu, ' ').trim() : ''
+        const shortLabel = Array.from(rawLabel).slice(0, HTML_ACT_ASK_LABEL_MAX).join('')
+        // The visible first line: the act's own label when it reads as an ask
+        // opener, the fixed default when none was named, and the default with
+        // the label appended otherwise. Every form starts with 「问 AI」 so
+        // injectedRequestLabel can recover it from the first line alone.
+        const opener = shortLabel === ''
+          ? HTML_ACT_ASK_LABEL
+          : HTML_ACT_ASK_PREFIX.test(shortLabel) ? shortLabel : `${HTML_ACT_ASK_LABEL} · ${shortLabel}`
+        const head = `${HTML_ACT_MARK}${opener}\n${HTML_ACT_ASK_REQUIREMENT}\n`
+        const room = HTML_ACT_ASK_REQUEST_MAX - Array.from(head).length
+        if (room <= 0) return ''
+        const prompt = Array.from(raw).slice(0, room).join('')
+        return `${head}${prompt}`
+      }
       if (act.kind === 'exercise-solution') {
         const label = typeof detail.text === 'string' ? detail.text.replace(/\s+/gu, ' ').trim() : ''
         const scope = exerciseScopeOf(detail.exercises)
@@ -863,6 +922,9 @@ import {
       if (typeof text !== 'string' || !text.startsWith(HTML_ACT_MARK)) return ''
       const firstLine = text.slice(HTML_ACT_MARK.length).split('\n')[0].trim()
       if (firstLine.startsWith(EXERCISE_SOLVE_ASK)) return firstLine
+      // 2026-12-19 (片 F2): the textbook question page's read-only ask paints
+      // its own visible opener/label; the requirement and prompt stay hidden.
+      if (HTML_ACT_ASK_PREFIX.test(firstLine)) return firstLine
       if (!text.includes('【来自笔记 · 习题】')) return ''
       const scoped = /范围：只做「([^」]+)」这一组习题/u.exec(text)
       if (scoped !== null) return `解答${scoped[1]}`
@@ -3908,6 +3970,10 @@ import {
           })
           return
         }
+        // 2026-12-19 (片 F2): the textbook 「问 AI 这道题」 turn is read-only.
+        // Its answer is plain chat text — no solutions fence, no card write, no
+        // 「加载卡片」 row and no remembered turn address; nothing left to do.
+        if (target.kind === 'ask-ai') return
         // B5: a 拆解/检验 answer belongs to an addressed exercise turn, so it
         // knows an address even without a fence. Remember it for this message,
         // or the row could never offer the Host's short fallback; the fence,

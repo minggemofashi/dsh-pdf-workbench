@@ -25,6 +25,12 @@
  * The field is optional — every other act keeps the shape it had — and it is
  * part of the signature, so two selections of one group are two requests.
  *
+ * 2026-12-19 (片 F2): the textbook question page's read-only 「问 AI 这道题」
+ * parks an `ask-ai` act carrying `prompt`/`label`/`source`/`ref`. Those four
+ * fields are stored only for `ask-ai` (every other parked act keeps exactly the
+ * shape it had), and the prompt and label join the signature so two questions
+ * about the same address are two requests instead of one de-duplicated entry.
+ *
  * These helpers are the pure half (React-free, no `window`), pinned by
  * `test/chat-act-queue.test.mjs`; the reader parks acts and the chat pane
  * spends them.
@@ -81,14 +87,46 @@
     /**
      * What makes two clicks the same act: the action, the address, the text and
      * the product link the page named (N2b/N3), plus the exercise scope a 习题
-     * press carries (2026-12-14, T-111). A different address, another 题干,
-     * another exercise page or another set of picked problems is another
-     * request: two selections of the same group must both be sent.
-     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown, exercises?: unknown }} act - the act.
+     * press carries (2026-12-14, T-111), plus the prompt and label of an
+     * `ask-ai` press (2026-12-19, 片 F2). A different address, another 题干,
+     * another exercise page, another set of picked problems or another question
+     * on the same address is another request: two selections of the same group
+     * and two asks about one exercise must both be sent.
+     *
+     * A JSON list rather than a newline join: a prompt is multi-line text, so a
+     * separator a prompt can itself contain could make two different questions
+     * share one signature. Old acts have empty prompt/label and keep the same
+     * equality rules they always had.
+     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown, exercises?: unknown, group?: unknown, prompt?: unknown, label?: unknown }} act - the act.
      * @returns {string} the signature.
      */
     function chatActSignature(act) {
-      return `${textOf(act.action)}\n${textOf(act.address)}\n${textOf(act.text)}\n${textOf(act.link)}\n${textOf(act.exercises)}\n${textOf(act.group)}`
+      return JSON.stringify([
+        textOf(act.action),
+        textOf(act.address),
+        textOf(act.text),
+        textOf(act.link),
+        textOf(act.exercises),
+        textOf(act.group),
+        textOf(act.prompt),
+        textOf(act.label),
+      ])
+    }
+
+    /**
+     * The safe `{bookId, code, address}` copy of a queued ask's `ref`, or null.
+     * The bridge already checked it; this only keeps a fresh three-key object
+     * (never the caller's own) and refuses any half that is not a non-empty
+     * string, so the parked shape is always `{bookId, code, address} | null`.
+     * @param {unknown} value - the payload's `ref`.
+     * @returns {{ bookId: string, code: string, address: string } | null} the copy, or null.
+     */
+    function askRefOf(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+      if (typeof value.bookId !== 'string' || value.bookId === '') return null
+      if (typeof value.code !== 'string' || value.code === '') return null
+      if (typeof value.address !== 'string' || value.address === '') return null
+      return { bookId: value.bookId, code: value.code, address: value.address }
     }
 
     /**
@@ -102,8 +140,12 @@
      * The same act is parked once: a second click while the first one waits
      * returns the waiting entry unchanged, so one click cannot turn into two
      * turns when the pane finally sends it.
-     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown, exercises?: unknown, bookId?: unknown, code?: unknown }} payload - the act and its chapter.
-     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, bookId: string, code: string } | null} the parked act, or null when it cannot be routed.
+     * 2026-12-19 (片 F2): an `ask-ai` act keeps the four fields its request is
+     * built from — `prompt`, `label`, `source` and the safe `ref` object — and
+     * every other action keeps exactly the old key list. The chapter itself is
+     * still named by the caller's `bookId`/`code`; `ref` is only a copy.
+     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown, exercises?: unknown, group?: unknown, prompt?: unknown, label?: unknown, source?: unknown, ref?: unknown, bookId?: unknown, code?: unknown }} payload - the act and its chapter.
+     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, group: string, bookId: string, code: string, prompt?: string, label?: string, source?: string, ref?: { bookId: string, code: string, address: string } | null } | null} the parked act, or null when it cannot be routed.
      */
     function queueChatAct(payload) {
       if (payload === null || typeof payload !== 'object') return null
@@ -115,6 +157,7 @@
       const waiting = chatActs.get(key)
       if (waiting !== undefined && chatActSignature(waiting) === chatActSignature(payload)) return waiting
       chatActSequence += 1
+      const askRef = action === 'ask-ai' ? askRefOf(payload.ref) : null
       const act = {
         id: chatActSequence,
         action,
@@ -134,6 +177,16 @@
         group: typeof payload.group === 'string' ? payload.group : '',
         bookId,
         code,
+        // 2026-12-19 (片 F2): the read-only ask's own fields. Only an ask-ai
+        // act gains them; every other parked act keeps the key list it had.
+        ...(action === 'ask-ai' ? {
+          prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+          label: typeof payload.label === 'string' ? payload.label.trim() : '',
+          source: typeof payload.source === 'string' ? payload.source : '',
+          // A fresh three-key copy or null — never the caller's own object
+          // (the bridge already checked it, this only keeps the shape stable).
+          ref: askRef,
+        } : {}),
       }
       chatActs.set(key, act)
       return act
@@ -147,7 +200,7 @@
      * spent by {@link takeChatAct} or {@link dropChatAct} when it is sent.
      * @param {unknown} bookId - the book id.
      * @param {unknown} code - the chapter code.
-     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, bookId: string, code: string } | null} the act, or null.
+     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, group: string, bookId: string, code: string, prompt?: string, label?: string, source?: string, ref?: { bookId: string, code: string, address: string } | null } | null} the act, or null.
      */
     function peekChatAct(bookId, code) {
       const key = chatActKey(bookId, code)
@@ -163,7 +216,7 @@
      * around one click, and only the first one may get the act.
      * @param {unknown} bookId - the book id.
      * @param {unknown} code - the chapter code.
-     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, bookId: string, code: string } | null} the spent act, or null.
+     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, group: string, bookId: string, code: string, prompt?: string, label?: string, source?: string, ref?: { bookId: string, code: string, address: string } | null } | null} the spent act, or null.
      */
     function takeChatAct(bookId, code) {
       const key = chatActKey(bookId, code)

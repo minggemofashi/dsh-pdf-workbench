@@ -294,6 +294,40 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
     const BRIDGE_ACT_KATEX_MAX = 2000
 
     /**
+     * The one read-only ask action the textbook question page sends
+     * (2026-12-19, 片 F2): 「问 AI 这道题」.
+     *
+     * It is a chat turn but not one of {@link BRIDGE_ACT_ACTIONS}: it asks
+     * nothing about a 拆解 or a 习题 product and carries no 题干 `text`. Its own
+     * shape is `{source, label, prompt, ref}` and the gate below checks it on a
+     * separate branch; every other unlisted action is still refused.
+     */
+    const BRIDGE_ACT_ASK_ACTION = 'ask-ai'
+
+    /**
+     * The most characters of prompt an `ask-ai` act may carry. The textbook
+     * page cuts its own prompt to 3000 characters plus a short lead; a longer
+     * message is cut here to the same ceiling as a chat act's 题干 text.
+     */
+    const BRIDGE_ACT_ASK_PROMPT_MAX = 4000
+
+    /** The most characters of visible label an `ask-ai` act may carry. */
+    const BRIDGE_ACT_ASK_LABEL_MAX = 40
+
+    /**
+     * The pages that may send an `ask-ai` act. The field is a closed list, not
+     * free text, so an unknown source is dropped while the act is kept.
+     */
+    const BRIDGE_ACT_ASK_SOURCES = Object.freeze(['textbook-exercise'])
+
+    /**
+     * The id ceiling for the chapter an `ask-ai` act names (`bookId` / `code`).
+     * These are catalog ids (a book title can be Chinese and hold spaces), not
+     * P4 addresses, so only emptiness and an upper bound are enforced.
+     */
+    const BRIDGE_ACT_ASK_ID_MAX = 200
+
+    /**
      * The addresses the bridge may carry: the P4 shape the Host renders
      * (`isNoteAddress`) and the Host bridge script enforces on both ends.
      */
@@ -525,6 +559,82 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
     }
 
     /**
+     * One `ask-ai` act's prompt: trimmed and cut to
+     * {@link BRIDGE_ACT_ASK_PROMPT_MAX} characters. Character count is the
+     * same code-point count {@link bridgeActText} uses, so an astral character
+     * is never cut in half. An absent, non-string or blank prompt yields ''.
+     * @param {*} value - the message's `prompt`.
+     * @returns {string} the bounded prompt, or ''.
+     */
+    function bridgeActAskPrompt(value) {
+      if (typeof value !== 'string') return ''
+      const trimmed = value.trim()
+      if (trimmed === '') return ''
+      const chars = Array.from(trimmed)
+      return chars.length > BRIDGE_ACT_ASK_PROMPT_MAX
+        ? chars.slice(0, BRIDGE_ACT_ASK_PROMPT_MAX).join('')
+        : trimmed
+    }
+
+    /**
+     * One `ask-ai` act's visible label: whitespace collapsed to one space,
+     * trimmed and cut to {@link BRIDGE_ACT_ASK_LABEL_MAX} characters. An
+     * absent or blank label yields '' so the chat falls back to its own opener.
+     * @param {*} value - the message's `label`.
+     * @returns {string} the bounded label, or ''.
+     */
+    function bridgeActAskLabel(value) {
+      if (typeof value !== 'string') return ''
+      const cleaned = value.replace(/\s+/gu, ' ').trim()
+      if (cleaned === '') return ''
+      const chars = Array.from(cleaned)
+      return chars.length > BRIDGE_ACT_ASK_LABEL_MAX
+        ? chars.slice(0, BRIDGE_ACT_ASK_LABEL_MAX).join('')
+        : cleaned
+    }
+
+    /**
+     * One `ask-ai` act's source, kept only when it is on
+     * {@link BRIDGE_ACT_ASK_SOURCES}.
+     * @param {*} value - the message's `source`.
+     * @returns {string} the known source, or ''.
+     */
+    function bridgeActAskSource(value) {
+      return typeof value === 'string' && BRIDGE_ACT_ASK_SOURCES.includes(value) ? value : ''
+    }
+
+    /**
+     * One chapter id an `ask-ai` act names: a non-empty, trimmed, bounded
+     * string; '' when unusable.
+     * @param {*} value - the message's `bookId` or `code`.
+     * @returns {string} the id, or ''.
+     */
+    function bridgeActAskId(value) {
+      if (typeof value !== 'string') return ''
+      const trimmed = value.trim()
+      if (trimmed === '') return ''
+      return Array.from(trimmed).length > BRIDGE_ACT_ASK_ID_MAX ? '' : trimmed
+    }
+
+    /**
+     * One `ask-ai` act's reference: a fresh `{bookId, code, address}` object
+     * built only from the three whitelisted fields, or null. This is never the
+     * message's own object (so extra keys cannot ride through) and every field
+     * is re-checked here: the reference is only a copy of the question's
+     * identity, never a routing source.
+     * @param {*} value - the message's `ref`.
+     * @returns {{ bookId: string, code: string, address: string } | null} the safe ref, or null.
+     */
+    function bridgeActAskRef(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+      const bookId = bridgeActAskId(value.bookId)
+      const code = bridgeActAskId(value.code)
+      const address = isBridgeAddress(value.address) ? value.address : ''
+      if (bookId === '' || code === '' || address === '') return null
+      return { bookId, code, address }
+    }
+
+    /**
      * Whether one action belongs to the pane rather than to the chat.
      * @param {*} action - the act's action.
      * @returns {boolean} true for the pane actions.
@@ -563,13 +673,24 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
      * {@link BRIDGE_ACT_FIGURE_PATTERN}, so an invalid one is dropped without
      * losing the act and every act without one keeps its old key list.
      *
+     * 2026-12-19 (片 F2): `ask-ai` is the textbook question page's read-only
+     * 「问 AI 这道题」. It is accepted on its own branch (not in
+     * {@link BRIDGE_ACT_ACTIONS}, so that list keeps its frozen meaning): it
+     * needs no `text`, must name a P4 address and a non-empty `bookId`/`code`,
+     * and must carry a non-blank `prompt` (cut to
+     * {@link BRIDGE_ACT_ASK_PROMPT_MAX}). When — and only when — the action is
+     * `ask-ai` the returned act gains `source` (whitelisted, else ''), `label`
+     * (whitespace-collapsed, cut to {@link BRIDGE_ACT_ASK_LABEL_MAX}), `prompt`
+     * and `ref` (a fresh `{bookId, code, address}` or null). Every other act
+     * keeps exactly the key list and values it had.
+     *
      * The source is checked against `win` when the caller holds the frame. When
      * `win` is omitted the registered-frame registry answers instead, which is
      * how the single column hears its note stage; an explicit `null` matches
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, figure?: string } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, group?: string, figure?: string, source?: string, label?: string, prompt?: string, ref?: { bookId: string, code: string, address: string } | null } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -586,7 +707,10 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
       const action = typeof data.action === 'string' ? data.action : ''
       const paneAct = isBridgePaneAct(action)
       const extensionAct = isBridgeExtensionAct(action)
-      if (!BRIDGE_ACT_ACTION_SET.has(action) && !paneAct && !extensionAct) return null
+      // The read-only ask family is not a chat-list action: it has its own
+      // shape and its own branch below, so the frozen chat whitelist is unchanged.
+      const askAct = action === BRIDGE_ACT_ASK_ACTION
+      if (!BRIDGE_ACT_ACTION_SET.has(action) && !paneAct && !extensionAct && !askAct) return null
       // A page action names pages instead of an address: the page it sits on
       // exists because the chapter has no address space yet (2026-12-13).
       const pages = bridgeActPages(data.pages)
@@ -594,7 +718,16 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
       // legitimately carries neither an address nor a page list.
       if (!isBridgeAddress(data.address) && pages === '' && action !== 'allow-ocr' && !extensionAct) return null
       const text = bridgeActText(data.text)
-      if (text === '' && !paneAct) return null
+      // The ask family carries its question in `prompt`; `text` is not its shape.
+      if (text === '' && !paneAct && !askAct) return null
+      // 2026-12-19 (片 F2): the textbook page's read-only ask. It needs its own
+      // address, the chapter it belongs to and a non-blank prompt; a message
+      // missing any of them is refused whole rather than half-quoted.
+      const askPrompt = askAct ? bridgeActAskPrompt(data.prompt) : ''
+      const askBookId = askAct ? bridgeActAskId(data.bookId) : ''
+      const askCode = askAct ? bridgeActAskId(data.code) : ''
+      if (askAct && (askPrompt === '' || askBookId === '' || askCode === ''
+        || !isBridgeAddress(data.address))) return null
       const exercises = bridgeActExercises(data.exercises)
       // 2026-12-19 (片 B): the new question page may name the whole section a
       // single question belongs to, so the solving request can ask the model
@@ -608,6 +741,11 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
       // Only the 重载 action carries the card's KaTeX report; every other act
       // keeps exactly the key list it had.
       const katex = action === 'reload-card' ? bridgeActKatex(data.katex) : ''
+      // Only the textbook question page's read-only ask carries these; every
+      // other act keeps exactly the key list it always had.
+      const askSource = askAct ? bridgeActAskSource(data.source) : ''
+      const askLabel = askAct ? bridgeActAskLabel(data.label) : ''
+      const askRef = askAct ? bridgeActAskRef(data.ref) : null
       return {
         action,
         address: isBridgeAddress(data.address) ? data.address : '',
@@ -628,6 +766,9 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
         // Only a press inside a figure card names an illustration; every other
         // act keeps exactly the key list it had.
         ...(figure === '' ? {} : { figure }),
+        // 2026-12-19 (片 F2): the read-only ask's own fields. They appear only
+        // on an ask-ai act; every other act keeps the key list and values above.
+        ...(askAct ? { source: askSource, label: askLabel, prompt: askPrompt, ref: askRef } : {}),
       }
     }
 
@@ -1117,6 +1258,11 @@ export {
   BRIDGE_REFLECTION_MARKDOWN_MAX,
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_PANE_ACTIONS,
+  BRIDGE_ACT_ASK_ACTION,
+  BRIDGE_ACT_ASK_PROMPT_MAX,
+  BRIDGE_ACT_ASK_LABEL_MAX,
+  BRIDGE_ACT_ASK_SOURCES,
+  BRIDGE_ACT_ASK_ID_MAX,
   BRIDGE_ACT_ANSWER_VALUES,
   BRIDGE_ACT_BLOCK_PATTERN,
   BRIDGE_ACT_LINK_PATTERN,
@@ -1136,6 +1282,11 @@ export {
   bridgeActBlock,
   bridgeActLink,
   bridgeActAnswer,
+  bridgeActAskPrompt,
+  bridgeActAskLabel,
+  bridgeActAskSource,
+  bridgeActAskId,
+  bridgeActAskRef,
   bridgeSelectionText,
   readOpenAddress,
   readActMessage,

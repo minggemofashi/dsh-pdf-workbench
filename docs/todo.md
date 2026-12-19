@@ -2224,3 +2224,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/client/features/workspace/addon-registry.js`（新）、`workspace/{layout,tabs,split}.js`、`app/plugin.js`、`app/panes/reader.js`、`features/reader/reader.js`、`shared/locale.js`、`packages/math-figure/{client.js,ui.html}`；`client.js` 重建；新增 `test/workspace-addon-tab.test.mjs`(108)。
 - 验证：`workspace-addon-tab`(108) + 20 条相关回归 + `address`/`chat-question-inject`（旧断言更新）、`arch-snapshot`（zh/en 1826）、`check-routes`、`client-build`(16)、`build:host-ui` 均 exit 0；真实 Edge headless **31/31**（7 张截图 `.dsh-scratch/addon-tab/browser-*.png`）。
 - 未覆盖：真 `ReaderView`/`SplitWorkspace` React 壳未在浏览器跑（harness 用真实 client.js/ui.html/renderMindmapPage 页/B 页 + 近似 stage）；仅 sectionId 无 address 的 open-exercise 只开首页；addon 页同源（trusted addon）。
+
+## T-20261219-F2 · 课本习题「问 AI 这道题」只读通道接通（F2 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-F2；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：在「课本习题」单题页点「问 AI 这道题」，会在该章习题对话里以可见的「问 AI 这道题」气泡发起只读提问（带当前题题干，隐藏只读要求：不改题干/答案/文件、不生成解答产物）；重开对话仍显示为这一句可见提问。
+- 入口：`src/client/features/workspace/address-bridge.js`（`readActMessage` ask-ai）、`src/client/features/chat/act-queue.js`（签名/字段）、`src/client/features/chat/pane.js`（`HTML_ACT_TURN_ACTIONS`/`htmlActKindOf`/`htmlActRequest`/`injectedRequestLabel`）；`client.js` 重建；新增 `test/textbook-ask.test.mjs`(93) + `.dsh-scratch/textbook-ask/chain-check.mjs`(18)。
+- 验证：`textbook-ask`(93)、`chain-check`(18)、`act-bridge`(76)、`html-act-kinds`(39)、`chat-act-queue`(63)、`chat-card`(338)、`chat-pane`(428)、`chat-question-inject`(38)、`chat-message`(81)、`chat-action`(72)、`workspace-split`(361)、`workspace-addon-tab`(108)、`client-modules`、`hook-bindings`、`events`、`settings-tabs`、`arch-snapshot`、`check-routes`、`client-build` 均 exit 0。
+- 未覆盖：未跑真实浏览器/模型；只读靠 prompt+客户端不写回（非服务端工具禁用）；ask-ai 落在既有习题会话；同地址不同问题气泡首行可能相同。
