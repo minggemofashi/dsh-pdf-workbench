@@ -2107,3 +2107,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：	ext-select.js 动作条 pointerEvents:auto + endOfContent/.selecting 选区边界；	heme.js .markedContent { display:contents } 与 endOfContent 规则；	est/pdf-text-select.test.mjs 18/18。
 - 验证：pdf-text-select 18/18、	heme-scope 17 checks、client-build 16；client.js 3094.8 KB；全仓 218/218 通过。
 - 未覆盖：需用户刷新 DSH 后手测。
+
+## 2026-12-19 待修 · Serre c09 翻译 Typst 空底数上标（交接见 GENERAL-CHAT-HANDOFF §28）
+
+- 现象：翻译 PDF 公式全部退回原始 LaTeX、6 页变 9 页；page-004/005 无 layout，界面说 2 页没按块翻译。
+- 已定位：tools/latex_to_typst.py 把 `{}^{s}` 转成 `""^(s)` 导致 Typst `unexpected hat`；同因导致全章 279 公式回退与两页 overlay layout 失败。
+- 下一步：修空底数上下标转换并补测试→重建 c09 translated/overlay 核验 6 页/公式渲染/6 页 layout 全有→全仓测试→仅本地提交。详见 GENERAL-CHAT-HANDOFF §28。
