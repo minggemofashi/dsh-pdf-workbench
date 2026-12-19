@@ -63,12 +63,12 @@ const LAYER_INTERRUPTED = '上次图层生成被中断（服务可能已重启�
 const EMPTY_SOURCE = Object.freeze({ format: 1, sections: [], theorems: [], proofs: [] })
 
 /** Allowed POST bodies per route (unknown fields are rejected with `errors`). */
-const GENERATE_FIELDS = ['book', 'code', 'mapId', 'mode', 'instruction', 'baseRev', 'force', 'theme', 'choice']
-const SAVE_FIELDS = ['book', 'code', 'mapId', 'baseRev', 'title', 'doc', 'summary']
-const UNDO_FIELDS = ['book', 'code', 'mapId', 'baseRev']
-const DELETE_FIELDS = ['book', 'code', 'mapId', 'bundle']
-const LAYER_FIELDS = ['book', 'code', 'layer', 'action']
-const ASK_FIELDS = ['book', 'code', 'mapId', 'nodeId', 'question', 'choice']
+const GENERATE_FIELDS = ['book', 'code', 'section', 'mapId', 'mode', 'instruction', 'baseRev', 'force', 'theme', 'choice']
+const SAVE_FIELDS = ['book', 'code', 'section', 'mapId', 'baseRev', 'title', 'doc', 'summary']
+const UNDO_FIELDS = ['book', 'code', 'section', 'mapId', 'baseRev']
+const DELETE_FIELDS = ['book', 'code', 'section', 'mapId', 'bundle']
+const LAYER_FIELDS = ['book', 'code', 'section', 'layer', 'action']
+const ASK_FIELDS = ['book', 'code', 'section', 'mapId', 'nodeId', 'question', 'choice']
 
 /**
  * Fixed system preamble for `/map-ask`. It is composed in front of the fixed
@@ -315,6 +315,8 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   const activeJobs = new Map()
   /** @type {Map<string, object>} live layer jobs, key `book|code` (one per bundle). */
   const activeLayerJobs = new Map()
+  /** @type {Map<string, AbortController>} live read-only ask requests. */
+  const activeAsks = new Map()
 
   /** @type {object|null} lazily imported `./html.js`. */
   let rendererModule = null
@@ -338,7 +340,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {number} active job count.
    */
   function totalActiveJobs() {
-    return activeJobs.size + activeLayerJobs.size
+    return activeJobs.size + activeLayerJobs.size + activeAsks.size
   }
 
   /**
@@ -350,7 +352,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @param {unknown} code - requested chapter code.
    * @returns {Promise<{library: object, book: string, code: string, bookTitle: string, chapterTitle: string, source: object|null, currentHash: string}>} the context.
    */
-  async function chapterOf(book, code) {
+  async function chapterOf(book, code, sectionId = '') {
     if (typeof book !== 'string' || book.trim() === '' || typeof code !== 'string' || code.trim() === '') {
       fail(400, 'invalid-request', '缺少 book 或 code')
     }
@@ -383,7 +385,17 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
     if (!isSafeSegment(canonicalBook) || !isSafeSegment(canonicalCode)) {
       fail(400, 'invalid-chapter', '章节标识不合法')
     }
-    const source = isRecord(result.source) ? result.source : null
+    let source = isRecord(result.source) ? result.source : null
+    const wantedSection = typeof sectionId === 'string' ? sectionId.trim() : ''
+    if (wantedSection !== '' && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/u.test(wantedSection)) {
+      fail(400, 'invalid-section', 'section 标识不合法')
+    }
+    if (wantedSection !== '') {
+      const scoped = P.scopeSourceToSection(source, wantedSection)
+      if (scoped === null) fail(404, 'unknown-section', '这一章没有指定的小节，请回到笔记当前节后重试')
+      source = scoped
+    }
+    const section = wantedSection === '' ? null : (Array.isArray(source?.sections) ? source.sections[0] : null)
     let currentHash = ''
     try {
       currentHash = P.sourceHashOf(source ?? EMPTY_SOURCE)
@@ -396,6 +408,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       code: canonicalCode,
       bookTitle: bookInfo !== null && typeof bookInfo.title === 'string' ? bookInfo.title : '',
       chapterTitle: chapterInfo !== null && typeof chapterInfo.title === 'string' ? chapterInfo.title : '',
+      sectionId: wantedSection,
+      sectionTitle: section !== null && typeof section.title === 'string' ? section.title : '',
+      sectionNumber: section !== null && typeof section.number === 'string' ? section.number : '',
+      storageCode: wantedSection === '' ? canonicalCode : `${canonicalCode}--${wantedSection}`,
       source,
       currentHash,
     }
@@ -498,12 +514,12 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   async function persistRepair(context, fallback, couldWrite) {
     if (!couldWrite) return fallback
     try {
-      return await ST.withBundleLock(context.library, context.book, context.code, async () => {
-        const read = await ST.readBundle(context.library, context.book, context.code)
+      return await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status !== 'ok') return fallback
-        const again = interruptedState(read.bundle, nowMs(), context.book, context.code)
+        const again = interruptedState(read.bundle, nowMs(), context.book, context.storageCode)
         if (!again.changed) return read.bundle
-        const written = await ST.writeBundle(context.library, context.book, context.code, again.bundle)
+        const written = await ST.writeBundle(context.library, context.book, context.storageCode, again.bundle)
         return written.bundle
       })
     } catch {
@@ -520,13 +536,13 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {Promise<{bundle: object, exists: boolean}>} display-accurate bundle.
    */
   async function readDisplay(context) {
-    const read = await ST.readBundle(context.library, context.book, context.code)
+    const read = await ST.readBundle(context.library, context.book, context.storageCode)
     if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
     const exists = read.status === 'ok'
     const base = exists
       ? read.bundle
-      : S.createEmptyBundle(context.book, context.code, context.currentHash, { now: 0 })
-    const repaired = interruptedState(base, nowMs(), context.book, context.code)
+      : S.createEmptyBundle(context.book, context.code, context.currentHash, { now: 0, ...(context.sectionId === '' ? {} : { atlasTitle: '本节思维导图' }) })
+    const repaired = interruptedState(base, nowMs(), context.book, context.storageCode)
     const bundle = repaired.changed
       ? await persistRepair(context, repaired.bundle, exists)
       : base
@@ -551,6 +567,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       code: context.code,
       bookTitle: context.bookTitle,
       chapterTitle: context.chapterTitle,
+      sectionId: context.sectionId || '',
+      sectionTitle: context.sectionTitle || '',
+      sectionNumber: context.sectionNumber || '',
+      scope: context.sectionId === '' ? 'chapter' : 'section',
       theme: options.theme === 'dark' ? 'dark' : 'light',
       mode: options.mode === 'export' ? 'export' : 'app',
       rev: bundle.rev,
@@ -663,14 +683,17 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @param {string} instruction - revise instruction (ignored otherwise).
    * @returns {string} single user-message text.
    */
-  function promptFor(bundle, source, mapId, kind, mode, instruction) {
+  function promptFor(bundle, source, mapId, kind, mode, instruction, sectionScoped = false) {
     const material = materialFor(bundle, source, mapId, kind)
     let built
     if (mode === 'revise') built = G.buildRevisePrompt({ bundle, mapId, instruction, material })
     else if (kind === 'atlas') built = G.buildAtlasPrompt(material)
     else if (kind === 'chain') built = G.buildChainPrompt(material)
     else built = G.buildInnerPrompt(material)
-    return `${built.system}\n\n${built.user}`
+    const scoped = text => sectionScoped
+      ? String(text).replaceAll('整章', '本节').replaceAll('本章', '本节').replaceAll('章总览', '节总览').replaceAll('章纲', '节纲').replaceAll('章内', '节内').replace('不是按节切分，不是每节一张卡片', '只聚焦当前这一节，不扩写整章')
+      : String(text)
+    return `${scoped(built.system)}\n\n${scoped(built.user)}`
   }
 
   /**
@@ -889,9 +912,9 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   async function persistMapFailure(context, job, error) {
     const message = mapFailureMessageOf(error) || '生成失败，请稍后重试。'
     try {
-      await ST.withBundleLock(context.library, context.book, context.code, async () => {
+      await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
         if (job.cancelled || activeJobs.get(job.key) !== job) return
-        const read = await ST.readBundle(context.library, context.book, context.code)
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status !== 'ok') return
         const current = read.bundle
         const map = own(current.maps, job.mapId) ? current.maps[job.mapId] : null
@@ -903,7 +926,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
           updatedAt: now,
           maps: { ...current.maps, [job.mapId]: { ...map, status: 'failed', error: message, updatedAt: now } },
         }
-        await ST.writeBundle(context.library, context.book, context.code, next)
+        await ST.writeBundle(context.library, context.book, context.storageCode, next)
       })
     } catch {
       // Best effort: the bundle still carries `generating`, which the next read
@@ -923,9 +946,9 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   async function persistLayerFailure(context, job, error) {
     const message = layerFailureMessageOf(error) || '图层生成失败，请稍后重试。'
     try {
-      await ST.withBundleLock(context.library, context.book, context.code, async () => {
+      await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
         if (job.cancelled || job.controller.signal.aborted || activeLayerJobs.get(job.key) !== job) return
-        const read = await ST.readBundle(context.library, context.book, context.code)
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status !== 'ok') return
         const current = read.bundle
         if (atlasSignature(current) !== job.atlasSig) return
@@ -937,7 +960,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
           layers[key] = { ...old, status: 'failed', error: message, updatedAt: now }
         }
         const next = { ...current, rev: current.rev + 1, updatedAt: now, layers }
-        await ST.writeBundle(context.library, context.book, context.code, next)
+        await ST.writeBundle(context.library, context.book, context.storageCode, next)
       })
     } catch {
       // Best effort; a read then reports the interrupted layer failure.
@@ -1024,13 +1047,13 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       if (rawDoc === null) fail(502, 'model-failed', '模型输出不是有效的 JSON 对象')
       let written = null
       try {
-        written = await ST.withBundleLock(context.library, context.book, context.code, async () => {
+        written = await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
           if (job.cancelled || job.controller.signal.aborted || activeJobs.get(job.key) !== job) return null
-          const read = await ST.readBundle(context.library, context.book, context.code)
+          const read = await ST.readBundle(context.library, context.book, context.storageCode)
           // The bundle was deleted while the model was running: never recreate it.
           if (read.status !== 'ok') return null
           const now = nowMs()
-          const base = interruptedState(read.bundle, now, context.book, context.code).bundle
+          const base = interruptedState(read.bundle, now, context.book, context.storageCode).bundle
           const beforeAtlasDoc = base.maps[S.ATLAS_MAP_ID]?.doc
           const kind = isRecord(base.maps[job.mapId]) ? base.maps[job.mapId].kind : undefined
           let next
@@ -1056,11 +1079,11 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
             if (changed) {
               next = { ...next, layers: emptyLayers() }
               // An in-flight layer job was built from the old atlas nodes.
-              cancelLayerJob(context.book, context.code)
+              cancelLayerJob(context.book, context.storageCode)
             }
             autoLayer = changed || !layersFresh(base.layers, input.currentHash)
           }
-          const saved = await ST.writeBundle(context.library, context.book, context.code, next)
+          const saved = await ST.writeBundle(context.library, context.book, context.storageCode, next)
           return { bundle: saved.bundle, autoLayer }
         })
       } catch (error) {
@@ -1125,9 +1148,9 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       } catch (error) {
         throw decodeFailure(error)
       }
-      await ST.withBundleLock(context.library, context.book, context.code, async () => {
+      await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
         if (job.cancelled || job.controller.signal.aborted || activeLayerJobs.get(job.key) !== job) return
-        const read = await ST.readBundle(context.library, context.book, context.code)
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status !== 'ok') return
         const current = read.bundle
         const atlas = current.maps[S.ATLAS_MAP_ID]
@@ -1143,7 +1166,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
             exercises: { status: 'done', items: decoded.exercises, sourceHash: material.sourceHash, updatedAt: now },
           },
         }
-        await ST.writeBundle(context.library, context.book, context.code, next)
+        await ST.writeBundle(context.library, context.book, context.storageCode, next)
       })
     } catch (error) {
       if (job.cancelled || job.controller.signal.aborted || error instanceof MindmapAbortedError) return
@@ -1171,13 +1194,13 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
     const action = options.action === 'retry' ? 'retry' : 'generate'
     if (context.source === null) fail(409, 'no-source', '这一章还没有可用的章节原文，无法生成例题/习题层')
     const model = await resolveModel(undefined)
-    const key = bundleJobKey(context.book, context.code)
+    const key = bundleJobKey(context.book, context.storageCode)
     const now = nowMs()
-    const outcome = await ST.withBundleLock(context.library, context.book, context.code, async () => {
-      const read = await ST.readBundle(context.library, context.book, context.code)
+    const outcome = await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
+      const read = await ST.readBundle(context.library, context.book, context.storageCode)
       if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
       if (read.status === 'missing') fail(409, 'atlas-not-ready', '请先生成章总览，再生成例题/习题层')
-      const normalized = interruptedState(read.bundle, now, context.book, context.code)
+      const normalized = interruptedState(read.bundle, now, context.book, context.storageCode)
       const current = normalized.bundle
       const running = activeLayerJobs.get(key)
       if (running !== undefined) return { kind: 'dedup', rev: current.rev, jobId: running.id }
@@ -1187,7 +1210,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       }
       const force = action === 'retry'
       if (!force && layersFresh(current.layers, context.currentHash)) {
-        if (normalized.changed) await ST.writeBundle(context.library, context.book, context.code, current)
+        if (normalized.changed) await ST.writeBundle(context.library, context.book, context.storageCode, current)
         return { kind: 'cached', rev: current.rev }
       }
       if (totalActiveJobs() >= MINDMAP_MAX_JOBS) {
@@ -1218,12 +1241,12 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         atlasSig: atlasSignature(current),
         sourceHash: context.currentHash,
         book: context.book,
-        code: context.code,
+        code: context.storageCode,
       }
       const placeholder = withLayerGenerating(current, startedAt)
       activeLayerJobs.set(key, job)
       try {
-        await ST.writeBundle(context.library, context.book, context.code, placeholder)
+        await ST.writeBundle(context.library, context.book, context.storageCode, placeholder)
       } catch {
         if (activeLayerJobs.get(key) === job) activeLayerJobs.delete(key)
         fail(500, 'job-start-failed', '无法创建图层生成任务，请稍后重试')
@@ -1566,7 +1589,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {Promise<void>} resolves after the response ends.
    */
   async function handleMapPage(url, response) {
-    const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'))
+      const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'), queryOf(url, 'section'))
     const { bundle } = await readDisplay(context)
     const view = viewOf(context, bundle, { theme: themeOf(url), mode: 'app', mapId: queryOf(url, 'mapId') })
     const html = await renderPage(view)
@@ -1581,7 +1604,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {Promise<void>} resolves after the response ends.
    */
   async function handleMapView(url, response) {
-    const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'))
+    const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'), queryOf(url, 'section'))
     const { bundle, exists } = await readDisplay(context)
     const theme = themeOf(url)
     const mapId = queryOf(url, 'mapId')
@@ -1600,6 +1623,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       code: context.code,
       bookTitle: context.bookTitle,
       chapterTitle: context.chapterTitle,
+      sectionId: context.sectionId || '',
+      sectionTitle: context.sectionTitle || '',
+      sectionNumber: context.sectionNumber || '',
+      scope: context.sectionId === '' ? 'chapter' : 'section',
       theme,
       mode: 'app',
       initialMapId: view.initialMapId,
@@ -1624,7 +1651,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {Promise<void>} resolves after the response ends.
    */
   async function handleMapState(url, response) {
-    const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'))
+    const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'), queryOf(url, 'section'))
     const { bundle, exists } = await readDisplay(context)
     const maps = {}
     for (const [id, map] of Object.entries(bundle.maps)) maps[id] = stateSummaryOf(map)
@@ -1633,13 +1660,17 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       exercises: layerSummaryOf(bundle.layers?.exercises),
     }
     const jobs = [...activeJobs.values()]
-      .filter(job => job.book === context.book && job.code === context.code)
+      .filter(job => job.book === context.book && job.code === context.storageCode)
       .map(job => ({ mapId: job.mapId, phase: 'running' }))
       .sort((left, right) => left.mapId.localeCompare(right.mapId))
     sendJson(response, 200, {
       ok: true,
       rev: bundle.rev,
       atlas: typeof bundle.atlas === 'string' && bundle.atlas !== '' ? bundle.atlas : S.ATLAS_MAP_ID,
+      sectionId: context.sectionId || '',
+      sectionTitle: context.sectionTitle || '',
+      sectionNumber: context.sectionNumber || '',
+      scope: context.sectionId === '' ? 'chapter' : 'section',
       exists,
       maps,
       layers,
@@ -1659,7 +1690,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {Promise<void>} resolves after the response ends.
    */
   async function handleMapExport(url, response) {
-    const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'))
+    const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'), queryOf(url, 'section'))
     const { bundle } = await readDisplay(context)
     const exported = exportBundleOf(bundle, context.currentHash)
     const view = viewOf(context, exported, { theme: themeOf(url), mode: 'export', mapId: queryOf(url, 'mapId') })
@@ -1676,11 +1707,14 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {string} safe file name ending in `.html`.
    */
   function exportFilenameOf(context) {
-    const parts = [context.bookTitle, context.chapterTitle]
+    const sectionLabel = context.sectionId === ''
+      ? ''
+      : `${context.sectionNumber === '' ? '' : `§${context.sectionNumber} `}${context.sectionTitle}`.trim()
+    const parts = [context.bookTitle, context.chapterTitle, sectionLabel]
       .map(sanitizeFilenamePart)
       .filter(part => part !== '')
     const stem = parts.length > 0 ? `${parts.join(' ')} 思维导图` : '思维导图'
-    return `${stem.slice(0, 150)}.html`
+    return `${[...stem].slice(0, 150).join('')}.html`
   }
 
   /**
@@ -1688,13 +1722,14 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * @returns {string} filename-safe text.
    */
   function sanitizeFilenamePart(value) {
-    return String(value ?? '')
+    const sanitized = String(value ?? '')
       .replace(/[\u0000-\u001F\u007F]/gu, ' ')
       .replace(/[\\/:*?"<>|]/gu, ' ')
       .replace(/\s+/gu, ' ')
       .trim()
       .replace(/[. ]+$/u, '')
-      .slice(0, 80)
+    const chars = [...sanitized]
+    return chars.length > 80 ? chars.slice(0, 80).join('') : sanitized
   }
 
   /**
@@ -1753,20 +1788,20 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         errors: [{ path: 'theme', code: 'invalid-value', message: 'theme 只能是 light 或 dark' }],
       })
     }
-    const context = await chapterOf(book, code)
+    const context = await chapterOf(book, code, typeof body.section === 'string' ? body.section : '')
     if (context.source === null) fail(409, 'no-source', '这一章还没有可用的章节原文，无法生成思维导图')
     const model = await resolveModel(body.choice)
-    const key = mapJobKey(context.book, context.code, mapId)
+    const key = mapJobKey(context.book, context.storageCode, mapId)
     const now = nowMs()
     let outcome
     try {
-      outcome = await ST.withBundleLock(context.library, context.book, context.code, async () => {
-        const read = await ST.readBundle(context.library, context.book, context.code)
+      outcome = await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
         const base = read.status === 'ok'
           ? read.bundle
-          : S.createEmptyBundle(context.book, context.code, context.currentHash, { now: 0 })
-        const normalized = interruptedState(base, now, context.book, context.code)
+          : S.createEmptyBundle(context.book, context.code, context.currentHash, { now: 0, ...(context.sectionId === '' ? {} : { atlasTitle: '本节思维导图' }) })
+        const normalized = interruptedState(base, now, context.book, context.storageCode)
         const current = normalized.bundle
         const running = activeJobs.get(key)
         if (running !== undefined) return { kind: 'dedup', rev: current.rev, jobId: running.id }
@@ -1790,12 +1825,12 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         if (mode === 'revise') {
           if (!isRecord(map.doc)) fail(400, 'no-doc', '这张图还没有已生成的内容，不能修订；请先生成', { mapId })
         } else if (!force && mapFresh(current, map, context.currentHash)) {
-          if (normalized.changed) await ST.writeBundle(context.library, context.book, context.code, current)
+          if (normalized.changed) await ST.writeBundle(context.library, context.book, context.storageCode, current)
           return { kind: 'cached', rev: current.rev, mapId }
         }
         let prompt
         try {
-          prompt = promptFor(current, context.source, mapId, map.kind, mode, instruction)
+          prompt = promptFor(current, context.source, mapId, map.kind, mode, instruction, context.sectionId !== '')
         } catch (error) {
           if (error instanceof S.MindmapValidationError) {
             fail(400, 'invalid-request', cleanMessage(error.message, 300), { errors: error.errors })
@@ -1809,7 +1844,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
           mapId,
           mode,
           book: context.book,
-          code: context.code,
+          code: context.storageCode,
           state: 'generating',
           startedAt,
           controller: new AbortController(),
@@ -1820,7 +1855,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         const placeholder = withGenerating(current, mapId, startedAt)
         activeJobs.set(key, job)
         try {
-          await ST.writeBundle(context.library, context.book, context.code, placeholder)
+          await ST.writeBundle(context.library, context.book, context.storageCode, placeholder)
         } catch {
           if (activeJobs.get(key) === job) activeJobs.delete(key)
           fail(500, 'job-start-failed', '无法创建生成任务，请稍后重试')
@@ -1897,15 +1932,15 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         errors: [{ path: 'doc', code: 'expected-object', message: 'doc 必须是 JSON 对象（存储态）' }],
       })
     }
-    const context = await chapterOf(book, code)
+    const context = await chapterOf(book, code, typeof body.section === 'string' ? body.section : '')
     const now = nowMs()
     let result
     try {
-      result = await ST.withBundleLock(context.library, context.book, context.code, async () => {
-        const read = await ST.readBundle(context.library, context.book, context.code)
+      result = await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
         if (read.status === 'missing') fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
-        const current = interruptedState(read.bundle, now, context.book, context.code).bundle
+        const current = interruptedState(read.bundle, now, context.book, context.storageCode).bundle
         const map = own(current.maps, mapId) ? current.maps[mapId] : null
         if (map === null) fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
         const verdict = S.checkRev(current, mapId, baseRev)
@@ -1943,10 +1978,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
           const afterAtlasDoc = next.maps[S.ATLAS_MAP_ID]?.doc
           if (JSON.stringify(beforeAtlasDoc ?? null) !== JSON.stringify(afterAtlasDoc ?? null)) {
             next = { ...next, layers: emptyLayers() }
-            cancelLayerJob(context.book, context.code)
+            cancelLayerJob(context.book, context.storageCode)
           }
         }
-        const saved = await ST.writeBundle(context.library, context.book, context.code, next)
+        const saved = await ST.writeBundle(context.library, context.book, context.storageCode, next)
         return { rev: saved.bundle.rev, mapRev: saved.bundle.maps[mapId].rev }
       })
     } catch (error) {
@@ -1977,15 +2012,15 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
     const code = requiredString(body, 'code')
     const mapId = requireMapId(body.mapId)
     const baseRev = parseBaseRev(body.baseRev, { required: true })
-    const context = await chapterOf(book, code)
+    const context = await chapterOf(book, code, typeof body.section === 'string' ? body.section : '')
     const now = nowMs()
     let result
     try {
-      result = await ST.withBundleLock(context.library, context.book, context.code, async () => {
-        const read = await ST.readBundle(context.library, context.book, context.code)
+      result = await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
         if (read.status === 'missing') fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
-        const current = interruptedState(read.bundle, now, context.book, context.code).bundle
+        const current = interruptedState(read.bundle, now, context.book, context.storageCode).bundle
         const map = own(current.maps, mapId) ? current.maps[mapId] : null
         if (map === null) fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
         const verdict = S.checkRev(current, mapId, baseRev)
@@ -2017,10 +2052,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
           const afterAtlasDoc = next.maps[S.ATLAS_MAP_ID]?.doc
           if (JSON.stringify(beforeAtlasDoc ?? null) !== JSON.stringify(afterAtlasDoc ?? null)) {
             next = { ...next, layers: emptyLayers() }
-            cancelLayerJob(context.book, context.code)
+            cancelLayerJob(context.book, context.storageCode)
           }
         }
-        const saved = await ST.writeBundle(context.library, context.book, context.code, next)
+        const saved = await ST.writeBundle(context.library, context.book, context.storageCode, next)
         return { rev: saved.bundle.rev, mapRev: saved.bundle.maps[mapId].rev }
       })
     } catch (error) {
@@ -2054,26 +2089,26 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       fail(400, 'invalid-body', 'bundle 必须是布尔值', { errors: [{ path: 'bundle', code: 'invalid-type', message: 'bundle 必须是布尔值' }] })
     }
     if (body.bundle === true) {
-      const context = await chapterOf(book, code)
+      const context = await chapterOf(book, code, typeof body.section === 'string' ? body.section : '')
       let deleted = false
-      await ST.withBundleLock(context.library, context.book, context.code, async () => {
-        cancelBundleJobs(context.book, context.code)
-        const result = await ST.deleteBundle(context.library, context.book, context.code)
+      await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
+        cancelBundleJobs(context.book, context.storageCode)
+        const result = await ST.deleteBundle(context.library, context.book, context.storageCode)
         deleted = result.deleted === true
       })
       sendJson(response, 200, { ok: true, rev: 0, bundle: true, deleted })
       return
     }
     const mapId = requireMapId(body.mapId)
-    const context = await chapterOf(book, code)
+    const context = await chapterOf(book, code, typeof body.section === 'string' ? body.section : '')
     const now = nowMs()
     let result
     try {
-      result = await ST.withBundleLock(context.library, context.book, context.code, async () => {
-        const read = await ST.readBundle(context.library, context.book, context.code)
+      result = await ST.withBundleLock(context.library, context.book, context.storageCode, async () => {
+        const read = await ST.readBundle(context.library, context.book, context.storageCode)
         if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
         if (read.status === 'missing') fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
-        const current = interruptedState(read.bundle, now, context.book, context.code).bundle
+        const current = interruptedState(read.bundle, now, context.book, context.storageCode).bundle
         const map = own(current.maps, mapId) ? current.maps[mapId] : null
         if (map === null) fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
         let next
@@ -2090,8 +2125,8 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         }
         // Remove the live worker before the write: a late completion re-checks
         // `activeJobs.get(key) === job` and therefore can never write back.
-        cancelMapJob(context.book, context.code, mapId)
-        const saved = await ST.writeBundle(context.library, context.book, context.code, next)
+        cancelMapJob(context.book, context.storageCode, mapId)
+        const saved = await ST.writeBundle(context.library, context.book, context.storageCode, next)
         const orphaned = Object.keys(saved.bundle.maps).filter(id => saved.bundle.maps[id].orphan === true)
         return { rev: saved.bundle.rev, orphaned }
       })
@@ -2131,7 +2166,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         errors: [{ path: 'action', code: 'invalid-value', message: 'action 只能是 generate 或 retry' }],
       })
     }
-    const context = await chapterOf(book, code)
+    const context = await chapterOf(book, code, typeof body.section === 'string' ? body.section : '')
     if (context.source === null) fail(409, 'no-source', '这一章还没有可用的章节原文，无法生成例题/习题层')
     const result = await startLayerJob(context, { layer: body.layer, action })
     if (result.accepted === true) {
@@ -2193,10 +2228,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         errors: [{ path: 'question', code: 'too-long', message: `问题最长 ${MAX_QUESTION_CHARS} 字` }],
       })
     }
-    const context = await chapterOf(book, code)
+    const context = await chapterOf(book, code, typeof body.section === 'string' ? body.section : '')
     // Deliberately NOT `readDisplay`: that helper may persist an interrupted
     // `generating` repair. A question must leave the bundle file byte-identical.
-    const read = await ST.readBundle(context.library, context.book, context.code)
+    const read = await ST.readBundle(context.library, context.book, context.storageCode)
     if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
     if (read.status !== 'ok') fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
     const bundle = decorateForRead(read.bundle, context.currentHash)
@@ -2226,7 +2261,12 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       throw error
     }
     const model = await resolveModel(body.choice)
+    if (totalActiveJobs() >= MINDMAP_MAX_JOBS) {
+      fail(429, 'too-many-jobs', '同时进行的生成或提问太多，请等前面的任务完成后再试')
+    }
     const controller = new AbortController()
+    const askToken = `mmask-${randomUUID()}`
+    activeAsks.set(askToken, controller)
     let timedOut = false
     let timer = null
     // Race the model against a hard timeout: a provider that ignores `signal`
@@ -2261,6 +2301,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       fail(502, 'ask-failed', '模型暂时无法回答这个问题，请稍后重试')
     } finally {
       if (timer !== null) clearTimeout(timer)
+      activeAsks.delete(askToken)
     }
     const answer = String(rawAnswer ?? '').trim()
     if (answer === '') fail(502, 'ask-failed', '模型没有返回回答，请稍后重试')
@@ -2373,6 +2414,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
     const jobs = [...activeJobs.values(), ...activeLayerJobs.values()]
     activeJobs.clear()
     activeLayerJobs.clear()
+    for (const controller of activeAsks.values()) {
+      try { controller.abort() } catch {}
+    }
+    activeAsks.clear()
     for (const job of jobs) {
       job.cancelled = true
       try { job.controller.abort() } catch {}

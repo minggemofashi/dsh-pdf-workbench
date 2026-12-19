@@ -170,6 +170,9 @@ function makeCtx() {
 }
 
 function fail(ctx, path, code, message) {
+  // A 512 KiB request can carry tens of thousands of invalid nodes. Keep the
+  // response and heap bounded; the first concrete errors are enough to fix.
+  if (ctx.errors.length >= 50) return
   ctx.errors.push({ path, code, message })
 }
 
@@ -412,7 +415,7 @@ export function createStubMap(id, kind, title, summary = '') {
  * @param {string} book - book id / name, a safe path segment.
  * @param {string} code - chapter code such as `c02`, a safe path segment.
  * @param {string} [sourceHash] - current chapter source hash (may be '').
- * @param {{now?: number, generator?: object}} [options] - optional clock / generator.
+ * @param {{now?: number, generator?: object, atlasTitle?: string}} [options] - optional clock / generator / scoped atlas title.
  * @returns {object} normalized bundle.
  */
 export function createEmptyBundle(book, code, sourceHash = '', options = {}) {
@@ -429,7 +432,7 @@ export function createEmptyBundle(book, code, sourceHash = '', options = {}) {
       [ATLAS_MAP_ID]: {
         id: ATLAS_MAP_ID,
         kind: 'atlas',
-        title: ATLAS_TITLE,
+        title: typeof options.atlasTitle === 'string' && options.atlasTitle.trim() !== '' ? options.atlasTitle.trim() : ATLAS_TITLE,
         summary: '',
         status: 'none',
         rev: 0,

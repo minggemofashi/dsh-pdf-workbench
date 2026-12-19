@@ -767,9 +767,9 @@
         <span class="toolbar-label" id="toolbarLabel">新画一张</span>
         <button type="button" class="btn btn-secondary" id="btnArgument" hidden>逻辑图</button>
         <button type="button" class="btn btn-secondary" id="btnCommutative" hidden>交换图</button>
-        <button type="button" class="btn btn-secondary" id="btnMindmap" hidden>本章思维导图</button>
+        <button type="button" class="btn btn-secondary" id="btnMindmap" title="打开新版可交互导图，在标签页中放大阅读" hidden>打开本节导图</button>
       </div>
-      <button type="button" class="icon-btn open-tab-btn" id="btnOpenTab" aria-label="在标签中打开" title="在标签中打开（本章思维导图）" hidden>
+        <button type="button" class="icon-btn open-tab-btn" id="btnOpenTab" aria-label="打开新版导图" title="在新版导图标签页中放大阅读" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>
       </button>
       <button type="button" class="icon-btn" id="btnClose" aria-label="关闭" title="关闭">×</button>
@@ -935,7 +935,7 @@
       var GENERATING_LABELS = Object.freeze({
         argument: '正在生成逻辑图',
         commutative: '正在生成交换图',
-        mindmap: '正在生成本章思维导图',
+          mindmap: '正在生成旧版思维导图',
       });
       var STATUS_LABELS = Object.freeze({
         draft: '草稿',
@@ -1134,8 +1134,9 @@
           code: typeof p.code === 'string' ? p.code.trim() : '',
           address: typeof p.address === 'string' ? p.address.trim() : '',
           cardText: typeof p.text === 'string' ? p.text : '',
-          action: typeof p.action === 'string' ? p.action.trim() : '',
-          figureId: typeof p.figureId === 'string' ? p.figureId.trim() : '',
+  action: typeof p.action === 'string' ? p.action.trim() : '',
+  figureId: typeof p.figureId === 'string' ? p.figureId.trim() : '',
+  sectionId: typeof p.sectionId === 'string' ? p.sectionId.trim() : '',
         };
       }
 
@@ -1164,9 +1165,9 @@
        * so a card click into an already-open workbench keeps its running job.
        */
       function sameContext(left, right) {
-        return !!(left && right && left.bookId && right.bookId
-          && left.bookId === right.bookId && left.code === right.code
-          && left.address === right.address);
+  return !!(left && right && left.bookId && right.bookId
+  && left.bookId === right.bookId && left.code === right.code
+  && left.address === right.address && (left.sectionId || '') === (right.sectionId || ''));
       }
 
       function numberOr(value, fallback) {
@@ -1559,10 +1560,11 @@
         els.toolbar.hidden = !ready;
         els.btnArgument.hidden = !ready;
         els.btnCommutative.hidden = !ready;
-        els.btnMindmap.hidden = !ready;
+        var hasSection = ready && typeof state.context.sectionId === 'string' && state.context.sectionId !== '';
+        els.btnMindmap.hidden = !hasSection;
         // D3 (2026-12-19): 「在标签中打开」 only exists for a chapter context;
         // before an open message there is no book/code to open.
-        els.btnOpenTab.hidden = !ready;
+        els.btnOpenTab.hidden = !hasSection;
         var disabled = !!state.busy || !ready;
         els.btnArgument.disabled = disabled || state.targetAddress === '';
         els.btnCommutative.disabled = disabled || state.targetAddress === '';
@@ -3074,9 +3076,10 @@
         if (!contextReady() || !window.parent || window.parent === window) return;
         try {
           window.parent.postMessage({
-            type: 'pdfdesk-ext:open-mindmap-tab',
-            bookId: state.context.bookId,
-            code: state.context.code,
+    type: 'pdfdesk-ext:open-mindmap-tab',
+    bookId: state.context.bookId,
+    code: state.context.code,
+    sectionId: typeof state.context.sectionId === 'string' ? state.context.sectionId : '',
           }, '*');
         } catch (_) {
           // A detached parent must not break the preview that is still open.
@@ -3524,9 +3527,10 @@
         if (state.busy) return;
         void generateNew('commutative');
       });
+      // D3 follow-up: the legacy generator must never run behind the new
+      // interactive mindmap. The visible button now opens that tab.
       els.btnMindmap.addEventListener('click', function () {
-        if (state.busy) return;
-        void generateNew('mindmap');
+        notifyParentOpenMindmapTab();
       });
       els.btnOpenTab.addEventListener('click', function () {
         if (!contextReady()) return;

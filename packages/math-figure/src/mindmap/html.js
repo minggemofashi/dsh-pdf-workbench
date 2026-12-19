@@ -343,7 +343,7 @@ function normalizeSearchIndex(raw, maps) {
     const excerpt = str(entry.excerpt).trim()
     out.push({
       mapId,
-      mapTitle: str(entry.mapTitle) || str(maps[mapId].title) || (maps[mapId].kind === 'atlas' ? '本章思维导图' : '未命名图'),
+    mapTitle: str(entry.mapTitle) || str(maps[mapId].title) || (maps[mapId].kind === 'atlas' ? '本节思维导图' : '未命名图'),
       kind,
       targetId,
       text,
@@ -381,7 +381,7 @@ function buildSearchRich(searchIndex) {
 }
 
 function emptyAtlasMap(id) {
-  return { id, kind: 'atlas', title: '本章思维导图', summary: '', status: 'none', rev: 0 }
+    return { id, kind: 'atlas', title: '本节思维导图', summary: '', status: 'none', rev: 0 }
 }
 
 /**
@@ -422,6 +422,10 @@ function normalizeView(raw, overrideMode) {
   return {
     book: str(src.book),
     code: str(src.code),
+    sectionId: str(src.sectionId),
+    sectionTitle: str(src.sectionTitle),
+    sectionNumber: str(src.sectionNumber),
+    scope: str(src.scope) === 'section' ? 'section' : 'chapter',
     bookTitle: str(src.bookTitle),
     chapterTitle: str(src.chapterTitle),
     theme,
@@ -489,7 +493,7 @@ function mapTitleOf(map, fallback = '未命名图') {
   if (!isObj(map)) return fallback
   const title = str(map.title).trim()
   if (title !== '') return title
-  return map.kind === 'atlas' ? '本章思维导图' : fallback
+    return map.kind === 'atlas' ? '本节思维导图' : fallback
 }
 
 function buildState(maps) {
@@ -641,10 +645,10 @@ function renderEmptyWorld(norm, map, mapId, mode) {
       actions, app ? '重试会重新发起生成；失败不会影响其它图。' : '离线导出不含生成操作。', true)
   }
   const actions = app
-    ? `<button type="button" class="mm-btn mm-btn--primary" data-mm-generate="${esc(mapId)}" data-mm-mode="new">${icon('spark')}${atlas ? '生成本章导图' : '生成这张图'}</button>`
+? `<button type="button" class="mm-btn mm-btn--primary" data-mm-generate="${esc(mapId)}" data-mm-mode="new">${icon('spark')}${atlas ? '生成本节导图' : '生成这张图'}</button>`
     : ''
   if (atlas) {
-    return emptyWorldHtml('none', '本章思维导图还没有生成',
+    return emptyWorldHtml('none', '本节思维导图还没有生成',
       '生成章总览后，会在这里按逻辑链展开；内图按需生成，不会一次全部调用。',
       actions, app ? '生成需要调用模型；开始后可以离开，后台会继续。' : '这是一份离线导出：只包含已生成的内容。')
   }
@@ -714,10 +718,13 @@ function renderEntryFooter(norm, node, mode) {
       actions += '<span class="mm-mini-note">内图不可用</span>'
     } else if (status === 'generating') {
       actions += `<button type="button" class="mm-mini-btn is-busy" disabled aria-busy="true" aria-label="生成中：${esc(targetTitle)}" title="生成中…"><span class="mm-spinner" aria-hidden="true"></span></button>`
-    } else {
-      const genMode = status === 'failed' ? 'retry' : status === 'done' ? 'rebuild' : 'new'
-      const genLabel = status === 'failed' ? '重试生成内图' : status === 'done' ? '重建内图' : '生成内图'
-      const genIcon = status === 'done' ? 'refresh' : 'spark'
+    } else if (status !== 'done') {
+      // Done maps open from the primary button above. Rebuilding is a
+      // deliberate action in the edit panel (with confirmation), never a
+      // refresh-looking icon that starts a paid model call on first click.
+      const genMode = status === 'failed' ? 'retry' : 'new'
+      const genLabel = status === 'failed' ? '重试生成内图' : '生成内图'
+      const genIcon = 'spark'
       actions += `<button type="button" class="mm-mini-btn mm-generate-btn" data-mm-generate="${esc(ref)}" data-mm-mode="${genMode}" aria-label="${genLabel}：${esc(targetTitle)}" title="${genLabel}">${icon(genIcon)}</button>`
     }
   } else if (!canOpen) {
@@ -823,7 +830,7 @@ function renderLayersRail(norm, mode) {
     // disabled spinner button. Export mode never renders any of these.
     let layerAction = ''
     if (app && status === 'none') {
-      layerAction = `<button type="button" class="mm-btn mm-layer-generate" data-mm-layer-generate="${key}" aria-label="生成${title}图层" title="生成${title}图层（AI 会读取本章例题/习题并关联知识节点）">${icon('spark')}生成</button>`
+layerAction = `<button type="button" class="mm-btn mm-layer-generate" data-mm-layer-generate="${key}" aria-label="生成${title}图层" title="生成${title}图层（AI 会读取本节例题/习题并关联知识节点）">${icon('spark')}生成</button>`
     } else if (app && status === 'failed') {
       layerAction = `<button type="button" class="mm-btn mm-layer-generate" data-mm-layer-generate="${key}" aria-label="重试${title}图层" title="重试生成${title}图层">${icon('retry')}重试</button>`
     } else if (app && status === 'generating') {
@@ -916,13 +923,15 @@ function renderTopbar(norm, mode) {
   const app = mode === 'app'
   const exCount = norm.layers.examples.items.length
   const exrCount = norm.layers.exercises.items.length
-  const bookLine = [norm.bookTitle, norm.chapterTitle].filter(Boolean).join(' · ')
+  const sectionLine = [norm.sectionNumber === '' ? '' : `§${norm.sectionNumber}`, norm.sectionTitle].filter(Boolean).join(' ')
+  const bookLine = [norm.bookTitle, norm.chapterTitle, sectionLine].filter(Boolean).join(' · ')
   const layerToggle = (key, mark, label, count) => `<button type="button" class="mm-layer-toggle" data-mm-layer-toggle="${key}" aria-pressed="false" aria-label="显示或隐藏${label}图层（默认关闭）" title="显示/隐藏${label}图层（默认关闭）"><span class="mm-mark mm-mark--${mark}" aria-hidden="true">${mark === 'ex' ? '例' : '习'}</span><span>${label}</span><span class="mm-count" data-mm-layer-count="${key}">${count}</span></button>`
   // App-only download entry. The query carries the canonical book/code plus
   // the theme currently on screen; html-client keeps it in sync if the host
   // switches the theme after load. `download` with no value lets the browser
   // use the server's Content-Disposition filename (Chinese book/chapter name).
-  const exportHref = `/math-figure/map-export?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}`
+  const exportHref = `/math-figure/map-export?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}${norm.sectionId === '' ? '' : `&section=${encodeURIComponent(norm.sectionId)}`}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}`
+  const popoutHref = `/math-figure/map?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}${norm.sectionId === '' ? '' : `&section=${encodeURIComponent(norm.sectionId)}`}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}`
   const exportLink = `<a class="mm-btn mm-btn--ghost mm-export" data-mm-export href="${escAttr(exportHref)}" download aria-label="导出整章（离线自包含 HTML）" title="导出整章为离线自包含 HTML（仅已生成图与入口卡）">${icon('download')}<span class="mm-btn-label">导出整章</span></a>`
   return '<header class="mm-topbar">'
     + '<div class="mm-brand">'
@@ -933,7 +942,7 @@ function renderTopbar(norm, mode) {
     + '<div class="mm-tools">'
     + '<div class="mm-searchbox" role="search">'
     + `<span class="mm-search-icon" aria-hidden="true">${icon('search')}</span>`
-    + '<input class="mm-search-input" type="search" data-mm-search-input placeholder="搜索本章导图…" aria-label="搜索本章导图（Ctrl+F）" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">'
+    + '<input class="mm-search-input" type="search" data-mm-search-input placeholder="搜索本节导图…" aria-label="搜索本节导图（Ctrl+F）" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">'
     + '<span class="mm-search-count" data-mm-search-count hidden></span>'
     + `<button type="button" class="mm-nav-btn" data-mm-action="search-prev" aria-label="上一处搜索结果" title="上一处（Shift+Enter）" disabled>${icon('chevronUp')}</button>`
     + `<button type="button" class="mm-nav-btn" data-mm-action="search-next" aria-label="下一处搜索结果" title="下一处（Enter）" disabled>${icon('chevronDown')}</button>`
@@ -943,7 +952,8 @@ function renderTopbar(norm, mode) {
     + `<span class="mm-sep-v" aria-hidden="true"></span>`
     + `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="fullscreen" aria-pressed="false" aria-label="进入专注模式（页内全屏）" title="专注模式（页内全屏，Esc 退出）">${icon('focus')}<span class="mm-btn-label">专注</span></button>`
     + (app
-      ? `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="ask-toggle" data-mm-panel-toggle="ask" aria-pressed="false" aria-label="问 AI 此节点（先选中一个节点）" title="先选中一个节点" disabled>${icon('ask')}<span class="mm-btn-label">问 AI 此节点</span></button>`
+      ? `<a class="mm-btn mm-btn--ghost mm-popout" data-mm-popout href="${escAttr(popoutHref)}" target="_blank" rel="noopener" aria-label="在新窗口放大阅读导图" title="在新窗口放大阅读导图">${icon('open')}<span class="mm-btn-label">放大阅读</span></a>`
+        + `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="ask-toggle" data-mm-panel-toggle="ask" aria-pressed="false" aria-label="问 AI 此节点（先选中一个节点）" title="先选中一个节点" disabled>${icon('ask')}<span class="mm-btn-label">问 AI 此节点</span></button>`
         + `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="edit-toggle" data-mm-panel-toggle="edit" aria-pressed="false" aria-controls="mm-edit-panel" aria-label="打开编辑面板" title="编辑当前图：标题、修改要求、高级 JSON">${icon('edit')}<span class="mm-btn-label">编辑</span></button>`
         + exportLink
       : '')
@@ -962,8 +972,8 @@ function renderZoombar() {
 }
 
 function renderSearchPanel() {
-  return '<section class="mm-panel" id="mm-search-panel" data-mm-panel="search" aria-label="搜索本章导图" hidden>'
-    + `<header class="mm-panel-head"><div><h2>搜索本章导图</h2><p class="mm-panel-sub">整包已生成图、入口卡与已完成图层；不会触发生成，也不请求接口。</p></div><button type="button" class="mm-icon-btn" data-mm-action="close-panel" aria-label="收起搜索面板" title="收起">${icon('close')}</button></header>`
+  return '<section class="mm-panel" id="mm-search-panel" data-mm-panel="search" aria-label="搜索本节导图" hidden>'
+    + `<header class="mm-panel-head"><div><h2>搜索本节导图</h2><p class="mm-panel-sub">已生成图、入口卡与已完成图层；不会触发生成，也不请求接口。</p></div><button type="button" class="mm-icon-btn" data-mm-action="close-panel" aria-label="收起搜索面板" title="收起">${icon('close')}</button></header>`
     + '<p class="mm-panel-hint" data-mm-search-hint>输入关键词搜索标题、节点、摘要、边标签、分区与图层（例：商域）。Enter 下一处，Shift+Enter 上一处，Esc 清除。</p>'
     + '<div class="mm-search-results" data-mm-search-results role="region" aria-label="搜索结果"></div>'
     + '</section>'
@@ -1003,7 +1013,7 @@ function renderEditPanel(norm) {
     + `<button type="button" class="mm-btn mm-btn--danger" data-mm-action="delete-map">删除当前图…</button>`
     + `<button type="button" class="mm-btn mm-btn--danger" data-mm-action="delete-bundle">删除整包…</button>`
     + '</div>'
-    + '<p class="mm-hint">删除需要确认；删除当前图后，指向它的入口会变成普通节点；删除整包会移除本章所有图、图层与后台任务，不可撤销。</p>'
+    + '<p class="mm-hint">删除需要确认；删除当前图后，指向它的入口会变成普通节点；删除整包会移除本节所有图、图层与后台任务，不可撤销。</p>'
     + '</div>'
     + revisionHint
     + '</section>'

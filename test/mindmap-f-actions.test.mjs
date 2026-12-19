@@ -169,8 +169,9 @@ section('1. app-mode 导出整章 link (single native download anchor)')
 {
   const anchor = anchorOf(appPage)
   const exportAnchors = appPage.match(/<a\b[^>]*data-mm-export/gu) ?? []
-  ok('app page contains exactly one data-mm-export anchor and one href=',
-    exportAnchors.length === 1 && count(appPage, '<a ') === 1 && count(appPage, 'href=') === 1
+ok('app page contains one export anchor plus one visible pop-out reading anchor',
+  exportAnchors.length === 1 && count(appPage, '<a ') === 2 && count(appPage, 'href=') === 2
+  && appPage.includes('data-mm-popout') && appPage.includes('放大阅读')
     && anchor !== '', { exportAnchors: exportAnchors.length, anchors: count(appPage, '<a '), hrefs: count(appPage, 'href=') })
   ok('anchor is styled as a ghost button and labelled 导出整章 with an inline SVG icon',
     anchor.includes('class="mm-btn mm-btn--ghost mm-export"') && anchor.includes('<svg')
@@ -439,9 +440,9 @@ section('7. app page regression: existing controls/layers wiring untouched')
     ['data-mm-action="zoom-in"', 'data-mm-search-input', 'data-mm-action="ask-toggle"', 'data-mm-action="edit-toggle"',
       'id="mm-ask-panel"', 'id="mm-edit-panel"', 'data-mm-layer-toggle="examples"', 'data-mm-layer-toggle="exercises"',
       'data-mm-breadcrumb', 'data-mm-minimap'].every(needle => appPage.includes(needle)))
-  ok('app page still has generated entry-card controls for the done chain and layer items',
-    appPage.includes('data-mm-generate="' + chainId + '" data-mm-mode="rebuild"')
-    && appPage.includes('data-mm-open="' + chainId + '"') && atlasApp.includes('mm-layer-item--exr'))
+ok('app page still opens generated entry cards and lists layer items without a rebuild shortcut',
+  !appPage.includes('data-mm-generate="' + chainId + '"')
+  && appPage.includes('data-mm-open="' + chainId + '"') && atlasApp.includes('mm-layer-item--exr'))
   ok('app page contains the client app block with ask/generate/save/undo/delete endpoints intact',
     ['/math-figure/map-ask', '/math-figure/map-generate', '/math-figure/map-save', '/math-figure/map-undo', '/math-figure/map-delete']
       .every(needle => appClient.includes(needle)))

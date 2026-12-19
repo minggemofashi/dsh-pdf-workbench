@@ -2077,11 +2077,11 @@ const clone = value => JSON.parse(JSON.stringify(value))
       },
     }
     await applyMathFigure(fakeCtx)
-    ok('package entry still registers exactly one prefix route + the note extension (two disposers)',
+  ok('package entry still registers exactly one prefix route + the note extension (three disposers incl. job cleanup)',
       registered.route?.kind === 'prefix' && registered.route?.path === '/math-figure'
       && typeof registered.route.handler === 'function'
       && registered.extension?.id === 'math-figure' && registered.extension.noteActions.length === 1
-      && registered.disposers.length === 2,
+  && registered.disposers.length === 3,
       { route: registered.route?.path, extension: registered.extension?.id, disposers: registered.disposers.length })
     const handler = { handle: registered.route.handler }
     const wiredState = await call(handler, { path: '/math-figure/map-state', query: { book: 'book-a', code: 'c01' } })
@@ -2114,6 +2114,44 @@ const clone = value => JSON.parse(JSON.stringify(value))
 }
 
 /* === more sections appended below === */
+
+/* === section-scoped mindmaps: one current note section, not the whole chapter === */
+{
+  const env = await createEnv()
+  try {
+    const scoped = await env.state({ section: 's-1.1' })
+    ok('a section map starts as its own empty atlas titled for this section',
+      scoped.status === 200 && scoped.json?.scope === 'section'
+      && scoped.json?.sectionId === 's-1.1' && scoped.json?.sectionNumber === '1.1'
+      && scoped.json?.sectionTitle === '商域的构造'
+      && scoped.json?.maps?.['m-atlas']?.title === '本节思维导图'
+      && scoped.json?.exists === false,
+      scoped.json)
+    ok('unknown section ids are refused rather than guessed',
+      (await env.state({ section: 's-nope' })).status === 404
+      && (await env.state({ section: '../bad' })).status === 400)
+    env.llm.queue(JSON.stringify(ATLAS_GEN))
+    const started = await env.post('/math-figure/map-generate', { section: 's-1.1', mapId: 'm-atlas', mode: 'new' })
+    ok('generation accepts the section field and schedules a real section job', started.status === 202, started.json)
+    const done = await waitFor(async () => {
+      const res = await env.state({ section: 's-1.1' })
+      return res.json?.maps?.['m-atlas']?.status === 'done' ? res : null
+    }, 'section atlas done')
+    const prompt = env.llm.calls[0]?.messages?.[0]?.content?.[0]?.text ?? ''
+    ok('the prompt contains only this section material and uses section-scoped wording',
+      prompt.includes('## s-1.1 | 1.1 | 商域的构造') && !prompt.includes('## s-1.2')
+      && prompt.includes('本节') && !prompt.includes('整章总览'), prompt.slice(0, 260))
+    ok('the section atlas is stored under its section key while the chapter bundle stays absent',
+      done !== null && done.json.scope === 'section'
+      && (await ST.readBundle(env.libraryDir, 'book-a', 'c01--s-1.1')).status === 'ok'
+      && (await env.read()).status === 'missing')
+    const cached = await env.post('/math-figure/map-generate', { section: 's-1.1', mapId: 'm-atlas', mode: 'new' })
+    ok('a second open in the same section reuses the cached section atlas without another model call',
+      cached.status === 200 && cached.json?.cached === true)
+  } finally {
+    await env.cleanup()
+  }
+}
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

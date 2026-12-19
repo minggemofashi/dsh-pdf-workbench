@@ -507,7 +507,7 @@
       }
       var m = (data.maps || {})[id]
       var kind = m && m.kind ? m.kind : 'atlas'
-      var title = m && m.title ? m.title : (kind === 'atlas' ? '本章思维导图' : '未命名图')
+      var title = m && m.title ? m.title : (kind === 'atlas' ? '本节思维导图' : '未命名图')
       var current = id === S.mapId
       var el
       if (current) {
@@ -854,7 +854,7 @@
       }
     }
     if (!data.maps[S.mapId]) {
-      data.maps[S.mapId] = { id: S.mapId, kind: 'atlas', title: '本章思维导图', summary: '', status: 'none', rev: 0 }
+      data.maps[S.mapId] = { id: S.mapId, kind: 'atlas', title: '本节思维导图', summary: '', status: 'none', rev: 0 }
     }
     updateMapChrome()
     appEl.removeAttribute('data-mm-active-result')
@@ -1128,7 +1128,7 @@
    * --------------------------------------------------------------------- */
   var pollTimer = 0
   var polling = false
-  var pulling = false
+  var pullPromise = null
   var lastConn = true
   var editTitleEl = null
   var editInstructionEl = null
@@ -1190,9 +1190,15 @@
     return { ok: res.ok, status: res.status, body: body }
   }
   function appGet(path) { return appFetchJson(path, { method: 'GET' }) }
-  function appPost(path, payload) { return appFetchJson(path, { method: 'POST', body: JSON.stringify(payload) }) }
+  function appPost(path, payload) {
+    var body = payload && typeof payload === 'object' ? payload : {}
+    if (typeof data.sectionId === 'string' && data.sectionId !== '') body.section = data.sectionId
+    return appFetchJson(path, { method: 'POST', body: JSON.stringify(body) })
+  }
   function qsForApi(extra) {
-    return 'book=' + encodeURIComponent(data.book || '') + '&code=' + encodeURIComponent(data.code || '') + (extra ? '&' + extra : '')
+    return 'book=' + encodeURIComponent(data.book || '') + '&code=' + encodeURIComponent(data.code || '')
+      + (typeof data.sectionId === 'string' && data.sectionId !== '' ? '&section=' + encodeURIComponent(data.sectionId) : '')
+      + (extra ? '&' + extra : '')
   }
   function normalizeClientLayers(raw) {
     var src = raw && typeof raw === 'object' ? raw : {}
@@ -1224,6 +1230,10 @@
     if (typeof resp.chapterTitle === 'string') data.chapterTitle = resp.chapterTitle
     if (typeof resp.book === 'string' && resp.book) data.book = resp.book
     if (typeof resp.code === 'string' && resp.code) data.code = resp.code
+    if (typeof resp.sectionId === 'string') data.sectionId = resp.sectionId
+    if (typeof resp.sectionTitle === 'string') data.sectionTitle = resp.sectionTitle
+    if (typeof resp.sectionNumber === 'string') data.sectionNumber = resp.sectionNumber
+    if (typeof resp.scope === 'string') data.scope = resp.scope
     if (resp.generator !== undefined) data.generator = resp.generator
     if (typeof resp.sourceHash === 'string') data.sourceHash = resp.sourceHash
     if (resp.state && typeof resp.state === 'object') data.state = resp.state
@@ -1259,16 +1269,18 @@
     if (typeof st.rev === 'number' && st.rev !== data.rev) await pullView()
   }
   async function pullView() {
-    if (pulling) return false
-    pulling = true
-    try {
-      var res = await appGet('/math-figure/map-view?' + qsForApi('mapId=' + encodeURIComponent(S.mapId)))
-      if (!res.ok || !res.body || res.body.ok === false) { setConn(false); return false }
-      mergeView(res.body)
-      return true
-    } finally {
-      pulling = false
-    }
+    if (pullPromise !== null) return pullPromise
+    pullPromise = (async function () {
+      try {
+        var res = await appGet('/math-figure/map-view?' + qsForApi('mapId=' + encodeURIComponent(S.mapId)))
+        if (!res.ok || !res.body || res.body.ok === false) { setConn(false); return false }
+        mergeView(res.body)
+        return true
+      } finally {
+        pullPromise = null
+      }
+    })()
+    return pullPromise
   }
   async function syncNow() {
     try {
@@ -1285,12 +1297,17 @@
   function exportHrefNow() {
     return '/math-figure/map-export?book=' + encodeURIComponent(data.book || '')
       + '&code=' + encodeURIComponent(data.code || '')
+      + (typeof data.sectionId === 'string' && data.sectionId !== '' ? '&section=' + encodeURIComponent(data.sectionId) : '')
       + '&theme=' + (data.theme === 'dark' ? 'dark' : 'light')
   }
   function updateExportLink() {
     var link = qs('[data-mm-export]', appEl)
     if (!link) return
     link.setAttribute('href', exportHrefNow())
+    var popout = qs('[data-mm-popout]', appEl)
+    if (popout) {
+      popout.setAttribute('href', '/math-figure/map?' + qsForApi('theme=' + (data.theme === 'dark' ? 'dark' : 'light')))
+    }
   }
 
   /* ---- edit panel state ------------------------------------------------ */
@@ -1785,6 +1802,7 @@
   async function onRebuildCurrent() {
     var m = currentMap()
     if (!m || m.status === 'generating' || S.busy.edit) return
+    if (!window.confirm('重建当前图会重新调用模型并替换当前内容（旧版仍可撤销）。继续？')) return
     var mode = m.status === 'failed' ? 'retry' : 'rebuild'
     S.busy.edit = true
     S.busy.editKind = 'rebuild'
@@ -1853,7 +1871,7 @@
   }
   async function onDeleteBundle() {
     if (S.busy.edit) return
-    if (!window.confirm('删除本章整包导图？\n\n将移除章总览、所有逻辑链与内图、图层以及后台生成任务；不可恢复。')) return
+        if (!window.confirm('删除本节整包导图？\n\n将移除节总览、所有逻辑链与内图、图层以及后台生成任务；不可恢复。')) return
     S.busy.edit = true
     S.busy.editKind = 'delete'
     updateEditAvailability()
@@ -1864,7 +1882,7 @@
         S.mapId = data.atlas || ATLAS
         S.selected = null
         S.fitMode = true
-        notify('已删除本章整包导图')
+        notify('已删除本节整包导图')
         await syncNow()
       } else {
         editShowMsg('删除失败：' + formatApiError(res, '请求失败') + '。整包保持不变。', 'error')

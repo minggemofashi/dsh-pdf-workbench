@@ -227,10 +227,10 @@ ok('fragment has no http(s) URL', !/https?:\/\//iu.test(atlasFragApp))
 ok('no external script/link/img/iframe tags', !/<(?:script|link|img|iframe|object|embed|audio|video|source)\b[^>]*\b(?:src|href)=/iu.test(appPage))
 // F1: the app topbar gains exactly one download link (导出整章); no node-level
 // links exist and the export page still has no links at all.
-ok('the only link is the app-mode 导出整章 download anchor; export page has no links at all', (() => {
+ok('app links are export and visible pop-out reading; export page has no links at all', (() => {
   const anchors = appPage.match(/<a\b[^>]*>/gu) ?? []
   const exportAnchors = anchors.filter(tag => tag.includes('data-mm-export') && tag.includes('href="/math-figure/map-export?book=') && tag.includes('&amp;code=') && tag.includes('download'))
-  return anchors.length === 1 && exportAnchors.length === 1 && count(appPage, 'href=') === 1 && count(exportPage, '<a ') === 0 && count(exportPage, 'href=') === 0
+  return anchors.length === 2 && exportAnchors.length === 1 && anchors.some(tag => tag.includes('data-mm-popout') && tag.includes('target="_blank"') && tag.includes('放大阅读')) && count(appPage, 'href=') === 2 && count(exportPage, '<a ') === 0 && count(exportPage, 'href=') === 0
 })())
 ok('no CSS @import or url(http…)', !/@import\b/u.test(appPage) && !/url\(\s*['"]?https?:/iu.test(appPage))
 ok('no relative font files left (url(fonts/…) stripped)', !/url\(['"]?fonts\//u.test(appPage))
@@ -366,7 +366,7 @@ ok('unknown mapId fragment does not throw for empty/null inputs', (() => {
 })())
 ok('empty view renders a safe empty atlas page', (() => {
   const p = renderMindmapPage(null)
-  return p.startsWith('<!doctype html>') && p.includes('本章思维导图还没有生成') && p.includes('data-mm-generate="m-atlas"')
+  return p.startsWith('<!doctype html>') && p.includes('本节思维导图还没有生成') && p.includes('data-mm-generate="m-atlas"')
 })())
 ok('broken stored doc → layout error state, no throw', (() => {
   const v = withMap(view, 'm-atlas', { doc: { nodes: [{ id: 'x' }] } })
@@ -481,11 +481,11 @@ ok('entry card itself is only a selectable button — no generate/open attrs on 
   const open = tagOf(atlasFragApp, 'data-mm-node-id="n2"')
   return open.includes('role="button"') && open.includes('tabindex="0"') && open.includes('aria-selected="false"') && open.includes('data-mm-entry="1"') && open.includes('data-mm-ref="' + chainId + '"') && !open.includes('data-mm-generate') && !open.includes('data-mm-open')
 })())
-ok('entry footer is a separate block with its own SVG rebuild button (generated target)', (() => {
+ok('generated entry footer offers the primary open control but no accidental rebuild icon', (() => {
   const at = atlasFragApp.indexOf('data-mm-node-id="n2"')
   const end = atlasFragApp.indexOf('data-mm-node-id="n3"', at)
   const seg = atlasFragApp.slice(at, end)
-  return seg.includes('class="mm-entry-foot"') && seg.includes('data-mm-open="' + chainId + '"') && seg.includes('data-mm-generate="' + chainId + '" data-mm-mode="rebuild"') && seg.includes('mm-mini-btn mm-generate-btn') && seg.includes('<svg') && seg.includes('已生成')
+  return seg.includes('class="mm-entry-foot"') && seg.includes('data-mm-open="' + chainId + '"') && !seg.includes('data-mm-generate="' + chainId + '"') && seg.includes('<svg') && seg.includes('已生成')
 })())
 ok('ungenerated entry card has a 未生成 badge + independent 生成 button (mode new)', (() => {
   const seg = chainFragApp.slice(chainFragApp.indexOf('data-mm-node-id="c2"'))
@@ -550,7 +550,7 @@ ok('export layer items stay present, with export wording (no jump)', atlasFragEx
 ok('export static atlas empty state has no generate button', (() => {
   const emptyAtlas = { ...view, maps: { 'm-atlas': { id: 'm-atlas', kind: 'atlas', title: '本章思维导图', summary: '', status: 'none', rev: 0 } }, layers: { examples: { status: 'none', items: [] }, exercises: { status: 'none', items: [] } }, initialMapId: 'm-atlas', rev: 1 }
   const p = pageOf(emptyAtlas, { mode: 'export' })
-  return p.includes('本章思维导图还没有生成') && !p.includes('data-mm-generate') && !p.includes('fetch(')
+  return p.includes('本节思维导图还没有生成') && !p.includes('data-mm-generate') && !p.includes('fetch(')
 })())
 ok('export client source has no app-block content left (start/end directives gone)', !exportClientForTest().includes('mm:app-only:start') && !exportClientForTest().includes('mm:app-only:end') && !exportClientForTest().includes('var pollTimer'))
 ok('export client source has no fetch( / /math-figure/ / postMessage(', !exportClientForTest().includes('fetch(') && !exportClientForTest().includes('/math-figure/') && !exportClientForTest().includes('postMessage('))
@@ -560,7 +560,7 @@ ok('raw client source still has the app-only block (unused in export)', appClien
 section('7. app mode client wiring (static contract of the inlined script)')
 ok('app page inlines the client plus JSON data (2 scripts)', count(appPage, '<script') === 2 && appPage.includes('window.__MM_VIEW__'))
 ok('app page has edit toggle, edit panel and ask panel', appPage.includes('data-mm-action="edit-toggle"') && appPage.includes('id="mm-edit-panel"') && appPage.includes('id="mm-ask-panel"'))
-ok('app page has the entry rebuild button for the generated chain (and no inner generate button on the atlas page)', appPage.includes('data-mm-generate="' + chainId + '" data-mm-mode="rebuild"') && !appPage.includes('data-mm-generate="' + innerId + '"') && !appPage.includes('data-mm-generate="m-atlas"'))
+ok('app page opens the generated chain and offers no inner rebuild button on the atlas page', !appPage.includes('data-mm-generate="' + chainId + '"') && appPage.includes('data-mm-open="' + chainId + '"') && !appPage.includes('data-mm-generate="' + innerId + '"') && !appPage.includes('data-mm-generate="m-atlas"'))
 ok('app page exposes 1 edit panel only (no duplicate editing entry)', count(appPage, 'id="mm-edit-panel"') === 1 && count(appPage, 'id="mm-ask-panel"') === 1)
 ok('app client polls map-state (800ms / hidden 3000ms) and pulls map-view on rev change', appClientForTest().includes("'/math-figure/map-state?'") && appClientForTest().includes("'/math-figure/map-view?'") && appClientForTest().includes('document.hidden ? 3000 : 800') && appClientForTest().includes('visibilitychange'))
 ok('app client wires generate/save/undo/ask/delete endpoints', ['/math-figure/map-generate', '/math-figure/map-save', '/math-figure/map-undo', '/math-figure/map-ask', '/math-figure/map-delete'].every(s => appClientForTest().includes(s)))
@@ -628,9 +628,9 @@ ok('ask is read-only: no graph mutation in onAskSubmit', (() => {
   const seg = src.slice(src.indexOf('async function onAskSubmit'), src.indexOf('/* ---- wiring'))
   return seg.includes("/math-figure/map-ask") && !seg.includes('map-generate') && !seg.includes('map-save') && !seg.includes('applyViewUpdate') && seg.includes('图没有任何变化')
 })())
-ok('generate calls send mode new/retry/rebuild, baseRev and theme', (() => {
+ok('generate calls send mode new/retry, baseRev and theme; rebuild stays an explicit edit-panel action', (() => {
   const src = appClientForTest()
-  return src.includes('mode: mode') && src.includes("if (mode === 'rebuild') payload.force = true") && src.includes('baseRev: typeof map.rev') && src.includes('theme: data.theme') && src.includes("btn.getAttribute('data-mm-mode')") && appPage.includes('data-mm-mode="rebuild"') && chainFragApp.includes('data-mm-mode="new"')
+  return src.includes('mode: mode') && src.includes("if (mode === 'rebuild') payload.force = true") && src.includes('baseRev: typeof map.rev') && src.includes('theme: data.theme') && src.includes("btn.getAttribute('data-mm-mode')") && !chainFragApp.includes('data-mm-mode="rebuild"') && chainFragApp.includes('data-mm-mode="new"')
 })())
 ok('revise failure path mentions old graph preserved and 409 → 刷新', (() => {
   const src = appClientForTest()
@@ -638,7 +638,7 @@ ok('revise failure path mentions old graph preserved and 409 → 刷新', (() =>
 })())
 ok('delete actions require window.confirm', (() => {
   const src = appClientForTest()
-  return src.includes("window.confirm('删除当前图「") && src.includes("window.confirm('删除本章整包导图？")
+  return src.includes("window.confirm('删除当前图「") && src.includes("window.confirm('删除本节整包导图？")
 })())
 ok('minimap is wired in core (works in export too)', ['miniPanTo', 'buildMinimap', 'updateMinimapView', 'bindMinimap'].every(s => exportClientForTest().includes(s)))
 ok('fullscreen/focus toggle works in core (export keeps pan/zoom)', exportClientForTest().includes('function toggleFocus') && exportClientForTest().includes('is-focus'))
@@ -646,7 +646,7 @@ ok('export core carries no app-only hook names beyond the nullable appApi interf
 
 /* ====================================================================== */
 section('8. accessibility & CSS tokens')
-ok('interactive controls carry aria-label/title', ['data-mm-action="zoom-fit" aria-label="适合窗口"', 'data-mm-action="fullscreen" aria-pressed="false" aria-label="进入专注模式（页内全屏）"', 'data-mm-search-input', 'aria-label="搜索本章导图（Ctrl+F）"', 'aria-label="上一处搜索结果"', 'aria-label="下一处搜索结果"', 'aria-label="清除搜索（Esc）"', 'aria-label="分区：', 'data-mm-action="edit-toggle"', 'aria-label="打开编辑面板"', 'data-mm-action="ask-toggle"'].every(s => appPage.includes(s)))
+  ok('interactive controls carry aria-label/title', ['data-mm-action="zoom-fit" aria-label="适合窗口"', 'data-mm-action="fullscreen" aria-pressed="false" aria-label="进入专注模式（页内全屏）"', 'data-mm-search-input', 'aria-label="搜索本节导图（Ctrl+F）"', 'aria-label="上一处搜索结果"', 'aria-label="下一处搜索结果"', 'aria-label="清除搜索（Esc）"', 'aria-label="分区：', 'data-mm-action="edit-toggle"', 'aria-label="打开编辑面板"', 'data-mm-action="ask-toggle"'].every(s => appPage.includes(s)))
 ok('nodes/edges/zones are keyboard reachable (role=button, tabindex=0, aria-label, aria-selected)', atlasFragApp.includes('data-mm-node-id="n1"') && /data-mm-node-id="n1"[^>]*role="button" tabindex="0" aria-selected="false" aria-label="[^"]+"/u.test(atlasFragApp) && /data-mm-edge-id="e1"[^>]*tabindex="0" role="button" aria-label="边：/u.test(atlasFragApp) && /data-mm-zone-id="z1"[^>]*role="button" tabindex="0" aria-label="分区：/u.test(atlasFragApp))
 ok('app aria-selected state is managed by the client', appClientForTest().includes("setAttribute('aria-selected', 'true')") && appClientForTest().includes("setAttribute('aria-selected', 'false')"))
 ok('search results are buttons with aria + active state', appClientForTest().includes("mk('button', 'mm-result'") && appClientForTest().includes("setAttribute('data-mm-result-index'") && appClientForTest().includes("' is-active'") && appClientForTest().includes("setAttribute('data-mm-result-map'"))

@@ -40,8 +40,10 @@ window.__ModuleLoader__.load({
       const book = typeof value.bookId === 'string' ? value.bookId : ''
       const code = typeof value.code === 'string' ? value.code : ''
       const theme = value.theme === 'dark' ? 'dark' : 'light'
+      const section = typeof value.sectionId === 'string' ? value.sectionId.trim() : ''
       return '/math-figure/map?book=' + encodeURIComponent(book)
         + '&code=' + encodeURIComponent(code)
+        + (section === '' ? '' : '&section=' + encodeURIComponent(section))
         + '&theme=' + theme
     }
 
@@ -134,8 +136,9 @@ window.__ModuleLoader__.load({
      */
     function installBridge(ctx) {
       /** @type {{ overlay: HTMLElement, frame: HTMLIFrameElement } | null} */
-      let mounted = null
-      let pending = null
+    let mounted = null
+    let pending = null
+    let pendingSection = ''
       let lastFocus = null
       let themeDark = shellThemeDark(ctx)
       let themeObserver = null
@@ -190,14 +193,20 @@ window.__ModuleLoader__.load({
        * @param {*} code - canonical chapter code.
        * @returns {boolean} true when the host accepted the tab open.
        */
-      const openMindmapTab = (bookId, code) => {
+      const openMindmapTab = (bookId, code, sectionId) => {
         const book = typeof bookId === 'string' ? bookId.trim() : ''
         const chapter = typeof code === 'string' ? code.trim() : ''
         if (book === '' || chapter === '') return false
         const bridge = syncTabProvider()
         if (bridge === null || typeof bridge.openTab !== 'function') return false
         try {
-          return bridge.openTab({ name: ADDON_TAB_NAME, bookId: book, code: chapter }) !== false
+          const section = typeof sectionId === 'string' ? sectionId.trim() : ''
+          return bridge.openTab({
+            name: ADDON_TAB_NAME,
+            bookId: book,
+            code: chapter,
+            ...(section === '' ? {} : { sectionId: section }),
+          }) !== false
         } catch {
           return false
         }
@@ -270,6 +279,7 @@ window.__ModuleLoader__.load({
         lastFocus = document.activeElement
         mounted.overlay.style.display = 'flex'
         pending = detail
+        pendingSection = typeof detail.sectionId === 'string' ? detail.sectionId.trim() : ''
         const frame = mounted.frame
         // The workbench owns the keyboard while it is open: its preview
         // shortcuts and inputs live in this frame, so an action pressed on a
@@ -318,10 +328,11 @@ window.__ModuleLoader__.load({
         if (!action.startsWith('ext-math-figure-')) return
         const bookId = typeof detail.bookId === 'string' ? detail.bookId : ''
         const code = typeof detail.code === 'string' ? detail.code : ''
+        const sectionId = typeof detail.sectionId === 'string' ? detail.sectionId : ''
         // D3: 「本章思维导图」 now opens the chapter's Atlas page in a workspace
         // tab (never generates). An old host without the bridge keeps the old
         // overlay path, and every other action is unchanged.
-        if (action === MINDMAP_ACTION && openMindmapTab(bookId, code)) {
+        if (action === MINDMAP_ACTION && openMindmapTab(bookId, code, sectionId)) {
           // The tab is now the visible place; an old preview still open from
           // an earlier press gets out of its way.
           closeOverlay()
@@ -331,6 +342,7 @@ window.__ModuleLoader__.load({
           action,
           bookId,
           code,
+          sectionId,
           address: typeof detail.address === 'string' ? detail.address : '',
           text: typeof detail.text === 'string' ? detail.text : '',
           figureId: typeof detail.figureId === 'string' ? detail.figureId : '',
@@ -348,7 +360,9 @@ window.__ModuleLoader__.load({
         if (data.type === OPEN_MINDMAP_TAB_MESSAGE) {
           const bookId = typeof data.bookId === 'string' ? data.bookId : ''
           const code = typeof data.code === 'string' ? data.code : ''
-          if (openMindmapTab(bookId, code)) closeOverlay()
+          const sectionId = typeof data.sectionId === 'string' ? data.sectionId
+            : (mounted !== null && pendingSection !== '' ? pendingSection : '')
+          if (openMindmapTab(bookId, code, sectionId)) closeOverlay()
           return
         }
         if (data.type === 'pdfdesk-ext:close') {

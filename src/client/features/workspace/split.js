@@ -1067,7 +1067,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (provider === null || typeof provider.urlOf !== 'function') return { src: '' }
         let raw = ''
         try {
-          raw = provider.urlOf({ bookId: props.bookId, code: props.code, theme: themeNow.current })
+          raw = provider.urlOf({ bookId: props.bookId, code: props.code, sectionId: props.sectionId, theme: themeNow.current })
         } catch {
           return { src: '' }
         }
@@ -1077,7 +1077,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (src === '' || !src.startsWith('/') || src.startsWith('//')) return { src: '' }
         return { src }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [provider, props.bookId, props.code])
+      }, [provider, props.bookId, props.code, props.sectionId])
       const src = built.src
       const messageType = provider !== null && typeof provider.messageType === 'string' ? provider.messageType : ''
 
@@ -1182,7 +1182,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           // working, so the companion page is trusted add-on code; the stage
           // still only reads what it posts, never its DOM, and only from this
           // frame's window. No top navigation / popups / pointer lock.
-          sandbox: 'allow-scripts allow-modals allow-same-origin',
+          sandbox: 'allow-scripts allow-modals allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox',
           // Same single-feature delegation as the html tab: a real click may
           // move focus inside the page; no other permission is granted.
           allow: 'focus-without-user-activation *',
@@ -1424,6 +1424,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       key: `${props.index}|${layoutTabId(tab)}`,
                       bookId: typeof tab.bookId === 'string' ? tab.bookId : props.bookId,
                       code: typeof tab.code === 'string' ? tab.code : props.code,
+                      sectionId: typeof tab.sectionId === 'string' ? tab.sectionId : '',
                       name: tab.name,
                       title: typeof tab.title === 'string' ? tab.title : '',
                       index: props.index,

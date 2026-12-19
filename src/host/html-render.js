@@ -426,6 +426,7 @@ const BRIDGE_SCRIPT = `(function () {
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
   var TEXT_LIMIT = ${BRIDGE_ACT_TEXT_LIMIT};
+  var SECTION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
   function isAddress(value) {
     return typeof value === 'string' && value !== '' && ADDRESS.test(value);
   }
@@ -495,6 +496,11 @@ const BRIDGE_SCRIPT = `(function () {
       figure = figureOwner === null ? '' : String(figureOwner.getAttribute('data-pdfdesk-figure') || '');
     }
     if (extensionAction && FIGURE.test(figure)) message.figure = figure;
+    if (extensionAction) {
+      var readerRoot = typeof document.querySelector === 'function' ? document.querySelector('[data-pdfdesk-' + 'reader]') : null;
+      var sectionId = readerRoot === null ? '' : String(readerRoot.getAttribute('data-reader-current-section') || '');
+      if (SECTION.test(sectionId)) message.sectionId = sectionId;
+    }
     var block = String(button.getAttribute('data-pdfdesk-block') || '');
     if (BLOCK.test(block)) message.block = block;
     // 2026-12-14 (片 I): an example run's group action names every block it acts

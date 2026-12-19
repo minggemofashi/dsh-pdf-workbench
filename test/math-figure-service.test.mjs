@@ -247,7 +247,7 @@ try {
     ]))
   ok('the mindmap page action is exact',
     JSON.stringify(ILLUSTRATION_EXTENSION.pageActions) === JSON.stringify([
-      { action: 'ext-math-figure-mindmap', label: '本章思维导图', title: '生成本章思维导图' },
+  { action: 'ext-math-figure-mindmap', label: '本节思维导图', title: '打开当前节的思维导图' },
     ]))
   const fencedParse = parseIllustrationJson(`先说明一下。\n\`\`\`json\n${JSON.stringify(argumentDoc())}\n\`\`\`\n后面还有客套话。`)
   ok('parser extracts a fenced JSON object surrounded by prose', fencedParse.ok === true && fencedParse.doc.kind === 'argument')

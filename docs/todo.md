@@ -2321,3 +2321,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 根因：`scrollToPage` 的延迟重定位`[80,240,600,1000]`未跟踪，用户切连续后马上滚动会被后续重试拉回；`onScroll` 在`switchingMode`/`jumpingUntil`保护期直接return不补报，导致一次手势停止后页码长期旧值。旧无头探针等待1200ms再直接设scrollTop，绕过了竞态。
 - 修法：`reader.js` 记录并清理`scrollJumpTimers`；wheel/touchstart/pointerdown真实输入用`takeOverContinuousScroll`取消重试并清保护；deferred `readVisible` 每80ms补报直到保护过期。`side.js`同样记录`jumpTimers`、输入接管并延后观察。
 - 验证：修复前 `continuous-probe/run-switch.log` page1/top2037不变；修复后 `run-switch-fixed2.log` 7 PASS（切连续后100ms真实wheel→page2，再滚到下一页）；`run-final.log` 8 PASS（记住连续加载+真实wheel+选字p4→5→6）。`reader-continuous-scroll`3→8；全量240/240 exit0 79.5s；其余架构检查通过（同上）。
+
+## T-20261220-H11 · 思维导图按当前节 + 停用旧浮层生成 + 放大入口 + 审计漏洞修复（待用户验收）
+
+- 状态：**待用户验收**；仅本地提交，未升版/未 push。未调用真实模型、未重启真实 DSH；需重载手测。
+- 主修：旧“数学插图”浮层 `#btnMindmap` 不再走旧 `/math-figure/generate`，改成显眼“打开本节导图”并打开新版标签；只有从笔记当前节带 sectionId 时才显示。笔记按钮改“本节思维导图”；sectionId 从 note-reader DOM→BRIDGE_SCRIPT→extension act→addon tab可选字段→URL→service→project 过滤/分节storage/任务键→export，全链贯通。新节默认 Atlas 标题“本节思维导图”、提示词/搜索/删除/导出文案改本节；独立保存 `<code>--<sectionId>/bundle.json`，旧整章API兼容。
+- 新页：已生成入口卡不再有易误触重建刷新图标；编辑面板重建前确认；新增可见“放大阅读”新窗口链接；宿主sandbox允许 downloads/popups。
+- 漏洞修复：校验错误最多50条；ask纳入总并发上限/dispose abort；插件卸载dispose；导出 emoji 文件名安全截断；pullView single-flight不再误报断线。未修：ask临时面板stale/切tab状态丢失/非Atlas图层按钮无操作及计数/map总数无上限。
+- 验证：新增 `mindmap-section`13；`mindmap-service`253含fake LLM分节生成/缓存/prompt隔离/独立storage；全量 **241/241 exit0，78.8s**；client-build16、client.js 3,218,465 B SHA `F7E054F6…5ECE3`、build:host-ui/arch/routes/keys/deps/release guard通过。真实库只读c02 section=s-2.2返回scope section、atlas标题本节、canonical book/code且不写盘。需手测当前节入口/放大/导出/无旧草稿。

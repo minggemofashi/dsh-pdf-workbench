@@ -165,6 +165,35 @@ export function sectionForTheorem(theorem, sections) {
   return chosen
 }
 
+/**
+ * Narrow a chapter source to one real section and the theorems/examples/
+ * exercises that belong to it. Returns null when the section is not in this
+ * chapter. Proofs are kept only for retained theorems. Deterministic and
+ * side-effect free; the caller still owns the section-scoped store key.
+ * @param {object} source - chapter source record.
+ * @param {string} sectionId - canonical source.sections[].id.
+ * @returns {object|null} filtered source, or null for an unknown section.
+ */
+export function scopeSourceToSection(source, sectionId) {
+  const parts = sourceParts(source)
+  const wanted = trimOf(sectionId)
+  if (wanted === '') return null
+  const sections = orderedSections(parts.sections)
+  const target = sections.find(section => trimOf(section.id) === wanted)
+  if (target === undefined) return null
+  const keptTheorems = parts.theorems.filter(theorem => {
+    const owner = sectionForTheorem(theorem, sections)
+    return owner !== null && trimOf(owner.id) === wanted
+  })
+  const ids = new Set(keptTheorems.map(theorem => trimOf(theorem.id)))
+  return {
+    ...source,
+    sections: [target],
+    theorems: keptTheorems,
+    proofs: parts.proofs.filter(proof => ids.has(trimOf(proof.theoremId))),
+  }
+}
+
 /** Normalize a `budget` option (number or `{maxChars}`) against a default. */
 function resolveBudget(budget, fallback) {
   let value = fallback

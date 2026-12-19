@@ -295,7 +295,7 @@ function clickBridgeButton(html, attrs, disabled = false) {
     && calls.extension.pageActions[0].action === 'ext-math-figure-mindmap'
     && calls.route !== null && calls.route.kind === 'prefix' && calls.route.path === '/math-figure'
     && typeof calls.route.handler === 'function', calls)
-  ok('the bundle also registers both effects for teardown', calls.disposers.length === 2, calls.disposers.length)
+  ok('the bundle also registers all effects for teardown', calls.disposers.length === 3, calls.disposers.length)
 }
 
 console.log(`\n${checks} checks`)

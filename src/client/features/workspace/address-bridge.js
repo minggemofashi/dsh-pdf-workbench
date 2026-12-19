@@ -756,6 +756,10 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
       // 2026-12-15: the illustration a figure card opens. The field is optional
       // and validated by itself; a bad id never refuses the act.
       const figure = bridgeActFigure(data.figure)
+      // Only a companion extension action may name the current note section.
+      // Additive and omitted when absent, so the old act key list is unchanged.
+      const sectionId = extensionAct && typeof data.sectionId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/u.test(data.sectionId.trim())
+        ? data.sectionId.trim() : ''
       // Only the 重载 action carries the card's KaTeX report; every other act
       // keeps exactly the key list it had.
       const katex = action === 'reload-card' ? bridgeActKatex(data.katex) : ''
@@ -784,6 +788,7 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
         // Only a press inside a figure card names an illustration; every other
         // act keeps exactly the key list it had.
         ...(figure === '' ? {} : { figure }),
+        ...(sectionId === '' ? {} : { sectionId }),
         // 2026-12-19 (片 F2): the read-only ask's own fields. They appear only
         // on an ask-ai act; every other act keeps the key list and values above.
         ...(askAct ? { source: askSource, label: askLabel, prompt: askPrompt, ref: askRef } : {}),

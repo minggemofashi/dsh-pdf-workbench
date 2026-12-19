@@ -374,6 +374,7 @@ export async function apply(ctx) {
     // under the prefix (health/ui/figures/trash/figure/job/generate/save/…)
     // still goes to `illustrations.handle` unchanged.
     const mindmaps = createMindmapService(ctx)
+    ctx.effect(() => () => { mindmaps.dispose() }, 'math-figure: mindmap jobs dispose')
     ctx.effect(() => webServer.register({
       kind: 'prefix',
       path: ILLUSTRATION_PREFIX,

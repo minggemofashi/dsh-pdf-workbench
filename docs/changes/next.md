@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **当前口径（2026-12-20 凌晨 H10）**：① 用户选定 **A「纸本正文」**；H9 已把笔记准备页落成米绿纸面、深绿衬线标题+黄绿底线、浅绿流程旁注、电气蓝描边按钮；并给同构深色和窄屏适配。H8 的末步「提取原文为卡片」继续有效，正式样式不再是待选状态。② 用户指出「连续模式滚动页面不变」仍未修好；H10 复现并修复：切到连续模式后约 1 秒内的真实滚轮会被后续 `scrollToPage` 重试拉回旧页，滚动回调遇到切换/跳转保护直接丢弃报告且无重试。现在真实输入取消未执行的跳转重试、解禁跟随；保护期中的报告延迟补报。主阅读器已无头真实滚轮前/后对照；右栏同构代码同步加保护并补静态测试（未做右栏无头实滚）。
+> **当前口径（2026-12-20 凌晨 H11）**：用户要求修复思维导图并查旧代码。已定位主因：旧“数学插图”浮层仍单独生长旧版导图；按节从未落代码。H11 已把旧浮层主导出按钮改成“打开本节导图”并切到新版标签（不再调用旧 generate），将笔记“本节思维导图”的当前 sectionId 经扩展动作→tab→URL→API→材料投影→独立分节存储→导出贯通；新材料只含本节定理/例/习，提示词与默认标题改为本节；空标签卡片不再有易误触的“重建”刷新图标，重建移编辑面板并要求确认；新增可见“放大阅读”新窗口入口；修导出 sandbox 下载/弹窗权限、ask并发上限、卸载dispose、校验错误放大、导出emoji文件名、pullView并发误报。仍有未修的次要项见 H11。H10 连续滚动修复继续有效。
+
+> **已归档的上一条口径（2026-12-20 凌晨 H10）**：A 准备页 + 连续模式真实输入接管/延迟补报已落地。
 
 > **已归档的上一条口径（2026-12-20 凌晨 H8）**：流程末步改为「提取原文为卡片」，渲染版本6；三版浅色稿曾待选，现已由 H9 选 A 落地。
 
@@ -44,6 +46,17 @@
 - 入口：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION` 25→26；已有旧 HTML 的 meta.renderer 25 与新版本不符，下一次请求自动重渲染并原子替换缓存，随后包含新按钮。`test/artifact-html.test.mjs` 三处 renderer 断言、`test/chrome-autohide.test.mjs` 一处版本断言同步到 26（非放宽）；不改路由/存储 schema/客户端。
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
+
+## T-20261220-H11 · 思维导图真正按当前节、统一新版入口、重建防误触与并发/导出漏洞修复
+
+- 用户反馈：按钮仍“本章思维导图”、每点一次重建/多旧草稿、找不到放大 HTML 入口；并要求查上一轮代码漏洞且先报告再改。诊断证据：旧浮层 `ui.html` 的 `#btnMindmap` 仍调用旧 `generateNew('mindmap')` → 旧 `/math-figure/generate`，只挡进行中、不查已完成图；真实库 c18 `illustrations` 新增两份旧 `kind:'mindmap',status:'draft'`（00:31:20/00:33:32），而 `.pdfdesk/mindmaps` 不存在；全仓无“本节思维导图”实现，原新系统是整章 `m-atlas`、整章 source/project/guide。
+- **统一入口**：`packages/math-figure/src/illustration-service.js` 笔记按钮 label/title 改 `本节思维导图`/`打开当前节的思维导图`。`ui.html` 旧浮层显眼按钮改“打开本节导图”，点击只 `notifyParentOpenMindmapTab()`，不再调用旧生成器；旧浮层只有拿到当前 sectionId 才显示入口（无当前节不误导）。`packages/math-figure/client.js` `openMindmapTab(bookId,code,sectionId)` 传 tab；overlay/context 都保存 sectionId。旧已生成草稿不删除（保留数据），后续可单独清理。
+- **当前节接线**：`note-reader.js` render 在 `[data-pdfdesk-reader]` 上写 `data-reader-current-section`；`html-render.js` BRIDGE_SCRIPT 在扩展动作上补 `sectionId`；`address-bridge.js` 只对 extensionAct 接受合法 sectionId 且无值时保持旧键列表；`reader.js` 扩展事件 detail/`onOpenExercise` 旁新增 additive sectionId；`layout.js` addon tab 可选持久化/校验 `sectionId` 并纳入 layoutTabId（老 tab id 不变），`addon-registry.openTab`/`split.AddonTabStage`/`reader` 全链路传给 provider。`math-figure/client.js` mindmapTabUrl 加 `section=`；新 HTML client 所有 GET/POST/export 自动带 section。
+- **真正按节生成/储存**：`project.scopeSourceToSection(source,sectionId)` 只保留该 source.sections 记录和归属它的 theorem/ex/exr 及其 proofs（未知/非法返回 null）；`service.chapterOf(book,code,sectionId)` 校验 source.sections，context 带 sectionId/title/number/storageCode=`<code>--<sectionId>`；全部读/写/锁/任务键改用 storageCode，job.code内部也分节，canonical 响应的 book/code 仍是原章；所有 GET query 和六个 POST body 都加 `section`（旧无 section 仍保留章级兼容）。`createEmptyBundle` 接受 `atlasTitle`（新分节默认“本节思维导图”），`promptFor` 在 section 模式将整章/本章/章纲等改为本节/节纲并明确只聚焦当前节。HTML 顶栏显示书名·章名·§节号标题，搜索/空态/删除/导出默认文案改本节；export filename 含节标题。新分节 bundle 落 `.pdfdesk/mindmaps/<book>/<code>--<sectionId>/bundle.json`，不碰旧整章 bundle/不写真实库。`view/map-view/map-state` 返回 sectionId/title/number/scope。
+- **放大与重建**：新导图 app 顶栏新增可见 `<a data-mm-popout target="_blank" rel="noopener">放大阅读</a>`（同 section URL，主题变化更新 href），主宿主 addon iframe sandbox 加 `allow-downloads allow-popups allow-popups-to-escape-sandbox`，同时让“导出整章”下载与弹出窗口可行。入口卡已 done 时不再渲染“刷新=重建”图标（只打开）；重建保留在编辑面板，并在 `onRebuildCurrent` 前 `window.confirm` 明确会调模型替换。
+- **漏洞修复**：`schema.fail` 错误收集封顶50条（大非法 nodes 不再放大为数万错误/大响应）；`activeAsks` 将 /map-ask 纳入总并发上限并在 dispose abort；`index.js` 用 ctx.effect 注册 `mindmaps.dispose()`；`sanitizeFilenamePart` 用 code point 截断避免 emoji 高代理导致 export 500；`html-client.pullView` 用 single-flight Promise，重叠轮询不再误报断网/返回 false。`ask` 仍是一次性面板、图层按钮在非Atlas无操作、切换标签仍丢UI状态、map 总数仍无上限——这些未在 H11 修，保留为后续。
+- **验证**：新增 `test/mindmap-section.test.mjs`13；`mindmap-service.test` 247→**253**（新增真实 service+fake LLM 分节生成：状态 scope/sectionId/title、非法/未知拒绝、prompt仅含 s-1.1不含 s-1.2、bundle在 `c01--s-1.1`且旧章包仍 missing、第二次 new 命中 cached）；`mindmap-html`/`mindmap-f-actions`60/`illustration-extensions`/`math-figure-service`/`math-figure-workbench-client`/`workspace-addon-tab`/`workspace-split`/`address-bridge`/`act-bridge`/`note-reader`/`note-search`/`note-task` 382、`client-modules`等通过；全量 **241/241文件 exit0，78.8s**；`client-build`16，`build:client` `client.js` 3,218,465 B SHA-256 `F7E054F6DAA9F0AF7E7F0DBD8E52C997CE9FD11B7FAF8EAEDCA3F1454065ECE3`；`build:host-ui` exit0；arch-snapshot routes149/endpoints125、check-routes/check-keys/check-deps/release-guard全过。真实库只读 `map-view?book=代数学基础&code=c02&section=s-2.2` 返回 scope section、atlas title本节、书/章canonical且无写盘。未调用真实模型、未重启真实 DSH，需重载后手测：从 c18当前§1点“本节思维导图”应出新标签且不生成旧草稿；新页面点生成一次才调模型，之后同节重开缓存；放大阅读/导出可用；旧数学插图浮层不再出现旧生成按钮（无section时隐藏）。旧测试的纯解析/章级API兼容继续保留（不传section的旧 harness仍可跑）。
+- **未覆盖/风险**：界面静态/服务用 fake LLM验证，真实 DSH 需手测；老已存在完成章级 `bundle` 仍位于旧路，不会迁移为新节图；旧已生成两份 c18 legacy drafts 未删；图层/ask stale response/切tab恢复UI未修；新 window 打开依赖浏览器允许 popup。CHANGELOG 草稿：思维导图现在按笔记当前节生成和保存，不再每次点击都重新付费生成旧草稿；新增明显的放大阅读/导出入口。
 
 ## T-20261220-H10 · 连续模式切模式后立即滚动被跳转重试拉回/报告丢失
 
