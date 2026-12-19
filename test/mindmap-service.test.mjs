@@ -1897,11 +1897,11 @@ const clone = value => JSON.parse(JSON.stringify(value))
     ok('POST on map-state → 405 method-not-allowed', postState.status === 405
       && postState.json?.code === 'method-not-allowed')
     const ask = await env.post('/math-figure/map-ask', { mapId: 'm-atlas', nodeId: 'n1', question: '为什么？' })
-    ok('map-ask is an explicit F1 placeholder: 404 not-implemented (page shows 问 AI 暂不可用), no model call',
-      ask.status === 404 && ask.json?.ok === false && ask.json.code === 'not-implemented'
-      && env.llm.calls.length === 0)
+    ok('map-ask is owned by F1: with no bundle it is 404 unknown-map, no model call, no bundle written',
+      ask.status === 404 && ask.json?.ok === false && ask.json.code === 'unknown-map'
+      && env.llm.calls.length === 0 && (await env.read()).status === 'missing')
     const askGet = await env.call({ path: '/math-figure/map-ask', query: { book: 'book-a', code: 'c01' } })
-    ok('map-ask GET is also the placeholder 404', askGet.status === 404 && askGet.json?.code === 'not-implemented')
+    ok('map-ask only accepts POST: GET → 405 method-not-allowed', askGet.status === 405 && askGet.json?.code === 'method-not-allowed')
 
     // Chapter identity errors.
     const unknownChapter = await env.state({ code: 'c99' })

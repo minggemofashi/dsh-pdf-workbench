@@ -106,6 +106,7 @@ const ICON_PATHS = Object.freeze({
   refresh: '<path d="M13.2 8a5.2 5.2 0 1 1-1.55-3.7"/><path d="M13.2 2.6v3.2h-3.2"/>',
   retry: '<path d="M2.8 8a5.2 5.2 0 1 0 1.55-3.7"/><path d="M2.8 2.6v3.2h3.2"/>',
   open: '<path d="M2.8 8h9.4M8.6 4l4 4-4 4"/>',
+  download: '<path d="M8 2.2v7.6"/><path d="M5 7.1 8 10.1l3-3"/><path d="M2.8 12.9h10.4"/>',
   ask: '<path d="M2.6 4.1c0-.9.7-1.6 1.6-1.6h7.6c.9 0 1.6.7 1.6 1.6v4.6c0 .9-.7 1.6-1.6 1.6H7.6L4 13.2v-2.9c-.9-.2-1.4-.9-1.4-1.7z"/><path d="M8 4.2l.75 1.75L10.5 6.7l-1.75.75L8 9.2l-.75-1.75L5.5 6.7l1.75-.75z"/>',
   warn: '<path d="M8 2.4l6.2 11.2H1.8z"/><path d="M8 6.3v3.1M8 11.4v.2"/>',
   layers: '<path d="M8 2.4l5.6 2.9L8 8.2 2.4 5.3z"/><path d="M2.4 8.2 8 11.1l5.6-2.9M2.4 11l5.6 2.9 5.6-2.9"/>',
@@ -818,8 +819,18 @@ function renderLayersRail(norm, mode) {
     } else {
       body = `<p class="mm-layer-empty">${title}图层尚未生成。它会在章总览生成后按需建立；当前只显示知识图。</p>`
     }
+    // App-only rail action: none → 生成, failed → 重试, generating → a
+    // disabled spinner button. Export mode never renders any of these.
+    let layerAction = ''
+    if (app && status === 'none') {
+      layerAction = `<button type="button" class="mm-btn mm-layer-generate" data-mm-layer-generate="${key}" aria-label="生成${title}图层" title="生成${title}图层（AI 会读取本章例题/习题并关联知识节点）">${icon('spark')}生成</button>`
+    } else if (app && status === 'failed') {
+      layerAction = `<button type="button" class="mm-btn mm-layer-generate" data-mm-layer-generate="${key}" aria-label="重试${title}图层" title="重试生成${title}图层">${icon('retry')}重试</button>`
+    } else if (app && status === 'generating') {
+      layerAction = `<button type="button" class="mm-btn mm-layer-generate is-busy" data-mm-layer-generate="${key}" disabled aria-busy="true" aria-label="${title}图层生成中" title="${title}图层正在生成…"><span class="mm-spinner" aria-hidden="true"></span>生成中…</button>`
+    }
     return `<section class="mm-layer-section" data-mm-layer-section="${key}" aria-label="${esc(title)}图层" hidden>`
-      + `<div class="mm-layer-head"><span class="mm-mark mm-mark--${markCls}" aria-hidden="true">${mark}</span><span class="mm-layer-head-title">${esc(title)}层</span><span class="mm-count" data-mm-layer-count-rail="${key}">${count}</span>${statusBadge(status, { small: true })}</div>`
+      + `<div class="mm-layer-head"><span class="mm-mark mm-mark--${markCls}" aria-hidden="true">${mark}</span><span class="mm-layer-head-title">${esc(title)}层</span><span class="mm-count" data-mm-layer-count-rail="${key}">${count}</span>${statusBadge(status, { small: true })}${layerAction}</div>`
       + `<div class="mm-layer-list">${body}</div></section>`
   }).join('')
   return `<div class="mm-layer-rail" data-mm-layer-rail hidden aria-label="例题与习题图层（默认关闭）">${sections}</div>`
@@ -907,6 +918,12 @@ function renderTopbar(norm, mode) {
   const exrCount = norm.layers.exercises.items.length
   const bookLine = [norm.bookTitle, norm.chapterTitle].filter(Boolean).join(' · ')
   const layerToggle = (key, mark, label, count) => `<button type="button" class="mm-layer-toggle" data-mm-layer-toggle="${key}" aria-pressed="false" aria-label="显示或隐藏${label}图层（默认关闭）" title="显示/隐藏${label}图层（默认关闭）"><span class="mm-mark mm-mark--${mark}" aria-hidden="true">${mark === 'ex' ? '例' : '习'}</span><span>${label}</span><span class="mm-count" data-mm-layer-count="${key}">${count}</span></button>`
+  // App-only download entry. The query carries the canonical book/code plus
+  // the theme currently on screen; html-client keeps it in sync if the host
+  // switches the theme after load. `download` with no value lets the browser
+  // use the server's Content-Disposition filename (Chinese book/chapter name).
+  const exportHref = `/math-figure/map-export?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}`
+  const exportLink = `<a class="mm-btn mm-btn--ghost mm-export" data-mm-export href="${escAttr(exportHref)}" download aria-label="导出整章（离线自包含 HTML）" title="导出整章为离线自包含 HTML（仅已生成图与入口卡）">${icon('download')}<span class="mm-btn-label">导出整章</span></a>`
   return '<header class="mm-topbar">'
     + '<div class="mm-brand">'
     + `<span class="mm-brand-mark" aria-hidden="true">${icon('logo')}</span>`
@@ -928,6 +945,7 @@ function renderTopbar(norm, mode) {
     + (app
       ? `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="ask-toggle" data-mm-panel-toggle="ask" aria-pressed="false" aria-label="问 AI 此节点（先选中一个节点）" title="先选中一个节点" disabled>${icon('ask')}<span class="mm-btn-label">问 AI 此节点</span></button>`
         + `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="edit-toggle" data-mm-panel-toggle="edit" aria-pressed="false" aria-controls="mm-edit-panel" aria-label="打开编辑面板" title="编辑当前图：标题、修改要求、高级 JSON">${icon('edit')}<span class="mm-btn-label">编辑</span></button>`
+        + exportLink
       : '')
     + '</div></header>'
 }

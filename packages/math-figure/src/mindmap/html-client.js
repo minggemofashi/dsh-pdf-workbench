@@ -1142,6 +1142,7 @@
   var askTextEl = null
   var askContextEl = null
   var appWired = false
+  var layerBusy = {}
 
   function hasDirty() { return !!(S.dirty.title || S.dirty.instruction || S.dirty.json) }
   function resetDirtyFlags() { S.dirty.title = false; S.dirty.instruction = false; S.dirty.json = false }
@@ -1230,6 +1231,7 @@
     if (resp.theme === 'light' || resp.theme === 'dark') {
       data.theme = resp.theme
       doc.documentElement.setAttribute('data-theme', resp.theme)
+      updateExportLink()
     }
     data.initialMapId = S.mapId
     window.__MM_VIEW__ = data
@@ -1277,6 +1279,18 @@
       setConn(false)
       return false
     }
+  }
+
+  /* ---- export link (app-only download entry) --------------------------- */
+  function exportHrefNow() {
+    return '/math-figure/map-export?book=' + encodeURIComponent(data.book || '')
+      + '&code=' + encodeURIComponent(data.code || '')
+      + '&theme=' + (data.theme === 'dark' ? 'dark' : 'light')
+  }
+  function updateExportLink() {
+    var link = qs('[data-mm-export]', appEl)
+    if (!link) return
+    link.setAttribute('href', exportHrefNow())
   }
 
   /* ---- edit panel state ------------------------------------------------ */
@@ -1445,6 +1459,11 @@
     updateAskUi()
   }
   function appOnViewUpdate() {
+    updateExportLink()
+    // A poll can replace the canvas while a map-layer POST is still in
+    // flight; re-apply the request-in-flight spinner/disabled state.
+    if (layerBusy.examples) setLayerBusy('examples', true)
+    if (layerBusy.exercises) setLayerBusy('exercises', true)
     if (S.lastUiMapId !== S.mapId) {
       appOnMapChange()
     } else {
@@ -1526,6 +1545,65 @@
     } finally {
       setGenerateBusy(mapId, false)
       if (S.panel === 'edit') updateEditAvailability()
+    }
+  }
+  /* ---- layer rail generate/retry ---------------------------------------- */
+  function layerLabelOf(key) { return key === 'examples' ? '例题' : '习题' }
+  function layerStatusOf(key) {
+    var layer = data.layers && typeof data.layers === 'object' ? data.layers[key] : null
+    return layer && typeof layer.status === 'string' ? layer.status : 'none'
+  }
+  // Request-in-flight UI: disable the rail button and show a spinner. When a
+  // poll/replace already rendered a 'generating' button, leave that state alone.
+  function setLayerBusy(key, busy) {
+    var btns = qsa('[data-mm-layer-generate="' + cssEsc(key) + '"]', appEl)
+    var status = layerStatusOf(key)
+    btns.forEach(function (b) {
+      if (busy) {
+        b.disabled = true
+        b.setAttribute('aria-busy', 'true')
+        b.classList.add('is-busy')
+        b.textContent = ''
+        b.appendChild(mk('span', 'mm-spinner', ''))
+        b.appendChild(doc.createTextNode('生成中…'))
+        return
+      }
+      if (status === 'generating') return
+      b.disabled = false
+      b.removeAttribute('aria-busy')
+      b.classList.remove('is-busy')
+      var failed = status === 'failed'
+      var label = failed ? '重试' : '生成'
+      b.textContent = label
+      b.setAttribute('aria-label', label + layerLabelOf(key) + '图层')
+      b.title = (failed ? '重试生成' : '生成') + layerLabelOf(key) + '图层'
+    })
+  }
+  async function onLayerGenerateClick(btn) {
+    var layer = btn.getAttribute('data-mm-layer-generate')
+    if (layer !== 'examples' && layer !== 'exercises') return
+    if (layerBusy[layer]) return
+    var status = layerStatusOf(layer)
+    if (status === 'generating') { notify(layerLabelOf(layer) + '图层正在生成中，请稍候', true); return }
+    if (status === 'done') return
+    var action = status === 'failed' ? 'retry' : 'generate'
+    layerBusy[layer] = true
+    setLayerBusy(layer, true)
+    try {
+      var res = await appPost('/math-figure/map-layer', { book: data.book, code: data.code, layer: layer, action: action })
+      if (res.ok && res.body && res.body.ok !== false) {
+        notify((action === 'retry' ? '已开始重试' : '已开始生成') + layerLabelOf(layer) + '图层，后台进行中…')
+        await syncNow()
+        if (res.body.status === 'done') notify(layerLabelOf(layer) + '图层已生成')
+      } else {
+        notify('生成' + layerLabelOf(layer) + '图层失败：' + formatApiError(res, '请求失败'), true)
+        await syncNow()
+      }
+    } catch (_) {
+      notify('网络异常，图层生成请求没有送达', true)
+    } finally {
+      layerBusy[layer] = false
+      setLayerBusy(layer, false)
     }
   }
   function onEditToggle() {
@@ -1848,6 +1926,13 @@
   function onAppClick(e) {
     var t = e.target
     if (!t || typeof t.closest !== 'function') return
+    var layerGen = t.closest('[data-mm-layer-generate]')
+    if (layerGen) {
+      if (layerGen.disabled) return
+      e.preventDefault()
+      onLayerGenerateClick(layerGen)
+      return
+    }
     var gen = t.closest('[data-mm-generate]')
     if (gen) {
       if (gen.disabled) return
@@ -1922,12 +2007,14 @@
       if (msg.action === 'theme' && (msg.theme === 'light' || msg.theme === 'dark')) {
         data.theme = msg.theme
         doc.documentElement.setAttribute('data-theme', msg.theme)
+        updateExportLink()
       }
     })
   }
   function appOnCoreReady() {
     bindAppEvents()
     S.lastUiMapId = S.mapId
+    updateExportLink()
     clearDraftFields()
     syncEditFields(true)
     editClearMsg()

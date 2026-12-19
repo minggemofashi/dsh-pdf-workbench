@@ -323,6 +323,9 @@ button.mm-crumb:hover{background:var(--mm-surface);color:var(--mm-text);border-c
 .mm-btn--ghost{background:transparent;border-color:transparent;color:var(--mm-text-sub)}
 .mm-btn--ghost:hover:not(:disabled){background:var(--mm-surface-3);border-color:var(--mm-border);color:var(--mm-text)}
 .mm-btn--ghost[aria-pressed="true"]{background:var(--mm-accent-soft);border-color:var(--mm-accent-border);color:var(--mm-text)}
+/* The app-only export link is styled as a ghost button. */
+.mm-export{text-decoration:none}
+.mm-export:focus-visible{outline:2px solid var(--mm-focus);outline-offset:2px}
 .mm-btn--primary{background:var(--mm-accent);border-color:var(--mm-accent);color:var(--mm-on-accent)}
 .mm-btn--primary:hover:not(:disabled){background:var(--mm-accent-strong);border-color:var(--mm-accent-strong)}
 .mm-btn--danger{color:var(--mm-danger);border-color:var(--mm-danger-border);background:var(--mm-danger-soft)}
@@ -541,6 +544,13 @@ button.mm-crumb:hover{background:var(--mm-surface);color:var(--mm-text);border-c
 .mm-layer-head .mm-badge{margin-left:auto}
 .mm-layer-list{display:flex;flex-direction:column;gap:2px;padding:5px;overflow:auto;min-height:0;scrollbar-width:thin}
 .mm-layer-empty{font-size:12px;color:var(--mm-text-muted);padding:8px 8px 10px;line-height:1.6}
+/* Small per-layer generate/retry action in the rail head (app only; export
+   never renders the button). Uses the same tokens as the existing buttons so
+   dark and narrow layouts inherit contrast. */
+.mm-layer-generate{flex:none;height:24px;padding:0 7px;gap:4px;border-radius:7px;font-size:10.5px;font-weight:650;line-height:1}
+.mm-layer-generate svg{width:12px;height:12px}
+.mm-layer-generate .mm-spinner{width:10px;height:10px;border-width:1.5px}
+.mm-layer-generate.is-busy{color:var(--mm-info);border-color:var(--mm-info-border);background:var(--mm-surface-2);opacity:1}
 .mm-layer-item{
   display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 6px;position:relative;
   padding:6px 7px;border:1px solid transparent;border-radius:9px;cursor:pointer;outline-offset:-2px;

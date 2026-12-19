@@ -2200,3 +2200,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`packages/math-figure/src/mindmap/{html.js,html-client.js,html-style.js}`；测试 `test/mindmap-html.test.mjs`。
 - 验证：`mindmap-html`(181)、`mindmap-core`、`math-figure-illustration`、`check-routes`、`arch-snapshot` 均 exit 0；真实 Edge headless 验收 **143/143**（截图 14 张：`.dsh-scratch/mindmap-samples/shots/`）。
 - 未覆盖：真实模型输出质量（手造 fixture）；宿主内嵌（D3）；图层生成/重试按钮；问 AI（F1）。
+
+## T-20261219-F1 · 问 AI 此节点 + 导出整章按钮 + 图层生成/重试（F1 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-F1；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：导图里选中节点后「问 AI 此节点」可用（只读当前图+选中节点+邻接边，显示引用：图/节点/rev，不改图）；顶栏新增「导出整章」下载离线自包含 HTML；例题/习题图层未生成/失败时可在图层面板点「生成/重试」。
+- 入口：`packages/math-figure/src/mindmap/service.js`（`handleAsk` `/map-ask`）；`html.js`/`html-client.js`/`html-style.js`（`data-mm-export`、`data-mm-layer-generate`）；新增 `test/mindmap-ask.test.mjs`、`test/mindmap-f-actions.test.mjs`。
+- 验证：`mindmap-ask`(74)、`mindmap-f-actions`(60)、`mindmap-html`(181)、`mindmap-service`(247)、`mindmap-core`(383)、`check-routes`、`arch-snapshot`、`mindmap-d2-smoke`(7) 均 exit 0；真实 Edge headless：`edge-f1` **27/27**、`edge-verify` **143/143**，exit 0。
+- 未覆盖：真实 provider 的 system 行为（无真实模型调用；服务端无图写入路径）；超时后后台流可能自然结束（结果丢弃）；问 AI 仅节点级、纯文本回答；DSH 宿主内嵌与真实下载未在完整宿主里手测（D3 接）。

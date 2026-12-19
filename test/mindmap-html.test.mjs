@@ -225,7 +225,13 @@ ok('app page has no http(s) URL', !/https?:\/\//iu.test(appPage))
 ok('export page has no http(s) URL', !/https?:\/\//iu.test(exportPage))
 ok('fragment has no http(s) URL', !/https?:\/\//iu.test(atlasFragApp))
 ok('no external script/link/img/iframe tags', !/<(?:script|link|img|iframe|object|embed|audio|video|source)\b[^>]*\b(?:src|href)=/iu.test(appPage))
-ok('no <a href> links at all', count(appPage, '<a ') === 0 && count(appPage, 'href=') === 0 && count(exportPage, 'href=') === 0)
+// F1: the app topbar gains exactly one download link (导出整章); no node-level
+// links exist and the export page still has no links at all.
+ok('the only link is the app-mode 导出整章 download anchor; export page has no links at all', (() => {
+  const anchors = appPage.match(/<a\b[^>]*>/gu) ?? []
+  const exportAnchors = anchors.filter(tag => tag.includes('data-mm-export') && tag.includes('href="/math-figure/map-export?book=') && tag.includes('&amp;code=') && tag.includes('download'))
+  return anchors.length === 1 && exportAnchors.length === 1 && count(appPage, 'href=') === 1 && count(exportPage, '<a ') === 0 && count(exportPage, 'href=') === 0
+})())
 ok('no CSS @import or url(http…)', !/@import\b/u.test(appPage) && !/url\(\s*['"]?https?:/iu.test(appPage))
 ok('no relative font files left (url(fonts/…) stripped)', !/url\(['"]?fonts\//u.test(appPage))
 ok('KaTeX fonts are inlined as data:font/woff2', appPage.includes('data:font/woff2;base64,') && exportPage.includes('data:font/woff2;base64,'))

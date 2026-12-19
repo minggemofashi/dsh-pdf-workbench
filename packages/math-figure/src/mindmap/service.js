@@ -41,6 +41,14 @@ export const MINDMAP_MAX_JOBS = 3
 export const MINDMAP_BODY_LIMIT = 512 * 1024
 
 const MAX_INSTRUCTION_CHARS = 2000
+/** Longest accepted `/map-ask` question; the visible context is clipped again by guide.js. */
+const MAX_QUESTION_CHARS = 2000
+/** Bounded `user` text handed to `guide.buildAskContext` (default budget). */
+const ASK_MAX_CHARS = 4000
+/** Low temperature for the read-only answer (generation keeps 0.2). */
+const ASK_TEMPERATURE = 0.1
+/** Hard timeout for one ask model call; the provider also receives the AbortSignal. */
+const ASK_TIMEOUT_MS = 60_000
 const MAX_RESPONSE_CHARS = 64 * 1024
 const MAX_FAILURE_CHARS = S.MINDMAP_LIMITS.error
 const LAYER_KEYS = Object.freeze(['examples', 'exercises'])
@@ -60,6 +68,22 @@ const SAVE_FIELDS = ['book', 'code', 'mapId', 'baseRev', 'title', 'doc', 'summar
 const UNDO_FIELDS = ['book', 'code', 'mapId', 'baseRev']
 const DELETE_FIELDS = ['book', 'code', 'mapId', 'bundle']
 const LAYER_FIELDS = ['book', 'code', 'layer', 'action']
+const ASK_FIELDS = ['book', 'code', 'mapId', 'nodeId', 'question', 'choice']
+
+/**
+ * Fixed system preamble for `/map-ask`. It is composed in front of the fixed
+ * `guide.buildAskContext().system`; both say "read-only" and nothing here asks
+ * the model for JSON, nodes or any graph mutation.
+ */
+const MAP_ASK_SYSTEM_PROMPT = [
+  '你是数学学习助手，正在就用户当前打开的思维导图回答一个具体疑问。',
+  '',
+  '【只读边界（必须遵守）】',
+  '- 只读：只依据所给当前图与选中节点/邻接边回答；不得修改图，不得生成或新增节点、边、分区，不得输出新的 doc 或 JSON 补丁，也不要要求系统保存任何东西。',
+  '- 你只看到当前这一张图（标题、概括、图 id、修订号、生成器）、选中的节点及其直接邻接边、以及问题；不要假装看到整章教材、笔记、PDF 或其它图。',
+  '- 回答基于图内容；信息不足时直接说明缺什么，不要编造图中没有的节点、边、教材编号或定理。可以补充一般性的数学解释。',
+  '- 用中文，先给结论再给理由；公式用 $…$；除非用户要求展开，回答保持简洁。',
+].join('\n')
 
 /** An error that maps directly to one flat JSON error response. */
 export class MindmapServiceError extends Error {
@@ -283,6 +307,9 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   const connectionOf = dependency('connection', 'connection')
   const clock = typeof options.clock === 'function' ? options.clock : () => Date.now()
   const injectedRender = isRecord(options.render) ? options.render : null
+  const askTimeoutMs = typeof options.askTimeoutMs === 'number' && Number.isFinite(options.askTimeoutMs) && options.askTimeoutMs > 0
+    ? Math.min(Math.round(options.askTimeoutMs), 600_000)
+    : ASK_TIMEOUT_MS
 
   /** @type {Map<string, object>} live map jobs, key `book|code|mapId`. */
   const activeJobs = new Map()
@@ -775,7 +802,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * Read one model reply from `llm.stream`. A `signal` is always passed; if the
    * provider ignores it, runMapJob/runLayerJob still verify job identity before
    * writing anything.
-   * @param {{llm: object, selection: {provider: string, model: string}, reasoningEffort?: string, routingId: string, prompt: string, signal: AbortSignal}} input - call config.
+   * @param {{llm: object, selection: {provider: string, model: string}, reasoningEffort?: string, routingId: string, prompt: string, signal: AbortSignal, system?: string, temperature?: number}} input - call config.
    * @returns {Promise<string>} concatenated text.
    */
   async function askModel(input) {
@@ -785,7 +812,10 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         provider: input.selection.provider,
         model: input.selection.model,
         messages: [{ role: 'user', content: [{ type: 'text', text: input.prompt }] }],
-        temperature: 0.2,
+        // `llm.stream` takes the system prompt as a top-level string (not a
+        // pseudo message); generation calls omit it and keep temperature 0.2.
+        ...(typeof input.system === 'string' && input.system !== '' ? { system: input.system } : {}),
+        temperature: typeof input.temperature === 'number' ? input.temperature : 0.2,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         sessionId: input.routingId,
         signal: input.signal,
@@ -2118,6 +2148,145 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   }
 
   /**
+   * POST `/math-figure/map-ask` — read-only Q&A about the current map,
+   * optionally scoped to one selected node. The bundle is read once (never
+   * repaired or written), `guide.buildAskContext` bounds and narrows the
+   * visible context, and exactly one `llm.stream` call (low temperature, 60s
+   * signal) produces the answer. No job is created and no later write exists,
+   * so the bundle bytes are identical before and after the request.
+   * @param {object} request - IncomingMessage.
+   * @param {object} response - ServerResponse.
+   * @param {string} method - HTTP method.
+   * @returns {Promise<void>} resolves after the response ends.
+   */
+  async function handleAsk(request, response, method) {
+    if (!allowsMethod(response, method, 'POST')) return
+    if (!isSameOriginRequest(request)) fail(403, 'cross-origin', '拒绝跨站写入')
+    const body = await readBody(request)
+    rejectUnknownFields(body, ASK_FIELDS)
+    const book = requiredString(body, 'book')
+    const code = requiredString(body, 'code')
+    const rawMapId = typeof body.mapId === 'string' ? body.mapId.trim() : ''
+    if (rawMapId === '') {
+      fail(400, 'invalid-map-id', '缺少 mapId', {
+        errors: [{ path: 'mapId', code: 'missing-field', message: 'mapId 必须是非空字符串' }],
+      })
+    }
+    const mapId = requireMapId(rawMapId)
+    let nodeId = ''
+    if (body.nodeId !== undefined && body.nodeId !== null) {
+      if (typeof body.nodeId !== 'string') {
+        fail(400, 'invalid-node', 'nodeId 必须是字符串（整图提问请省略或留空）', {
+          errors: [{ path: 'nodeId', code: 'invalid-node', message: 'nodeId 必须是字符串' }],
+        })
+      }
+      nodeId = body.nodeId.trim()
+    }
+    if (typeof body.question !== 'string' || body.question.trim() === '') {
+      fail(400, 'empty-question', '请输入你的问题', {
+        errors: [{ path: 'question', code: 'empty-field', message: 'question 不能为空' }],
+      })
+    }
+    const question = body.question.trim()
+    if (question.length > MAX_QUESTION_CHARS) {
+      fail(400, 'question-too-long', `问题最长 ${MAX_QUESTION_CHARS} 字`, {
+        errors: [{ path: 'question', code: 'too-long', message: `问题最长 ${MAX_QUESTION_CHARS} 字` }],
+      })
+    }
+    const context = await chapterOf(book, code)
+    // Deliberately NOT `readDisplay`: that helper may persist an interrupted
+    // `generating` repair. A question must leave the bundle file byte-identical.
+    const read = await ST.readBundle(context.library, context.book, context.code)
+    if (read.status === 'invalid') fail(500, 'bundle-invalid', '本章思维导图数据损坏，无法读取；请删除整包后重试')
+    if (read.status !== 'ok') fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
+    const bundle = decorateForRead(read.bundle, context.currentHash)
+    const map = own(bundle.maps, mapId) ? bundle.maps[mapId] : null
+    if (!isRecord(map)) fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
+    if (!isRecord(map.doc)) fail(409, 'no-doc', '这张图还没有生成，暂时不能提问；请先生成这张图', { mapId })
+    let ask
+    try {
+      ask = G.buildAskContext(bundle, mapId, nodeId, question, { maxChars: ASK_MAX_CHARS })
+    } catch (error) {
+      if (error instanceof S.MindmapValidationError) {
+        const codes = (Array.isArray(error.errors) ? error.errors : []).map(item => String(item?.code ?? ''))
+        if (codes.includes('unknown-node')) {
+          fail(400, 'invalid-node', '当前图中没有这个节点（可能已删除或不属于这张图）', {
+            errors: [{ path: 'nodeId', code: 'invalid-node', message: 'nodeId 不在当前图中' }],
+            mapId,
+          })
+        }
+        if (codes.includes('unknown-map')) fail(404, 'unknown-map', '这张图不存在或已被删除', { mapId })
+        if (codes.includes('empty-field')) {
+          fail(400, 'empty-question', '请输入你的问题', {
+            errors: [{ path: 'question', code: 'empty-field', message: 'question 不能为空' }],
+          })
+        }
+        fail(400, 'invalid-ask', cleanMessage(error.message, 300) || '提问内容不合法')
+      }
+      throw error
+    }
+    const model = await resolveModel(body.choice)
+    const controller = new AbortController()
+    let timedOut = false
+    let timer = null
+    // Race the model against a hard timeout: a provider that ignores `signal`
+    // must not keep the HTTP request open forever. The request never writes,
+    // so a late-arriving text after the race simply has no effect.
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true
+        try { controller.abort() } catch {}
+        reject(new MindmapAbortedError())
+      }, askTimeoutMs)
+    })
+    let rawAnswer
+    try {
+      rawAnswer = await Promise.race([
+        askModel({
+          llm: model.llm,
+          selection: model.selection,
+          reasoningEffort: model.reasoningEffort,
+          routingId: `session-math-figure-mmask-${randomUUID()}`,
+          prompt: ask.user,
+          system: `${MAP_ASK_SYSTEM_PROMPT}\n\n${ask.system}`,
+          temperature: ASK_TEMPERATURE,
+          signal: controller.signal,
+        }),
+        timeout,
+      ])
+    } catch {
+      // Never echo provider text here: it can contain paths, keys or prompt
+      // fragments. The user gets one safe, bounded message either way.
+      if (timedOut) fail(502, 'ask-failed', '模型回答超时，请稍后重试')
+      fail(502, 'ask-failed', '模型暂时无法回答这个问题，请稍后重试')
+    } finally {
+      if (timer !== null) clearTimeout(timer)
+    }
+    const answer = String(rawAnswer ?? '').trim()
+    if (answer === '') fail(502, 'ask-failed', '模型没有返回回答，请稍后重试')
+    const meta = ask.meta
+    sendJson(response, 200, {
+      ok: true,
+      answer,
+      meta: {
+        mapId: meta.mapId,
+        rev: meta.rev,
+        nodeId: meta.nodeId,
+        nodeLabel: meta.nodeLabel,
+        title: meta.title,
+        generator: meta.generator,
+        truncated: meta.truncated === true,
+        adjacentCount: meta.adjacentCount,
+        includedAdjacent: meta.includedAdjacent,
+        kind: meta.kind,
+        promptVersion: meta.promptVersion,
+        maxChars: meta.maxChars,
+        usedChars: meta.usedChars,
+      },
+    })
+  }
+
+  /**
    * Prefix handler. When wired via `webServer`, `request.url` is still the full
    * `/math-figure/...` path; trailing slashes are ignored.
    * @param {object} request - Node IncomingMessage.
@@ -2185,9 +2354,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
         return
       }
       if (path === `${base}/map-ask`) {
-        // F1 owns the read-only ask route; D2 leaves an explicit, documented 404
-        // so the page can show "问 AI 暂不可用" instead of silently failing.
-        sendJson(response, 404, { ok: false, code: 'not-implemented', message: '问 AI 暂不可用（F1 尚未接入）' })
+        await handleAsk(request, response, method)
         return
       }
       sendJson(response, 404, { ok: false, code: 'not-found', message: '没有这个接口' })
