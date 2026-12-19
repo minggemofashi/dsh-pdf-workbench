@@ -2208,3 +2208,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`packages/math-figure/src/mindmap/service.js`（`handleAsk` `/map-ask`）；`html.js`/`html-client.js`/`html-style.js`（`data-mm-export`、`data-mm-layer-generate`）；新增 `test/mindmap-ask.test.mjs`、`test/mindmap-f-actions.test.mjs`。
 - 验证：`mindmap-ask`(74)、`mindmap-f-actions`(60)、`mindmap-html`(181)、`mindmap-service`(247)、`mindmap-core`(383)、`check-routes`、`arch-snapshot`、`mindmap-d2-smoke`(7) 均 exit 0；真实 Edge headless：`edge-f1` **27/27**、`edge-verify` **143/143**，exit 0。
 - 未覆盖：真实 provider 的 system 行为（无真实模型调用；服务端无图写入路径）；超时后后台流可能自然结束（结果丢弃）；问 AI 仅节点级、纯文本回答；DSH 宿主内嵌与真实下载未在完整宿主里手测（D3 接）。
+
+## T-20261219-B · 章课本习题三层 HTML + 入口门控（B 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-B；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：启用 `dsh-math-figure` 后，章节/书页的旧习题入口变为「课本习题」标签：章级按节星系图 + 全部题题干直列 → 点星系 1 秒模糊过场 → 该节星图（全部题）→ 单题页（题干常显、未解答显示「暂无解答」、旧答案按地址挂回、星级/短标题/标签/摘要仅生成后显示、题内生成解答/问 AI 挂点）；关闭 addon 完全保持旧行为。
+- 入口：`src/host/chapter-exercise-bank.js`、`chapter-exercise-assets.js`、`chapter-exercise-service.js`；`src/host/routes/notes.js`（2 新路由）；`src/host/note-projection.js`（`hideExercises`）；客户端 `shared/textbook.js`/`api.js`/`tabs.js`/`split.js`/`artifacts.js`/`diagnostics.js`/`use-workbench.js`/`reader.js`/`address-bridge.js`/`html-view.js`/`chat/pane.js`/`shared/events.js`；`client.js` 重建；新增 `test/chapter-exercise-bank.test.mjs`(40)、`chapter-exercise-route.test.mjs`(33)、`chapter-exercise-gating.test.mjs`(29)；`arch/snapshot.json` routes 146→148。
+- 验证：上述测试 + `note-html`(125)/`routes-notes`(152)/`exercise-quiz-route`(26)/`workspace-split`(361)/`illustration-gating`/`client-build`/`events`/`client-modules`/`note-view`/`note-projection`/`html-tab`/`artifact-html`/`arch-snapshot`/`check-routes` 均 exit 0；真实 c02/c18 只读核对通过；真实 Edge headless **47/47**（10 张截图 `.dsh-scratch/chapter-exercises/browser-*.png`）。
+- 未覆盖：题内生成解答写回仍走旧 `exercise-page`（`.solutions.json`/旧 `.md`）再重建；旧产物/旧会话「加载习题」仍是历史入口；`ask-ai` 的 chat 处理待 F2；真实 DSH 宿主内完整交互未手测；c18 页约 5.8 MiB。

@@ -16,6 +16,7 @@ import { annotIcon } from '../reader/icons.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
+import { TEXTBOOK_EXERCISES_LABEL, TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
 import { createPortal } from 'react-dom'
 
     /**
@@ -55,6 +56,7 @@ import { createPortal } from 'react-dom'
       if (tab.kind === 'blank') return format('blankTitle')
       if (tab.kind === 'chat') return format('chatTabLabel')
       if (tab.kind === 'notebook') return format('noteGroup')
+      if (tab.kind === 'html' && tab.name === TEXTBOOK_EXERCISES_TAB) return TEXTBOOK_EXERCISES_LABEL
       return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.(?:pdf|html)$/iu, '')
     }
 
@@ -67,6 +69,7 @@ import { createPortal } from 'react-dom'
      * @returns {string} the short title (the stem when nothing is left).
      */
     function shortProductLabel(name, base) {
+      if (name === TEXTBOOK_EXERCISES_TAB) return TEXTBOOK_EXERCISES_LABEL
       const stem = String(name === null || name === undefined ? '' : name).replace(/\.(?:pdf|html)$/iu, '')
       let label = stem
       const around = base !== null && typeof base === 'object' ? base : {}

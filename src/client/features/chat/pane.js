@@ -36,7 +36,7 @@ import {
 } from '../../shared/session-modes.js'
 import { request } from '../../shared/api.js'
 import { readChatLastSession, rememberChatLastSession } from '../../shared/chat-last.js'
-import { HTML_ACTION_EVENT, QUESTION_INJECT_EVENT } from '../../shared/events.js'
+import { CHAPTER_EXERCISES_CHANGED_EVENT, HTML_ACTION_EVENT, QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitButton, KitSelect } from '../../shared/kit.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
@@ -3780,6 +3780,21 @@ import {
         if (Array.isArray(catalog) && catalog.length > 0) payload.catalog = catalog
         void request('POST', 'exercise-page', payload, 60000).then(() => {
           if (!mounted.current) return
+          // 2026-12-19 (片 B): the writing chain is still the old
+          // exercise-page route (`.solutions.json` + Markdown), so the new
+          // chapter HTML needs to know the answers changed. A mounted 课本习题
+          // tab hears this and reloads; a tab rebuilt later re-reads the route
+          // anyway (the route awaits A's index refresh). A listener's failure
+          // must never turn a successful write into an error.
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            try {
+              window.dispatchEvent(new CustomEvent(CHAPTER_EXERCISES_CHANGED_EVENT, {
+                detail: { bookId: target.bookId, code: target.code },
+              }))
+            } catch {
+              // ignore a broken listener
+            }
+          }
           // Only a write to the chapter these panes show can be on screen.
           if (target.bookId !== props.bookId || target.code !== props.code) return
           markNoteWritten(target.bookId, target.code)

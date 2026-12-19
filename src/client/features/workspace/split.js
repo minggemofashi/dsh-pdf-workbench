@@ -36,6 +36,8 @@ import { artifactHtmlUrl, downloadArtifactPdf, errorText } from '../../shared/ap
 import { useThemeDark } from '../../shared/theme.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { CHAPTER_EXERCISES_CHANGED_EVENT } from '../../shared/events.js'
+import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
 import {
   LAYOUT_SINGLE,
   chapterLayout,
@@ -907,6 +909,32 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         return () => window.clearTimeout(timer)
       }, [props.notebookOpen, props.bookId, props.code])
 
+      // 2026-12-19 (片 B): the old solving chain writes `.solutions.json` and
+      // the product Markdown, then broadcasts this event. A 课本习题 tab that
+      // stays mounted beside the chat (the split case) asks the Host for the
+      // just-rebuilt page; the page reloads itself and the parent then hands
+      // back the remembered view/scroll. A remounted or newly opened tab reads
+      // the route on load anyway, so this listener only covers the live case.
+      useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        if (props.name !== TEXTBOOK_EXERCISES_TAB) return undefined
+        const onChanged = event => {
+          const detail = event === null || typeof event !== 'object' ? null : event.detail
+          if (detail === null || typeof detail !== 'object') return
+          if (detail.bookId !== props.bookId || detail.code !== props.code) return
+          const node = htmlFrame.current
+          const win = node === null || node === undefined ? null : node.contentWindow
+          if (win === null || win === undefined || typeof win.postMessage !== 'function') return
+          try {
+            win.postMessage({ type: 'pdfdesk:refresh-bank' }, '*')
+          } catch {
+            // the frame went away between the event and the post
+          }
+        }
+        window.addEventListener(CHAPTER_EXERCISES_CHANGED_EVENT, onChanged)
+        return () => window.removeEventListener(CHAPTER_EXERCISES_CHANGED_EVENT, onChanged)
+      }, [props.name, props.bookId, props.code])
+
       return h('div', {
         // The frame's own box: the page fills it and a live text selection gets
         // one「引用」button in the corner. The box is always here (not only while
@@ -939,6 +967,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           // print helper and bridge script may run. No `allow-same-origin`: the
           // artifact must not reach the workbench's storage or parent document.
           sandbox: 'allow-scripts allow-modals',
+          // 2026-12-19 (片 B): a sandboxed frame has an opaque origin, so the
+          // default focus-without-user-activation allowlist would block the
+          // chapter page's heading focus (a real click/keydown may still move
+          // focus for accessibility) and log a policy violation. Delegate only
+          // this one feature; no other permission is granted.
+          allow: 'focus-without-user-activation *',
           style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
         }),
         quotePick === null ? null : h(QuotePickButton, { onPick: pickQuote }))

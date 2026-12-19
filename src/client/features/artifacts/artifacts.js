@@ -13,6 +13,7 @@ import { formatSize, formatDate } from '../../shared/format.js'
 import { KitButton, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { TEXTBOOK_EXERCISES_LABEL, TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
 import { ChapterBlanks } from '../blanks/blanks.js'
 
     /** Lines the preview renders before it says the view is cut. */
@@ -554,6 +555,9 @@ import { ChapterBlanks } from '../blanks/blanks.js'
      * title it now sits under.
      * @param {object} props - the ChapterFiles props plus `onNewSession`; the
      *   chapter's own entries are derived from the loaded artifact listing.
+     *   `figureAddon: true` (the optional math-figure add-on is live) replaces
+     *   the old 生成习题 / old exercise-product quick-open entries with the one
+     *   「课本习题」 entry that opens the reserved HTML tab.
      * @returns {import('react').ReactElement} the chapter's learning entries.
      */
     function ChapterEntries(props) {
@@ -595,7 +599,24 @@ import { ChapterBlanks } from '../blanks/blanks.js'
       const startExercise = () => {
         if (typeof props.onNewSession === 'function') props.onNewSession(chapter, 'exercise', {})
       }
-      const exerciseBody = phase !== 'ready'
+      // 2026-12-19 (片 B): with the optional math-figure add-on live, the
+      // chapter's exercises open in the one reserved 「课本习题」 tab (the
+      // three-level page built from the canonical index). The old 生成习题 and
+      // old exercise-product quick-open entries are not offered beside it; the
+      // complete historical file list below stays exactly as it was. With the
+      // add-on off this branch is not taken and the old rows are byte-identical.
+      const figureAddon = props.figureAddon === true
+      const textbookEntry = h(KitButton, {
+        type: 'button',
+        className: 'md-btn md-btn-small md-chapter-exercise-textbook',
+        title: `打开本章${TEXTBOOK_EXERCISES_LABEL}`,
+        onClick: () => {
+          if (typeof props.onOpen === 'function') props.onOpen({ kind: 'html', name: TEXTBOOK_EXERCISES_TAB })
+        },
+      }, TEXTBOOK_EXERCISES_LABEL)
+      const exerciseBody = figureAddon
+        ? textbookEntry
+        : phase !== 'ready'
         ? h('span', { className: 'md-detail-empty' },
           format(phase === 'error' ? 'artifactsFailed' : 'artifactsLoading'))
         : exercises.length === 0

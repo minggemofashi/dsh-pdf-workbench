@@ -34,6 +34,8 @@
     "/pdfdesk/book-rename",
     "/pdfdesk/bookmarks",
     "/pdfdesk/bootstrap",
+    "/pdfdesk/chapter-exercises",
+    "/pdfdesk/chapter-exercises/index",
     "/pdfdesk/chapter-ocr",
     "/pdfdesk/chapter-prefix",
     "/pdfdesk/chapter-source",

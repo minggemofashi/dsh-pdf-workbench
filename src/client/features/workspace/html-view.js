@@ -41,10 +41,24 @@ function signatureOf(value) {
 }
 
 /**
+ * One bounded chapter-local id (a P4 address such as `thm-exr-1-s2.3`, or a
+ * section id such as `s-2.2`). The shape is deliberately a little wider than
+ * the old bank's numeric `question.index`: the new chapter page remembers a
+ * question by its address and a section by its section id, so a page rebuild
+ * still lands on the same place when the question order changes. Anything with
+ * whitespace, markup or a path separator is dropped.
+ * @param {unknown} value - `address` or `sectionId`.
+ * @returns {string} the id, or ''.
+ */
+function bankIdOf(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._:-]{0,199}$/u.test(value) ? value : ''
+}
+
+/**
  * Validate one reported view. A malformed value becomes null so the frame
  * falls back to its home view instead of trusting an arbitrary object.
  * @param {unknown} raw - `message.view`.
- * @returns {{ view: 'home', galaxy: number } | { view: 'question', index: number, tab: string, waiting: boolean, beforeSame: string, beforeSteps: string } | null} clean view.
+ * @returns {{ view: 'home', galaxy: number } | { view: 'section', sectionId: string } | { view: 'question', index: number, tab: string, waiting: boolean, beforeSame: string, beforeSteps: string, address?: string, sectionId?: string } | null} clean view.
  */
 function normalizeBankView(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -53,19 +67,35 @@ function normalizeBankView(raw) {
     const galaxy = Number(value.galaxy)
     return { view: 'home', galaxy: Number.isInteger(galaxy) && galaxy >= 0 && galaxy <= 100000 ? galaxy : 0 }
   }
+  // 2026-12-19 (片 B): the chapter textbook-exercise page has one level the
+  // old question bank did not: a section star map. It reports/restores that
+  // level by sectionId; the old question view keeps its exact key set.
+  if (value.view === 'section') {
+    const bankSectionId = bankIdOf(value.sectionId)
+    return bankSectionId === '' ? null : { view: 'section', sectionId: bankSectionId }
+  }
   if (value.view !== 'question') return null
   const index = Number(value.index)
-  if (!Number.isInteger(index) || index < 0 || index > 5000) return null
+  const indexOk = Number.isInteger(index) && index >= 0 && index <= 5000
+  const address = bankIdOf(value.address)
+  if (!indexOk && address === '') return null
   const tab = value.tab === 'answer' || value.tab === 'same' || value.tab === 'steps' || value.tab === 'auto'
     ? value.tab : ''
-  return {
+  const clean = {
     view: 'question',
-    index,
+    index: indexOk ? index : 0,
     tab,
     waiting: value.waiting === true,
     beforeSame: signatureOf(value.beforeSame),
     beforeSteps: signatureOf(value.beforeSteps),
   }
+  // Additive fields: an old bank report (or an old test) has neither, so its
+  // serialised shape is byte-identical to before. The chapter page always
+  // adds the address; D3 may restore by address alone.
+  if (address !== '') clean.address = address
+  const sectionId = bankIdOf(value.sectionId)
+  if (sectionId !== '') clean.sectionId = sectionId
+  return clean
 }
 
 /**

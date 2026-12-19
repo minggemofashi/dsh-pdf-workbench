@@ -245,6 +245,35 @@ try {
       { status: response.statusCode, calls: calls.length, exists: await exists(exercisesRoot) })
   }
 
+  // 2026-12-19 (片 B): with math-figure registered the note page no longer
+  // offers the old 习题 rows / 生成解答 circle — the chapter page's 课本习题
+  // entry is the exercise entrance from then on. The gate-off baseline above
+  // stays byte-identical; the gate-on page is compared against its own
+  // baseline below. Capture it once before the schedule-failure cases, which
+  // all serve the same (empty) notebook.
+  let onGateText = ''
+  {
+    const registry = createExtensionRegistry()
+    registry.register({ id: 'math-figure', noteActions: [], pageActions: [] })
+    const spy = {
+      schedule() { return Promise.resolve({ ok: true }) },
+      idle() { return Promise.resolve() },
+    }
+    const response = await getNoteHtml(makeHarness({ extensions: registry, exerciseQuiz: spy }))
+    onGateText = response.text
+    const buttonPattern = /<button[^>]*data-pdfdesk-action="exercise-solve"/gu
+    const offButtons = (baselineText.match(buttonPattern) ?? []).length
+    const onButtons = (onGateText.match(buttonPattern) ?? []).length
+    ok('gate on: the old 习题 rows and their 生成解答 circle disappear from the note page',
+      response.statusCode === 200
+      && offButtons > 0 && onButtons === 0
+      && baselineText.includes('data-pdfdesk-exercises=')
+      && !onGateText.includes('data-pdfdesk-exercises='),
+      { status: response.statusCode, offButtons, onButtons, offHasExercises: baselineText.includes('data-pdfdesk-exercises='), onHasExercises: onGateText.includes('data-pdfdesk-exercises=') })
+    ok('gate on: the note page still carries the rest of the chapter (other skeleton rows stay)',
+      onGateText.includes('pdfdesk-co--skeleton') && onGateText.includes('定义 1.1'))
+  }
+
   {
     // A registry that holds another extension is still the gate off for math-figure.
     const calls = []
@@ -315,9 +344,9 @@ try {
       && inputs[0].products[0].stem === LEGACY_STEM
       && JSON.stringify(inputs[0].products[0].addresses) === '["thm-exr-1"]',
       calls.length === 1 ? { book: inputs[0].book, code: inputs[0].code, chosen: typeof inputs[0].chosen?.text, products: inputs[0].products?.map(product => product.stem) } : { calls: calls.length })
-    ok('a pending schedule leaves the response bytes identical and creates nothing by itself',
-      response !== null && response.text === baselineText && !(await exists(exercisesRoot)),
-      { same: response !== null && response.text === baselineText, exists: await exists(exercisesRoot) })
+    ok('a pending schedule leaves the gate-on response bytes identical to its baseline and creates nothing by itself',
+      response !== null && response.text === onGateText && !(await exists(exercisesRoot)),
+      { same: response !== null && response.text === onGateText, exists: await exists(exercisesRoot) })
   }
 
   /* --------------------------------------------- gate on: failure only warns -- */
@@ -333,7 +362,7 @@ try {
       const response = await getNoteHtml(makeHarness({ extensions: registry, exerciseQuiz: rejecting }))
       await new Promise(resolve => setTimeout(resolve, 30))
       ok('a rejected background schedule only warns; the page is still 200 and unchanged',
-        response.statusCode === 200 && response.text === baselineText
+        response.statusCode === 200 && response.text === onGateText
         && captured.some(line => line.includes('background boom'))
         && captured.some(line => line.startsWith('[pdfdesk:exercise-quiz] background refresh failed')),
         { status: response.statusCode, captured })
@@ -342,7 +371,7 @@ try {
       const throwing = { schedule() { throw new Error('sync boom') }, idle() { return Promise.resolve() } }
       const responseSync = await getNoteHtml(makeHarness({ extensions: registry, exerciseQuiz: throwing }))
       ok('a synchronously throwing schedule also only warns; the page is still 200 and unchanged',
-        responseSync.statusCode === 200 && responseSync.text === baselineText
+        responseSync.statusCode === 200 && responseSync.text === onGateText
         && captured.some(line => line.includes('sync boom')),
         { status: responseSync.statusCode, captured })
     } finally {
@@ -361,9 +390,9 @@ try {
     const registry = createExtensionRegistry()
     registry.register({ id: 'math-figure', noteActions: [], pageActions: [] })
     const response = await getNoteHtml(makeHarness({ extensions: registry, exerciseQuiz: service }))
-    ok('with math-figure registered the real schedule answers 200 with the same note page (no UI change in A)',
-      response.statusCode === 200 && response.text === baselineText,
-      { status: response.statusCode, same: response.text === baselineText, warnings })
+    ok('with math-figure registered the real schedule answers 200 with the gate-on note page',
+      response.statusCode === 200 && response.text === onGateText,
+      { status: response.statusCode, same: response.text === onGateText, warnings })
     ok('the index folder does not exist before the background job runs', !(await exists(indexPath)))
 
     await service.idle()

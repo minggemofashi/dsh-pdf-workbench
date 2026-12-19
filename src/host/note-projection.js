@@ -3848,13 +3848,14 @@ function renderNode(node, index, layout, view, output, hidden, exercises = null,
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
  * @param {string[]} [owned] - the source addresses this section owns.
  * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} [exercises] - the exercise plan, or null.
+ * @param {boolean} [hideExercises] - omit the old 习题 rows and their 生成解答 circles (the math-figure add-on owns the new entry).
  * @param {boolean} [skeleton] - whether the page lists the whole chapter, so an
  *   empty section is still an index entry and a content-less 条目 keeps a 待写 row.
  * @param {Map<string, { anchor: string, address: string, label: string }> | null} [sectionMeta] - each section's rendered slug and label.
  * @param {Map<string, Array<'walk' | 'check'>> | null} [pending] - the answers a live task is still generating.
  * @returns {string} the section Markdown.
  */
-function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = [], exercises = null, skeleton = false, sectionMeta = null, pending = null) {
+function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = [], exercises = null, skeleton = false, sectionMeta = null, pending = null, hideExercises = false) {
   const entry = entryOf(index, section.id)
   const meta = sectionMeta === null ? null : sectionMeta.get(section.id) ?? null
   const label = meta !== null ? meta.label : (entry === null || entry.title === '' ? trimOf(section.id) : entry.title)
@@ -3892,6 +3893,12 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
   const spans = []
   let exerciseGroup = false
   for (const node of nodes) {
+    // 2026-12-19 (片 B): with the optional math-figure add-on live, the old
+    // 习题 rows (and with them the 生成解答 circle) are not offered on the note
+    // page: the chapter page's 「课本习题」 is the one exercise entrance. Only
+    // the placeholder exercise nodes are skipped, so a reader's own Q&A card
+    // written at an exercise address still renders as an ordinary card.
+    if (hideExercises && isSkeletonExerciseNode(node)) continue
     if (skeleton && !coveredRun && isSkeletonExerciseNode(node)) {
       if (!exerciseGroup) {
         exerciseGroup = true
@@ -3948,6 +3955,7 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
     if (output !== null && output.rendered.has(address)) continue
     const anchorEntry = entryOf(index, address)
     if (anchorEntry === null) continue
+    if (hideExercises && anchorEntry.kind === 'exercise') continue
     chunks.push(...anchorCallouts(address, anchorEntry, output))
   }
   return chunks.join('\n\n')
@@ -4435,10 +4443,17 @@ function placeReflectionCallouts(blocks, output, reflections, index, sections, o
  * entry, and a pending answer whose address renders no 条目 (an unknown address,
  * or an 习题 covered by a produced page) prints nothing. Without the option the
  * projection is byte-identical to before.
+ *
+ * `hideExercises` (2026-12-19, 片 B) removes the old exercise rows from the
+ * page: the produced-product 习题 link rows and the skeleton's 待写 习题 group
+ * rows with their 「生成解答」 circle. It is set by the note routes only while
+ * the optional math-figure add-on is live, so the new 「课本习题」 entry is the
+ * only exercise entrance then. Absent/false keeps every byte of the old page.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished',
  *   exercises?: Array<{ stem: string, label: string, addresses: string[] }>,
+ *   hideExercises?: boolean,
  *   skeleton?: boolean,
  *   pendingAnswers?: Array<{ action: 'walk' | 'check', address: string }> }
  *   | 'full' | 'polished'} [options] - the view and the chapter's produced exercise pages.
@@ -4469,6 +4484,10 @@ export function projectNoteDocument(notebook, source, options = {}) {
   // type predicate, so the flag is read through a local record view.
   const skeleton = isRecord(options)
     && /** @type {{ skeleton?: unknown }} */ (options).skeleton === true
+  // 2026-12-19 (片 B): the note routes set this while the optional math-figure
+  // add-on owns the exercise entry. Off/absent is byte-identical to before.
+  const hideExercises = isRecord(options)
+    && /** @type {{ hideExercises?: unknown }} */ (options).hideExercises === true
   // A live task's unfinished answers are placed under their 条目, never in the
   // index: they are a status card, not content (2026-12-14, 片 E).
   const pending = pendingPlanOf(options)
@@ -4498,7 +4517,12 @@ export function projectNoteDocument(notebook, source, options = {}) {
     .map(card => repairDefinitionGuideCard(card, index.byAddress.get(card.address)))
   // The produced exercise pages this chapter has, if the caller discovered any.
   // Without the option every covered address is unknown and nothing changes.
-  const exercises = exercisePlanOf(options, index)
+  // An empty plan (rather than null) keeps every consumer's `byAddress`/
+  // `groups` shape intact; no exercise address is "covered", and the skeleton
+  // 习题 rows are skipped explicitly in renderSection below.
+  const exercises = hideExercises
+    ? { byAddress: new Map(), groups: [], emitted: new Set() }
+    : exercisePlanOf(options, index)
   /** @type {{ callouts: CalloutDescriptor[],
    *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string,
    *     link?: string, address?: string, placeholder?: boolean }>,
@@ -4572,12 +4596,13 @@ export function projectNoteDocument(notebook, source, options = {}) {
     // keeps its heading but not an index entry (see renderSection).
     blocks.push(renderSection(
       section, direct, assigned.sort(compareNode), index, layout, view, output, hidden, owned.get(section.id) ?? [],
-      exercises, skeleton, sectionMeta, pending,
+      exercises, skeleton, sectionMeta, pending, hideExercises,
     ))
   }
 
   if (sections.length === 0) {
     for (const node of orphans.sort(compareNode)) {
+      if (hideExercises && isSkeletonExerciseNode(node)) continue
       const chunks = renderNode(node, index, layout, view, output, hidden, exercises, skeleton, pending)
       if (chunks.length > 0) blocks.push(chunks.join('\n\n'))
     }
