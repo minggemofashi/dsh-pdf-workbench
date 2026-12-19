@@ -782,14 +782,6 @@ import { NotePreparation, useNotePreparation } from './preparation.js'
       const code = textOf(props.code)
       const close = typeof props.onClose === 'function' ? props.onClose : () => {}
       const figureAddon = props.figureAddon === true
-      // The no-cards preparation sheet uses the chat pane's one shared-prefix
-      // hook/callback: the base it creates is the same chapter prefix and OCR
-      // result chat and notes read. It never starts a note model run itself.
-      const notePrefix = useNotePreparation({
-        bookId,
-        code,
-        onCreatePrefix: props.onCreateNotePrefix,
-      })
       const [view, setView] = useState('full')
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
       const [blocked, setBlocked] = useState('')
@@ -950,6 +942,14 @@ import { NotePreparation, useNotePreparation } from './preparation.js'
       // no `focused` prop and keeps the old default (true).
       const focused = props.focused !== false
       const figureAddon = props.figureAddon === true
+      // The no-cards preparation sheet uses the chat pane's one shared-prefix
+      // hook/callback: the base it creates is the same chapter prefix and OCR
+      // result chat and notes read. It never starts a note model run itself.
+      const notePrefix = useNotePreparation({
+        bookId,
+        code,
+        onCreatePrefix: props.onCreateNotePrefix,
+      })
       const [view, setView] = useState('full')
       const [record, setRecord] = useState(() => getNoteTask(bookId, code))
       const [task, setTask] = useState(null)

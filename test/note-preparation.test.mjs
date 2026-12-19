@@ -38,6 +38,12 @@ ok('the note stage shows preparation only for a saved empty notebook without a r
   && /onCreatePrefix: props\.onCreateNotePrefix/u.test(view)
   && /mode === 'saved' && hasCards === false && notePrefix\.status\?\.prefix !== 'ready'/u.test(view)
   && /content = h\(NotePreparation, \{ prefix: notePrefix \}\)/u.test(view))
+const stageAt = view.indexOf('function NoteViewStage(props)')
+const hookAt = view.indexOf('const notePrefix = useNotePreparation({')
+ok('the shared-prefix hook is declared inside NoteViewStage before every notePrefix use',
+  stageAt >= 0 && hookAt > stageAt
+  && view.indexOf('notePrefix') >= hookAt && view.indexOf('notePrefix') < hookAt + 80
+  && view.indexOf('notePrefix', hookAt + 1) > hookAt)
 ok('the single-column and split note stages receive the same existing createChatPrefix callback',
   /onCreateNotePrefix: paneProps\.createChatPrefix/u.test(reader)
   && /onCreateNotePrefix: props\.onCreateChatPrefix/u.test(split))
