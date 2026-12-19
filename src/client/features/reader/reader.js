@@ -614,6 +614,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // Until this timestamp a programmatic jump is still settling: the pages it
       // crosses must not report themselves as the page being read.
       const jumpingUntil = useRef(0)
+      // The delayed re-measure after a column jump belongs to that jump only.
+      // A real scroll gesture must be able to take the column over.
+      const scrollJumpTimers = useRef([])
       // Same question for the continuous column's far-scroll follower.
       const isSettling = useCallback(() => switchingMode.current || Date.now() < jumpingUntil.current, [])
       const visibleTimer = useRef(null)
@@ -2306,7 +2309,20 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
 
       // Scrolling to a page before the column knows every page height lands on
       // the wrong offset, so repeat once after the placeholders settle.
+      const clearScrollJumpTimers = useCallback(() => {
+        for (const timer of scrollJumpTimers.current) window.clearTimeout(timer)
+        scrollJumpTimers.current = []
+      }, [])
+      const takeOverContinuousScroll = useCallback(() => {
+        clearScrollJumpTimers()
+        // The user's own gesture ends both suppression windows. Otherwise an
+        // early wheel is either pulled back by a pending jump retry or its
+        // scroll report is dropped without another event to report it.
+        jumpingUntil.current = 0
+        switchingMode.current = false
+      }, [clearScrollJumpTimers])
       const scrollToPage = useCallback(page => {
+        clearScrollJumpTimers()
         const jump = () => {
           const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
           const node = slotRefs.current.get(page)
@@ -2321,8 +2337,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           stage.scrollTop = Math.max(0, top)
         }
         jump()
-        for (const delay of [80, 240, 600, 1000]) window.setTimeout(jump, delay)
-      }, [props.stageRef])
+        for (const delay of [80, 240, 600, 1000]) {
+          scrollJumpTimers.current.push(window.setTimeout(jump, delay))
+        }
+      }, [props.stageRef, clearScrollJumpTimers])
+      useEffect(() => () => { clearScrollJumpTimers() }, [clearScrollJumpTimers])
 
       // A jump scrolls the column programmatically. The pages it crosses in
       // between must not report themselves as "where the reader is", or the
@@ -2404,13 +2423,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         const stage = props.stageRef.current
         if (stage === null || stage === undefined) return undefined
         let timer = null
-        const onScroll = () => {
-          if (timer !== null) clearTimeout(timer)
-          timer = setTimeout(() => {
-            if (switchingMode.current) return
-            // A jump scrolls the column programmatically; pages it crosses on
-            // the way must not be published as "where the reader is".
-            if (Date.now() < jumpingUntil.current) return
+        const readVisible = () => {
+          timer = null
+          // A jump scrolls the column programmatically; pages it crosses on
+          // the way must not be published as "where the reader is". A report
+          // that arrives while such a guard is active is deferred, never lost:
+          // the user may have scrolled during the guard and stopped there.
+          if (switchingMode.current || Date.now() < jumpingUntil.current) {
+            timer = window.setTimeout(readVisible, 80)
+            return
+          }
             const edge = stage.getBoundingClientRect().top + 24
             let best = null
             let first = null
@@ -2429,14 +2451,23 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             // fall back to the topmost mounted page so the window can follow.
             const chosen = best === null ? first : best
             if (chosen !== null && chosen !== reader.page) props.onVisible(chosen)
-          }, 180)
+        }
+        const onScroll = () => {
+          if (timer !== null) clearTimeout(timer)
+          timer = window.setTimeout(readVisible, 180)
         }
         stage.addEventListener('scroll', onScroll, { passive: true })
+        stage.addEventListener('wheel', takeOverContinuousScroll, { passive: true })
+        stage.addEventListener('touchstart', takeOverContinuousScroll, { passive: true })
+        stage.addEventListener('pointerdown', takeOverContinuousScroll, { passive: true })
         return () => {
           stage.removeEventListener('scroll', onScroll)
+          stage.removeEventListener('wheel', takeOverContinuousScroll)
+          stage.removeEventListener('touchstart', takeOverContinuousScroll)
+          stage.removeEventListener('pointerdown', takeOverContinuousScroll)
           if (timer !== null) clearTimeout(timer)
         }
-      }, [reader.mode, reader.page, reader.phase, props.stageRef])
+      }, [reader.mode, reader.page, reader.phase, props.stageRef, takeOverContinuousScroll])
 
       const commitPage = () => {
         const value = Number.parseInt(pageText, 10)

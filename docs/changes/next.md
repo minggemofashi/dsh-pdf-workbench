@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **当前口径（2026-12-20 凌晨 H8）**：用户手测看到准备页，指出末步应写 **「提取原文为卡片」**（不是「读取出习题」），并要求先看**三版浅色视觉**再选。H8 已把笔记准备页与空习题页流程末步改为「提取原文为卡片」，渲染版本6；三版浅色稿只放在 `.dsh-scratch/note-prep/variants/` 供选择，**尚未替换正式页面 style**，等用户选择。H7 的共享前缀/OCR 接线继续有效。
+> **当前口径（2026-12-20 凌晨 H10）**：① 用户选定 **A「纸本正文」**；H9 已把笔记准备页落成米绿纸面、深绿衬线标题+黄绿底线、浅绿流程旁注、电气蓝描边按钮；并给同构深色和窄屏适配。H8 的末步「提取原文为卡片」继续有效，正式样式不再是待选状态。② 用户指出「连续模式滚动页面不变」仍未修好；H10 复现并修复：切到连续模式后约 1 秒内的真实滚轮会被后续 `scrollToPage` 重试拉回旧页，滚动回调遇到切换/跳转保护直接丢弃报告且无重试。现在真实输入取消未执行的跳转重试、解禁跟随；保护期中的报告延迟补报。主阅读器已无头真实滚轮前/后对照；右栏同构代码同步加保护并补静态测试（未做右栏无头实滚）。
+
+> **已归档的上一条口径（2026-12-20 凌晨 H8）**：流程末步改为「提取原文为卡片」，渲染版本6；三版浅色稿曾待选，现已由 H9 选 A 落地。
 
 > **已归档的上一条口径（2026-12-20 凌晨 H7）**：新增笔记准备页与空习题页入口，复用聊天页同一套前缀/OCR；仅文案由 H8 微调，样式待用户选稿。
 
@@ -43,7 +45,33 @@
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
 
-## T-20261220-H8 · 准备流程末步改为「提取原文为卡片」；出三版浅色稿待选
+## T-20261220-H10 · 连续模式切模式后立即滚动被跳转重试拉回/报告丢失
+
+- 用户反馈：上一轮只把滚动监听依赖补上 `phase`，用户手测「连续模式滚动页面不变」仍未修好。旧测试 `reader-continuous-scroll.test.mjs` 仅断言静态字符串，且旧无头 `probe.mjs` 在 `wait(1200)` 后才发轮子、随后还用程序直接设 `scrollTop=p4` 才看页码，未覆盖真实“切到连续后立刻滚轮”竞态。
+- 真实复现（无头 Edge + 真实 `useReaderPanel`/`ReaderView` + 真实 c09 PDF JSON mock）：从单页点连续后 100ms 发真实 wheel，等1200ms：`scrollTop`仍2037、reader.page/输入框仍1。加临时时序诊断看到：`reader.jump`/模式切换 effect 把 `switchingMode=true`、`jumpingUntil=now+700`；`scrollToPage` 先用 `[80,240,600,1000]` 的定时器重测并设回旧页；轮子产生的 scroll 事件在 180ms 去抖后命中保护直接 `return`，之后没有新事件，所以既不报页也会被后续重试拉回。旧的 `wait(1200)` 后滚轮没命中早期保护、直接程序设 scrollTop 也必然命中，故“假绿”。
+- 主阅读器修法（`src/client/features/reader/reader.js`）：
+  - `scrollJumpTimers` 跟踪 `scrollToPage` 的所有延迟定位；新跳转/卸载先 clear，避免前一次重试残留乱滚。
+  - 新增 `takeOverContinuousScroll` 挂到真实 scrollport 的 `wheel`/`touchstart`/`pointerdown`（passive）：用户一旦亲自滚动/触碰，取消还没执行的重试，并清掉 `jumpingUntil=0` 与 `switchingMode=false`，让本次手势接管、当前页立即能上报。只处理输入，不搞时间特判/遮罩。
+  - 去抖回调拆成 `readVisible`：若保护仍在，不再丢弃，每80ms延后补报；保护期后按视口顶边+24px计算当前页。避免用户手势在保护期内停止后页码永久落后。`phase` 依赖与原有“顶部页”规则不变。
+- 右栏预览（`src/client/features/reader/side.js`）同构隐患：`jumping` 保护时滚动回调直接 return，`setTimeout(jumpTo)` 仍可能拉回。复用同样修法：`jumpTimers` 跟踪并清理、`takeOverSideScroll` 监听真实 wheel/touchstart/pointerdown、保护期内 `visibleTimer` 延后重试；不改变共享 page 的 owner/回声规则。
+- 验证：
+  - 修复前 `continuous-probe/run-switch.log`：切连续后即时真实滚轮，1.2s后 page仍1、top仍2037；修复后同路径 `run-switch-fixed2.log`：`CONTINUOUS PROBE OK`，切连续后100ms真实wheel使页码从1到2，随后继续wheel到下一页，共 **7 PASS**；`run-final.log`（记住连续加载→真实滚轮/到p4→选择文字→p5/p6）**8 PASS**。脚本在 `.dsh-scratch/continuous-probe/{probe.mjs,probe-switch.mjs,entry-switch.js}`，均为本地真实滚动容器，不调模型。
+  - `test/reader-continuous-scroll.test.mjs` 3→**8 checks**：原有依赖 phase、不同页才报保留，新增保护期延后80ms补报、真实输入解除、定时器跟踪清理、右栏同类断言。`side-jump`14、`theme-scope`、`hook-bindings`33、`client-modules`9 exit0；全量 **240/240 文件 exit0，79.5s**；`client-build`16、`arch-snapshot`、`check-routes`、`check-keys`、`check-deps`、`release-guard-test`、所有 host `node --check` 过。
+  - 未覆盖：右栏未做自身真实滚轮的无头 harness（只有同构代码+静态断言，需真机/后续 harness 复核）；主阅读器真正桌面 DSH 仍需重载手指手测；不调真实模型/OCR。
+- 风险/回退：滚轮/touch/pointerdown 接管后，程序性定位若尚未完成会以用户最终位置为准（预期）；若保护期内的合成滚动没有真实输入事件，延迟补报仍会在保护结束后纠正页码（不丢报告）。若回退只需还原 reader.js/side.js 这2文件及对应测试，不涉及存储/schema。
+- CHANGELOG 草稿：修复连续模式切过去后立刻滚动页码停住/被弹回旧页的问题，滚动后页码与阅读位置保持一致。
+
+## T-20261220-H9 · 选定 A「纸本正文」：笔记准备页正式样式落地
+
+- 用户从三版浅色稿选定 **A**。仅改准备页视觉/少量 DOM 语义类名，H7 的共享前缀/OCR 按钮/事件/条件显示完全保留；不再使用白卡+通用插件样式。
+- `src/client/features/notes/preparation.js` 保留 `NotePreparation`/`useNotePreparation` 接线，改结构：`笔记准备` eyebrow、`准备生成本章笔记` H2、固定说明 lead、`section.md-note-prep-flowbox`（小标签「一般流程」+ 独立流程行）、正文/当前状态、动作区内的按钮+共用说明。流程末步维持「提取原文为卡片」。
+- `src/client/app/theme.js` `.md-note-prep*` 改为与 Host `note-reader-theme.js` 的 light V3「纸本 / 高亮校样」一致的专用外观：`#edf0df` 米绿纸面（直接全栏，无外卡）、`#17231e` serif 40px/900 标题、`#1d2a24` 2px 底线外叠 `#dce9a0` 黄绿高亮；流程浅绿旁注 `#f4f8e9` + `#2f6b47` 左线；`#5e6f66` 副文；`#2b4cff` 电气蓝描边按钮（复用现有 create 按钮，不改流程）。注：A 专用配色沿用笔记材质色值，不新增全局 token、不改动其它 md 界面；与原有通用 `--pdf-*` 白卡不同是用户选稿指定。
+- 深色适配：`body[data-ds-dark-theme] .md-note-prep*` 使用 Host note dark A「夜校样」的深松纸 `#101a15`、米白 `#e5ecdf/#f1f4e7`、黄绿 `#dce9a0/#b7d68b`、旁注 `#17241d`、电气蓝按钮 `#9fb8ff`/焦点 `#2b4cff`（与笔记暗色对齐）。窄屏 `max-width:640px` 减 padding/title 40→32/flow17→15。原 disabled/building/retry/reload/alert 逻辑保持。
+- 验证：`test/note-preparation.test.mjs` 10→**12 checks**（新增 A 色板/衬线/旁注/深色/640窄屏样式断言）；`theme-scope` exit0（新块不新增/泄漏 --pdf token）；无头 Edge 本地主题样张 `.dsh-scratch/note-prep/A-prod-{light,dark}-{1280,1600,1920}.png` + `A-prod-light-640.png`：用真实 `theme.CSS` + production `.md-note-prep` markup 渲染，抽查1280明/暗、640窄屏无溢出，明色米绿纸/深绿高亮标题/浅绿旁注/蓝描边按钮与 A 选稿一致；这是静态主题样张，不是已重启 DSH 真页。全量 **240/240 exit0，79.5s**；client-build16；最新 client.js 3,217,361 B SHA-256 `F8D367F904A460F6B701AB32DEFDF555DBFD0E8381F2C8E97FAABFF77250F8E1`；build:host-ui exit0。
+- 风险/未覆盖：需重载实际 DSH 看真实主栏宽度/滚动与明暗切换；左侧 DSH 外框颜色仍由宿主主题决定（样张只显示本页内容）。深色根据 A 实际配色配对，用户选的是浅色 A；若需另调深色另开。未触发真实前缀/OCR。
+- CHANGELOG 草稿：新的笔记准备页采用与笔记一致的纸本正文视觉：米绿纸面、深绿衬线标题、黄绿高亮标题线与浅绿流程旁注；流程说明仍可直接复用聊天页的前缀与 OCR。
+
+## T-20261220-H8 · 准备流程末步改为「提取原文为卡片」；出三版浅色稿待选（样式已由 H9 选 A 落地）
 
 - 用户截图：H7 准备页已可见（无运行时报错）；要求把流程末步改为「提取原文为卡片」，且指出当前白色卡片风格没有和笔记对齐，要求先发三版浅色看看。
 - 已改正式文案：`notes/preparation.js` 流程行与 `chapter-exercise-home.js` 空态流程改为「打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → **提取原文为卡片**。」空态补句改为「还没有可提取的卡片」；渲染版本5→6；`note-preparation.test` 加禁止旧词断言（10 checks）；`chapter-exercise-bank` 28 checks。其它行为/共享回调不变。

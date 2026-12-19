@@ -338,18 +338,48 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
    keeps the white paper. */
 body[data-ds-dark-theme] .md-note-view-frame,
 body[data-ds-dark-theme] .md-note-task-preview { background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
-/* Empty-note preparation sheet: same typographic surface as the note reader,
-   not a chat bubble. The button is wired to the shared chapter-prefix hook. */
-.md-note-prep { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; justify-content: center; align-items: flex-start; padding: 48px 24px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
-.md-note-prep-sheet { width: min(720px, 100%); box-sizing: border-box; padding: 32px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 14px; line-height: 1.7; }
-.md-note-prep-eyebrow { margin: 0 0 8px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-size: 12px; letter-spacing: .08em; }
-.md-note-prep-title { margin: 0 0 16px; color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 20px; font-weight: 600; line-height: 1.35; }
-.md-note-prep-flow { margin: 0 0 12px; color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 15px; font-weight: 600; }
-.md-note-prep-body { margin: 0 0 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
-.md-note-prep-error { margin: 12px 0 0; color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
-.md-note-prep-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
-.md-root .md-note-prep .md-note-prep-start { border: 1px solid var(--pdf-accent, var(--dsw-alias-brand-primary)); color: var(--pdf-accent, var(--dsw-alias-brand-primary)); background: transparent; font-weight: 600; }
-.md-root .md-note-prep .md-note-prep-start:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+/* The empty-note preparation view uses the same paper palette and editorial
+   type as the Host note reader's light 纸本 / 高亮校样 theme (see
+   host/note-reader-theme.js), so an empty note reads as the same notebook
+   rather than a generic plugin card. The action stays on the shared prefix
+   hook; only its surfaces follow the note palette. */
+.md-note-prep { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 96px 40px 112px; background: #edf0df; color: #1f2d26; font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; }
+.md-note-prep-sheet { width: min(820px, 100%); margin: 0 auto; box-sizing: border-box; }
+.md-note-prep-eyebrow { display: flex; align-items: center; gap: 12px; margin: 0; color: #5e6f66; font-size: 13px; font-weight: 600; letter-spacing: .08em; }
+.md-note-prep-eyebrow::before { content: ""; flex: none; width: 24px; height: 1px; background: #2f6b47; }
+.md-note-prep-title { margin: 16px 0 0; padding-bottom: 16px; border-bottom: 2px solid #1d2a24; box-shadow: 0 4px 0 #dce9a0; color: #17231e; font-family: "Noto Serif SC", "Songti SC", "SimSun", serif; font-size: 40px; font-weight: 900; line-height: 1.22; letter-spacing: -.02em; }
+.md-note-prep-lead { margin: 28px 0 0; color: #5e6f66; font-size: 16px; line-height: 1.75; }
+.md-note-prep-flowbox { margin: 32px 0 0; padding: 20px 22px; border: 1px solid #d7ddc8; border-left: 3px solid #2f6b47; border-radius: 12px; background: #f4f8e9; }
+.md-note-prep-flow-label { margin: 0 0 8px; color: #2f6b47; font-size: 13px; font-weight: 650; letter-spacing: .06em; }
+.md-note-prep-flow { margin: 0; color: #17231e; font-size: 17px; font-weight: 600; line-height: 1.75; }
+.md-note-prep-body { margin: 24px 0 0; color: #1f2d26; font-size: 15px; line-height: 1.8; }
+.md-note-prep-state { margin: 8px 0 0; color: #5e6f66; font-size: 15px; line-height: 1.8; }
+.md-note-prep-error { margin: 12px 0 0; color: #963a2c; font-size: 13px; line-height: 1.65; }
+.md-note-prep-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 32px; }
+.md-root .md-note-prep .md-note-prep-start { appearance: none; padding: 12px 20px; border: 1px solid rgba(43,76,255,.55); border-radius: 8px; background: #f7f9ee; color: #2b4cff; font: inherit; font-size: 14px; font-weight: 650; line-height: 1.4; cursor: pointer; }
+.md-root .md-note-prep .md-note-prep-start:hover:not(:disabled) { background: #e7ebff; color: #2039b8; }
+.md-root .md-note-prep .md-note-prep-start:focus-visible { outline: 2px solid #2b4cff; outline-offset: 2px; }
+.md-root .md-note-prep .md-note-prep-start:disabled { opacity: .55; cursor: default; }
+.md-note-prep-shared { margin: 0; color: #5e6f66; font-size: 12px; }
+body[data-ds-dark-theme] .md-note-prep { background: #101a15; color: #e5ecdf; }
+body[data-ds-dark-theme] .md-note-prep-eyebrow,
+body[data-ds-dark-theme] .md-note-prep-lead,
+body[data-ds-dark-theme] .md-note-prep-state,
+body[data-ds-dark-theme] .md-note-prep-shared { color: #9caea0; }
+body[data-ds-dark-theme] .md-note-prep-eyebrow::before { background: #b7d68b; }
+body[data-ds-dark-theme] .md-note-prep-title { border-bottom-color: #dce9a0; box-shadow: none; color: #f1f4e7; }
+body[data-ds-dark-theme] .md-note-prep-flowbox { border-color: #2a3c31; border-left-color: #7eaa78; background: #17241d; }
+body[data-ds-dark-theme] .md-note-prep-flow-label { color: #b7d68b; }
+body[data-ds-dark-theme] .md-note-prep-flow { color: #e5ecdf; }
+body[data-ds-dark-theme] .md-note-prep-body { color: #e5ecdf; }
+body[data-ds-dark-theme] .md-note-prep-error { color: #f2a691; }
+body[data-ds-dark-theme] .md-root .md-note-prep .md-note-prep-start { border-color: rgba(159,184,255,.48); background: rgba(43,76,255,.08); color: #9fb8ff; }
+body[data-ds-dark-theme] .md-root .md-note-prep .md-note-prep-start:hover:not(:disabled) { background: #2b4cff; color: #fff; }
+@media (max-width: 640px) {
+  .md-note-prep { padding: 40px 20px 64px; }
+  .md-note-prep-title { font-size: 32px; }
+  .md-note-prep-flow { font-size: 15px; }
+}
 .md-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
 .md-card { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; transition: border-color .14s ease, background .14s ease, transform .14s ease; position: relative; }
 .md-card-selected { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }

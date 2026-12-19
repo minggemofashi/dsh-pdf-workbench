@@ -50,11 +50,14 @@ export function NotePreparation(props) {
   }
   return h('div', { className: 'md-note-prep', 'data-note-prep': action },
     h('div', { className: 'md-note-prep-sheet' },
-      h('p', { className: 'md-note-prep-eyebrow' }, '笔记'),
+      h('p', { className: 'md-note-prep-eyebrow' }, '笔记准备'),
       h('h2', { className: 'md-note-prep-title' }, '准备生成本章笔记'),
-      h('p', { className: 'md-note-prep-flow' }, '一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。'),
+      h('p', { className: 'md-note-prep-lead' }, '本章还没有可生成的笔记。先把共用的前置内容准备好，再让模型按原文生成笔记。'),
+      h('section', { className: 'md-note-prep-flowbox' },
+        h('p', { className: 'md-note-prep-flow-label' }, '一般流程'),
+        h('p', { className: 'md-note-prep-flow' }, '打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。')),
       h('p', { className: 'md-note-prep-body' }, '前缀与 OCR 每章只需建立一次。这里的按钮和聊天页的「建立前缀与 OCR」调用同一套流程，两边生成的结果完全互用。'),
-      h('p', { className: 'md-note-prep-body' }, action === 'prefix'
+      h('p', { className: 'md-note-prep-state' }, action === 'prefix'
         ? '当前还没有可共用的前缀与 OCR。先建立，再回到笔记页生成内容。'
         : action === 'loading'
           ? '正在读取本章的前缀与 OCR 状态…'
@@ -78,6 +81,7 @@ export function NotePreparation(props) {
             className: 'md-btn md-btn-small md-note-prep-reload',
             onClick: () => { void prefix.reload() },
           }, '重新读取')
-          : null))
+          : null,
+        h('p', { className: 'md-note-prep-shared' }, '建立一次，聊天、笔记与习题共用')))
   )
 }

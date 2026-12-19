@@ -20,6 +20,7 @@ const source = name => readFileSync(new URL(`../src/${name}`, import.meta.url), 
 
 const prep = source('client/features/notes/preparation.js')
 const view = source('client/features/notes/view.js')
+const theme = source('client/app/theme.js')
 const reader = source('client/app/panes/reader.js')
 const split = source('client/features/workspace/split.js')
 const bridge = source('client/features/workspace/address-bridge.js')
@@ -31,7 +32,8 @@ ok('the preparation sheet reuses the chat prefix hook and its action/phase helpe
   && /onCreatePrefix: props\.onCreatePrefix/u.test(prep)
   && /prefix\.create\('prefix', 'qa'\)/u.test(prep))
 ok('the preparation sheet names the final step “提取原文为卡片”, not “读取出习题”',
-  prep.includes('一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。')
+  prep.includes("'一般流程'")
+  && prep.includes('打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。')
   && !prep.includes('读取出习题'))
 ok('the only started operation is the existing shared prefix/OCR creation, never a note task',
   prep.includes("prefix.create('prefix', 'qa')")
@@ -54,6 +56,14 @@ ok('the preparation button is disabled while loading/building and retries throug
   prep.includes("const action = chatPrefixAction({")
   && /disabled: !canBuild \|\| busy/u.test(prep)
   && /prefix\.reload\(\)/u.test(prep))
+ok('the chosen A sheet uses the note paper, serif heading and light-green flow callout',
+  /\.md-note-prep \{[\s\S]{0,220}background: #edf0df;/u.test(theme)
+  && /\.md-note-prep-title \{[^}]*font-family: "Noto Serif SC", "Songti SC", "SimSun", serif;/u.test(theme)
+  && theme.includes('.md-note-prep-flowbox {') && theme.includes('background: #f4f8e9;')
+  && theme.includes('border-left: 3px solid #2f6b47;'))
+ok('the chosen A sheet includes a matched dark note palette and narrow-width spacing',
+  theme.includes('body[data-ds-dark-theme] .md-note-prep { background: #101a15; color: #e5ecdf; }')
+  && theme.includes('@media (max-width: 640px)') && theme.includes('padding: 40px 20px 64px;'))
 
 ok('the empty exercise page shows the same preparation entry',
   home.includes('data-cx-open-note-prep') && home.includes('准备笔记：建立前缀与 OCR')

@@ -720,6 +720,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const slots = useRef(new Map())
       const visibleTimer = useRef(null)
       const jumping = useRef(false)
+      const jumpTimers = useRef([])
       const pageRef = useRef(1)
       // The page the document can paint, read by the subscription which runs in
       // a stale-count closure otherwise.
@@ -1569,6 +1570,14 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         }
         reportChapterPage(bookId, code, 'side', page)
       }, [bookId, code, paneMode, pane])
+      const clearJumpTimers = useCallback(() => {
+        for (const timer of jumpTimers.current) window.clearTimeout(timer)
+        jumpTimers.current = []
+      }, [])
+      const takeOverSideScroll = useCallback(() => {
+        clearJumpTimers()
+        jumping.current = false
+      }, [clearJumpTimers])
       // The Host also needs to know this preview is reading: `pdf_page` defaults
       // to the page on screen, and the study clock treats a fresh report as
       // "still reading". A page turn reports once; while the tab stays visible a
@@ -1619,11 +1628,15 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         if (mode !== 'continuous' || phase !== 'ready') return undefined
         const scrollport = stage.current
         if (scrollport === null || scrollport === undefined) return undefined
-        const onScroll = () => {
-          if (visibleTimer.current !== null) clearTimeout(visibleTimer.current)
-          visibleTimer.current = setTimeout(() => {
-            visibleTimer.current = null
-            if (jumping.current) return
+        const readVisible = () => {
+          visibleTimer.current = null
+          // A programmatic jump is still settling. Defer this observation
+          // instead of dropping it: the user may have scrolled during the
+          // jump and stopped, leaving the shared page number behind.
+          if (jumping.current) {
+            visibleTimer.current = window.setTimeout(readVisible, 80)
+            return
+          }
             const edge = scrollport.getBoundingClientRect().top + 24
             let best = null
             let first = null
@@ -1636,19 +1649,29 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             // fall back to the topmost mounted page so the window can follow.
             const chosen = best === null ? first : best
             if (chosen !== null && chosen !== pageRef.current) reportSide(chosen)
-          }, 180)
+        }
+        const onScroll = () => {
+          if (visibleTimer.current !== null) clearTimeout(visibleTimer.current)
+          visibleTimer.current = window.setTimeout(readVisible, 180)
         }
         scrollport.addEventListener('scroll', onScroll, { passive: true })
+        scrollport.addEventListener('wheel', takeOverSideScroll, { passive: true })
+        scrollport.addEventListener('touchstart', takeOverSideScroll, { passive: true })
+        scrollport.addEventListener('pointerdown', takeOverSideScroll, { passive: true })
         return () => {
           scrollport.removeEventListener('scroll', onScroll)
+          scrollport.removeEventListener('wheel', takeOverSideScroll)
+          scrollport.removeEventListener('touchstart', takeOverSideScroll)
+          scrollport.removeEventListener('pointerdown', takeOverSideScroll)
           if (visibleTimer.current !== null) {
             clearTimeout(visibleTimer.current)
             visibleTimer.current = null
           }
         }
-      }, [mode, phase, bookId, code])
+      }, [mode, phase, bookId, code, takeOverSideScroll])
 
       const scrollToPage = useCallback(number => {
+        clearJumpTimers()
         jumping.current = true
         const jumpTo = () => {
           const node = slots.current.get(number)
@@ -1659,9 +1682,10 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           scrollport.scrollTop = Math.max(0, top)
         }
         jumpTo()
-        for (const delay of [80, 240, 600]) setTimeout(jumpTo, delay)
-        setTimeout(() => { jumping.current = false }, 900)
-      }, [])
+        for (const delay of [80, 240, 600]) jumpTimers.current.push(window.setTimeout(jumpTo, delay))
+        jumpTimers.current.push(window.setTimeout(() => { jumping.current = false }, 900))
+      }, [clearJumpTimers])
+      useEffect(() => () => { clearJumpTimers() }, [clearJumpTimers])
 
       useEffect(() => {
         if (mode !== 'continuous' || phase !== 'ready') return

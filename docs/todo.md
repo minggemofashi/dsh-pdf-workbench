@@ -2308,3 +2308,16 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 状态：文案已改；**视觉三选一待用户选择**，未改正式样式，未调模型/OCR。
 - 文案：`preparation.js` 和章节习题空态改为「打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。」渲染版本6；`note-preparation`10、`chapter-exercise-bank`28通过；client.js 3,212,013 B SHA-256 `644CADD8…0618`。仍需重载验证最终文案。
 - 三版浅色样张在 `.dsh-scratch/note-prep/variants/`：A-paper（纸本正文，米绿纸面无卡）、B-proof（校样卡，奶白卡+编号流程）、C-margin（高亮旁批，深绿侧栏+荧光标题）；每版1600×1000 PNG同目录。等用户挑 A/B/C 后再单轮替换 `.md-note-prep*` 并处理深色/窄屏/构建。
+
+## T-20261220-H9 · 选定 A「纸本正文」：笔记准备页正式样式落地（待用户验收）
+
+- 状态：**待用户验收**；用户已选 A；仅本地提交，未升版/未 push。改 client.js 需重载；不调 OCR/模型。
+- 内容：`preparation.js` 改成 A 的纸本结构（ eyebrow/衬线标题/流程旁注/正文状态/动作区+共用说明）；`.md-note-prep*` 改为与 Host 笔记 light V3 相同的米绿纸面 `#edf0df`、深绿衬线标题+黄绿底线、浅绿流程框、电气蓝描边按钮；深色采用笔记 dark A 夜里配色，640px窄屏调整。共享前缀 Hook/按钮/事件/条件均未动。流程末步继续是「提取原文为卡片」。
+- 验证：`note-preparation`12；全量240/240 exit0 79.5s；`theme-scope`、`client-build`16、`side-jump`14、`hook-bindings`33、`client-modules`9、arch/route/keys/deps/release guards通过；client.js 3,217,361 B SHA-256 `F8D367F...F8E1`。真实theme.CSS+production markup静态样张 `.dsh-scratch/note-prep/A-prod-{light,dark}-{1280,1600,1920}.png`、`A-prod-light-640.png`；未真实重载DSH界面，需用户手测。
+
+## T-20261220-H10 · 连续模式切模式后立刻滚动被跳转重试拉回/报告丢失（待用户验收）
+
+- 状态：**待用户验收**；仅本地提交，未发布。主阅读器真实无头对照通过；右栏同构修复仅有静态断言，未实际滚轮验收。
+- 根因：`scrollToPage` 的延迟重定位`[80,240,600,1000]`未跟踪，用户切连续后马上滚动会被后续重试拉回；`onScroll` 在`switchingMode`/`jumpingUntil`保护期直接return不补报，导致一次手势停止后页码长期旧值。旧无头探针等待1200ms再直接设scrollTop，绕过了竞态。
+- 修法：`reader.js` 记录并清理`scrollJumpTimers`；wheel/touchstart/pointerdown真实输入用`takeOverContinuousScroll`取消重试并清保护；deferred `readVisible` 每80ms补报直到保护过期。`side.js`同样记录`jumpTimers`、输入接管并延后观察。
+- 验证：修复前 `continuous-probe/run-switch.log` page1/top2037不变；修复后 `run-switch-fixed2.log` 7 PASS（切连续后100ms真实wheel→page2，再滚到下一页）；`run-final.log` 8 PASS（记住连续加载+真实wheel+选字p4→5→6）。`reader-continuous-scroll`3→8；全量240/240 exit0 79.5s；其余架构检查通过（同上）。
