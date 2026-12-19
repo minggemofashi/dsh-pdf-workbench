@@ -35,6 +35,7 @@ import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { artifactHtmlUrl, downloadArtifactPdf, errorText } from '../../shared/api.js'
 import { useThemeDark } from '../../shared/theme.js'
+import { useMindmapStyle, writeMindmapStyle } from '../../shared/mindmap-style.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { CHAPTER_EXERCISES_CHANGED_EVENT } from '../../shared/events.js'
@@ -1004,6 +1005,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const data = event.data
       if (data === null || typeof data !== 'object' || data.type !== messageType) return null
       if (data.action === 'ready') return { action: 'ready' }
+      if (data.action === 'style-changed' && (data.style === 'focus' || data.style === 'rail')) {
+        return { action: 'style-changed', style: data.style }
+      }
       if (data.action !== 'open-exercise') return null
       // Chapter-local: a page may only send the workbench to the chapter the
       // tab belongs to, never another book's or chapter's exercises.
@@ -1049,12 +1053,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     function AddonTabStage(props) {
       const themeDark = useThemeDark()
       const theme = themeDark ? 'dark' : 'light'
+      const readingStyle = useMindmapStyle()
       const iframe = useRef(null)
       // The page sets this when its own listener is running. Theme changes
       // before that are already covered by the URL, so they are not posted.
       const ready = useRef(false)
       const themeNow = useRef(theme)
       themeNow.current = theme
+      const styleNow = useRef(readingStyle)
+      styleNow.current = readingStyle
       const [provider, setProvider] = useState(() => addonProviderOf(props.name))
       useEffect(() => {
         setProvider(addonProviderOf(props.name))
@@ -1067,7 +1074,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (provider === null || typeof provider.urlOf !== 'function') return { src: '' }
         let raw = ''
         try {
-          raw = provider.urlOf({ bookId: props.bookId, code: props.code, theme: themeNow.current })
+          raw = provider.urlOf({ bookId: props.bookId, code: props.code, theme: themeNow.current, style: provider.styleAware === true ? styleNow.current : '' })
         } catch {
           return { src: '' }
         }
@@ -1115,6 +1122,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         postToFrame({ type: messageType, action: 'theme', theme })
       }, [theme, messageType, postToFrame])
 
+      // A live reading-style change is also one message, never a new src/key.
+      useEffect(() => {
+        const styleAware = provider !== null && provider.styleAware === true
+        if (messageType === '' || !styleAware || !ready.current) return
+        postToFrame({ type: messageType, action: 'style', style: readingStyle })
+      }, [readingStyle, messageType, provider, postToFrame])
+
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
         if (messageType === '') return undefined
@@ -1132,6 +1146,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           if (message.action === 'ready') {
             ready.current = true
             postToFrame({ type: messageType, action: 'theme', theme: themeNow.current })
+            if (provider !== null && provider.styleAware === true) postToFrame({ type: messageType, action: 'style', style: styleNow.current })
+            return
+          }
+          if (message.action === 'style-changed') {
+            writeMindmapStyle(message.style)
             return
           }
           if (typeof props.onOpenExercise !== 'function') return
@@ -1139,7 +1158,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [messageType, props.bookId, props.code, props.onOpenExercise, postToFrame])
+      }, [messageType, props.bookId, props.code, props.onOpenExercise, postToFrame, provider])
 
       const frameStyle = {
         position: 'relative',
@@ -1161,7 +1180,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // Same priority as the tab strip: the provider's own label first, then
       // the title stored with the tab, then the generic add-on word.
       const label = provider.label !== '' ? provider.label : (ownTitle !== '' ? ownTitle : format('addonTabFallback'))
-      return h('div', { className: 'md-addon-stage', 'data-addon-name': props.name, style: frameStyle },
+      const styleAware = provider !== null && provider.styleAware === true
+      return h('div', {
+        className: 'md-addon-stage',
+        'data-addon-name': props.name,
+        'data-reading-style': styleAware ? readingStyle : undefined,
+        'data-reading-theme': styleAware ? theme : undefined,
+        style: frameStyle,
+      },
         h('iframe', {
           // One frame per tab: switching tabs drops the page (and its script
           // state) instead of reusing the element. The theme is NOT in the key:
@@ -1175,7 +1201,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           onLoad: () => {
             // A page that never says ready (older companion) still gets the
             // current scheme; one that does will also get it on ready.
-            if (messageType !== '') postToFrame({ type: messageType, action: 'theme', theme: themeNow.current })
+            if (messageType !== '') {
+              postToFrame({ type: messageType, action: 'theme', theme: themeNow.current })
+              if (provider !== null && provider.styleAware === true) postToFrame({ type: messageType, action: 'style', style: styleNow.current })
+            }
           },
           // The page fetches its own same-origin routes. `allow-same-origin`
           // is what keeps those relative fetches (and the page's own storage)
@@ -1186,7 +1215,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           // Same single-feature delegation as the html tab: a real click may
           // move focus inside the page; no other permission is granted.
           allow: 'focus-without-user-activation *',
-          style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
+          style: { border: '0', width: '100%', height: '100%', background: 'var(--pdf-bg, var(--dsw-alias-bg-base))', display: 'block' },
         }))
     }
 

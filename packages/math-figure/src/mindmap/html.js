@@ -29,7 +29,10 @@ import { layoutDoc, LAYOUT_METRICS, __test as layoutTest } from './layout.js'
 import { validateLabelMath, renderMathHtml, splitLabel } from '../illustration/math-text.js'
 import { mindmapStyleSheet } from './html-style.js'
 
-const CLIENT_SOURCE = readFileSync(new URL('./html-client.js', import.meta.url), 'utf8')
+// The studio layouts (C focus / A rail) run first and only register a factory;
+// the existing core then boots and calls it when the view carries a style.
+const STUDIO_CLIENT_SOURCE = readFileSync(new URL('./html-studio-client.js', import.meta.url), 'utf8')
+const CLIENT_SOURCE = STUDIO_CLIENT_SOURCE + '\n' + readFileSync(new URL('./html-client.js', import.meta.url), 'utf8')
 
 const ATLAS_FALLBACK = 'm-atlas'
 const MAP_KINDS = ['atlas', 'chain', 'inner']
@@ -412,6 +415,9 @@ function normalizeView(raw, overrideMode) {
     ? src.initialMapId
     : atlasId
   const theme = src.theme === 'dark' ? 'dark' : 'light'
+  // `legacy` is only for old D2/raw callers and old tests; the live routes
+  // always supply `focus` (C, default) or `rail` (A).
+  const style = src.style === 'rail' ? 'rail' : src.style === 'focus' ? 'focus' : 'legacy'
   const exerciseUrlBaseRaw = str(src.exerciseUrlBase, '/pdfdesk/chapter-exercises')
   // Only same-origin relative paths are accepted, so an external URL can never
   // leak into the self-contained page (and export stays network-free).
@@ -425,6 +431,7 @@ function normalizeView(raw, overrideMode) {
     bookTitle: str(src.bookTitle),
     chapterTitle: str(src.chapterTitle),
     theme,
+    style,
     mode,
     rev: nonNegInt(src.rev, 0),
     atlas: atlasId,
@@ -925,15 +932,23 @@ function renderTopbar(norm, mode) {
   // the theme currently on screen; html-client keeps it in sync if the host
   // switches the theme after load. `download` with no value lets the browser
   // use the server's Content-Disposition filename (Chinese book/chapter name).
-  const exportHref = `/math-figure/map-export?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}`
-  const popoutHref = `/math-figure/map?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}`
+  const styleQuery = norm.style === 'rail' ? '&style=rail' : ''
+  const exportHref = `/math-figure/map-export?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}${styleQuery}`
+  const popoutHref = `/math-figure/map?book=${encodeURIComponent(norm.book)}&code=${encodeURIComponent(norm.code)}&theme=${norm.theme === 'dark' ? 'dark' : 'light'}${styleQuery}`
   const exportLink = `<a class="mm-btn mm-btn--ghost mm-export" data-mm-export href="${escAttr(exportHref)}" download aria-label="导出整章（离线自包含 HTML）" title="导出整章为离线自包含 HTML（仅已生成图与入口卡）">${icon('download')}<span class="mm-btn-label">导出整章</span></a>`
+  const styleSwitch = norm.style === 'legacy'
+    ? ''
+    : '<div class="mm-style-switch" role="group" aria-label="思维导图样式">'
+      + `<button type="button" class="mm-style-choice" data-mm-style-choice="focus" aria-pressed="${norm.style === 'focus' ? 'true' : 'false'}" title="聚焦图谱：全章目录 + 当前概念的一步邻域">聚焦图谱</button>`
+      + `<button type="button" class="mm-style-choice" data-mm-style-choice="rail" aria-pressed="${norm.style === 'rail' ? 'true' : 'false'}" title="轨道图：六条分区主线 + 关系路线">轨道图</button>`
+      + '</div>'
   return '<header class="mm-topbar">'
     + '<div class="mm-brand">'
     + `<span class="mm-brand-mark" aria-hidden="true">${icon('logo')}</span>`
     + `<div class="mm-brand-text"><span class="mm-book" data-mm-book>${esc(bookLine || '思维导图')}</span><h1 class="mm-title" data-mm-map-title>${esc(mapTitleOf(norm.maps[norm.initialMapId], '思维导图'))}</h1></div>`
     + '</div>'
     + `<nav class="mm-crumbs" data-mm-breadcrumb aria-label="导图层级">${renderCrumbs(norm, norm.initialMapId)}</nav>`
+    + styleSwitch
     + '<div class="mm-tools">'
     + '<div class="mm-searchbox" role="search">'
     + `<span class="mm-search-icon" aria-hidden="true">${icon('search')}</span>`
@@ -1063,6 +1078,7 @@ export function renderMindmapPage(view, opts = {}) {
     bookTitle: norm.bookTitle,
     chapterTitle: norm.chapterTitle,
     theme: norm.theme,
+    style: norm.style,
     mode: norm.mode,
     rev: norm.rev,
     initialMapId: norm.initialMapId,
@@ -1085,7 +1101,7 @@ export function renderMindmapPage(view, opts = {}) {
   const client = app ? CLIENT_SOURCE : exportClientSource()
   const html = [
     '<!doctype html>',
-    `<html lang="zh-CN" data-theme="${norm.theme}" data-mm-mode="${norm.mode}">`,
+    `<html lang="zh-CN" data-theme="${norm.theme}"${norm.style === 'legacy' ? '' : ` data-mm-style="${norm.style}"`} data-mm-mode="${norm.mode}">`,
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',

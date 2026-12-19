@@ -539,14 +539,14 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
    * Build the view object handed to the D-page renderer (contract §2).
    * @param {object} context - canonical chapter context.
    * @param {object} bundle - (display) bundle.
-   * @param {{theme?: string, mode?: 'app'|'export', mapId?: string}} options - view options.
+   * @param {{theme?: string, mode?: 'app'|'export', mapId?: string, style?: 'focus'|'rail'}} options - view options.
    * @returns {object} the `mindmap-view` object.
    */
   function viewOf(context, bundle, options = {}) {
     const atlas = typeof bundle.atlas === 'string' && bundle.atlas !== '' ? bundle.atlas : S.ATLAS_MAP_ID
     const requested = typeof options.mapId === 'string' ? options.mapId : ''
     const initialMapId = requested !== '' && own(bundle.maps, requested) ? requested : atlas
-    return {
+    const view = {
       kind: 'mindmap-view',
       schema: S.MINDMAP_SCHEMA_VERSION,
       book: context.book,
@@ -565,6 +565,8 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       sourceHash: bundle.sourceHash,
       exerciseUrlBase: '/pdfdesk/chapter-exercises',
     }
+    if (options.style === 'focus' || options.style === 'rail') view.style = options.style
+    return view
   }
 
   /**
@@ -1499,6 +1501,9 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   /** @param {URL} url @returns {'light'|'dark'} theme param. */
   const themeOf = (url) => (queryOf(url, 'theme') === 'dark' ? 'dark' : 'light')
 
+  /** @param {URL} url @returns {'focus'|'rail'} reading style (default C 聚焦图谱). */
+  const styleOf = (url) => (queryOf(url, 'style') === 'rail' ? 'rail' : 'focus')
+
   /**
    * Renderer module resolution: injected `render` object wins; otherwise
    * `./html.js` is imported lazily (so state/mutation routes work before the
@@ -1570,7 +1575,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
   async function handleMapPage(url, response) {
     const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'))
     const { bundle } = await readDisplay(context)
-    const view = viewOf(context, bundle, { theme: themeOf(url), mode: 'app', mapId: queryOf(url, 'mapId') })
+    const view = viewOf(context, bundle, { theme: themeOf(url), mode: 'app', mapId: queryOf(url, 'mapId'), style: styleOf(url) })
     const html = await renderPage(view)
     sendHtml(response, 200, html)
   }
@@ -1586,8 +1591,9 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
     const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'))
     const { bundle, exists } = await readDisplay(context)
     const theme = themeOf(url)
+    const style = styleOf(url)
     const mapId = queryOf(url, 'mapId')
-    const view = viewOf(context, bundle, { theme, mode: 'app', mapId })
+    const view = viewOf(context, bundle, { theme, mode: 'app', mapId, style })
     const fragments = {}
     const state = {}
     for (const id of Object.keys(bundle.maps)) {
@@ -1603,6 +1609,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       bookTitle: context.bookTitle,
       chapterTitle: context.chapterTitle,
       theme,
+      style,
       mode: 'app',
       initialMapId: view.initialMapId,
       maps: bundle.maps,
@@ -1664,7 +1671,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
     const context = await chapterOf(queryOf(url, 'book'), queryOf(url, 'code'))
     const { bundle } = await readDisplay(context)
     const exported = exportBundleOf(bundle, context.currentHash)
-    const view = viewOf(context, exported, { theme: themeOf(url), mode: 'export', mapId: queryOf(url, 'mapId') })
+    const view = viewOf(context, exported, { theme: themeOf(url), mode: 'export', mapId: queryOf(url, 'mapId'), style: styleOf(url) })
     const html = await renderPage(view, { mode: 'export' })
     const filename = exportFilenameOf(context)
     const disposition = `attachment; filename="mindmap.html"; filename*=UTF-8''${encodeRFC5987(filename)}`

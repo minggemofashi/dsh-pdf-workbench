@@ -8,6 +8,44 @@
 import { FLUX_CHAT_CSS } from '../features/chat/flux-style.js'
 import { GENERAL_CHAT_CSS } from '../features/general/style.js'
 
+    const MINDMAP_HOST_CSS = `
+/* A visible mindmap addon stage brings its reviewed palette to the whole
+   workbench chrome (tab row, split bar, pane tabs, divider): light = warm
+   paper, dark = midnight. Scoped to the visible stage only, so leaving the
+   mindmap tab restores the shell's normal tokens without a reload. */
+.md-root:has(.md-addon-stage[data-reading-style]) {
+  --pdf-bg: #F6F1E7;
+  --pdf-bg-sub: #F2ECDF;
+  --pdf-surface: #FFFDF8;
+  --pdf-border: rgba(21,38,45,.17);
+  --pdf-border-strong: rgba(21,38,45,.28);
+  --pdf-hairline: rgba(21,38,45,.14);
+  --pdf-text: #15262D;
+  --pdf-text-sub: #40565C;
+  --pdf-accent: #9A5A05;
+  --pdf-paper: #FFFDF8;
+  --pdf-shadow: 0 1px 2px rgba(63,48,20,.05), 0 8px 26px rgba(63,48,20,.08);
+  background: var(--pdf-bg, var(--dsw-alias-bg-base));
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+}
+body[data-ds-dark-theme] .md-root:has(.md-addon-stage[data-reading-style]) {
+  --pdf-bg: #0A151E;
+  --pdf-bg-sub: #0D1B25;
+  --pdf-surface: #132632;
+  --pdf-border: rgba(223,232,228,.15);
+  --pdf-border-strong: rgba(223,232,228,.29);
+  --pdf-hairline: rgba(223,232,228,.13);
+  --pdf-text: #F3EEE3;
+  --pdf-text-sub: #C6D3D3;
+  --pdf-accent: #F5BD65;
+  --pdf-paper: #132632;
+  --pdf-shadow: 0 1px 2px rgba(0,0,0,.32), 0 10px 30px rgba(0,0,0,.36);
+  background: var(--pdf-bg, var(--dsw-alias-bg-base));
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+}
+.md-addon-stage[data-reading-style] { background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+`
+
     const CSS = `
 /* Excalidraw's hand-drawn text face (SIL OFL 1.1, see vendor/fonts/excalifont/OFL.txt).
    Served by the Host, split into the same unicode-range subsets as upstream. */
@@ -3494,7 +3532,7 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
   }
   .md-root .md-blank-body { transition: none !important; }
 }
-` + FLUX_CHAT_CSS + GENERAL_CHAT_CSS
+` + FLUX_CHAT_CSS + GENERAL_CHAT_CSS + MINDMAP_HOST_CSS
 
 export {
   CSS,

@@ -27,6 +27,7 @@ import { clientContext } from '../../shared/plugin-context.js'
 import { KitButton, KitInput, KitModal } from '../../shared/kit.js'
 import { GITHUB_URL, PYTHON_URL, TEXLIVE_URL } from '../../shared/links.js'
 import { format, translate } from '../../shared/locale.js'
+import { readMindmapStyle, writeMindmapStyle } from '../../shared/mindmap-style.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, STORAGE_KEEP_DAYS_KEY } from '../../shared/storage-keys.js'
 import { figureAddonAvailable } from './addons.js'
@@ -274,6 +275,9 @@ import {
       // The reader's default deliverable for a new session; the session seed is
       // its only consumer, so this row holds the value for the dialog alone.
       const [outputMode, setOutputMode] = useState(() => readOutputMode())
+      // Mindmap reading layout: C 聚焦图谱 (default) or A 轨道图. Light/dark
+      // follows the DSH theme and is deliberately not a second preference.
+      const [mindmapStyle, setMindmapStyle] = useState(() => readMindmapStyle())
       // Same value the import dialog's "remember" checkbox writes; the row here
       // is how the user gets the question back.
       const [importSplitChoice, setImportSplitChoice] = useState(() => readImportSplitChoice())
@@ -1040,6 +1044,18 @@ import {
               h('option', { value: 'both' }, format('outputBoth')))
           ),
           h('p', { className: 'md-shelf-sub' }, format('settingsOutputHint')),
+          h('div', { className: 'md-settings-row', 'data-setting': 'mindmap-style' },
+            h('span', { title: format('settingsMindmapStyleHint') }, format('settingsMindmapStyle')),
+            h('select', {
+              className: 'md-settings-input',
+              value: mindmapStyle,
+              'aria-label': format('settingsMindmapStyle'),
+              onChange: event => setMindmapStyle(writeMindmapStyle(event.target.value)),
+            },
+              h('option', { value: 'focus' }, format('settingsMindmapStyleFocus')),
+              h('option', { value: 'rail' }, format('settingsMindmapStyleRail')))
+          ),
+          h('p', { className: 'md-shelf-sub' }, format('settingsMindmapStyleHint')),
           h('div', { className: 'md-settings-row' },
             h('span', null, format('previewPdf')),
             h(KitButton, {

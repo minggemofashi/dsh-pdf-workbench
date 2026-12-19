@@ -14,13 +14,19 @@
  * @module math-figure/mindmap/html-style
  */
 import { mathStyleSheet } from '../illustration/math-text.js'
+import { readFileSync } from 'node:fs'
+
+// Two new reading styles (C focus / A rail) and their shared light/dark app
+// tokens. Generated from the approved design prototypes; legacy tokens above
+// remain so old raw render pages and tests stay byte-compatible.
+const STUDIO_CSS = readFileSync(new URL('./mindmap-studio.css', import.meta.url), 'utf8')
 
 /**
  * Page CSS without the KaTeX sheet. Kept as a plain template so tests can
  * assert token presence and so the inlined style stays deterministic.
  * @returns {string} CSS text.
  */
-export function mindmapCss() {
+function legacyMindmapCss() {
   return `
 /* ===== tokens ======================================================== */
 :root{
@@ -719,6 +725,16 @@ button.mm-crumb:hover{background:var(--mm-surface);color:var(--mm-text);border-c
   .mm-canvas-root,.mm-canvas,.mm-world{position:static;inset:auto;overflow:visible;transform:none !important}
 }
 `.trim()
+}
+
+/**
+ * Full page CSS: the frozen legacy tokens/components plus the two reviewed
+ * studio reading styles. New styles only activate when the page root carries
+ * `data-mm-style="focus"|"rail"` (set at runtime by the client).
+ * @returns {string} CSS text.
+ */
+export function mindmapCss() {
+  return `${legacyMindmapCss()}\n${STUDIO_CSS}`
 }
 
 /**

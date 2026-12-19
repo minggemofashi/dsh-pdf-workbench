@@ -37,7 +37,7 @@ import { useEffect, useState } from '../../shared/react.js'
     /**
      * Validate and normalize one provider registration.
      * @param {*} provider - `{ name, label?, urlOf, messageType? }`.
-     * @returns {{ name: string, label: string, urlOf: Function, messageType: string } | null} the stored provider, or null.
+     * @returns {{ name: string, label: string, urlOf: Function, messageType: string, styleAware: boolean } | null} the stored provider, or null.
      */
     function normalizeAddonProvider(provider) {
       if (provider === null || typeof provider !== 'object') return null
@@ -52,6 +52,10 @@ import { useEffect, useState } from '../../shared/react.js'
         // workbench never spells a companion's message type itself; without
         // one the frame still loads, it just gets no host bridge.
         messageType: typeof provider.messageType === 'string' ? provider.messageType.trim() : '',
+        // Optional host→frame channel for a reading-style preference. The
+        // host never names the companion; a provider that understands the
+        // generic `{action:'style',style}` message opts in here.
+        styleAware: provider.styleAware === true,
       }
     }
 

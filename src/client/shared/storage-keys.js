@@ -204,6 +204,14 @@
     const PAPER_MODE_KEY = 'pdfdesk:paper-mode'
 
     /**
+     * Which reading layout the mindmap uses (`focus` = C 聚焦图谱, the
+     * default; `rail` = A 轨道图). Light/dark never lives here — it follows
+     * the DSH theme.
+     * @type {string}
+     */
+    const MINDMAP_STYLE_KEY = 'pdfdesk:mindmap-style'
+
+    /**
      * One chapter's paper-enhancement level; the suffix is `<bookId>:<code>`
      * (both URI-encoded).
      * @type {string}
@@ -395,6 +403,7 @@ export {
   NOTE_SIZE_KEY,
   PLANE_MARGINS_KEY,
   PAPER_MODE_KEY,
+  MINDMAP_STYLE_KEY,
   ENHANCE_KEY_PREFIX,
   IMPORT_SPLIT_KEY,
   SPLIT_RESULT_KEY,

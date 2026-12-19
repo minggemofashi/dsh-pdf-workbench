@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * The page the mindmap tab loads: the chapter's Atlas page, with the theme
      * the host asked for. Opening it never generates anything — the page's own
      * button does that.
-     * @param {{ bookId?: string, code?: string, theme?: string }} params - the chapter and scheme.
+     * @param {{ bookId?: string, code?: string, theme?: string, style?: string }} params - the chapter, scheme and optional reading style.
      * @returns {string} the same-origin `/math-figure/map` URL.
      */
     function mindmapTabUrl(params) {
@@ -40,9 +40,11 @@ window.__ModuleLoader__.load({
       const book = typeof value.bookId === 'string' ? value.bookId : ''
       const code = typeof value.code === 'string' ? value.code : ''
       const theme = value.theme === 'dark' ? 'dark' : 'light'
+      const style = value.style === 'rail' ? 'rail' : ''
       return '/math-figure/map?book=' + encodeURIComponent(book)
         + '&code=' + encodeURIComponent(code)
         + '&theme=' + theme
+        + (style === '' ? '' : '&style=' + style)
     }
 
     /** The one provider this companion registers with the host. */
@@ -50,6 +52,7 @@ window.__ModuleLoader__.load({
       name: ADDON_TAB_NAME,
       label: ADDON_TAB_LABEL,
       messageType: ADDON_TAB_MESSAGE_TYPE,
+      styleAware: true,
       urlOf: mindmapTabUrl,
     })
 

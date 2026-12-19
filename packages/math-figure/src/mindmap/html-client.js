@@ -33,6 +33,7 @@
   var toastSeq = 0
   var drag = null
   var miniDrag = null
+  var studio = null
 
   var S = {
     mapId: typeof data.initialMapId === 'string' && data.initialMapId ? data.initialMapId : ATLAS,
@@ -286,6 +287,7 @@
 
   /* -------------------------------------------------------- selection -- */
   function targetElements(kind, id) {
+    if (studio && studio.active() && kind !== 'title') return studio.targetElements(kind, id)
     var root = rootEl()
     if (!root) return []
     var q = cssEsc(id)
@@ -372,6 +374,16 @@
       return false
     }
     if (kind === 'layer') revealLayerForItem(id)
+    var studioOn = !!(studio && studio.active())
+    if (studioOn) {
+      var prepared = studio.prepareSelection(kind, id, opts)
+      if (prepared === false) {
+        S.selected = null
+        clearSelectedMarks()
+        if (appApi) appApi.onSelectionChange()
+        return false
+      }
+    }
     var els = targetElements(kind, id)
     if (els.length === 0) {
       S.selected = null
@@ -388,7 +400,7 @@
     S.selected = { kind: kind, id: id, mapId: S.mapId }
     appEl.setAttribute('data-mm-selected-id', id)
     appEl.setAttribute('data-mm-selected-kind', kind)
-    if (opts.center) {
+    if (opts.center && !studioOn) {
       if (kind === 'layer') {
         var itemEl = els[0]
         if (itemEl && typeof itemEl.scrollIntoView === 'function') itemEl.scrollIntoView({ block: 'center', inline: 'nearest' })
@@ -400,6 +412,7 @@
         if (ctr) centerWorldPoint(ctr.x, ctr.y)
       }
     }
+    if (studioOn && studio.afterSelection) studio.afterSelection(kind, id, opts)
     if (appApi) appApi.onSelectionChange()
     return true
   }
@@ -542,6 +555,39 @@
       if (bl) bookEl.textContent = bl
     }
     renderCrumbs()
+  }
+
+  /** Reflect the current reading style on the topbar's two-choice switch. */
+  function syncStyleControls() {
+    qsa('[data-mm-style-choice]', appEl).forEach(function (btn) {
+      var on = btn.getAttribute('data-mm-style-choice') === data.style
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false')
+      btn.classList.toggle('is-active', on)
+    })
+  }
+
+  /**
+   * Switch between the two reading layouts without regenerating anything.
+   * Selection, search query/results and layer toggles are kept. The actual
+   * drawing is done by the studio layer (loaded before this core).
+   * @param {'focus'|'rail'} next - requested style.
+   * @param {{persist?: boolean}} [opts] - host messages already persisted the choice.
+   * @returns {boolean} true when the page understands styles.
+   */
+  function setMindmapStyle(next, opts) {
+    if (data.style !== 'focus' && data.style !== 'rail') return false
+    var value = next === 'rail' ? 'rail' : 'focus'
+    var changed = data.style !== value
+    data.style = value
+    doc.documentElement.setAttribute('data-mm-style', value)
+    appEl.setAttribute('data-mm-style', value)
+    syncStyleControls()
+    if (changed) {
+      if (studio) studio.onStyleChange()
+      renderCurrentCanvas(true)
+    }
+    if ((!opts || opts.persist !== false) && appApi && typeof appApi.onStyleChange === 'function') appApi.onStyleChange(value)
+    return true
   }
 
   /* ------------------------------------------------------------ search -- */
@@ -803,6 +849,22 @@
     var root = rootEl()
     if (!root) return
     var frag = getFragment(S.mapId)
+    var studioOn = !!(studio && studio.active())
+    if (studioOn && studio.canRender()) {
+      if (!preserve) S.selected = null
+      studio.render()
+      applyLayerVisibility()
+      updateLayerToggles()
+      if (S.selected && S.selected.mapId === S.mapId) {
+        if (targetElements(S.selected.kind, S.selected.id).length === 0) S.selected = null
+      } else if (S.selected) {
+        S.selected = null
+      }
+      clearHitMarks()
+      applySelectionDom()
+      if (S.results[S.active] && S.results[S.active].mapId === S.mapId) applyHit(S.results[S.active])
+      return
+    }
     if (typeof frag !== 'string') {
       root.innerHTML = '<div class="mm-canvas" data-mm-canvas data-mm-map-id="' + cssEsc(S.mapId) + '" data-mm-map-kind="atlas" data-mm-width="720" data-mm-height="300" data-mm-status="none"><div class="mm-world" data-mm-world style="width:720px;height:300px;transform:translate(24px,24px)"><div class="mm-empty" data-mm-empty="loading" style="width:720px;height:300px"><h2 class="mm-empty-title">正在加载这张图…</h2><p class="mm-empty-desc">正在向本地服务取回画布；稍等片刻。</p></div></div><div class="mm-mapbar" data-mm-mapbar></div></div>'
       S.mini = null
@@ -907,6 +969,8 @@
     if (openBtn) { switchMap(openBtn.getAttribute('data-mm-open')); return }
     var layerBtn = t.closest('[data-mm-layer-toggle]')
     if (layerBtn) { toggleLayer(layerBtn.getAttribute('data-mm-layer-toggle')); return }
+    var styleBtn = t.closest('[data-mm-style-choice]')
+    if (styleBtn) { setMindmapStyle(styleBtn.getAttribute('data-mm-style-choice')); return }
     var btn = t.closest('button[data-mm-action]')
     if (!btn || btn.disabled) return
     var action = btn.getAttribute('data-mm-action')
@@ -921,6 +985,7 @@
     if (action === 'search-clear') { clearSearch(); return }
   }
   function onWheel(e) {
+    if (studio && studio.active()) return
     var t = e.target
     if (t && typeof t.closest === 'function' && t.closest('.mm-layer-rail, .mm-minimap, .mm-zoombar')) return
     if (e.preventDefault) e.preventDefault()
@@ -936,6 +1001,7 @@
     zoomAt(S.k * Math.exp(-dy * 0.0022), ax, ay)
   }
   function onPointerDown(e) {
+    if (studio && studio.active()) return
     if (e.button !== 0) return
     var t = e.target
     if (!t || typeof t.closest !== 'function') return
@@ -996,6 +1062,7 @@
     }
     if (typing || inPanel) return
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (studio && studio.active()) return
     if (key === '+' || key === '=') { e.preventDefault(); zoomBy(1.25); return }
     if (key === '-' || key === '_') { e.preventDefault(); zoomBy(0.8); return }
     if (key === '0') { e.preventDefault(); resetZoom100(); return }
@@ -1019,6 +1086,7 @@
     }
   }
   function onResize() {
+    if (studio && studio.active()) return
     if (S.fitMode) fitView()
     else { clampPan(); applyTransform() }
   }
@@ -1104,18 +1172,33 @@
       active: S.active,
       rev: data.rev,
       dirty: { title: !!S.dirty.title, instruction: !!S.dirty.instruction, json: !!S.dirty.json },
+      style: data.style || 'legacy',
     }
   }
-  window.__MM__ = { getState: getState }
+  window.__MM__ = { getState: getState, setStyle: setMindmapStyle, getStudio: function () { return studio } }
 
   function initCore() {
     window.__MM_VIEW__ = data
+    if (data.style === 'focus' || data.style === 'rail') {
+      doc.documentElement.setAttribute('data-mm-style', data.style)
+      appEl.setAttribute('data-mm-style', data.style)
+      if (window.__MM_STUDIO__ && typeof window.__MM_STUDIO__.create === 'function') {
+        studio = window.__MM_STUDIO__.create({
+          appEl: appEl, doc: doc, data: data, state: S, rootEl: rootEl, stage: stage,
+          getFragment: getFragment, currentMap: currentMap, currentDoc: currentDoc,
+          findNode: findNode, selectTarget: selectTarget, switchMap: switchMap,
+          notify: notify, syncStyleControls: syncStyleControls, refreshSearch: refreshSearch,
+          clearSearch: clearSearch,
+        })
+      }
+    }
     bindCoreEvents()
     updateMapChrome()
     updateLayerToggles()
     renderCurrentCanvas(true)
     refreshSearch()
     updateSearchChrome()
+    syncStyleControls()
     if (appApi && appApi.onCoreReady) appApi.onCoreReady()
     appEl.setAttribute('data-mm-ready', '1')
   }
@@ -1288,6 +1371,14 @@
     return '/math-figure/map-export?book=' + encodeURIComponent(data.book || '')
       + '&code=' + encodeURIComponent(data.code || '')
       + '&theme=' + (data.theme === 'dark' ? 'dark' : 'light')
+      + (data.style === 'rail' ? '&style=rail' : '')
+  }
+  function appOnStyleChange(style) {
+    var value = style === 'rail' ? 'rail' : 'focus'
+    updateExportLink()
+    if (window.parent && window.parent !== window) {
+      try { window.parent.postMessage({ type: 'pdfdesk-ext:mindmap', action: 'style-changed', style: value }, '*') } catch (_) {}
+    }
   }
   function updateExportLink() {
     var link = qs('[data-mm-export]', appEl)
@@ -1295,7 +1386,7 @@
     link.setAttribute('href', exportHrefNow())
     var popout = qs('[data-mm-popout]', appEl)
     if (popout) {
-      popout.setAttribute('href', '/math-figure/map?' + qsForApi('theme=' + (data.theme === 'dark' ? 'dark' : 'light')))
+      popout.setAttribute('href', '/math-figure/map?' + qsForApi('theme=' + (data.theme === 'dark' ? 'dark' : 'light') + (data.style === 'rail' ? '&style=rail' : '')))
     }
   }
 
@@ -2014,6 +2105,11 @@
       if (msg.action === 'theme' && (msg.theme === 'light' || msg.theme === 'dark')) {
         data.theme = msg.theme
         doc.documentElement.setAttribute('data-theme', msg.theme)
+        if (studio && studio.active()) renderCurrentCanvas(true)
+        updateExportLink()
+      }
+      if (msg.action === 'style' && (msg.style === 'focus' || msg.style === 'rail')) {
+        setMindmapStyle(msg.style, { persist: false })
         updateExportLink()
       }
     })
@@ -2056,6 +2152,7 @@
       return false
     },
     onPanelClose: function () {},
+    onStyleChange: appOnStyleChange,
     openExercise: openExercise,
     ensureFragment: function () {
       syncNow().then(function (ok) {

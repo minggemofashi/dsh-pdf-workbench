@@ -6,6 +6,8 @@
 
 > **当前口径（2026-12-20 凌晨 H12，纠正 H11）**：用户澄清上一轮的“本章 vs 本节”是误判：真正原因是点旧浮层按钮没有跳到新版画面；**章总览 Atlas 本来就应该读整章材料，这是开始前定好的**。因此 H11 的“按当前节过滤/分节存储/本节文案”整条链已撤回，恢复 `本章思维导图` / 整章 source / 每章一个 bundle / 旧的 section 参数不识别（不再传）；保留 H11 的正确修复：旧浮层可见按钮“打开本章导图”只打开新版 HTML 不再调用旧 generate；新版已生成入口卡去掉易误触重建图标，编辑面板重建先确认；新增可见“放大阅读”；导出 sandbox 允许下载/弹窗；ask 并发上限、卸载dispose、校验错误封顶50、导出文件名UTF-16安全、pullView单飞不误报断线。H10 连续滚动修复和 A 准备页继续有效的。H11 下方按节条目是已撤回历史，不代表当前行为。
 
+> **当前口径（2026-12-20 H13，最新）**：思维导图新增两种可切换阅读样式——默认 **C 聚焦图谱**，可切 **A 轨道图**；浅色沿用 A 暖纸墨色，深色沿用 C 午夜色系，明暗跟 DSH 主题。设置 → 阅读 → 思维导图样式与导图顶栏“聚焦图谱 / 轨道图”双入口同步；顶栏、侧栏、图层抽屉、工作区分栏外壳统一同套 token。详见下方 T-20261220-H13。
+
 > **已归档且撤回范围（H11）**：错误地将章总览改为按当前节；旧浮层重复生成/入口问题仍有效，但 section 范围、独立存储及相关文案均已由 H12 撤掉。
 
 > **已归档的上一条口径（2026-12-20 凌晨 H10）**：A 准备页 + 连续模式真实输入接管/延迟补报已落地。
@@ -316,3 +318,30 @@
 - 验证：真实 c02 e2e（`.dsh-scratch/mindmap-real/e2e.mjs`，经生产 service + 真实 D-page 渲染）：Atlas 通过（26 节点/26 边/5 区/5 链入口，124 s，$0.01135）；链图「整环怎样最小地嵌入一个域？」通过（8 节点/7 边/3 区，含反例 Z9 子环与 R/M≠域化，79.7 s）；问 AI 节点 200 真实回答（878/344 tokens，4.6 s）；map/map-view/export 真渲染 720,601 / 644,851 B。图层首轮失败后，用真实第二轮回复（含单反斜杠 LaTeX，`validate-saved-layer.mjs`）经 `parseModelJson`+`validateLayerOutput` 现在通过：32 例 + 54 习题、85/86 有知识节点引用、2 条 `repaired-address` 提示；应用后真渲染 1,569,697 B、搜索索引 206 条、headless 截图 7 张（`.dsh-scratch/mindmap-real/shots/real-01…07*.png`）已人工查看（章总览/习题层 54 条/链图/暗色/导出）。`mindmap-layer-repair` 16 checks、`mindmap-json-repair` 15 checks、`mindmap-core` 383、`mindmap-service` 247、`mindmap-html` 181、`mindmap-ask` 74 → 0。
 - 风险/未覆盖：修复仅覆盖这两种可证明无损的地址错法，其它模型错法仍会明确报错（可重试）；LaTeX-safe 解析对“合法 `\n` 换行 + 未转义 LaTeX 混写”会把 `\n` 变字面 `\n`（本域短句可接受）；promptVersion 升级会让 mm-p1 生成物显示可能过期（真实库暂无）；A/B 用 opencode-go deepseek-v4.1-flash，不一定等同用户实际默认模型 deepseek-account/deepseek-flash，真实默认模型质量/成本未单独测；未在真实 DSH 窗口里点生成（由 e2e/真实页面截图覆盖）。
 - 用户可见：用真实模型生成章导图/链图/习题层更稳：模型常见的“习题地址漏写/多写节后缀”和“JSON 里公式反斜杠没转义”会被自动无损纠正（仍严格拒绝真正缺题/错题/代码式输出）；生成器提示词升级到 mm-p2。真实 c02 实测章总览与链图、图层、问 AI 的质量与渲染已人工核对。
+
+## T-20261220-H13 · 思维导图双阅读样式落地：C 聚焦图谱（默认）/ A 轨道图；浅色暖纸、深色午夜，工具栏与分栏同套皮肤
+
+- 用户可见：
+  1. 打开思维导图标签页，默认就是 **C 聚焦图谱**：左全章目录、中间当前概念一步邻域、右节点档案；浅色是暖纸墨色 + 六色分区，深色是午夜图室配色。
+  2. 顶栏新增“聚焦图谱 / 轨道图”两选一切换开关；切到 **A 轨道图** 即六条彩色主题线、站点与带标签路线，浅色仍暖纸主题，深色仍午夜主题。切换保留当前选中节点、搜索词/结果与图层开关，不重新生成、不改 bundle。
+  3. 设置 → 阅读 → 新增“思维导图样式”：`聚焦图谱（默认）` / `轨道图`；该默认值持久化在 `pdfdesk:mindmap-style`，并与导图内顶栏开关同步；重新打开导图标签页按新默认启动。深/浅仍跟随 DSH 主题，不新增深浅偏好。
+  4. 导图的真实顶栏（品牌、面包屑、搜索框、例题/习题图层、专注、放大阅读、问 AI、编辑、导出）、编辑/问答侧栏、图层抽屉、空态/生成按钮都改用两套主题令牌；工作区页签行、分栏条、分栏 tab、分隔线与 iframe 背景在思维导图可见时也跟随这两套皮肤（`:has(.md-addon-stage[data-reading-style])`），离开导图即恢复宿主默认。
+  5. 内容零改写：C 的 35 个焦点态均用原 doc 渲染；A 的 35 个节点、37 条路线、37 个原文标签均与 atlas 逐字一致。
+- 入口与实现：
+  - `packages/math-figure/src/mindmap/html-studio-client.js`（新）：客户端按 `view.style` 渲染 C/A；C 复用 `api.selectTarget` 并同步目录/中心/右栏，A 按人工定稿的 c17 章总览布局画线路 + 避让标签；其他文档或未生成的链图/内图自动回退现有画布/空态（仍套用新主题 token）。
+  - `packages/math-figure/src/mindmap/mindmap-studio.css`（新，由已评审原型生成）+ `mindmap-studio-chrome.css`（新）；`html-style.js` 将其附在 `mindmapCss()` 后，legacy tokens 原样不动。
+  - `packages/math-figure/src/mindmap/html.js`：`normalizeView`/payload 增加 `style`（未传时 `legacy`，只给旧 raw callers/旧测试）；真实路由默认 `focus`；`renderTopbar` 增加 `.mm-style-switch`；app/export 链接带 `&style=rail`；`html-client.js` 增加 `window.__MM_STUDIO__` 接入、`setMindmapStyle`、`__MM__.setStyle`、消息/导出同步。
+  - `packages/math-figure/src/mindmap/service.js`：`viewOf` 透传可选 `style`；`map`/`map-view`/`map-export` 用 `styleOf`（缺省聚焦）；`map-view` 返回 `style`。
+  - `packages/math-figure/client.js`：`mindmapTabUrl` 在 rail 时加 `&style=rail`；provider 声明 `styleAware:true`。`src/client/features/workspace/addon-registry.js` 规范化可选 `styleAware`。`src/client/features/workspace/split.js`：`AddonTabStage` 用 `useMindmapStyle` 传初始 style、接收 `style-changed`、发 `style` 消息，给 `.md-addon-stage` 标 `data-reading-style/theme`，iframe 背景读 `--pdf-bg`。
+  - `src/client/shared/mindmap-style.js`（新）：`pdfdesk:mindmap-style` 的默认/读写/订阅/hook；`storage-keys.js` 登记 key；`settings/dialog.js` 阅读页设置行；`locale.js` 中英各 +4 key；`app/theme.js` 追加 `MINDMAP_HOST_CSS`，在 `.md-root:has(...)` 上覆盖 `--pdf-*` 供宿主 chrome 使用。
+- 契约（新增均向后兼容，用户明确要求）：
+  - 新 `localStorage` key `pdfdesk:mindmap-style`（`focus` 默认 / `rail`）；旧配置无值即默认 focus，无需迁移。
+  - 新增可选 URL query `style=rail`（focus/缺省沿用默认）；`mindmap-view.style` 可选；addon provider 可选 `styleAware`；复用现有 `pdfdesk-ext:mindmap` messageType 新增宿主→frame `{action:'style',style}` 与 frame→宿主 `{action:'style-changed',style}`。
+  - 不改 `dsh.mindmap/1` doc schema、bundle 文件、旧 `/math-figure/map*` 路由集合、`/pdfdesk/*` 路由或事件登记名（新窗口事件 `pdfdesk:mindmap-style` 只在本模块内用）。`test/arch/snapshot.json` 有意更新：locale zh/en 各 +4、localStorage +1。
+- 验证：真实 headless Chrome 集成夹具（`packages/.../html.js` 渲染真实 HTML/CSS/client，带真实 `renderTopbar`、侧栏、图层、搜索索引）覆盖 C/A × 浅/深：C 浅/深各点击 35 个目录行，逐项确认 hub 原文、摘要、选中类名、邻居数一致；A 浅/深确认 35 节点/35 摘要/37 标签/37 路径；另测搜索节点/边/图层/分区、打开未生成子图再返回、主题消息切换（浅→深→返回）、样式消息无刷新切换。1280 / 1600 / 1920 三档无横溢（缩放 0.5 / 0.625 / 0.66；窄宽顶栏自动换行）；集成报告 `.dsh-scratch/mm-integration-report.json`，四套集成截图 `.dsh-scratch/final-integration-*.png`。库内：`test/mindmap-reading-style.test.mjs` 27、`mindmap-html` 181、`mindmap-f-actions`、`mindmap-service`、`workspace-addon-tab`、`workspace-split`、`chrome-autohide` 94、`theme-scope` 17、`client-build`、`client-modules`、`arch-snapshot`、`check-routes`、`shelf-tree` 全通过；**全量 241/241 test files exit 0**；`check-keys`/`check-deps`/`release-guard-test` exit 0；`build:client` exit0（`client.js` 3,224,480 B，SHA-256 `28BE9F2BC146075CE2C2EB1E2A11FA5C7A723372D3C971ABD8FC60555B07CC06`）；`build:host-ui` exit0。
+- 风险/未覆盖：
+  1. **未重启用户当前 DSH 桌面主进程做真实界面手测**（该进程会承载本会话，不能在此安全重启）。真实打包产物已构建，静态/真实浏览器集成夹具通过；仍需用户重启/重载后确认 c17 导图的顶栏切样式、设置下拉、分栏外壳皮肤与深色切换。重启后用设置下拉切到轨道图，再切回聚焦图谱即可。
+  2. A 轨道图的 c17 六线坐标/绕行轨/标签槽是评审稿的定稿布局；其他章的 Atlas 或内图/链图使用旧画布布局 + 新主题 tokens，不会崩但还没有自动生成同款 A 排版。C 聚焦图谱对所有有 doc 的 atlas/地图通用。
+  3. 窄宽 1280 为保证不横溢会让 2560 画板缩到 0.5（正文约 10px）；1600 为 0.625；1920 下限 0.66 且垂直可滚。超窄/超矮 操作体验未做移动端专项。
+  4. 分栏外壳的 `:has()` 需 Chromium 105+（当前 DSH Electron 满足）；其他无关页面不受影响。
+- CHANGELOG 草稿：思维导图焕新：新增“聚焦图谱 / 轨道图”两种阅读样式，默认聚焦图谱；设置 → 阅读可改默认样式，导图顶栏可随时切换且保留当前焦点、搜索和图层。浅色采用暖纸墨色、深色采用午夜配色，并随 DSH 自动切换；顶栏、编辑/问答侧栏、图层抽屉、分栏外壳统一新皮肤。内容不重写、不重新生成。

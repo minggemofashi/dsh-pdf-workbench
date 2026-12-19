@@ -2335,3 +2335,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 状态：**待用户验收**；仅本地提交，未发布。H11 的 sectionId/按节材料/分节 storage/本节文案整链已撤回，章 Atlas 重新吃整章 source，每章一份 bundle；删除节专用测试。
 - 保留：旧浮层可见按钮“打开本章导图”只打开新版 HTML、不再旧 generate；新版入口卡无易误触重建图标，编辑面板重建需确认；可见“放大阅读”新窗口入口；iframe允许 downloads/popups；ask 并发上限+dispose abort；校验错误≤50；导出文件名码点截断；pullView single-flight；插件卸载 dispose。
 - 验证：`math-figure-workbench-client`224含真实 fake DOM `btnMindmap`点击只发 open-mindmap-tab、generate=0；`mindmap-service`247（旧章级API无section）；全量240/240 exit0，79.0s；client.js SHA `0583DE64…0CA9`；需重载手测从笔记/旧浮层都进新标签、章Atlas覆盖整章、放大/导出/不重复旧草稿。
+
+## T-20261220-H13 · 思维导图双阅读样式落地：C 聚焦图谱（默认）/ A 轨道图；浅色暖纸 / 深色午夜，顶栏与分栏统一皮肤（待用户验收）
+
+- 状态：**待用户验收**；本地实现与构建完成，未升版、未 push、未发布。**需重启/重载 DSH 后手测**（当前桌面主进程承载本会话，未安全重启）。
+- 内容：`html-studio-client.js` 在真实页面里渲染 C 聚焦（默认）与 A 轨道；顶栏新增“聚焦图谱/轨道图”两选一开关，切换保留选中节点/搜索/图层；设置 → 阅读 → 新增“思维导图样式”，写 `pdfdesk:mindmap-style`，并与顶栏经 `styleAware` provider + `style` / `style-changed` 消息双向同步；浅色用 A 暖纸墨色、深色用 C 午夜配色，明暗继续跟 DSH。
+- 样式范围：导图真实顶栏、搜索、图层开关、专注/放大/问AI/编辑/导出、编辑/问答侧栏、图层抽屉、空态均走新 token；宿主 `.md-root:has(.md-addon-stage[data-reading-style])` 覆盖 `--pdf-*`，页签行/分栏条/分栏 tab/分隔线/iframe 背景随两套主题；离开导图恢复宿主原样。
+- 数据与边界：不改 `dsh.mindmap/1` doc/bundle；C 适用于任何有 doc 的图；A 的 c17 定稿六线布局只匹配 c17 Atlas（35 节点/6 区），其它章/链图/内图回退现有画布 + 新主题（不崩，但未自动生成 A 排版）。
+- 验证：全量 **241/241 test files exit 0**（含新 `mindmap-reading-style`27）；`arch-snapshot`（zh/en=1830, localStorage=54）、`check-routes`、`check-keys`/`check-deps`/`release-guard-test`、`client-build`/`client-modules`、`build:client`/`build:host-ui` 均 exit0；`client.js` 3,224,480 B SHA `28BE9F2B…07CC06`。真实 headless Chrome 集成夹具：C 浅/深各 35 态全部点选、A 浅/深 35 节点/37 路/37 标签、搜索（点/边/图层/分区）、打开空链图并返回、主题消息、样式消息、样式切换保选择均通过；1280/1600/1920 无横溢。详见 `docs/changes/next.md` T-20261220-H13。
