@@ -63,7 +63,7 @@ ok('the rebuild route imports the same font class helper', route.includes("impor
 ok('the rebuild route reads the source body font size', route.includes("'pdf_fontsize.py'"))
 ok('the rebuild route passes MATH_DESK_FONTSIZE', route.includes('MATH_DESK_FONTSIZE: fontClass'))
 ok('the render tag carries a revision so old caches re-render once',
-  route.includes('TRANSLATED_RENDER_REVISION') && /const TRANSLATED_RENDER_REVISION = 'r2'/.test(route))
+  route.includes('TRANSLATED_RENDER_REVISION') && /const TRANSLATED_RENDER_REVISION = 'r[2-9]'/.test(route))
 
 const { fontClassOf } = await import('../src/host/translate-job.js')
 ok('fontClassOf keeps the job mapping', fontClassOf(12.5) === '12pt' && fontClassOf(11.2) === '11pt'

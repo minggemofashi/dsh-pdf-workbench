@@ -22,6 +22,20 @@ import sys
 from latex_to_typst import convert_latex
 from block_merge import merge_overlapping_blocks
 from md2tex import cjk_font, sanitize_display_math
+from translation_headings import (
+    CHAPTER_LINE,
+    HEADING_LINE,
+    HEADING_MAX_CHARS,
+    HEADING_MIN_SIZE,
+    HEADING_PROSE_MARKS,
+    HEADING_SHAPE_CHARS,
+    HEADING_TEXT_END,
+    RUNNING_HEAD_BAND,
+    SECTION_LINE,
+    heading_of,
+    numbered_level,
+    running_head,
+)
 from overlay_layout import (
     align_name,
     assert_no_source_leak,
@@ -69,27 +83,6 @@ HEADING_LEADING_RATIO = 1.30
 HEADING_BODY_GAP = 3.0
 HEADING_FLOW_GAP = 2.5
 
-# A block is a heading by its printed shape only when it is one line, short,
-# free of sentence punctuation and set *larger* than the page's body type: a
-# running head (smaller type), a short body line and a formula all stay body.
-# An explicit `#` mark from the translation always wins over this guess.
-HEADING_MAX_CHARS = 72
-HEADING_MIN_SIZE = 1.12
-HEADING_TEXT_END = "。．.，,；;、：:"
-# The size-based guess is the least certain one, so it also wants a title's
-# length and no sentence punctuation anywhere in the line: a short body line
-# with a comma in it is prose, not a heading.
-HEADING_SHAPE_CHARS = 40
-HEADING_PROSE_MARKS = "。．.，,；;、"
-# A line that prints *smaller* than the page body in this top band is the
-# running head repeated on every page, not a section title.
-RUNNING_HEAD_BAND = 0.12
-# A short, punctuation-free single line that opens with a chapter/section
-# number is a heading even when it prints at body size — that is how this
-# book's `1.2 基本例子` and `第 1 章` are set. The number also gives the depth.
-CHAPTER_LINE = re.compile(r"^\s*第\s*[0-9一二三四五六七八九十百]+\s*[章节讲课篇]")
-SECTION_LINE = re.compile(r"^\s*(\d+(?:\.\d+)+)(?:\s|$)")
-
 # Typst's line pitch with `top-edge: "ascender", bottom-edge: "descender"` is
 # (ascender + descender) + par leading. The ratios are the measured metrics of
 # the product's CJK face (Microsoft YaHei); another face changes the pitch by a
@@ -106,7 +99,6 @@ blocks = merge_overlapping_blocks(blocks)
 
 MATH_SPLIT = re.compile(r"(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)")
 LIST_LINE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
-HEADING_LINE = re.compile(r"^\s*(#{1,6})\s+(.*)$")
 TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$")
 
 WARNINGS = []
@@ -253,68 +245,6 @@ def mixed_display_content(text, body_pt, lead_pt, align):
     if align == "right":
         return "align(right)[%s]" % body
     return "[%s]" % body
-
-
-def heading_of(block, md):
-    """(level, title markdown, remaining markdown) for a heading block, else None.
-
-    An explicit `#` mark in the translation is authoritative: the translator is
-    told to keep the document structure, so a marked first line is a heading
-    wherever it sits. Without a mark, a short line that opens with a chapter or
-    section number counts, and so does a block whose *printed* type is visibly
-    larger than the page body (see HEADING_MIN_SIZE) — bolding a running head or
-    a short body line would be a worse read than leaving it alone.
-    """
-    text = sanitize_display_math(md).strip()
-    if text == "":
-        return None
-    lines = text.split("\n")
-    first = lines[0].strip()
-    rest = "\n".join(lines[1:]).strip()
-    marked = HEADING_LINE.match(first)
-    if marked:
-        return min(3, len(marked.group(1))), marked.group(2).strip(), rest
-    try:
-        explicit = int(block.get("level") or 0)
-    except (TypeError, ValueError):
-        explicit = 0
-    if explicit > 0:
-        return min(3, explicit), first, rest
-    if rest != "" or len(first) > HEADING_MAX_CHARS:
-        return None
-    if first[-1:] in HEADING_TEXT_END or first.startswith("$"):
-        return None
-    numbered = numbered_level(first)
-    if numbered:
-        return None if running_head(block) else (numbered, first, "")
-    size = float(block.get("size") or 1.0)
-    if size < HEADING_MIN_SIZE or len(first) > HEADING_SHAPE_CHARS:
-        return None
-    if any(mark in first for mark in HEADING_PROSE_MARKS):
-        return None
-    if size >= 1.35:
-        return 1, first, ""
-    if size >= 1.18:
-        return 2, first, ""
-    return 3, first, ""
-
-
-def numbered_level(text):
-    """Heading depth from a chapter/section number at the start of a line, else 0."""
-    if CHAPTER_LINE.match(text):
-        return 1
-    match = SECTION_LINE.match(text)
-    if match is None:
-        return 0
-    return 2 if match.group(1).count(".") <= 1 else 3
-
-
-def running_head(block):
-    """True for a small top-of-page line: the running head, not a title."""
-    box = block.get("bbox") or [0, 0, 1, 1]
-    if len(box) < 2:
-        return False
-    return float(box[1]) < RUNNING_HEAD_BAND and float(block.get("size") or 1.0) < 1.0
 
 
 def paragraph_call(content, size_pt, lead_pt, justify, bold=False):

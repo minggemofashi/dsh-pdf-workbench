@@ -40,8 +40,10 @@ const KEPT_PAGE_CACHE = /^(?:page-\d+\.(?:md|blocks\.json|layout\.json)|translat
  * once (from the paid page cache, no model call) instead of being kept stale.
  * r2: the rebuild honours the chapter's body font size and the converter fix
  * for empty-base scripts; r1 markers only named the plugin version and engine.
+ * r3: the reading PDF keeps the overlay's heading hierarchy (bold headings),
+ * derived from the cached block rows by tools/translation_headings.py.
  */
-const TRANSLATED_RENDER_REVISION = 'r2'
+const TRANSLATED_RENDER_REVISION = 'r3'
 
 /**
  * OCR pages a chapter's translation may use: only when the sidecar passed the
@@ -574,6 +576,17 @@ export function createTranslationRoutes(context) {
           }
           const chunks = []
           for (const name of pages) chunks.push(await readFile(join(cacheDir, name), 'utf8'))
+          // The cached page markdown is plain joined block text. Add the same
+          // `#` heading marks the box-view overlay derives from each block's
+          // printed size, so bilingual / cover show the book's structure too.
+          // A page without cached block rows keeps its plain text.
+          let draftText = chunks.join('\n\n\\newpage\n\n')
+          try {
+            const marked = await toolOutput(join(config.toolsDir, 'translation_headings.py'), [cacheDir])
+            if (typeof marked === 'string' && marked.trim() !== '') draftText = marked
+          } catch {
+            draftText = chunks.join('\n\n\\newpage\n\n')
+          }
           // Render on the source's own paper size: bilingual columns then look
           // like one book instead of "chapter page next to an A4 sheet".
           let paper = ''
@@ -597,7 +610,7 @@ export function createTranslationRoutes(context) {
             fontClass = ''
           }
           const draft = join(cacheDir, `.render-${renderTag}.md`)
-          await writeFile(draft, chunks.join('\n\n\\newpage\n\n'), 'utf8')
+          await writeFile(draft, draftText, 'utf8')
           try {
             await renderMarkdown(
               options.md2texScript,

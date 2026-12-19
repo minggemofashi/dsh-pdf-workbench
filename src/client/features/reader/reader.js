@@ -356,6 +356,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       }, [toolsOpen])
       const [overlay, setOverlay] = useState(false)
       const [maskDraft, setMaskDraft] = useState(null)
+      // The live draft the pointer handlers read on release. React state can be
+      // one render behind a fast drag; the commit must never come from inside a
+      // state updater (that side effect and the masksRef snapshot raced).
+      const maskDraftRef = useRef(null)
       // The boxes "框住本页块" made on this page: a second press removes them, and
       // the button stays pressed while the page still holds exactly these boxes.
       const [autoBoxes, setAutoBoxes] = useState(null)
@@ -558,6 +562,13 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const overlaySource = useRef('')
       const overlayLayer = useRef(null)
       const overlayStart = useRef(null)
+      // A mask draft belongs to the page it started on: a page turn drops the
+      // in-flight box instead of letting it leak onto the next page.
+      useEffect(() => {
+        overlayStart.current = null
+        maskDraftRef.current = null
+        setMaskDraft(null)
+      }, [reader.page, reader.bookId, reader.code])
       const [translateTarget, setTranslateTarget] = useState(() => readTranslateTarget())
       // Translation facts live in the shared per-chapter cache, not in this
       // component: switching chapters must not carry the previous chapter's
@@ -1202,31 +1213,39 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         }
       }
       const maskDown = event => {
-        if (!overlay) return
+        if (!overlay || (event.button !== undefined && event.button !== 0)) return
         const point = pointOf(event)
         if (point === null) return
+        // The reveal layer has no text of its own to select; prevent the
+        // browser from turning the drag into a native text/image drag (the
+        // prohibited cursor) while boxes are being drawn.
+        if (typeof event.preventDefault === 'function') event.preventDefault()
         overlayStart.current = point
-        setMaskDraft({ x: point.x, y: point.y, w: 0, h: 0 })
+        const draft = { x: point.x, y: point.y, w: 0, h: 0 }
+        maskDraftRef.current = draft
+        setMaskDraft(draft)
       }
       const maskMove = event => {
         if (overlayStart.current === null) return
         const point = pointOf(event)
         if (point === null) return
         const start = overlayStart.current
-        setMaskDraft({
+        const draft = {
           x: Math.min(start.x, point.x),
           y: Math.min(start.y, point.y),
           w: Math.abs(point.x - start.x),
           h: Math.abs(point.y - start.y),
-        })
+        }
+        maskDraftRef.current = draft
+        setMaskDraft(draft)
       }
       const maskUp = () => {
         if (overlayStart.current === null) return
         overlayStart.current = null
-        setMaskDraft(draft => {
-          if (draft !== null && draft.w > 0.02 && draft.h > 0.02) savePageMasks([...masksRef.current, draft])
-          return null
-        })
+        const draft = maskDraftRef.current
+        maskDraftRef.current = null
+        setMaskDraft(null)
+        if (draft !== null && draft.w > 0.02 && draft.h > 0.02) savePageMasks([...masksRef.current, draft])
       }
       // Masks drawn by hand clip whatever sticks out of the box, which is how a
       // translated paragraph got cut in half. This builds the boxes from the
@@ -3180,6 +3199,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           onPointerDown: maskDown,
           onPointerMove: maskMove,
           onPointerUp: maskUp,
+          onPointerCancel: maskUp,
           onPointerLeave: maskUp,
         },
           overlayTextReady

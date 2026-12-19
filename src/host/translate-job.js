@@ -349,7 +349,19 @@ export async function startChapterJob(options) {
           await writeFile(join(options.cacheDir, name), chunks[index], 'utf8').catch(() => {})
         }
       }
-      const markdown = chunks.join('\n\n\\newpage\n\n')
+      let markdown = chunks.join('\n\n\\newpage\n\n')
+      // Mirror the box-view overlay's heading hierarchy (bold headings) in the
+      // reading PDF: the cached page markdown itself has no `#` marks. The
+      // helper only reads the block rows already written above; a page without
+      // them keeps its plain text.
+      if (typeof options.cacheDir === 'string' && options.cacheDir !== '' && typeof options.toolsDir === 'string') {
+        try {
+          const marked = await capture(join(options.toolsDir, 'translation_headings.py'), [options.cacheDir])
+          if (typeof marked === 'string' && marked.trim() !== '') markdown = marked
+        } catch {
+          markdown = chunks.join('\n\n\\newpage\n\n')
+        }
+      }
       savedMarkdown = markdown
       if (typeof options.overlayPath === 'string' && typeof options.toolsDir === 'string') {
         try {

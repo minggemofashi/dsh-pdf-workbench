@@ -30,6 +30,8 @@
 
 `_translated.pdf` 也可以从缓存的逐页译文重渲（`POST /pdfdesk/rebuild-translated`，v0.49.4）：打开双语/叠加时自动检查，缓存目录里的 `.render-version` 与插件版本、引擎和渲染修订号（`TRANSLATED_RENDER_REVISION`）一致就跳过；重排沿用翻译任务的原书字号类（`MATH_DESK_FONTSIZE`），因此改渲染器不用重新付费翻译。
 
+双语对照 / 覆盖翻译所用的 `_translated.pdf` 与叠加层共用 `tools/translation_headings.py` 的标题判定：重排前从 `page-NNN.blocks.json` 的块大小 / 编号 / 显式 `#` 生成带标题标记的稿子，标题按 `#`/`##`/`###` 加粗分级（整页回退、没有块缓存的页保持普通正文）。因此改标题判定或转换器后要把 `TRANSLATED_RENDER_REVISION` 加一，旧的 `.render-version` 会让该章首次打开自动重排一次。
+
 ### 2.3 叠加层排版规则（v0.49.3 起为实现口径）
 - 块顶部对齐到原 bbox 顶部，`x` 先做同排避让：与同一行的左邻块 x 重叠时右移；
 - **有空白就用**：`adjustbox` 的 `max totalheight` 取「本块顶部到下一块顶部」的余量，正文可借用段距，不会压到下一块；

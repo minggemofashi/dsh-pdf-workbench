@@ -442,3 +442,34 @@
   4. 新增测试在无 Python 的机器上只跑 9 条静态检查并 SKIP 执行项；Typst 不在时再 SKIP 编译项。本机 Python 3.10.8 与 Typst 0.15.1 下 22 条全过。
   5. 翻译慢/良品率还受模型与提示词影响，本轮未改提示词或模型调用量。仅本地提交，未 push/未升版/未发布。
 - 给 CHANGELOG 的草稿：修复了部分译本公式全部退回 LaTeX 原码、页数变多以及叠加层缺页的问题：这类译本现在会按公式正确排版、页数与原文一致，叠加译文逐块贴合原页；已缓存的译本第一次打开时会自动重排一次，不会重新请求翻译。
+
+
+## T-20261219-04 · 双语/覆盖翻译标题加粗（沿用框选视图标题层级）+ 框选翻译跨页/重复拖框加固
+
+- 状态：**已完成并本地提交（待用户验收）**；未 push、未升版、未发布。
+- 用户可感知：
+  - **双语对照和覆盖翻译**所用的 `_translated.pdf` 现在与框选翻译共用同一套标题判定：标题块按层级用加粗的 `#` / `##` / `###` 排版。Serre c09 实测：`第9章`、`阿廷定理` 为一级标题，`9.1 环 R(G)`、`9.2 Artin 定理的陈述`、`9.3 第一个证明`、`9.4 (i)⇒(ii) 的第二种证明` 为二级标题，`对 (i)⇒(ii) 证明的应用` 为三级标题（1.28em / 1.14em / 1.04em，粗体）。重排后仍为 6 页、warn 0。其它已翻译章节在 Host 重载 r3 代码后首次打开双语/覆盖会自动重排一次（只读逐页缓存，零模型调用）。
+  - **框选翻译（主阅读器）**：针对反馈「换页后拖拽出现禁止标识、一页里只能拖一个框」做了加固——拖框草稿改由 ref 与 state 同步持有，`pointerup` 在 `setMaskDraft` 的 updater **之外**读取草稿并提交 masks（旧的 `savePageMasks(...)` 写在 state updater 里，属于渲染阶段副作用，会和 `masksRef` 快照竞态）；`pointerdown` 只接受主键并调用 `preventDefault()`，避免拖拽被浏览器接管成原生文字/图片拖选（禁止光标）；`pointercancel` 也走收尾；换页/换章节丢弃未完成草稿。**但该症状没能在本地真实 `ReaderView` 无头夹具中复现**（真实 c09 原 PDF/叠加 PDF/布局、位图路径与文本层路径都试过，单页可连续拖多框、翻页后第一页与第二页均可拖多框，11 条相关检查全过），所以这部分是根因加固/假设，**仍需用户在真实 DSH 窗口复核**；若仍出现，需要用户截图并留意控制台报错。
+- 入口：
+  - 新增 `tools/translation_headings.py`：把 `md2overlay_typst.py` 里原有的 `heading_of` / `numbered_level` / `running_head` 及标题阈值常量原样迁出（单一判定来源）；新增 `mark_translated_blocks(blocks)`（把缓存块 md 拼成页面文案，并按块的大小/编号/显式 `#` 加标题标记）、`marked_block_md`、`cache_markdown(cache_dir)` 及 CLI `python translation_headings.py <cache-dir>`。
+  - `tools/md2overlay_typst.py` 改为 `from translation_headings import (...)`，删掉本地重复定义；渲染结果与 r2 产物一致（真实 c09 叠加重排到 scratch → 6 页，SHA-256 `19DF297FE780D7442E09501DA01C4618815B8176785A39DF465E1F941276A99F`，与当前实际 `_overlay.pdf` 相同）。
+  - `src/host/routes/translation.js`：`TRANSLATED_RENDER_REVISION = 'r3'`；`rebuild-translated` 先尝试 `toolOutput(translation_headings.py, [cacheDir])` 生成带标题标记的 draft，失败或无块缓存则回落原 plain chunks。
+  - `src/host/translate-job.js`：翻译任务首次渲染 reading PDF 前同样调用 `capture(translation_headings.py, [cacheDir])` 生成 `markdown`。
+  - `src/client/features/reader/reader.js`：新增 `maskDraftRef`；`maskDown`/`maskMove` 同步更新 ref 与 state；`maskUp` 在 ref 上读草稿、先 `setMaskDraft(null)` 再 `savePageMasks([...masksRef.current, draft])`；`masksLayer` 增 `onPointerCancel: maskUp`；新增 `useEffect` 在 `[reader.page, reader.bookId, reader.code]` 变化时清空 `overlayStart`/`maskDraftRef`/`maskDraft`。
+  - 测试：新增 `test/translation-headings.test.mjs`（14 checks：静态接线 + Python 真实判定/CLI）、新增 `test/mask-draft.test.mjs`（8 checks 静态守卫）；`test/latex-to-typst.test.mjs` 的渲染修订断言由固定 r2 放宽为 r2+（22 checks 仍全过）。
+  - 验证产物：书库 `_产出` 的 `..._c09_..._translated.pdf` 已按带标题稿重排为 6 页（260,974 bytes，SHA-256 `97227BC2121A43F6A0FC198E7E3E6FE8C639278E9983AD7D4957FAE4DC8B7751`，warn 0 字节）；`..._overlay.pdf` 6 页 483,364 bytes。当前缓存 `.render-version` 为 `2.1.0-typst-r2`（未手动改成 r3）：仍在跑的 r2 Host 会跳过、保留这份带标题的译文；Host 重载 r3 后首次打开会自动重排一次并写 `r3` 标记。
+  - 构建：`node scripts/build-client.mjs --out client.js` → `client.js` 3,169,633 bytes / 3,095.3 KB，SHA-256 `F8203EFB9BD91DA5C3D6C285AB67AC9DEF5D60A23E874E186E207DA95C07E5A8`；`node scripts/build-host-ui.mjs` 成功（host-ui.cjs 151713 / host-ui.css 18804，无 diff）。
+- 契约：无新路由、locale 键、存储键、schema、`package.json` 改动；`.render-version` 修订号 r2→r3（cache-only）；新增 Host 工具脚本 `tools/translation_headings.py`（内部 Python 模块，不改 package exports）；`src/client/features/reader/reader.js` 行为加固。arch snapshot 不变：`routes=146/source=modules/prefix=3/zh=en=1823/localStorage=53/endpoints=124`。
+- 验证：
+  - `node test/translation-headings.test.mjs` → exit 0，**14 checks**（含 Python 真跑：`第9章`→`#`、`9.1 环 $R(G)$`→`##`、大小更大的短行→`###`、正文/带句号短行不变、已显式 `#` 原样保留、cache 仅对块缓存页加标记、CLI exit 0）。
+  - `node test/mask-draft.test.mjs` → exit 0，**8 checks**（ref 草稿、主键+preventDefault、maskUp 不在 updater 内保存、pointercancel、翻页清理）。
+  - `node test/latex-to-typst.test.mjs` → exit 0，22 checks；全仓 `test/*.test.mjs` → **221/221 文件 exit 0**；`check-routes`、`arch-snapshot`、`check-keys`、`check-deps`、`node --check client.js`/reader.js/translation.js/translate-job.js、`python -m py_compile` 两工具均 exit 0。
+  - 真实 c09 标题稿（`translation_headings.py <cache>` → md2typst 9pt）：6 页，warn 0；转图人工看 headed p1/p6：第9章/阿廷定理/9.1 明显加粗分级，p6 `对 (i)⇒(ii) 证明的应用` 三级加粗，正文不加粗、排版不溢出。
+  - 无头 Chrome 真实 `ReaderView` 夹具（`.dsh-scratch/mask-bug/`，真实 c09 PDF/overlay + 实际 layout/块数据、mock Host JSON）：主机/翻译下拉/轨道工具真实 DOM，CDP 真实鼠标拖拽；改动前后 p1 连续拖出 2 个框、点真实“下一页”后 p2 连续拖出 2 个框；位图路径与（夹具里人为带 md 的）文本层路径都通过。**这是复现尝试而非 bug 复现**：原报的“换页后不能拖/一页一个框”未在该夹具出现。
+  - 临时路由集成 `.dsh-scratch/typst-fix-serre/rebuild-route-test.mjs` 更新 r3 后 **9/9** 通过（r2 旧标记不跳过→重排→写 r3→二次 skipped，字号 10pt、warn 空）；`translate-job-typst-test.mjs` exit 0（TRANSLATE JOB OK）。
+- 风险／未覆盖：
+  1. **框选翻译的拖拽症状未稳定复现**：上述加固修正了代码层真实存在的渲染阶段副作用与原生拖拽风险，但不能证明就是用户环境的根因；需用户在真实 DSH 窗口刷新/重载后复测。若仍失败，请提供触发的章节/页、是否主栏或右栏预览、操作系统输入设备（鼠标/触控笔）及控制台报错。
+  2. 标题加粗依赖 `page-NNN.blocks.json`；整页回退（没有块缓存）的页保持纯正文排版。标题判定沿用 overlay 的启发式，因此 `9.4：…`（全角冒号）或 `习题` 等与原框选视图一样不会被判成标题——两视图现在一致，但启发式本身仍可能漏判/误判。
+  3. 真实 DSH 窗口未手测；r3 是缓存修订号，旧章节首次打开可能会重排一次（不调模型，拉丁/西里尔等非中文标题判定不受影响）。
+  4. 只对 Serre c09 做了真实产物转图人工查看；其他章节未逐个验证。仅本地提交，未 push/未升版/未发布。
+- 给 CHANGELOG 的草稿：双语对照和覆盖翻译里的章节标题现在会像框选翻译一样加粗分级，长文章的结构一眼能看出来；框选翻译的拖框也做了加固，避免浏览器把拖拽当成原生拖选，并让翻页/拖动后的每一页都能连续拖出多个取词框。
