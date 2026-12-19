@@ -2160,3 +2160,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/client/features/settings/ink-style.js`（单一 `InkStyle` 记录 + `noteStyle` 嵌套合并/归一化/订阅 + 旧键只读迁移）；`reader/reader.js`、`reader/side.js`、`ink/state.js`、`blanks/blanks.js` 全部改为消费同一 hook；`settings/highlight.js` 代理兼容；重写 `test/ink-style.test.mjs` 56 checks、`test/note-size-memory.test.mjs` 20 checks。
 - 验证：真实 `ReaderView` 工具栏 UI 改样式→刷新→控件仍保持（27/27 PASS）；多面板真实 hook + `useInkEditorState`（6/6 PASS）；全仓 **222/222 文件 exit 0**；`client-build` 16、`events` 23、`arch-snapshot` 零 diff、`check-routes`、`client-modules` 9、`hook-bindings` 33、`build-host-ui` 无 diff、`node --check` 全过；`client.js` 3,172,923 bytes，SHA-256 `C7D0AD4BE5A466797FC86D700FA17007CBAEE961429D2C0FDF46082C69B078C8`。连续模式/选字回归夹具 4 PASS。
 - 未覆盖：真实 DSH 桌面窗口需刷新/重启后手测；已绘制对象逐对象填充/线型/opacity 不改为全局默认；旧单用途键保留作迁移，回滚旧 build 再写会丢新字段。
+
+## T-20261219-A · 章级课本习题索引数据层（A 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-A；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：暂无 UI 变化；打开笔记时后台静默建立/刷新 `<library>/.pdfdesk/exercises/<book>/<code>/index.json`（仅 `dsh-math-figure` 附加插件启用时），按地址归并旧答案（c02 3 条、c18 13 条），题干只取章节源数据。
+- 入口：`src/host/routes/notes.js`（note-html 成功响应后 `quizService.schedule`）、`src/host/exercise-quiz.js`、`src/host/exercise-legacy.js`、`src/host/exercise-quiz-service.js`、`extensions.js`（`has`）、`book-rename.js`/`book-ids.js`（`.pdfdesk/exercises` 随书改名）。
+- 验证：`node test/exercise-quiz.test.mjs`(97)、`node test/exercise-quiz-route.test.mjs`(24)、`note-html`(125)、`routes-notes`(152)、`arch-snapshot`/`check-routes` 均 exit 0；真实 c02/c18 只读核对见 next.md。
+- 未覆盖：章级 HTML/入口（B 片）、写回与问 AI（B2/E/F）；真机 add-on 启停待 B/E 一并验证。

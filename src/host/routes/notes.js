@@ -16,11 +16,13 @@ import { join } from 'node:path'
 import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolveNoteAddress } from '../answer-card.js'
 import { parseScaffold, scaffoldNameOf, SCAFFOLD_FORMAT, SCAFFOLD_MODES } from '../artifact-scaffold.js'
 import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
-import { chapterArtifactDir, listArtifacts, resolveChapter } from '../artifacts.js'
+import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { catalogNameOf, mergeCatalog, readCatalog } from '../exercise-catalog.js'
-import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseHeadingCount, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, inferredExerciseAnchors, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
+import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
+import { exerciseProductsOf } from '../exercise-legacy.js'
+import { createExerciseQuizService } from '../exercise-quiz-service.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, deleteReflection, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, saveReflection, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
@@ -128,110 +130,6 @@ function sendNoteHtml(response, body) {
     'content-security-policy': NOTE_PREVIEW_CSP,
   })
   response.end(body)
-}
-
-/**
- * The produced files that may stand for an exercise product: the HTML page the
- * pane opens, or the Markdown it was built from (the sidecar sits beside that
- * one). Any other format names no page to open.
- */
-const EXERCISE_PRODUCT = /\.(?:html|md|markdown)$/iu
-
-/** The schema marker of `<stem>.addresses.json`; any other number is not ours. */
-const ADDRESSES_FORMAT = 1
-
-/**
- * The addresses one exercise product covers, from its `.addresses.json` sidecar.
- *
- * A missing, damaged, foreign or hand-edited sidecar reads as no addresses
- * instead of an error: the note page degrades to the pre-grouping projection.
- * The sidecar belongs to one chapter and one product (the writer stamps both),
- * so a file copied from another chapter is refused as a whole. With no
- * sidecar the caller falls back to the stem's 习题 label and the chapter source
- * (T-132, `inferredExerciseAnchors`), never to a guessed address.
- * @param {string} dir - the chapter's artifact directory.
- * @param {string} stem - the product's file name without its extension.
- * @param {{ book: { id: string }, chapter: { code: string } }} match - the requested chapter.
- * @returns {Promise<string[]>} the P4 addresses, in file order, without duplicates.
- */
-async function exerciseAddressesOf(dir, stem, match) {
-  if (typeof dir !== 'string' || dir === '') return []
-  const text = await readFile(join(dir, `${stem}.addresses.json`), 'utf8').catch(() => null)
-  if (typeof text !== 'string') return []
-  let parsed
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return []
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return []
-  if (parsed.format !== ADDRESSES_FORMAT) return []
-  if (parsed.book !== match.book.id || parsed.code !== match.chapter.code) return []
-  if (!Array.isArray(parsed.items)) return []
-  const addresses = []
-  const seen = new Set()
-  for (const item of parsed.items) {
-    if (item === null || typeof item !== 'object') continue
-    const address = typeof item.address === 'string' ? item.address.trim() : ''
-    if (!isNoteAddress(address) || seen.has(address)) continue
-    seen.add(address)
-    addresses.push(address)
-  }
-  return addresses
-}
-
-/**
- * The chapter's produced exercise pages, for the note page's one link row.
- *
- * Both note routes discover the products the same way: list the chapter's
- * produced files, keep the pages whose name carries a 习题 number, and read the
- * sidecar beside each one. A page that names a 习题 group but has no sidecar
- * (a model wrote it directly with `article_pdf`, T-132) is still discovered
- * when its `##` count equals the group's problem count — the same inference
- * the renderer uses. A library without an `artifactDir` (a test harness, an
- * old entry) or an unreadable directory answers `[]`.
- * @param {object | null} library - the active library.
- * @param {{ book: object, chapter: object }} match - the requested chapter.
- * @returns {Promise<Array<{ stem: string, label: string, addresses: string[] }>>} the products.
- */
-async function exerciseProductsOf(library, match) {
-  if (library === null || typeof library !== 'object') return []
-  if (typeof library.artifactDir !== 'string' || library.artifactDir === '') return []
-  let listing
-  try {
-    listing = await listArtifacts(library, match.book, match.chapter)
-  } catch {
-    return []
-  }
-  const seen = new Set()
-  const exercises = []
-  let sourceRecord = null
-  let sourceRead = false
-  for (const artifact of listing.artifacts) {
-    const name = artifact !== null && typeof artifact === 'object' && typeof artifact.name === 'string'
-      ? artifact.name
-      : ''
-    if (!EXERCISE_PRODUCT.test(name)) continue
-    const stem = name.replace(/\.[^.]+$/u, '')
-    if (stem === '' || seen.has(stem)) continue
-    seen.add(stem)
-    const label = exerciseLabelFromStem(stem)
-    if (label === '') continue
-    let addresses = await exerciseAddressesOf(listing.dir, stem, match)
-    if (addresses.length === 0) {
-      const markdown = (await readFile(join(listing.dir, `${stem}.md`), 'utf8').catch(() => null))
-        ?? (await readFile(join(listing.dir, `${stem}.markdown`), 'utf8').catch(() => null))
-      if (typeof markdown !== 'string') continue
-      if (!sourceRead) {
-        sourceRecord = await readSource(library, match.book.id, match.chapter.code).catch(() => null)
-        sourceRead = true
-      }
-      addresses = inferredExerciseAnchors(sourceRecord, stem, exerciseHeadingCount(markdown)).map(item => item.address)
-    }
-    if (addresses.length === 0) continue
-    exercises.push({ stem, label, addresses })
-  }
-  return exercises
 }
 
 /**
@@ -455,6 +353,48 @@ export function createNoteRoutes(context) {
       return Array.isArray(list) ? list : []
     } catch {
       return []
+    }
+  }
+
+  /**
+   * Whether an optional companion with this extension id is live in the Host.
+   *
+   * The registry only holds a companion whose bundle is enabled and whose
+   * `apply` ran, so this is the Host-side `math-figure` gate (the client uses
+   * `figureAddonAvailable` on the same condition). A registry without `has`
+   * reads as off: an old harness keeps its previous behaviour.
+   * @param {string} id - extension id (`math-figure`).
+   * @returns {boolean} true only when the companion is registered now.
+   */
+  function extensionActive(id) {
+    const registry = options !== null && options !== undefined ? options.extensions : null
+    if (registry === null || registry === undefined || typeof registry.has !== 'function') return false
+    try {
+      return registry.has(id) === true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * The background writer of the chapter exercise index (片 A, 2026-12-19).
+   *
+   * One per route table unless a test injects `options.exerciseQuiz`. The note
+   * page never awaits it: `schedule` queues the refresh and the response has
+   * already been sent; every failure is only a warning.
+   */
+  const quizService = options !== null && options !== undefined
+    && options.exerciseQuiz !== null && typeof options.exerciseQuiz === 'object'
+    && typeof options.exerciseQuiz.schedule === 'function'
+    ? options.exerciseQuiz
+    : createExerciseQuizService()
+
+  /** Log one background warning without letting a broken logger reach a request. */
+  function warnBackground(message) {
+    try {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn(message)
+    } catch {
+      // ignore
     }
   }
 
@@ -1763,6 +1703,33 @@ export function createNoteRoutes(context) {
             return
           }
           sendNoteHtml(response, bytes)
+          // 2026-12-19 (片 A): warm the chapter exercise index for the new
+          // three-level exercise bank, in the background. Gated on the same
+          // `math-figure` add-on the client uses — off means no folder and no
+          // write. Never awaited: a slow or failing refresh must not affect this
+          // response, the notebook or the source; it only writes
+          // `.pdfdesk/exercises/<book>/<code>/index.json`.
+          if (extensionActive('math-figure')) {
+            try {
+              const pending = quizService.schedule({
+                library,
+                book: match.book.id,
+                code: match.chapter.code,
+                source,
+                chosen: prepared !== null && prepared !== undefined && prepared.ok === true
+                  ? (prepared.chosen ?? null)
+                  : null,
+                products: exercises,
+              })
+              if (pending !== null && typeof pending === 'object' && typeof pending.catch === 'function') {
+                pending.catch(error => {
+                  warnBackground(`[pdfdesk:exercise-quiz] background refresh failed: ${String(error && error.message ? error.message : error)}`)
+                })
+              }
+            } catch (error) {
+              warnBackground(`[pdfdesk:exercise-quiz] background refresh failed: ${String(error && error.message ? error.message : error)}`)
+            }
+          }
         } catch (error) {
           fail(response, 500, 'note-html-failed', String(error && error.message ? error.message : error))
         }
