@@ -39,13 +39,16 @@ for (let g = 0; g < counts.length; g += 1) {
     addresses.push(address)
     questions.push({
       address, sectionId: `s-${g + 1}`, position: i, number: String(i + 1),
-      page: g + 2, statement: `UNIQUE_STATEMENT_${g + 1}_${i + 1} 证明 $x^2\\ge 0$。`,
+      page: g + 2,
+      statement: g === 0 && i === 1
+        ? `UNIQUE_STATEMENT_1_2 第一段证明 $x^2\\ge 0$。\na) 第一小问。\nb) 第二小问。`
+        : `UNIQUE_STATEMENT_${g + 1}_${i + 1} 证明 $x^2\\ge 0$。`,
     })
   }
   groups.push({ sectionId: `s-${g + 1}`, label: `习题${'一二三四五六七'[g]}`, order: g, number: String(g + 1), title: titles[g], addresses })
 }
 answers['q-1-1'] = { body: 'CANONICAL_FIRST_ANSWER 由定义可得 $a+b=b+a$。', origin: 'canonical' }
-answers['q-1-2'] = { body: '::: prf\nSECOND_ANSWER\n:::', origin: 'canonical' }
+answers['q-1-2'] = { body: '::: prf\nSECOND_ANSWER_FIRST 第一段。\nSECOND_ANSWER_SECOND 第二段。\n:::', origin: 'canonical' }
 meta['q-1-1'] = { shortTitle: '傅里叶系数', stars: 4, tags: ['Fourier', '系数'], summary: 'META_SUMMARY_FIRST' }
 scaffolds['q-1-1'] = { same: { steps: [{ title: '第一步', statement: 'SAME_STATEMENT', proof: 'SAME_PROOF' }] } }
 const index = {
@@ -103,9 +106,18 @@ ok('the overview page locks the desktop viewport and disables overscroll wheel c
   html.includes('overscroll-behavior-y: none') && html.includes('@media (min-width: 861px) and (min-height: 720px)')
   && html.includes('body.pdfdesk-textbook-body { height: 100%; min-height: 0; overflow: hidden;')
   && html.includes('.pdfdesk-textbook .cx-home { height: 100%; min-height: 0; overflow: hidden; }'))
-ok('the only new home script is the tiny pager: it does not navigate through retired views or post bank-view messages',
-  html.includes('data-cx-current-page') && !html.includes('goSection(') && !html.includes('pdfdesk:bank-view')
+ok('the home script remembers its galaxy page and section target through the existing bank-view/restore messages, never through retired views',
+  html.includes('data-cx-current-page') && !html.includes('goSection(')
+  && html.includes("type: 'pdfdesk:bank-view'") && html.includes("'pdfdesk:restore-bank-view'")
+  && html.includes("view: { view: 'home', galaxy: page }")
+  && html.includes("view: { view: 'section', sectionId: sid }")
+  && html.includes("typeof view.sectionId === 'string'")
+  && html.includes("window.location.replace(link.getAttribute('href'))")
   && html.includes('target.closest(\'[data-cx-page-next]\')'))
+ok('⊛ is kept above both the full-page layer and the large title line box, with pointer hit-testing fixed in CSS',
+  html.includes('.cx-page { pointer-events: none; }') && html.includes('.cx-page .cx-galaxy { pointer-events: auto; }')
+  && html.includes('.cx-shortcuts { position: relative; z-index: 4; }')
+  && html.includes('.cx-shortcut { position: relative; z-index: 5; }'))
 ok('print rules keep all chapter overview chrome out of any print job',
   html.includes('.pdfdesk-textbook .cx-home { display: none !important; }'))
 
@@ -142,11 +154,25 @@ ok('generated old-bank section pages carry canonical solve scope so 生成解答
   && bankData?.canonicalExercises === 'q-1-1,q-1-2,q-1-3,q-1-4,q-1-5'
   && section.includes('payload.exercises = String(data.canonicalExercises')
   && section.includes('payload.group = String(data.groupLabel'))
+ok('generated sections also report canonicalSectionId/address and restore their old homepage without changing plain old products',
+  bankData?.canonicalSectionId === 's-1'
+  && section.includes("var canonicalSection = data.canonicalSolve === true ? String(data.canonicalSectionId || '') : ''")
+  && section.includes("return { view: 'section', sectionId: canonicalSection, galaxy: state.galaxy }")
+  && section.includes('payload.sectionId = canonicalSection')
+  && section.includes("if (view.view === 'home' || view.view === 'section')")
+  && section.includes("if (typeof view.address === 'string' && view.address !== '')")
+  && section.includes("if (data.canonicalSolve === true && action === 'exercise-solve')"))
+ok('single-newline multi-part statements and answers are kept as separate prose paragraphs while math structure survives',
+  section.includes('UNIQUE_STATEMENT_1_2') && /<\/p>\s*<p>a\) 第一小问/u.test(section)
+  && /<\/p>\s*<p>b\) 第二小问/u.test(section)
+  && /<p>SECOND_ANSWER_FIRST/u.test(section)
+  && /<\/p>\s*<p>SECOND_ANSWER_SECOND/u.test(section),
+  { a: /<\/p>\s*<p>a\) 第一小问/u.test(section), b: /<\/p>\s*<p>b\) 第二小问/u.test(section), ans1: /<p>SECOND_ANSWER_FIRST/u.test(section), ans2: /<\/p>\s*<p>SECOND_ANSWER_SECOND/u.test(section) })
 const plainOld = await renderExerciseBankHtml('## 第 1 题\n\n正文。\n', { ...options, headingAnchors: [{ headingIndex: 0, address: 'x' }] })
-ok('generated section pages add a return link to 章节习题 while regular old products remain unchanged by default',
-  section.includes('class="bank-atlas-back"') && section.includes('href="?book=book1&amp;code=c01"')
+ok('generated section pages add a return link to 章节习题 with explicit reset while regular old products remain unchanged by default',
+  section.includes('class="bank-atlas-back"') && section.includes('href="?book=book1&amp;code=c01&amp;reset=1"')
   && section.includes('title="返回章节习题总览"') && plainOld !== '' && !plainOld.includes('class="bank-atlas-back"'),
-  { generated: section.includes('class="bank-atlas-back"'), href: section.includes('href="?book=book1&amp;code=c01"'), plainLength: plainOld.length, plainHasBack: plainOld.includes('class="bank-atlas-back"') })
+  { generated: section.includes('class="bank-atlas-back"'), href: section.includes('href="?book=book1&amp;code=c01&amp;reset=1"'), plainLength: plainOld.length, plainHasBack: plainOld.includes('class="bank-atlas-back"') })
 ok('the old-bank section pages are deterministic and unknown section ids fail explicitly',
   section === await renderChapterSectionHtml(index, 's-1', options)
   && await renderChapterSectionHtml(index, 'missing', options).then(() => false, error => /unknown exercise section/u.test(error.message)))

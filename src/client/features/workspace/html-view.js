@@ -72,7 +72,14 @@ function normalizeBankView(raw) {
   // level by sectionId; the old question view keeps its exact key set.
   if (value.view === 'section') {
     const bankSectionId = bankIdOf(value.sectionId)
-    return bankSectionId === '' ? null : { view: 'section', sectionId: bankSectionId }
+    if (bankSectionId === '') return null
+    const galaxy = Number(value.galaxy)
+    const clean = { view: 'section', sectionId: bankSectionId }
+    // The generated old-bank section page has its own planet pages too. Keep
+    // its bounded galaxy slot only when one was reported; the original B
+    // section message (no galaxy) keeps its exact old shape.
+    if (Number.isInteger(galaxy) && galaxy >= 0 && galaxy <= 100000) clean.galaxy = galaxy
+    return clean
   }
   if (value.view !== 'question') return null
   const index = Number(value.index)

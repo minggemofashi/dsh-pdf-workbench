@@ -193,6 +193,74 @@ function sectionFileName(ordinal) {
   return `section-${pad2(ordinal + 1)}.html`
 }
 
+/**
+ * Keep the book's own line-separated exercise structure readable. The source
+ * format uses one newline both for a new sub-question (`a)`, `b)`, …) and for
+ * a new prose/math block; CommonMark otherwise joins those lines with spaces.
+ * Only this generated old-bank Markdown is normalized: blank line between
+ * adjacent prose/math lines, while fenced code, display-math blocks, table
+ * rows and list items keep their structural newlines untouched.
+ * @param {unknown} raw - one canonical statement or cleaned answer body.
+ * @returns {string} Markdown with paragraph separation.
+ */
+function paragraphizedExerciseMarkdown(raw) {
+  const source = typeof raw === 'string' ? raw.replace(/\r\n?/gu, '\n') : ''
+  if (!source.includes('\n')) return source
+  const lines = source.split('\n')
+  const out = []
+  let fence = ''
+  let closeMath = ''
+  const isTableRow = line => /^\s*\|.*\|\s*$/u.test(line)
+  const isListLine = line => /^\s*(?:[-+*]|\d+[.)])\s+/u.test(line)
+  const openingFence = line => {
+    const found = /^\s*(```+|~~~+)/u.exec(line)
+    return found === null ? '' : found[1].slice(0, 3)
+  }
+  const displayDelimiter = line => {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('$$')) {
+      const rest = trimmed.slice(2)
+      return rest.includes('$$') ? '' : '$$'
+    }
+    if (trimmed.startsWith('\\[')) return trimmed.includes('\\]') ? '' : '\\]'
+    return ''
+  }
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    const trimmed = line.trim()
+    if (fence !== '') {
+      out.push(line)
+      if (trimmed.startsWith(fence)) fence = ''
+      continue
+    }
+    if (closeMath !== '') {
+      out.push(line)
+      if (trimmed.includes(closeMath)) closeMath = ''
+      continue
+    }
+    const fenceStart = openingFence(line)
+    if (fenceStart !== '') {
+      if (out.length > 0 && out[out.length - 1].trim() !== '') out.push('')
+      out.push(line)
+      fence = fenceStart
+      continue
+    }
+    const mathStart = displayDelimiter(line)
+    if (mathStart !== '') {
+      if (out.length > 0 && out[out.length - 1].trim() !== '') out.push('')
+      out.push(line)
+      closeMath = mathStart
+      continue
+    }
+    const previous = index > 0 ? lines[index - 1] : ''
+    const bothTableRows = isTableRow(previous) && isTableRow(line)
+    const bothListItems = isListLine(previous) && isListLine(line)
+    if (trimmed !== '' && previous.trim() !== '' && !bothTableRows && !bothListItems) out.push('')
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
 /** File name + identity of every generated old-bank section page. */
 export function chapterExerciseSectionsOf(index) {
   return chapterHomeModel(index).groups.map((group, ordinal) => ({
@@ -320,14 +388,14 @@ export async function renderChapterSectionHtml(index, sectionId, options = {}) {
   const scaffoldMap = isRecord(record.scaffolds) ? record.scaffolds : {}
   const problems = group.questions.map(question => ({
     address: question.address, number: question.number, page: question.page,
-    title: '', statement: question.statement,
+    title: '', statement: paragraphizedExerciseMarkdown(question.statement),
   }))
   const solutions = new Map()
   for (const question of group.questions) {
     const raw = answers[question.address]
     if (!isRecord(raw)) continue
     const body = answerBodyOf(raw.body, raw.origin)
-    if (body !== '') solutions.set(question.address, body)
+    if (body !== '') solutions.set(question.address, paragraphizedExerciseMarkdown(body))
   }
   const markdown = buildExerciseMarkdown({ problems }, solutions)
   const headingAnchors = problems.map((problem, headingIndex) => ({ headingIndex, address: problem.address }))
@@ -371,8 +439,9 @@ export async function renderChapterSectionHtml(index, sectionId, options = {}) {
     chapterCode: code,
     groupLabel: group.label,
     canonicalSolve: true,
-    backHref: `?${homeQuery.join('&')}`,
+    backHref: `?${homeQuery.join('&')}&reset=1`,
     backLabel: CHAPTER_EXERCISES_TITLE,
+    canonicalSectionId: group.sectionId,
     theme,
   })
 }

@@ -10,11 +10,12 @@
  *     has (`exerciseProductsOf`: a stem carrying a 习题 label, addresses from
  *     `.addresses.json` or the count-guarded source fallback);
  *   - reads answers from `<stem>.solutions.json` first, and adopts a `::: prf`
- *     body from the Markdown only when a current `.addresses.json` anchors it.
- *     A Markdown *without* usable anchors is never paired by its 习题 label —
- *     c02's 「习题一」 draft names a group the current source derives as
- *     「习题二」, and binding by label would attach its answers to the wrong
- *     problems;
+ *     body from the Markdown when a current `.addresses.json` anchors it, or
+ *     when there is no address sidecar at all and the stem's 习题 label plus
+ *     the exact `##` count map it to one current source group. A present but
+ *     stale/unusable sidecar is never overridden by that inference, and a
+ *     label/count mismatch is still refused (preserving c02's 「习题一」 draft
+ *     safety rule);
  *   - keeps catalog metadata and scaffold steps keyed by the address they belong
  *     to (`headingIndex → address` through the same anchors the renderer uses);
  *   - reports everything it could not place in `unmapped` instead of dropping it
@@ -254,6 +255,8 @@ export async function readLegacyExerciseProducts(input = {}) {
   for (const stem of candidates) {
     const label = exerciseLabelFromStem(stem)
     const markdown = await readMarkdownProduct(dir, stem)
+    const addressSidecar = await readFile(join(dir, `${stem}.addresses.json`), 'utf8').catch(() => null)
+    const addressSidecarAbsent = addressSidecar === null
     let addresses = knownAddresses.get(stem)
     if (addresses === undefined) {
       addresses = await exerciseAddressesOf(dir, stem, expectedMatch)
@@ -266,9 +269,20 @@ export async function readLegacyExerciseProducts(input = {}) {
     const expectedMarkdown = markdown === null
       ? null
       : { book, code, source: { size: markdown.info.size, mtimeMs: markdown.info.mtimeMs } }
-    const anchors = expectedMarkdown === null || markdown === null
+    let anchors = expectedMarkdown === null || markdown === null
       ? []
       : await readHeadingAnchors(join(dir, addressesNameOf(markdown.name)), expectedMarkdown)
+    // 2026-12-19 migration compatibility: old model-written exercise pages can
+    // have real `::: prf` answers but no addresses.json. When that sidecar is
+    // entirely absent, reuse the same count-guarded stem→group inference the
+    // renderer already uses for addresses. The inferred list must equal the
+    // canonical addresses exactly. Never replace a present-but-stale sidecar.
+    if (anchors.length === 0 && addressSidecarAbsent && markdown !== null && addresses.length > 0) {
+      const inferred = inferredExerciseAnchors(await sourceOf(), stem, exerciseHeadingCount(markdown.text))
+      if (inferred.length === addresses.length && inferred.every((item, index) => item.address === addresses[index])) {
+        anchors = inferred
+      }
+    }
 
     const answers = new Map()
     for (const item of await readSolutions(join(dir, `${stem}.solutions.json`), expected)) {
@@ -284,8 +298,8 @@ export async function readLegacyExerciseProducts(input = {}) {
 
     const unmapped = []
     if (markdown !== null && anchors.length === 0 && /^\s*:::\s*prf\s*$/mu.test(markdown.text)) {
-      // A proof box without a current address map is exactly what must not be
-      // attached by 习题 label: report it and move on.
+      // A proof box without a trusted current map (stale sidecar or a label /
+      // count that does not match one group) is never attached by guesswork.
       unmapped.push('prf:no-anchors')
     }
 

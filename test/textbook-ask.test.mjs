@@ -171,6 +171,15 @@ ok('the legacy bank raw message passes once ArtifactHtmlStage tags its bookId/co
   && legacyTagged.prompt === askPrompt && legacyTagged.label === '问 AI 这道题'
   && legacyTagged.text === '' && legacyTagged.source === '' && legacyTagged.ref === null
   && !('bookId' in legacyTagged) && !('code' in legacyTagged), legacyTagged)
+const legacyBare = readActMessage(actEvent(askFrame, {
+  type: BRIDGE_ACT_TYPE, action: 'ask-ai', address: 'thm-exr-1',
+  label: '问 AI 这道题', prompt: askPrompt,
+}), askFrame)
+ok('the actual legacy bank raw message (no bookId/code at all) is accepted from its registered frame and inherits its chapter identity',
+  legacyBare !== null && legacyBare.action === 'ask-ai' && legacyBare.address === 'thm-exr-1'
+  && legacyBare.prompt === askPrompt && legacyBare.label === '问 AI 这道题'
+  && legacyBare.source === '' && legacyBare.ref === null && !('bookId' in legacyBare) && !('code' in legacyBare),
+  legacyBare)
 ok('ask-ai is neither a bridge chat-list action nor a pane action',
   isBridgePaneAct('ask-ai') === false && BRIDGE_ACT_ACTIONS.includes('ask-ai') === false
   && isBridgeExtensionAct('ask-ai') === false)
@@ -205,9 +214,15 @@ const askWith = patch => readActMessage(actEvent(askFrame, { ...rawAsk, ...patch
 ok('an ask-ai act with a malformed or missing address is refused',
   ['', 'bad address', 'thm exr 1', 'x'.repeat(201), 7, null]
     .every(address => askWith({ address }) === null))
-ok('an ask-ai act without bookId or code is refused',
-  [undefined, '', '   ', 7, null].every(bookId => askWith({ bookId }) === null)
-  && [undefined, '', '   ', 7, null].every(code => askWith({ code }) === null))
+ok('a registered frame may omit bookId/code (legacy raw), but an explicit malformed id is still refused',
+  [undefined, '', null].every(bookId => askWith({ bookId }) !== null)
+  && [undefined, '', null].every(code => askWith({ code }) !== null)
+  && ['   ', 7, {}, [], 'x'.repeat(BRIDGE_ACT_ASK_ID_MAX + 1)].every(bookId => askWith({ bookId }) === null)
+  && ['   ', 7, {}, [], 'c'.repeat(BRIDGE_ACT_ASK_ID_MAX + 1)].every(code => askWith({ code }) === null))
+ok('an unregistered frame can never borrow ask-ai chapter identity when the raw message omits it',
+  readActMessage(actEvent(fakeFrame(), {
+    type: BRIDGE_ACT_TYPE, action: 'ask-ai', address: 'thm-exr-1', label: '问 AI 这道题', prompt: askPrompt,
+  }), undefined) === null)
 ok('an ask-ai act with a missing, non-string or blank prompt is refused',
   [undefined, '', '  \n\t ', 7, null, {}, []].every(prompt => askWith({ prompt }) === null))
 ok('an ask-ai act with too long a bookId/code is refused',

@@ -12,6 +12,12 @@ html { overscroll-behavior-y: none; }
 .pdfdesk-textbook a.cx-shortcut { color: inherit; text-decoration: none; }
 .pdfdesk-textbook a.cx-galaxy:focus-visible,
 .pdfdesk-textbook a.cx-shortcut:focus-visible { outline: 2px solid var(--tb-accent); outline-offset: 4px; }
+.cx-page { pointer-events: none; }
+.cx-page .cx-galaxy { pointer-events: auto; }
+/* The large title's line box rises into the shortcuts' visual row. Keep the
+   real hit targets above it in this stacking context, not just painted there. */
+.cx-shortcuts { position: relative; z-index: 4; }
+.cx-shortcut { position: relative; z-index: 5; }
 .cx-cap-sub .katex { color: inherit; font-size: 1.08em; }
 .cx-kicker .katex { color: inherit; font-size: 1em; }
 @media (min-width: 861px) and (min-height: 720px) {
@@ -36,8 +42,21 @@ export const CHAPTER_HOME_SCRIPT = [
   '  var total = pages.length;',
   '  if (total === 0) return;',
   '  var page = 0;',
+  "  var parentWin = window.parent !== window ? window.parent : null;",
+  '  var resetAtlas = false;',
+  "  try { resetAtlas = new URLSearchParams(window.location.search).get('reset') === '1'; } catch (error) { resetAtlas = false; }",
   '  function pad2(n) { return (n < 10 ? "0" : "") + n; }',
-  '  function paint() {',
+  '  function reportAtlas() {',
+  "    if (parentWin !== null) parentWin.postMessage({ type: 'pdfdesk:bank-view', view: { view: 'home', galaxy: page } }, '*');",
+  '  }',
+  '  function linkOf(sectionId) {',
+  '    var links = root.querySelectorAll(\'.cx-galaxy[data-textbook-section]\');',
+  '    for (var i = 0; i < links.length; i += 1) {',
+  "      if (links[i].getAttribute('data-textbook-section') === sectionId) return links[i];",
+  '    }',
+  '    return null;',
+  '  }',
+  '  function paint(report) {',
   '    if (page < 0) page = 0;',
   '    if (page >= total) page = total - 1;',
   '    for (var i = 0; i < total; i += 1) {',
@@ -61,13 +80,37 @@ export const CHAPTER_HOME_SCRIPT = [
   "    var next = root.querySelector('[data-cx-page-next]');",
   '    if (next !== null) next.disabled = page === total - 1;',
   "    root.setAttribute('data-cx-current-page', String(page));",
+  '    if (report === true) reportAtlas();',
   '  }',
   "  root.addEventListener('click', function (event) {",
   '    var target = event.target;',
   "    if (target === null || typeof target.closest !== 'function') return;",
-  "    if (target.closest('[data-cx-page-prev]') !== null) { page -= 1; paint(); return; }",
-  "    if (target.closest('[data-cx-page-next]') !== null) { page += 1; paint(); return; }",
+  "    if (target.closest('[data-cx-page-prev]') !== null) { page -= 1; paint(true); return; }",
+  "    if (target.closest('[data-cx-page-next]') !== null) { page += 1; paint(true); return; }",
+  "    var link = target.closest('.cx-galaxy[data-textbook-section], .cx-shortcut[data-cx-shortcut]');",
+  '    if (link !== null && parentWin !== null) {',
+  "      var sid = link.getAttribute('data-textbook-section') || link.getAttribute('data-cx-shortcut') || '';",
+  "      if (sid !== '') parentWin.postMessage({ type: 'pdfdesk:bank-view', view: { view: 'section', sectionId: sid } }, '*');",
+  '    }',
   '  });',
-  '  paint();',
+  "  window.addEventListener('message', function (event) {",
+  '    if (parentWin === null || event.source !== parentWin) return;',
+  '    var data = event.data;',
+  "    if (data === null || typeof data !== 'object' || data.type !== 'pdfdesk:restore-bank-view') return;",
+  '    if (resetAtlas) return;',
+  '    var view = data.view;',
+  "    if (view === null || typeof view !== 'object') return;",
+  "    if ((view.view === 'section' || view.view === 'question') && typeof view.sectionId === 'string') {",
+  '      var link = linkOf(view.sectionId);',
+  "      if (link !== null) window.location.replace(link.getAttribute('href'));",
+  '      return;',
+  '    }',
+  "    if (view.view === 'home') {",
+  '      var galaxy = Number(view.galaxy);',
+  '      if (Number.isInteger(galaxy) && galaxy >= 0 && galaxy < total) { page = galaxy; paint(false); }',
+  '    }',
+  '  });',
+  '  paint(false);',
+  '  if (resetAtlas && parentWin !== null) { page = 0; reportAtlas(); }',
   '})();',
 ].join('\n')

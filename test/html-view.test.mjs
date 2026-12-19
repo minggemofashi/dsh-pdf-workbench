@@ -40,6 +40,11 @@ ok('a tab key requires book, code and name', bankViewKey('b', 'c01', 'a.html') =
 ok('home views carry a bounded non-negative galaxy page', normalizeBankView({ view: 'home', galaxy: 2 }).galaxy === 2
   && normalizeBankView({ view: 'home', galaxy: -1 }).galaxy === 0
   && normalizeBankView({ view: 'home', galaxy: 'x' }).galaxy === 0)
+ok('generated old-section views may also carry their planet-page slot; the original section shape without one is unchanged',
+  JSON.stringify(normalizeBankView({ view: 'section', sectionId: 's-2', galaxy: 3 })) === '{"view":"section","sectionId":"s-2","galaxy":3}'
+  && JSON.stringify(normalizeBankView({ view: 'section', sectionId: 's-2' })) === '{"view":"section","sectionId":"s-2"}'
+  && normalizeBankView({ view: 'section', sectionId: 's-2', galaxy: -1 }).galaxy === undefined
+  && normalizeBankView({ view: 'section', sectionId: 's-2', galaxy: 'x' }).galaxy === undefined)
 ok('question views whitelist tab, index, waiting and 1–32 hex signatures',
   JSON.stringify(normalizeBankView({
     view: 'question', index: 3, tab: 'steps', waiting: true, beforeSame: 'ABC123', beforeSteps: 'not hex!',

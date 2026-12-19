@@ -397,6 +397,9 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
   const printAll = options.print === 'all'
   const backHref = typeof options.backHref === 'string' ? options.backHref.trim() : ''
   const canonicalSolve = options.canonicalSolve === true
+  const canonicalSectionId = canonicalSolve && typeof options.canonicalSectionId === 'string'
+    ? options.canonicalSectionId.trim()
+    : ''
   const pageStem = typeof options.pageStem === 'string' ? options.pageStem : ''
   const groupLabel = typeof options.groupLabel === 'string' && options.groupLabel.trim() !== ''
     ? options.groupLabel.trim() : '习题'
@@ -672,6 +675,7 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
     groupLabel,
     pageStem,
     canonicalSolve,
+    canonicalSectionId,
     canonicalExercises: canonicalSolve ? questions.map(question => question.address).join(',') : '',
     pages: pages.map(page => ({ index: page.pageIndex, start: page.start, end: page.end, count: page.indexes.length })),
     questions: questions.map(question => ({

@@ -919,14 +919,24 @@ export const BANK_SCRIPT = String.raw`(function () {
   }
 
   function viewPayload() {
-    if (state.view !== 'question') return { view: 'home', galaxy: state.galaxy };
+    var canonicalSection = data.canonicalSolve === true ? String(data.canonicalSectionId || '') : '';
+    if (state.view !== 'question') {
+      if (canonicalSection !== '') return { view: 'section', sectionId: canonicalSection, galaxy: state.galaxy };
+      return { view: 'home', galaxy: state.galaxy };
+    }
     var waiting = state.waiting !== null && state.waiting.index === state.index && state.waiting.tab === state.tab
       && !hasContent(currentQuestion(), state.tab);
-    return {
+    var payload = {
       view: 'question', index: state.index, tab: state.tab, waiting: waiting,
       beforeSame: state.pendingAutoBefore !== null && state.tab === 'auto' ? state.pendingAutoBefore.same : '',
       beforeSteps: state.pendingAutoBefore !== null && state.tab === 'auto' ? state.pendingAutoBefore.steps : ''
     };
+    if (canonicalSection !== '') {
+      payload.sectionId = canonicalSection;
+      var here = currentQuestion();
+      if (here !== null) payload.address = here.address;
+    }
+    return payload;
   }
   function announceView() {
     var host = parentWindow();
@@ -1225,7 +1235,7 @@ export const BANK_SCRIPT = String.raw`(function () {
   }
   function applyRemoteView(view, announce) {
     if (view === null || typeof view !== 'object') return;
-    if (view.view === 'home') {
+    if (view.view === 'home' || view.view === 'section') {
       var galaxy = Number(view.galaxy);
       state.view = 'home';
       state.index = -1;
@@ -1241,6 +1251,11 @@ export const BANK_SCRIPT = String.raw`(function () {
     }
     if (view.view !== 'question') return;
     var index = Number(view.index);
+    if (typeof view.address === 'string' && view.address !== '') {
+      for (var at = 0; at < questions.length; at += 1) {
+        if (questions[at].address === view.address) { index = at; break; }
+      }
+    }
     var question = questionAt(index);
     if (question === null) { applyRemoteView({ view: 'home', galaxy: 0 }, announce); return; }
     var tab = view.tab === 'answer' || view.tab === 'same' || view.tab === 'steps' || view.tab === 'auto' ? view.tab : '';

@@ -696,8 +696,9 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
       if (event === null || typeof event !== 'object') return null
       const source = event.source
       if (source === null || source === undefined) return null
+      const sourceFrame = bridgeFrameOfSource(source)
       if (win === undefined) {
-        if (bridgeFrameOfSource(source) === null) return null
+        if (sourceFrame === null) return null
       } else if (win === null || source !== win) {
         return null
       }
@@ -724,8 +725,19 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
       // address, the chapter it belongs to and a non-blank prompt; a message
       // missing any of them is refused whole rather than half-quoted.
       const askPrompt = askAct ? bridgeActAskPrompt(data.prompt) : ''
-      const askBookId = askAct ? bridgeActAskId(data.bookId) : ''
-      const askCode = askAct ? bridgeActAskId(data.code) : ''
+      // The old exercise bank predates ask-ai's explicit chapter fields. Its
+      // frame was registered by ArtifactHtmlStage with the book/code it is
+      // already showing, so a missing (not an invalid explicit) id inherits
+      // that trusted frame identity. This keeps the legacy raw message usable
+      // without weakening explicit validation or accepting an unregistered window.
+      const missingAskBookId = data.bookId === undefined || data.bookId === null || data.bookId === ''
+      const missingAskCode = data.code === undefined || data.code === null || data.code === ''
+      const askBookId = askAct
+        ? (missingAskBookId ? bridgeActAskId(sourceFrame?.bookId) : bridgeActAskId(data.bookId))
+        : ''
+      const askCode = askAct
+        ? (missingAskCode ? bridgeActAskId(sourceFrame?.code) : bridgeActAskId(data.code))
+        : ''
       if (askAct && (askPrompt === '' || askBookId === '' || askCode === ''
         || !isBridgeAddress(data.address))) return null
       const exercises = bridgeActExercises(data.exercises)

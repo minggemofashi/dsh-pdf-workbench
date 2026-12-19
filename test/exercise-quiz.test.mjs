@@ -579,13 +579,14 @@ try {
       && b.answers.get('thm-exr-1-s2')?.body === '乙题一 md 解答' && b.answers.get('thm-exr-1-s2').origin === 'md'
       && b.answers.get('thm-exr-2-s2')?.body === '乙题二 md 解答' && b.answers.get('thm-exr-2-s2').origin === 'md',
       b === undefined ? 'missing product' : [...b.answers.entries()])
-    ok('an md prf without .addresses.json contributes no answer even when the stem/count could infer the group',
+    ok('a sidecar-less old md prf migrates by the same exact label/count inference that maps its addresses',
       c !== undefined
-      && c.answers.size === 0
+      && c.answers.size === 1
       && c.addresses.length === 1 && c.addresses[0] === 'thm-exr-1-s3'
-      && c.unmapped.includes('prf:no-anchors'),
+      && c.answers.get('thm-exr-1-s3')?.body === '丙题一 md 解答' && c.answers.get('thm-exr-1-s3')?.origin === 'md'
+      && !c.unmapped.includes('prf:no-anchors'),
       c === undefined ? 'missing product' : { answers: [...c.answers.entries()], addresses: c.addresses, unmapped: c.unmapped })
-    ok('a stale .addresses.json anchors no md proof and is reported',
+    ok('a present-but-stale .addresses.json is never overridden by inference; its md proofs stay unmapped',
       stale !== undefined
       && stale.answers.size === 0
       && stale.unmapped.includes('prf:no-anchors'),
@@ -602,7 +603,7 @@ try {
     ok('every unmapped item is in the top-level report as { stem, label, reason }',
       report.unmapped.some(entry => entry.stem === STEM_A && entry.reason === 'catalog:thm-exr-9')
       && report.unmapped.some(entry => entry.stem === STEM_A && entry.reason === 'scaffold:9:same')
-      && report.unmapped.some(entry => entry.stem === STEM_C && entry.reason === 'prf:no-anchors')
+      && !report.unmapped.some(entry => entry.stem === STEM_C)
       && report.unmapped.some(entry => entry.stem === STEM_STALE && entry.reason === 'prf:no-anchors')
       && report.unmapped.some(entry => entry.stem === STEM_OLD && entry.reason === 'no-addresses'),
       report.unmapped)
@@ -623,7 +624,7 @@ try {
     const built = buildChapterQuizIndex({ book: BOOK, code: CODE, source: SOURCE, legacy: report })
     same('the built index merges exactly the address-attributed answers, in question order',
       Object.keys(built.answers), ['thm-exr-1', 'thm-exr-2', 'thm-exr-3', 'thm-exr-1-s2', 'thm-exr-2-s2', 'thm-exr-1-s3'])
-    ok('the unanchored 丙/过期锚 md proofs never reach the index; only the solutions sidecar answers thm-exr-1-s3',
+    ok('a sidecar-less 丙 md answer is migrated in the report; solutions.json still outranks it at the same address, while stale-sidecar proofs never reach the index',
       built.answers['thm-exr-1-s3']?.body === '仅解答 sidecar 的答案'
       && built.answers['thm-exr-1-s3']?.origin === 'solutions'
       && built.answers['thm-exr-1-s2'].body === '乙题一 md 解答'
@@ -641,11 +642,14 @@ try {
       built.questions[0])
     ok('the legacy summary counts the products and carries the unmapped report',
       built.legacy.products.length === 5
-      && built.legacy.unmapped.length === 5
+      && built.legacy.unmapped.length === 4
       && built.legacy.products.find(product => product.stem === STEM_A)?.answers === 3
       && built.legacy.products.find(product => product.stem === STEM_A)?.meta === 2
       && built.legacy.products.find(product => product.stem === STEM_A)?.scaffolds === 3,
       built.legacy)
+    ok('the compatibility migration is visible on the canonical c17-shaped product (no sidecar, exact label/count)',
+      built.legacy.products.find(product => product.stem === STEM_C)?.answers === 1
+      && built.legacy.products.find(product => product.stem === STEM_STALE)?.answers === 0)
 
     // The built index keeps an answer whose question the source dropped.
     const orphanReport = reportOf(productOf({ stem: '一本书 第二章 习题九 解答', answers: new Map([['thm-exr-0-gone', answerOf('孤题')]]) }))
@@ -918,7 +922,7 @@ try {
       && Object.keys(index.meta).length === 2
       && Object.keys(index.scaffolds).length === 3
       && index.legacy.products.length === 5
-      && index.legacy.unmapped.length === 5
+      && index.legacy.unmapped.length === 4
       && index.answers['thm-exr-1']?.origin === 'solutions'
       && index.answers['thm-exr-2']?.origin === 'md'
       && index.answers['thm-exr-1-s3']?.origin === 'solutions',
