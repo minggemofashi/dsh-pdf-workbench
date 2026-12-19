@@ -554,14 +554,12 @@ ok('SplitPane draws the addon stage from the lit addon tab and passes the chapte
   && /code: typeof tab\.code === 'string' \? tab\.code : props\.code/u.test(splitText)
   && /onOpenExercise: props\.onOpenExercise,/u.test(splitText)
   && (splitText.match(/onOpenExercise: props\.onOpenExercise,/gu) ?? []).length === 3, (splitText.match(/onOpenExercise: props\.onOpenExercise,/gu) ?? []).length)
-ok('the single column mounts the same addon stage for its lit addon tab and passes the legacy-exercise notice',
+ok('the single column mounts the same addon stage for its lit addon tab and passes the textbook opener',
   /const addonActive = litTab !== undefined && litTab !== null && litTab\.kind === 'addon'/u.test(paneText)
   && /const addonStage = addonActive\s*\n\s*\? h\(AddonTabStage, \{/u.test(paneText)
-  && /onOpenExercise: explainLegacyExerciseJump,/u.test(paneText)
+  && /onOpenExercise: openTextbookAt,/u.test(paneText)
   && /\n\s*addonStage,/u.test(paneText)
-  && /onOpenExercise: explainLegacyExerciseJump,\s*\n\s*onExit: exitSplit,/u.test(paneText)
-  && /const explainLegacyExerciseJump = useCallback\(\(\) => \{[\s\S]{0,220}showNotice\('请从章节页打开旧的「习题X 解答」产物/u.test(paneText)
-  && !/chapter-exercises|TEXTBOOK_EXERCISES|openTextbookAt/u.test(paneText), paneText.slice(paneText.indexOf('const addonStage'), paneText.indexOf('const addonStage') + 900))
+  && /onOpenExercise: openTextbookAt,\s*\n\s*onExit: exitSplit,/u.test(paneText), paneText.slice(paneText.indexOf('const addonStage'), paneText.indexOf('const addonStage') + 900))
 ok('ReaderView renders the addon stage in the lit-tab chain and folds the PDF toolbar for it',
   /const addonStage = props\.addonStage === null \|\| props\.addonStage === undefined/u.test(readerText)
   && /const hasAddonStage = props\.addonStage !== null && props\.addonStage !== undefined/u.test(readerText)

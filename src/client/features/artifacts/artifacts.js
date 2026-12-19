@@ -13,6 +13,7 @@ import { formatSize, formatDate } from '../../shared/format.js'
 import { KitButton, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { TEXTBOOK_EXERCISES_LABEL, TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
 import { ChapterBlanks } from '../blanks/blanks.js'
 
     /** Lines the preview renders before it says the view is cut. */
@@ -105,6 +106,53 @@ import { ChapterBlanks } from '../blanks/blanks.js'
         product.size = product.files.reduce((sum, file) => sum + (Number(file.size) || 0), 0)
       }
       return products
+    }
+
+    /**
+     * How an old exercise product is named (片 G1, 2026-12-19): the same rule
+     * the 习题 quick-open row has always used — a book/chapter prefix, then
+     * 习题, or an English `exercise` / `exercises` word.
+     */
+    const LEGACY_EXERCISE_NAME = /习题|exercises?/iu
+
+    /**
+     * Whether one artifact listing row names an old exercise product.
+     *
+     * The Host answers `{ name, kind, size, mtime }` rows; the name (with its
+     * extension) is what the list row shows and opens. The stem is accepted
+     * too, so a product descriptor or a test row may be judged by either form.
+     * @param {unknown} item - one listing row, or a product descriptor.
+     * @returns {boolean} true when the file is an old exercise product.
+     */
+    function legacyExerciseArtifactOf(item) {
+      if (item === null || item === undefined || typeof item !== 'object') return false
+      const record = /** @type {Record<string, unknown>} */ (item)
+      const name = typeof record.name === 'string' ? record.name : ''
+      const stem = typeof record.stem === 'string' && record.stem !== '' ? record.stem : productStem(name)
+      return LEGACY_EXERCISE_NAME.test(name) || LEGACY_EXERCISE_NAME.test(stem)
+    }
+
+    /**
+     * The listing state the 过往产物 block receives when the math-figure add-on
+     * is live (片 G1, 2026-12-19).
+     *
+     * The old exercise `.md` / `.html` / `.pdf` products stay on disk — nothing
+     * is deleted or rewritten — but they are folded out of the historical list,
+     * so the chapter page no longer offers a second, old exercise entrance
+     * beside 「课本习题」.（旧产物保留磁盘，只从「过往产物」列表收起；关闭 addon 后重新可见。）
+     * Only a copy of `items` is filtered; every other
+     * product (notes, guide PDFs, attachments) and the 白纸 group stay exactly
+     * as they were. With the add-on off the caller passes the original state
+     * through untouched (same object, same bytes); turning the add-on off shows
+     * the old exercise files again, because the disk was never touched.
+     * @param {object | undefined} state - the chapter's artifact listing state.
+     * @returns {object | undefined} a copy without old exercise rows, or the original state when nothing is hidden.
+     */
+    function withoutLegacyExerciseArtifacts(state) {
+      if (state === null || state === undefined || typeof state !== 'object' || !Array.isArray(state.items)) return state
+      const items = state.items.filter(item => !legacyExerciseArtifactOf(item))
+      if (items.length === state.items.length) return state
+      return { ...state, items }
     }
 
     /**
@@ -291,7 +339,9 @@ import { ChapterBlanks } from '../blanks/blanks.js'
      *   onOpenNotebook?: Function,
      *   onOpen: Function, onRetry: Function, onReload: Function, onCopyPath: Function,
      *   onReveal?: Function, onRender?: Function, onPrint?: Function, onTrashArtifact?: Function,
-     *   registerRef: Function }} props - book and chapter, the listing state and every row action.
+     *   registerRef: Function, expanded?: boolean }} props - book and chapter, the listing state and every row action.
+     *   `expanded: true` starts the list open (SSR tests read the rows); the default
+     *   is unchanged: a long chapter's list starts folded.
      * @returns {import('react').ReactElement} the block.
      */
     function ChapterFiles(props) {
@@ -300,8 +350,10 @@ import { ChapterBlanks } from '../blanks/blanks.js'
       const items = state !== undefined && Array.isArray(state.items) ? state.items : []
       const records = state !== undefined && state.products !== null && typeof state.products === 'object' ? state.products : {}
       const truncated = state !== undefined && state.truncated === true
-      // Long chapters get a lot of files; the list starts folded.
-      const [collapsed, setCollapsed] = useState(true)
+      // Long chapters get a lot of files; the list starts folded. `expanded`
+      // (optional, default false) only changes the first render — the SSR
+      // filtering tests use it to read the rows; every real caller is unchanged.
+      const [collapsed, setCollapsed] = useState(props.expanded !== true)
       // One row per product: `<stem>.md` and `<stem>.pdf` share a row (boss
       // 2026-12-10: a file-per-row list was too long).
       const products = productsOf(items)
@@ -554,6 +606,9 @@ import { ChapterBlanks } from '../blanks/blanks.js'
      * title it now sits under.
      * @param {object} props - the ChapterFiles props plus `onNewSession`; the
      *   chapter's own entries are derived from the loaded artifact listing.
+     *   `figureAddon: true` (the optional math-figure add-on is live) replaces
+     *   the old 生成习题 / old exercise-product quick-open entries with the one
+     *   「课本习题」 entry that opens the reserved HTML tab.
      * @returns {import('react').ReactElement} the chapter's learning entries.
      */
     function ChapterEntries(props) {
@@ -595,22 +650,20 @@ import { ChapterBlanks } from '../blanks/blanks.js'
       const startExercise = () => {
         if (typeof props.onNewSession === 'function') props.onNewSession(chapter, 'exercise', {})
       }
-      const exerciseBody = phase !== 'ready'
-        ? h('span', { className: 'md-detail-empty' },
-          format(phase === 'error' ? 'artifactsFailed' : 'artifactsLoading'))
-        : exercises.length === 0
-          ? h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-chapter-exercise-start',
-            onClick: startExercise,
-          }, format('chapterExerciseGenerate'))
-          : h('span', { className: 'md-chapter-entry-actions' }, exercises.map(product => h(KitButton, {
-            key: product.stem,
-            type: 'button',
-            className: 'md-btn md-btn-small md-chapter-exercise-open',
-            title: product.primary.name,
-            onClick: () => openExercise(product.primary),
-          }, product.stem)))
+      // 2026-12-19: 章节习题 is the one chapter-level entry (design A). It is a
+      // core workflow independent of the optional illustration add-on. The
+      // chapter rows no longer list every old per-section 习题 product here;
+      // all produced files — including user-made copied/attached/screenshot
+      // exercises — remain visible in 过往产物 below and keep their own flow.
+      const textbookEntry = h(KitButton, {
+        type: 'button',
+        className: 'md-btn md-btn-small md-chapter-exercise-textbook',
+        title: `打开本章${TEXTBOOK_EXERCISES_LABEL}`,
+        onClick: () => {
+          if (typeof props.onOpen === 'function') props.onOpen({ kind: 'html', name: TEXTBOOK_EXERCISES_TAB })
+        },
+      }, TEXTBOOK_EXERCISES_LABEL)
+      const exerciseBody = textbookEntry
       return h('div', { className: 'md-chapter-entries' },
         h('div', { className: 'md-detail-line md-chapter-entry', 'data-chapter-entry': 'notes' },
           h('span', { className: 'md-detail-key' }, format('noteGroup')),
@@ -726,9 +779,11 @@ export {
   ChapterEntries,
   ChapterFiles,
   PreviewPane,
+  legacyExerciseArtifactOf,
   noteRowOf,
   productRank,
   productsOf,
   sourceSessionState,
   withNoteRowFirst,
+  withoutLegacyExerciseArtifacts,
 }

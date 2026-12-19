@@ -992,7 +992,9 @@ ok('no counterpart means no layout change at all',
 // through the stage's own fetch entry. The pure gate is `test/act-bridge.test.mjs`.
 const paneActAt = paneText.indexOf('const dispatchPaneAct = useCallback(')
 // 2026-12-14 (T-111): the pane action list gained the 习题 picker's opener.
-const paneActEnd = paneText.indexOf('}, [artifacts, loadArtifacts, openExercisePicker, showNotice])', paneActAt)
+// 2026-12-19 (片 B): the branch reads `figureAddon` to route old exercise acts
+// into the reserved 课本习题 tab, so the dependency list gained it.
+const paneActEnd = paneText.indexOf('}, [artifacts, loadArtifacts, openExercisePicker, showNotice, figureAddon])', paneActAt)
 const paneActBody = paneActAt < 0 || paneActEnd < 0 ? '' : paneText.slice(paneActAt, paneActEnd)
 const paneListenerAt = paneText.indexOf('const onMessage = event => {')
 const paneListenerEnd = paneText.indexOf('window.addEventListener(\'message\', onMessage)', paneListenerAt)
@@ -1173,6 +1175,8 @@ ok('a quiz sheet with no card address is never written to a guessed card',
 ok('the quiz gate and its message type come from the bridge module',
   /import \{ BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus \} from '\.\.\/\.\.\/features\/workspace\/address-bridge\.js'/u.test(paneText), true)
 ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
+  // Canonical note rows resolve to the reserved tab inside exerciseTabOf;
+  // legacy/custom stems still resolve to their own old product page.
   /exerciseTabOf\(chatProducts\(entry\), payload\.link\)/u.test(paneActBody)
   && /const notesAt = paneHolding\('notebook'\)/u.test(paneActBody)
   && /placeTabActions\(live, key, tab, target\)/u.test(paneActBody)
@@ -1208,9 +1212,20 @@ const submitAt = pickerEnd
 const submitEnd = submitAt < 0 ? -1 : paneText.indexOf('}, [exercisePicker, loadArtifacts, showNotice])', submitAt)
 const pickerSubmitBody = submitAt < 0 || submitEnd < submitAt ? '' : paneText.slice(submitAt, submitEnd)
 ok('the exercise circle opens the picker instead of queueing a turn',
+  // 2026-12-19 (片 B): the branch first lets the chapter page's group-scoped
+  // direct-solve act through to the chat door; the old circle still opens the
+  // picker and the pane body itself still never queues a turn.
   /if \(action === 'exercise-solve'\) \{[\s\S]{0,600}openExercisePicker\(payload\)[\s\S]{0,60}return true/u.test(paneActBody)
   && !/queueChatAct|dispatchHtmlAction/u.test(paneActBody)
   && /const \[exercisePicker, setExercisePicker\] = useState\(null\)/u.test(paneText))
+ok('the chapter page direct-solve act (with exercises + group) is handed to the chat door, not the picker',
+  /function isTextbookSolveAct\(payload\)/u.test(paneText)
+  && /typeof payload\.exercises === 'string' && payload\.exercises !== ''/u.test(paneText)
+  && /typeof payload\.group === 'string' && payload\.group !== ''/u.test(paneText)
+  && /if \(isTextbookSolveAct\(payload\)\) return false/u.test(paneActBody)
+  && /if \(frame\.kind !== 'note' && !isTextbookSolveAct\(payload\)\) return/u.test(paneListenerBody)
+  && paneListenerBody.indexOf('if (dispatchPaneAct(payload)) return') < paneListenerBody.indexOf('isTextbookSolveAct(payload)'),
+  paneListenerBody.slice(-700))
 ok('the picker is opened by the press\'s own chapter, address and label',
   /bookId: pressBook,\s*code: pressCode,\s*address,\s*label: typeof payload\.text === 'string' \? payload\.text\.trim\(\) : ''/u.test(pickerOpenBody)
   && pickerOpenBody.includes("warn('no address')")

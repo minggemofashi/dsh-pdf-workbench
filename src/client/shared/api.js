@@ -6,6 +6,7 @@
  * @module dsh-pdf-workbench/client/shared/api
  */
 import { format } from './locale.js'
+import { CHAPTER_EXERCISES_PATH, TEXTBOOK_EXERCISES_TAB } from './textbook.js'
 
     /** Route prefix every call goes through. */
     const ENDPOINT = 'pdfdesk/'
@@ -151,6 +152,14 @@ import { format } from './locale.js'
      * @returns {string} the URL to load in the iframe.
      */
     function artifactHtmlUrl(bookId, code, name, theme = '') {
+      // The reserved name is not a file under `产物/`: the chapter page is
+      // served on demand from the chapter source. Keeping the branch here means
+      // every html tab (the chapter entry, note links, D3's jump) still goes
+      // through one URL builder.
+      if (name === TEXTBOOK_EXERCISES_TAB) {
+        const page = `${CHAPTER_EXERCISES_PATH}?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}`
+        return theme === 'dark' || theme === 'light' ? `${page}&theme=${theme}` : page
+      }
       const base = `/pdfdesk/artifact-html?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`
       return theme === 'dark' || theme === 'light' ? `${base}&theme=${theme}` : base
     }

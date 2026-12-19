@@ -3295,6 +3295,17 @@ async function runTask(task) {
       written,
       archived,
     })
+    // 2026-12-19 (章节习题收集): once a note generation finishes successfully,
+    // prepare the chapter's exercise index + HTML immediately (deterministic,
+    // no model) so note exercise cards can jump at once. Best effort only: an
+    // exercise-preparation failure must never fail a completed note task.
+    if (task.state === 'done' && typeof task.afterNoteReady === 'function') {
+      try {
+        await task.afterNoteReady({ book, code, taskId: task.id })
+      } catch {
+        // The note itself succeeded; the on-demand exercise routes retry later.
+      }
+    }
     const key = noteTaskKey(library, book, code)
     if (activeTasks.get(key) === task.id) activeTasks.delete(key)
     const prune = setTimeout(() => {
@@ -4437,6 +4448,7 @@ function liveStartOf(library, book, code, kind, request = null) {
  *   scope?: string, section?: string, only?: string[],
  *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
  *   pending?: { put: Function, remove: Function } | null,
+ *   afterNoteReady?: (info: { book: string, code: string, taskId: string }) => (Promise<unknown> | unknown),
  *   services: { agents: object, query: object, workspace?: object, presets?: object, agentOptions?: Function },
  *   config: { dataDir: string },
  * }} input - the chapter, its services and paths.
@@ -4970,6 +4982,7 @@ async function beginNoteTask(input) {
     services,
     config,
     pending: input.pending ?? null,
+    afterNoteReady: typeof input.afterNoteReady === 'function' ? input.afterNoteReady : null,
   }
   task.process = createNoteProcess(task)
   // A failed/cancelled run leaves its accepted cards in the Host draft. A new

@@ -111,6 +111,15 @@
      */
     const NOTEBOOK_CHANGED_EVENT = 'pdfdesk:notebook-changed'
 
+    /**
+     * The old solving chain wrote answers for a chapter (the existing
+     * `exercise-page` solutions route). A mounted 课本习题 html tab re-reads its
+     * cached page so the new answers appear without a manual refresh. Emitted
+     * only after the write succeeded; the payload is `{ bookId, code }`.
+     * @type {string}
+     */
+    const CHAPTER_EXERCISES_CHANGED_EVENT = 'pdfdesk:chapter-exercises-changed'
+
 /**
  * Every name this bundle and the pomodoro capsule exchange, in one list.
  *
@@ -136,6 +145,7 @@ export const CROSS_BUNDLE_EVENTS = Object.freeze([
   QUESTION_INJECT_EVENT,
   EXTENSION_ACTION_EVENT,
   NOTEBOOK_CHANGED_EVENT,
+  CHAPTER_EXERCISES_CHANGED_EVENT,
 ])
 
 export {
@@ -154,4 +164,5 @@ export {
   QUESTION_INJECT_EVENT,
   EXTENSION_ACTION_EVENT,
   NOTEBOOK_CHANGED_EVENT,
+  CHAPTER_EXERCISES_CHANGED_EVENT,
 }

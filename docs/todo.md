@@ -2251,9 +2251,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 验证：真实 c02 e2e：atlas 26 节点/26 边/5 链入口通过；链图 8 节点/7 边通过；问 AI 真实回答 200；图层次轮真实回复经修复后 32 例+54 习题全通过（85/86 有知识节点引用）；真实渲染 1.57 MB、搜索索引 206；headless 截图 7 张（`.dsh-scratch/mindmap-real/shots/`）。A/B 记录 `.dsh-scratch/mindmap-ab/report.md`。测试 `layer-repair`(16)、`json-repair`(15)、`mindmap-core`(383)、`service`(247)、`html`(181)、`ask`(74) 等均 exit 0。
 - 未覆盖：其它模型地址错法仍会报错；LaTeX-safe 解析对合法 `\n` 换行有字面化取舍；A/B 模型为 opencode-go deepseek-v4.1-flash（非 deepseek-account/deepseek-flash 默认）；未在真实 DSH 窗口里点生成（e2e+真实页面截图覆盖）；真实库暂无 mm-p1 图。
 
-## T-20261219-H · 恢复旧按节习题 + 问 AI；删除章级习题新路径；OCR 追加封装续用前缀（待用户验收）
+## T-20261219-H · 恢复旧按节习题 + 问 AI；删除章级习题新路径；OCR 追加封装续用前缀（历史阶段，已由 H2 修订）
 
-- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H；仅本地提交，未 push/未升版/未发布。用户需重启/重载 DSH 后手测。
+- 状态：**已由 H2 修订**（用户确认方案 A 并要求实装，章级习题收集内核恢复且改版；OCR 追加续期与旧单题页问 AI 仍保留）。本节留作过程记录；当前验收看 `T-20261219-H2`。
 - 用户可感知：启停附加插件都恢复旧按节习题入口/旧产物列表；旧单题页「显示解答」旁新增「问 AI 这道题」，复用只读 ask-ai；生成解答只写旧链。新章级课本习题页/索引/路由/写回全部删除，真实库旧缓存不删但不读；导图标签保留、习题层点击提示走旧产物。OCR 内嵌仅追加原 PDF 字节时自动续用前缀，c17 不再提示重建。
 - 入口：`src/host/exercise-bank.js`、`exercise-bank-assets.js`、`routes/notes.js`（恢复 A 前）、`chapter-sessions.js`（`chapterSessionsStale`/`renewChapterSessionsAfterAppend`）、`ocr.js`（`verifiedOcrAnchor`/`embedOcrCopy`）、`base-session.js`、`routes/chapter.js`、`note-task.js`、`app/panes/reader.js`、`features/chat/pane.js`、`features/workspace/address-bridge.js`、D3 的 mindmap `service.js/html.js/html-client.js`；`client.js` 重建；新增 `test/prefix-append-renewal.test.mjs`，更新受影响的 exercise-bank/chapter-entries/textbook-ask/workspace-addon-tab/workspace-split/mindmap 断言，删除 6 个章级新路径测试、快照 routes 149→146/endpoints 125→124。
 - 验证：旧 c17 旧产物真实渲染→无头 Edge 旧星图/单题/按钮/消息 **10/10**；`prefix-append-renewal` **25**、`exercise-bank` **59**、`textbook-ask` **93**、`chapter-entries` **15**；全量测试、arch/check-routes、构建结果见 next.md。
@@ -2261,6 +2261,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261219-H1 · 手测补丁：渲染器版本 25→26，旧题库缓存重渲染出问 AI 入口（待用户验收）
 
-- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H1；仅本地提交，未 push/未升版/未发布。
+- 状态：**已由 H2 接续**；`HTML_RENDERER_VERSION=26` 的旧题库缓存失效继续有效；完整记录见 `docs/changes/next.md` T-20261219-H1，现随 H2 一起验收。
 - 根因：真实 c17 旧产物 HTML 是改动前（18:18 本地）生成的 `renderer:25` 缓存，不含新按钮；源 Markdown 未变，`/artifact-html` 判定缓存仍有效，直接返回旧 HTML。
 - 修复：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION` 25→26；旧缓存下次请求自动重渲染；同步 artifact-html/chrome-autohide 断言。全量测试 233/233 exit0（71.8 s），artifact-html 123、chrome-autohide 94、exercise-bank 59。需用户重载 DSH 后再测「问 AI」入口。
+
+## T-20261219-H2 · 方案 A 实装：章节习题统一星系总览 + 章级收集内核 + 笔记卡片跳转（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-H2；仅本地提交，未 push/未升版/未发布。需重启/重载 DSH 后手测。
+- 用户可感知：章节页始终只有一个「章节习题」主入口（不依赖附加插件）；打开是方案 A 浅色/深色星图风格总览——每页最多 5 个可点击星系（每个是分节星图的迷你轨道图，轨道/小点按题数）、顶部 `⊛` 直达、底部同款翻页、只显示标题/统计/分节题签，不显示题目内容、无章级打印。点星系/⊛进入生成好的分节星图；再点行星进入单题页，「问 AI 这道题」「生成解答」沿用；节内「打印本节」只打印当前节题目与已有解答。过往产物全部保留（含附件/复制/截图等自定义习题）。笔记生成成功即自动备好 `.pdfdesk/exercises/.../index.json + chapter.html`，笔记里每个源习题分节都有习题卡片可点击跳到统一页；生成解答写回 canonical 并重建页面。
+- 验证：真实 c02（7 组/54 题）与 c17（5 组/53 题）只读源生成；无头 Edge 1600×1000/1280×900 交互 **各 19/19**；打印 PDF 只含当前节 1 页；全量测试 **239/239 文件 exit 0**；`client.js` 重建并过 client-build；详见 next.md。

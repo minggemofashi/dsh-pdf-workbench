@@ -576,19 +576,17 @@ async function noteHtml(harness, input = {}) {
   ok('only source addresses reach a data attribute',
     [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)].every(match => sourceIds.has(match[1])),
     [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)].map(match => match[1]))
-  // Five rendered callouts (two at the theorem, one per pruned card and one at
-  // the exercise) plus the one address of this chapter that still has no note,
-  // then the two entry rows' pairs of buttons and the exercise group row's
-  // 生成解答 circle — an exercise row needs no product link for it
-  // (2026-12-14, 片 F; the circle was re-aimed to `exercise-solve` later the
-  // same day).
+  // Canonical collection now covers every textbook exercise group as soon as
+  // the note page is built: the old per-problem exercise skeleton is replaced
+  // by one linked group row while the theorem entry keeps its two actions.
   const dataAddresses = (full.text.match(/class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address=/gu) ?? []).length
   const actButtons = (full.text.match(/class="pdfdesk-act"[^>]*data-pdfdesk-address=/gu) ?? []).length
   ok('a pruned card still has its data address', dataAddresses === 6, { dataAddresses, actButtons })
-  ok('each of the two 条目 rows carries its two actions, plus the exercise row its ask circle',
-    actButtons === 5
-    && full.text.includes(`data-pdfdesk-action="exercise-solve" data-pdfdesk-address="${exerciseA}"`)
-    && !full.text.includes('exercise-ask'), actButtons)
+  ok('the theorem entry keeps its two actions; the covered exercise becomes one link row to 章节习题 instead of an ask circle',
+    actButtons === 2
+    && !full.text.includes(`data-pdfdesk-action="exercise-solve" data-pdfdesk-address="${exerciseA}"`)
+    && full.text.includes(`data-pdfdesk-action="open-exercise" data-pdfdesk-address="${exerciseA}" data-pdfdesk-link="__textbook-exercises__~s-1.3"`)
+    && full.text.includes('打开《章节习题 · 习题三》') && !full.text.includes('exercise-ask'), actButtons)
   // N2b: every rendered block names itself in its own 隐藏 control, and a block
   // the reader hid keeps its content, is marked, and offers 恢复 instead.
   ok('a rendered block carries the 隐藏 control naming its own block',
@@ -597,25 +595,30 @@ async function noteHtml(harness, input = {}) {
       + ` title="隐藏这一块" aria-label="隐藏这一块">`
       + actIcon('<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
         + '<circle cx="12" cy="12" r="2.6"/><path d="M4 20 20 4"/>') + '</button>'), full.text?.slice(0, 900))
-  ok('a hidden block stays on the full page, marked and offering 恢复',
-    full.text.includes(`<div class="pdfdesk-co pdfdesk-co--exercise pdfdesk-hidden" id="addr-${exerciseA}"`)
-    && full.text.includes(`data-pdfdesk-action="restore-block" data-pdfdesk-address="${exerciseA}"`
-      + ` data-pdfdesk-block="blk-5" title="恢复这一块" aria-label="恢复这一块">`
-      + actIcon('<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
-        + '<circle cx="12" cy="12" r="2.6"/>') + '</button>')
-    && full.text.includes('习题题干条件'), full.text?.slice(0, 1200))
+  ok('a canonical group row replaces the retired per-problem exercise stub and its hidden guide block',
+    full.text.includes('pdfdesk-co--exercise" data-pdfdesk-address="thm-exr-3.1"')
+    && full.text.includes('data-pdfdesk-action="open-exercise"')
+    && !full.text.includes('习题题干条件') && !full.text.includes('blk-5'), full.text?.slice(0, 1200))
   ok('the full page draws one control per rendered block',
-    (full.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 5,
+    (full.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 4,
     (full.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length)
-  // A note page is no artifact of its own, so its buttons name no product: only
-  // an exercise page's acts carry the stem the chat's 加载习题 row opens.
-  ok('a note page never stamps a product stem on its buttons',
+  // Canonical group rows carry only the reserved synthetic viewer link, never
+  // an old product stem; a user's own legacy product stays in 过往产物.
+  ok('a note page links textbook groups via the reserved viewer link and never stamps an old product stem',
     (() => {
       const start = full.text.indexOf('<article class="pdfdesk-doc')
       const end = full.text.indexOf('</article>')
       const body = start < 0 || end < 0 ? '' : full.text.slice(start, end)
-      return body.includes('data-pdfdesk-action="walk"') && !body.includes('data-pdfdesk-link')
-    })(), full.text?.slice(0, 700))
+      const links = [...body.matchAll(/data-pdfdesk-link="([^"]+)"/gu)].map(match => match[1])
+      return body.includes('data-pdfdesk-action="walk"') && links.length > 0
+        && new Set(links).size === 1 && links.every(link => link === '__textbook-exercises__~s-1.3')
+        && !body.includes('一本书 第一章')
+    })(), (() => {
+      const start = full.text.indexOf('<article class="pdfdesk-doc')
+      const end = full.text.indexOf('</article>')
+      const body = start < 0 || end < 0 ? '' : full.text.slice(start, end)
+      return { links: [...body.matchAll(/data-pdfdesk-link="([^"]+)"/gu)].map(match => match[1]), old: body.includes('一本书 第一章'), walk: body.includes('data-pdfdesk-action="walk"') }
+    })())
   ok('a same-document link to a rendered card stays a link',
     full.text.includes(`<a href="#addr-${sectionB}">看卡</a>`))
   ok('a same-document link with no target degrades to text',
@@ -628,20 +631,23 @@ async function noteHtml(harness, input = {}) {
   const fullToc = fullTocStart < 0 || fullTocEnd < 0 ? '' : full.text.slice(fullTocStart, fullTocEnd)
   const fullTocHrefs = [...fullToc.matchAll(/<a href="#([^"]+)"/gu)].map(match => match[1])
   const fullIds = new Set([...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1]))
-  ok('the note page TOC lists both sections and the reference cards',
+  ok('the note page TOC lists both sections, the theorem card and the linked textbook group',
     fullToc.includes('§1.1 集合') && fullToc.includes('§1.2 映射论')
-    && fullToc.includes('定理 1.1') && fullToc.includes('习题 3.1'), fullToc)
+    && fullToc.includes('定理 1.1') && fullToc.includes('习题三')
+    && fullToc.includes('data-pdfdesk-link="__textbook-exercises__~s-1.3"'), fullToc)
   ok('the note TOC nests the theorem card under its section',
     fullToc.indexOf('§1.1 集合') < fullToc.indexOf('定理 1.1')
     && fullToc.indexOf('定理 1.1') < fullToc.indexOf('§1.2 映射论')
     && fullToc.indexOf('§1.2 映射论') < fullToc.indexOf('§1.3 习题')
-    && fullToc.indexOf('§1.3 习题') < fullToc.indexOf('习题 3.1'), fullToc)
-  ok('every note TOC link targets an id the page actually rendered',
-    fullTocHrefs.length === 5 && fullTocHrefs.every(href => fullIds.has(href)),
+    && fullToc.indexOf('§1.3 习题') < fullToc.indexOf('习题三'), fullToc)
+  ok('every non-action note TOC link targets an id the page actually rendered; the group row is an action link',
+    fullTocHrefs.length === 4 && fullTocHrefs.every(href => fullIds.has(href))
+    && (fullToc.match(/data-pdfdesk-action="open-exercise"/gu) ?? []).length === 1,
     { fullTocHrefs, ids: [...fullIds] })
-  ok('the note TOC links each card to its addr anchor',
-    fullTocHrefs.includes(`addr-${theoremA}`) && fullTocHrefs.includes(`addr-${exerciseA}`)
-    && (fullToc.split('href="#addr-').length - 1) === 2, fullTocHrefs)
+  ok('the note TOC links the theorem card to its addr anchor and the exercise group through 章节习题',
+    fullTocHrefs.includes(`addr-${theoremA}`) && !fullTocHrefs.includes(`addr-${exerciseA}`)
+    && (fullToc.split('href="#addr-').length - 1) === 1
+    && fullToc.includes('href="#" data-pdfdesk-action="open-exercise"'), fullTocHrefs)
   ok('the note TOC lists no derivation or gap card',
     !fullToc.includes('已剪枝') && !fullToc.includes('证明（')
     && !fullToc.includes('推导') && !fullToc.includes('问题'), fullToc)
@@ -666,13 +672,14 @@ async function noteHtml(harness, input = {}) {
   ok('the polished TOC lists that waiting section and links no card of it',
     polishedToc.includes('§1.1 集合') && polishedToc.includes('§1.2 映射论')
     && !polishedToc.includes(`href="#addr-${sectionB}"`), polishedToc)
-  ok('the polished TOC still links the theorem and exercise cards',
-    polishedToc.includes(`href="#addr-${theoremA}"`)
-    && polishedToc.includes(`href="#addr-${exerciseA}"`) && polishedToc.includes('习题 3.1'), polishedToc)
+  ok('the polished TOC still links the theorem card and the canonical exercise group',
+    polishedToc.includes(`href="#addr-${theoremA}"`) && !polishedToc.includes(`href="#addr-${exerciseA}"`)
+    && polishedToc.includes('习题三') && polishedToc.includes('data-pdfdesk-link="__textbook-exercises__~s-1.3"'), polishedToc)
   ok('polished degrades a link to a pruned card',
     !polished.text.includes(`href="#addr-${sectionB}"`) && polished.text.includes('看卡'))
-  ok('polished drops the body of a hidden block but keeps its skeleton row',
-    !polished.text.includes('习题题干条件') && polished.text.includes(`id="addr-${exerciseA}"`),
+  ok('polished drops the retired hidden exercise body; the collected group row still links it',
+    !polished.text.includes('习题题干条件') && !polished.text.includes(`id="addr-${exerciseA}"`)
+    && polished.text.includes('打开《章节习题 · 习题三》'),
     polished.text?.slice(0, 900))
   ok('polished draws 隐藏 for a visible block and no control for a hidden one',
     (() => {
@@ -734,12 +741,12 @@ async function noteHtml(harness, input = {}) {
     grouped.statusCode === 200 && grouped.text.startsWith('<!doctype html'), grouped.json)
   // One row stands for the whole product: the card is the control that opens it,
   // and it draws no 按例子的证明 / 生成习题 buttons (it is no 条目).
-  ok('the group prints one row with the product body line',
-    groupedBody.includes('打开《习题五 解答》'), groupedBody)
+  ok('the group prints one row with the unified 章节习题 body line',
+    groupedBody.includes('打开《章节习题 · 习题五》'), groupedBody)
   ok('the one group card is the exercise link and carries no entry buttons',
     (groupedBody.match(/class="pdfdesk-co pdfdesk-co--exercise"/gu) ?? []).length === 1
     && groupedBody.includes('<div class="pdfdesk-co pdfdesk-co--exercise" data-pdfdesk-address="thm-exr-1-s4.5"'
-      + ` data-pdfdesk-action="open-exercise" data-pdfdesk-link="${C05_STEM}">`)
+      + ' data-pdfdesk-action="open-exercise" data-pdfdesk-link="__textbook-exercises__~s-5">')
     && !groupedBody.includes('title="按例子的证明"'),
     groupedBody.slice(0, 1200))
   // 2026-12-17: when the exercise HTML/product exists, the linked group card is
@@ -750,7 +757,7 @@ async function noteHtml(harness, input = {}) {
   const groupCard = groupCardAt < 0 || groupCardEnd < 0 ? '' : groupedBody.slice(groupCardAt, groupCardEnd)
   ok('the linked group card carries the card action and no 生成解答 circle',
     groupCard.includes('data-pdfdesk-action="open-exercise"')
-    && groupCard.includes('data-pdfdesk-link="' + C05_STEM + '"')
+    && groupCard.includes('data-pdfdesk-link="__textbook-exercises__~s-5"')
     && !groupCard.includes('data-pdfdesk-action="exercise-solve"')
     && !groupCard.includes('生成解答')
     && (groupCard.match(/class="pdfdesk-act"/gu) ?? []).length === 0,
@@ -763,7 +770,7 @@ async function noteHtml(harness, input = {}) {
   ok('the covered group is one index row that opens the product',
     groupedToc.includes('<li><a href="#" data-pdfdesk-action="open-exercise"'
       + ' data-pdfdesk-address="thm-exr-1-s4.5"'
-      + ` data-pdfdesk-link="${C05_STEM}" data-pdfdesk-text="习题五">习题五</a></li>`),
+      + ' data-pdfdesk-link="__textbook-exercises__~s-5" data-pdfdesk-text="习题五">习题五</a></li>'),
     groupedToc)
   ok('no covered problem is listed in the index one by one',
     !groupedToc.includes('习题 1') && !groupedToc.includes('习题 2'), groupedToc)
@@ -1065,10 +1072,10 @@ async function noteHtml(harness, input = {}) {
   const harness = makeHarness()
   const page = await noteHtml(harness, { query: '?book=book1&code=c11&view=full' })
   const body = articleHtml(page.text)
-  ok('a 习题 page with no address sidecar still becomes the group link row',
+  ok('a source exercise section without any old artifact or sidecar still becomes a group link row through canonical collection',
     page.statusCode === 200
-    && body.includes('打开《习题一 解答》')
-    && body.includes(`data-pdfdesk-link="${C11_STEM}"`)
+    && body.includes('打开《章节习题 · 习题一》')
+    && body.includes('data-pdfdesk-link="__textbook-exercises__~s-11"')
     && body.includes('data-pdfdesk-action="open-exercise"'),
     body.slice(0, 900))
   ok('a linked group row no longer carries the removed 生成解答 circle or its exercise list',
@@ -1093,7 +1100,7 @@ async function noteHtml(harness, input = {}) {
       cardsAfter: JSON.parse(after).cards.map(item => [item.address, item.blocks.length]),
     })
   ok('the read-only page still shows the single group summary with its problem count',
-    body.includes('本节有 2 道习题 · 打开《习题五 解答》')
+    body.includes('本节有 2 道习题 · 打开《章节习题 · 习题五》')
     && (body.match(/pdfdesk-co--exercise/gu) ?? []).length === 1
     && !body.includes('习题五 · 第 1 题'), body.slice(0, 1200))
 }

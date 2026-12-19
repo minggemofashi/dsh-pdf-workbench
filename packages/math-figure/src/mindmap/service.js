@@ -561,6 +561,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       searchIndex: S.buildSearchIndex(bundle),
       generator: bundle.generator,
       sourceHash: bundle.sourceHash,
+      exerciseUrlBase: '/pdfdesk/chapter-exercises',
     }
   }
 
@@ -1610,6 +1611,7 @@ export function createMindmapService(ctxOrOptions = {}, maybeOptions = {}) {
       fragments,
       state,
       meta: { generator: bundle.generator, sourceHash: bundle.sourceHash },
+      exerciseUrlBase: view.exerciseUrlBase,
       exists,
     }
     sendJson(response, 200, payload)

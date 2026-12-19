@@ -505,7 +505,7 @@ async function answerAutoLayer(env, raw = layerRawFor()) {
       && view0.layers.examples.status === 'none' && view0.layers.exercises.status === 'none'
       && Array.isArray(view0.searchIndex) && view0.searchIndex.length === 1
       && view0.generator.name === 'dsh-math-figure/mindmap' && typeof view0.sourceHash === 'string'
-      && !('exerciseUrlBase' in view0),
+      && view0.exerciseUrlBase === '/pdfdesk/chapter-exercises',
       view0)
 
     // map-view before any bundle: fragments for every map + light state + meta.

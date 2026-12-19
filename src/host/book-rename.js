@@ -38,6 +38,9 @@ const SIDE_DIRS = [
   ['.pdfdesk', 'translation'],
   ['.pdfdesk', 'cache'],
   ['.pdfdesk', 'products'],
+  // The canonical chapter exercise index (片 A): answers/metadata keyed by
+  // address must follow a renamed book id or they become orphans on disk.
+  ['.pdfdesk', 'exercises'],
 ]
 
 /** Cover image extensions, in the order the shelf tries them. */

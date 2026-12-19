@@ -154,6 +154,7 @@ function makeFixture() {
     searchIndex: S.buildSearchIndex(bundle),
     generator: bundle.generator,
     sourceHash: bundle.sourceHash,
+    exerciseUrlBase: '/pdfdesk/chapter-exercises',
   }
   return { bundle, view, chainId, innerId }
 }
@@ -238,11 +239,10 @@ ok('KaTeX stylesheet is scoped under .mi-math', appPage.includes('.mi-math .kate
 ok('only two <script> elements in app page (JSON + client)', count(appPage, '<script') === 2 && count(appPage, '</script>') === 2)
 ok('only two <script> elements in export page (JSON + read-only client)', count(exportPage, '<script') === 2 && count(exportPage, '</script>') === 2)
 ok('no inline event-handler attributes in rendered markup', !/<[^>]*\son(?:click|load|error|mouseover|focus)\s*=\s*["']/iu.test(atlasFragApp))
-ok('removed exerciseUrlBase is never emitted, even if an old caller supplies it', (() => {
-  const page = pageOf({ ...view, exerciseUrlBase: 'https://evil.example/x' })
-  const data = payloadOf(page).data
-  return !('exerciseUrlBase' in data) && !page.includes('chapter-exercises')
-    && !payloadOf(page).raw.includes('evil.example')
+ok('exerciseUrlBase is forced to a same-origin relative path', (() => {
+  const evil = pageOf({ ...view, exerciseUrlBase: 'https://evil.example/x' })
+  const data = payloadOf(evil).data
+  return data.exerciseUrlBase === '/pdfdesk/chapter-exercises' && !/https?:\/\//iu.test(evil)
 })())
 
 /* ====================================================================== */
@@ -253,7 +253,7 @@ ok('payload parses back to the contract shape', appPayload.data.kind === 'mindma
   && appPayload.data.book === '测试书' && appPayload.data.code === 'c02'
   && appPayload.data.theme === 'light' && appPayload.data.mode === 'app'
   && appPayload.data.atlas === 'm-atlas' && appPayload.data.initialMapId === 'm-atlas'
-  && appPayload.data.rev === view.rev && !('exerciseUrlBase' in appPayload.data))
+  && appPayload.data.rev === view.rev && appPayload.data.exerciseUrlBase === '/pdfdesk/chapter-exercises')
 ok('payload carries maps/layers/searchIndex/generator/sourceHash/state/fragments', (() => {
   const d = appPayload.data
   return Object.keys(d.maps).length === 3
@@ -435,7 +435,7 @@ ok('layers are OFF by default in the fragment (rail + sections hidden, toolbar a
 ok('layer items are rendered (default off, shown by client toggle) with distinct marks 例/习', atlasFragApp.includes('mm-layer-item mm-layer-item--ex') && atlasFragApp.includes('mm-layer-item mm-layer-item--exr') && atlasFragApp.includes('mm-layer-mark mm-layer-mark--ex') && atlasFragApp.includes('mm-layer-mark mm-layer-mark--exr'))
 ok('layer numbering: 例 2.1 / 习题二 · 3 / fallback 例 3 and 习题 2.2 · 4', atlasFragApp.includes('<span class="mm-layer-no">例 2.1</span>') && atlasFragApp.includes('<span class="mm-layer-no">习题二 · 3</span>') && atlasFragApp.includes('<span class="mm-layer-no">例 3</span>') && atlasFragApp.includes('<span class="mm-layer-no">习题 2.2 · 4</span>'))
 ok('layer items carry one-line summary + linked node chips', atlasFragApp.includes('含 <span class="mi-math">') && atlasFragApp.includes('data-mm-focus-node="n1"') && atlasFragApp.includes('data-mm-focus-node="n5"') && atlasFragApp.includes('data-mm-address="thm-exr-1"') && atlasFragApp.includes('data-mm-section-id="s-2"'))
-ok('layer detail has expandable summary + address + section', atlasFragApp.includes('class="mm-layer-detail" hidden') && atlasFragApp.includes('地址 thm-exr-1 · 节 s-2') && atlasFragApp.includes('点击查看旧习题入口说明'))
+ok('layer detail has expandable summary + address + section', atlasFragApp.includes('class="mm-layer-detail" hidden') && atlasFragApp.includes('地址 thm-exr-1 · 节 s-2') && atlasFragApp.includes('点击打开章课本习题'))
 ok('layer rail is not rendered on non-atlas maps', !chainFragApp.includes('data-mm-layer-rail'))
 ok('toolbar layer counts come from view.layers', /data-mm-layer-count="examples">2</u.test(appPage) && /data-mm-layer-count="exercises">2</u.test(appPage))
 
@@ -546,7 +546,7 @@ ok('export done entry card still offers open-inner navigation button (no rebuild
   const chainFragExport = renderMindmapFragment({ ...view, mode: 'export' }, chainId)
   return atlasFragExport.includes('data-mm-open="' + chainId + '"') && !atlasFragExport.includes('data-mm-generate') && !chainFragExport.includes('data-mm-generate') && !chainFragExport.includes('data-mm-open="' + innerId + '"')
 })())
-ok('export layer items stay present, with export wording (no jump)', atlasFragExport.includes('mm-layer-item--exr') && atlasFragExport.includes('点击展开/收起摘要') && !atlasFragExport.includes('点击查看旧习题入口说明'))
+ok('export layer items stay present, with export wording (no jump)', atlasFragExport.includes('mm-layer-item--exr') && atlasFragExport.includes('点击展开/收起摘要') && !atlasFragExport.includes('点击打开章课本习题'))
 ok('export static atlas empty state has no generate button', (() => {
   const emptyAtlas = { ...view, maps: { 'm-atlas': { id: 'm-atlas', kind: 'atlas', title: '本章思维导图', summary: '', status: 'none', rev: 0 } }, layers: { examples: { status: 'none', items: [] }, exercises: { status: 'none', items: [] } }, initialMapId: 'm-atlas', rev: 1 }
   const p = pageOf(emptyAtlas, { mode: 'export' })

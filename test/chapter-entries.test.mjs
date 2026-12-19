@@ -74,10 +74,10 @@ ok('the chapter notes entry only offers safe create / open states',
   && /noteCards === null[\s\S]{0,900}noteCards \? 'open' : 'create'[\s\S]{0,600}format\(noteCards \? 'noteView' : 'noteCreate'\)/u
     .test(readFileSync(new URL('../src/client/features/artifacts/artifacts.js', import.meta.url), 'utf8'))
   && html.includes('noteGroup'), html.slice(0, 700))
-ok('the exercise entry lists the existing exercise product as a quick open',
-  html.includes('md-chapter-exercise-open') && html.includes('书 第一章 习题一 解答')
-  && !html.includes('md-chapter-exercise-start'), html.slice(0, 700))
-ok('the past-artifacts section is the existing file list with the new title',
+ok('the exercise entry is the one 章节习题 button, not per-section quick-open rows',
+  html.includes('md-chapter-exercise-textbook') && html.includes('>章节习题</button>')
+  && !html.includes('md-chapter-exercise-open') && !html.includes('md-chapter-exercise-start'), html.slice(0, 700))
+ok('the past-artifacts section stays as the complete file list',
   html.includes('md-artifacts') && html.includes('pastArtifacts') && html.includes('artifactsExpand')
   && html.includes('md-artifacts-title'), html.slice(0, 1000))
 ok('the 白纸 group stays on the chapter page', html.includes('md-chapter-blanks') && html.includes('md-blank-group'), html.slice(-500))
@@ -94,28 +94,28 @@ noExerciseProps.state = {
   ],
 }
 const noExerciseHtml = renderToStaticMarkup(createElement(ChapterEntries, noExerciseProps))
-ok('a chapter with no exercise product shows the generate-exercises action',
-  noExerciseHtml.includes('md-chapter-exercise-start') && noExerciseHtml.includes('chapterExerciseGenerate')
-  && !noExerciseHtml.includes('md-chapter-exercise-open'), noExerciseHtml.slice(0, 700))
+ok('a chapter with no old exercise product still shows the same unified 章节习题 entry',
+  noExerciseHtml.includes('md-chapter-exercise-textbook') && noExerciseHtml.includes('>章节习题</button>')
+  && !noExerciseHtml.includes('md-chapter-exercise-start') && !noExerciseHtml.includes('md-chapter-exercise-open'), noExerciseHtml.slice(0, 700))
 
 const loadingProps = baseProps()
 loadingProps.state = { ...loadingProps.state, phase: 'loading', items: [] }
 const loadingHtml = renderToStaticMarkup(createElement(ChapterEntries, loadingProps))
-ok('a loading listing does not pretend there are no exercises yet',
-  !loadingHtml.includes('chapterExerciseGenerate') && loadingHtml.includes('artifactsLoading'), loadingHtml.slice(0, 700))
+ok('the unified 章节习题 entry is available immediately even while the artifact listing loads',
+  loadingHtml.includes('md-chapter-exercise-textbook') && loadingHtml.includes('>章节习题</button>')
+  && !loadingHtml.includes('chapterExerciseGenerate'), loadingHtml.slice(0, 700))
 
-// 2026-12-19: the chapter-level textbook page was removed. Even when the
-// math-figure add-on is live, the old per-section exercise rows, generation
-// action and past-artifact listing are the only entries again.
+// 2026-12-19: 章节习题 is core UI, independent of the optional math-figure
+// add-on. Past products (including custom copied/attached problems) stay.
 const addonHtml = renderToStaticMarkup(createElement(ChapterEntries, { ...baseProps(), figureAddon: true }))
-ok('with the add-on on, the legacy exercise quick-open and past products are restored',
-  addonHtml.includes('md-chapter-exercise-open') && addonHtml.includes('书 第一章 习题一 解答')
-  && addonHtml.includes('md-artifacts') && addonHtml.includes('pastArtifacts')
-  && !addonHtml.includes('md-chapter-exercise-textbook') && !addonHtml.includes('课本习题'), addonHtml.slice(0, 900))
+ok('with the add-on on, the same unified entry is shown and past products are not hidden',
+  addonHtml.includes('md-chapter-exercise-textbook') && addonHtml.includes('>章节习题</button>')
+  && !addonHtml.includes('md-chapter-exercise-open') && !addonHtml.includes('md-chapter-exercise-start')
+  && addonHtml.includes('md-artifacts') && addonHtml.includes('pastArtifacts'), addonHtml.slice(0, 900))
 const addonNoExerciseHtml = renderToStaticMarkup(createElement(ChapterEntries, { ...noExerciseProps, figureAddon: true }))
-ok('with the add-on on and no old product, the legacy generate-exercises action is offered',
-  addonNoExerciseHtml.includes('md-chapter-exercise-start') && addonNoExerciseHtml.includes('chapterExerciseGenerate')
-  && !addonNoExerciseHtml.includes('md-chapter-exercise-open'), addonNoExerciseHtml.slice(0, 700))
+ok('with no old product the unified entry is unchanged and no per-section generate action returns',
+  addonNoExerciseHtml.includes('md-chapter-exercise-textbook') && addonNoExerciseHtml.includes('>章节习题</button>')
+  && !addonNoExerciseHtml.includes('md-chapter-exercise-start') && !addonNoExerciseHtml.includes('md-chapter-exercise-open'), addonNoExerciseHtml.slice(0, 700))
 
 const artifactsText = readFileSync(new URL('../src/client/features/artifacts/artifacts.js', import.meta.url), 'utf8')
 const diagnosticsText = readFileSync(new URL('../src/client/features/env/diagnostics.js', import.meta.url), 'utf8')
@@ -128,8 +128,8 @@ ok('the chapter row uses ChapterEntries instead of the old sessions + files pair
 ok('the old chapter row still forwards the trace and notebook props twice in diagnostics.js',
   (diagnosticsText.match(/onTraceProducts:\s*props\.onTraceProducts/gu) ?? []).length === 2
   && (diagnosticsText.match(/onOpenNotebook:\s*props\.onOpenNotebook/gu) ?? []).length === 2)
-ok('the exercise start enters the existing exercise conversation mode',
-  /props\.onNewSession\(chapter, 'exercise', \{\}\)/u.test(artifactsText), true)
+ok('the unified 章节习题 button opens the reserved chapter tab through the existing onOpen seam',
+  /props\.onOpen\(\{ kind: 'html', name: TEXTBOOK_EXERCISES_TAB \}\)/u.test(artifactsText))
 ok('the entry styles use the existing PDF tokens and 8px spacing steps',
   themeText.includes('.md-chapter-entries') && themeText.includes('gap: 8px')
   && themeText.includes('var(--pdf-hairline, var(--dsw-alias-border-l2))'), true)

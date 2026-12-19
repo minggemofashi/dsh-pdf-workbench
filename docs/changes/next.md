@@ -4,9 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **待发布批次状态（2026-12-19 晚，第二轮手测后）**：A（章级习题 canonical 索引）、B（章级课本习题三层 HTML/入口替换）、G1（canonical 写回/旧产物折叠）已按用户要求**撤回并删除，不随本批发布**（提交 `595376a`、`0ce8417` 与 `6ff1334` 的相关代码均不再有效）；其下条目仅留作历史记录。当前有效口径见 **T-20261219-H**。F2 的 ask-ai 只读通道保留并改挂旧单题页；D3 的导图标签保留，习题层点击改为旧入口提示。
+> **待发布批次状态（2026-12-19 晚，第三轮：方案 A 实装后）**：用户在看过三版设计后确认**第一版（原星轨直译）就是本意并要求实装到插件内**，同时明确：① 章级「章节习题」统一入口要保留，但旧产物（含附件/复制/截图题）不能折叠；② 上一版章级收集内核没问题——笔记建好时就应先有整章习题文件/内容，笔记习题卡片要能跳转；③ 打印只提供节级。故 **T-20261219-H2 取代 H 中“删除章级路径/导图提示旧入口”的口径**：A/B/G1 的章级习题收集内核重新启用并改版为方案 A；旧按节产物/自定义题流程保持。H 与 H1 中仍有效的部分：旧单题页「问 AI」入口及 `HTML_RENDERER_VERSION=26` 缓存失效、OCR 追加封装前缀续期。其下 A/B/G1 旧条目仍为历史记录，当前实现见 H2。
 
-## T-20261219-H · 恢复旧按节习题并加「问 AI」；删除章级习题新路径；OCR 追加封装自动续用前缀
+## T-20261219-H · 恢复旧按节习题并加「问 AI」；删除章级习题新路径；OCR 追加封装自动续用前缀（历史阶段，已由 H2 修订）
 
 - 用户可见：
   1. 习题页换回原来的按节入口/旧产物星图/单题页；即使启用 `dsh-math-figure`，章节页也显示旧的「生成习题」或「习题X 解答」快捷入口，「过往产物」照常列出旧习题 MD/HTML/PDF；G1 的旧产物折叠和入口替换失效。
@@ -31,9 +31,25 @@
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
 
-## T-20261219-A · 课本习题新增章级 canonical 索引，笔记页打开时后台预热（A 片，暂不可见，B 片接 UI）
+## T-20261219-H2 · 方案 A 实装：章节习题统一星系总览 + 章级收集内核 + 笔记卡片跳转
 
-- 状态：**已撤回（2026-12-19 H）**，以下为历史记录，不随本批发布。
+- 用户可见：
+  1. 章节详情本来每节一个的习题快捷入口，收成**唯一**的「章节习题」主按钮；这是核心功能，不依赖 `dsh-math-figure` 附加插件是否启用，也不等产物列表加载。无旧产物也可用。旧的按节习题/解答不再作为快捷入口列在这一行；`过往产物` 则完整保留，旧习题 HTML/MD/PDF、附件题、复制题、截图题对应的产物一个不折、不删、不改，仍可点开走原流程。
+  2. 打开「章节习题」是方案 A「原星轨直译」：浅色主栏（沿用既有深色青柠主题）左侧大标题 `章节习题`/章名/统计，右侧原有语汇的多层椭圆星图；**每页最多五个星系**，每个星系就是该分节星图的迷你渲染（轨道随该节题数加密至 12 圈，题目多时每圈多颗点，小点总数=该节题数），下方常驻 `编号 + 习题X + 分节名`；顶部快捷符由 `*` 换成 `⊛` 直达对应星系；底部和旧星图同款 `← 01 / 02 →` 翻页（单页不显示），大号计数与页脚 `ORBITAL FIELD / 0N` 随页更新。星系总览只做导航：**不出现任何题干/答案/题目列表，也没有章级打印**。最后一页不足五个时用 1–4 颗的均衡站位，不留空位。
+  3. 点星系（或 ⊛）仍按原约定 1 秒模糊过场进入该节星图：显示该节全部题的行星与题目列表（保留问 AI/生成解答入口）；再点行星进入单题页（题干、已有解答/暂无解答、生成/重新生成解答、问 AI）。**「打印本节」只出现在节级页头**，按该节顺序打印每道题的题干与当前已有解答，只打印当前这一节；总览、其它节、操作条与行星图不进入打印。
+  4. 章级页/索引不再等点开才算：笔记任务成功结束即自动、确定性地准备 `<library>/.pdfdesk/exercises/<book>/<code>/index.json`（整章全部习题、分节分组、元数据/已写回答案）和 `chapter.html`（章节总览+全节+全题视图；缓存键包含新渲染版本 2，旧 B 缓存自动失效重渲）。打开已保存笔记时也会先确保索引再投影，并在后台预热 HTML，因此源里每个习题分节都有可跳转的习题卡片（连从没有旧产物、旧 sidecar 的分节也有），不再靠旧 `产物/` 才能出现。笔记里的分组行链接为内部 `__textbook-exercises__~<编码 sectionId>`，点击打开同一个「章节习题」标签并定位到该组首题；真实旧产物/自定义题的 stem 仍打开各自旧页，不会被新页劫持。
+  5. 新页内「生成解答」仍通过既有 `exercise-solve`/chat 链；`reader` 仅把同时带 `exercises + group` 的新页直解 act 当作直解请求，旧页/自定义题的无 group act 继续走原来的习题 picker。G1 的 canonical 写回重新启用：生成成功同时写 canonical 和旧链，哪条成功都可刷新；新页在答案落定后重建 `chapter.html` 并通知已挂载的「章节习题」标签刷新。旧 `产物/` 与 note-task 协作不变。
+  6. D3 导图标签恢复为：点导图习题层打开同一个「章节习题」标签并定位对应地址（T-20261219-H 中的“仅提示旧入口”已被本次取代）；`exerciseUrlBase`/D3 消息形状恢复到既有 B 口径。OCR 追加封装的前缀自动续期（H）和旧按节单题页的「问 AI」入口+H1 `HTML_RENDERER_VERSION=26` 均保留。
+- 原因：用户看三版设计后确认第一版就是本意，要求实装；明确上一版收集内核可用、旧产物必须保留、统一入口与“笔记建好即有章级习题文件/内容并能从笔记卡片跳转”的目标，以及只保留节级打印。
+- 入口：`src/host/chapter-exercise-bank.js`（`CHAPTER_BANK_RENDERER_VERSION=2`、`CHAPTER_EXERCISES_TITLE='章节习题'`、`chapterHomeGlyphSvg`/`chapterHomeSkySvg`、新 `cx-*` 总览、新 `printSheet`、保留既有 section/question 模型）；`src/host/chapter-exercise-assets.js`（追加 `cx-*` 浅/深主题响应式样式、`paintHomePage`/`turnPage`/`⊛`与翻页事件、打印按钮与只打印当前节的 `@media print`）；`src/host/chapter-exercise-service.js` 沿用缓存（新版本号使旧缓存失效）。`src/client/features/artifacts/artifacts.js`（始终单一 `章节习题` 按钮，`pastState` 不再过滤）；`src/client/features/workspace/address-bridge.js`（`exerciseTabOf` 仅对保留 link 前缀映射新标签，恢复 group 透传）；`src/client/app/panes/reader.js`（`isTextbookSolveAct` 只认带 `exercises+group` 的新页直解；`open-exercise` 用保留 link 打开新标签；D3 onOpenExercise 指回统一页）；`src/client/features/chat/pane.js`（恢复 canonical 双写和刷新事件）；其余 B/G1/D3 客户端接线由 `5a34380` 恢复：`shared/textbook.js`（label `章节习题` + `textbookExerciseLink`/`isTextbookExerciseLink`）、`shared/api.js`、`shared/events.js`、`workspace/split.js`、`workspace/tabs.js`、`workspace/html-view.js`、`use-workbench.js`、`diagnostics.js`、`packages/math-figure/src/mindmap/{html.js,html-client.js,service.js}`。`src/host/exercise-textbook-link.js`（新增 host 侧同一安全 link 约定）；`src/host/note-projection.js`（源题组行带 `textbook:true`，文案 `本节有 N 道习题 · 打开《章节习题 · 习题X》`）；`src/host/routes/notes.js`（恢复 `exercise-legacy.js`/`exercise-quiz*.js`/路由；去 addon gate；`ensureChapterQuizFor` 在 note-html/note-preview 投影前 await；`textbookExerciseRows` 生成笔记行；`warmChapterExercises` 预热索引+HTML；`afterNoteReady` 传给 generate 任务；答案路由原有）；`src/host/note-task.js`（成功任务的 `finally` 里 best-effort 调 `afterNoteReady`，失败不影响笔记）；`src/host/base-session.js`/`chapter-sessions.js`/`ocr.js`/`routes/chapter.js`（H 的前缀续期保留）；`src/host/extensions.js`/`book-ids.js`/`book-rename.js`（A 的 `.pdfdesk/exercises` 随访与 `has` 恢复）。新增 `test/prefix-append-renewal.test.mjs`（H）保留；A/B/G1 原有测试全部恢复并按新口径更新，新增/改写 `test/chapter-exercise-bank.test.mjs`、`test/exercise-quiz-route.test.mjs`。
+- 契约：恢复 3 条既有路由 `GET /pdfdesk/chapter-exercises`、`GET /pdfdesk/chapter-exercises/index`、`POST /pdfdesk/chapter-exercises/answers` 与客户端端点 `chapter-exercises/answers`，恢复跨包事件 `pdfdesk:chapter-exercises-changed` 与保留 tab `__textbook-exercises__`；`test/arch/snapshot.json` routes **146→149**、clientEndpoints **124→125**（locale/存储键/包字段不变）。章级习题页标题统一改为「章节习题」（`TEXTBOOK_EXERCISES_LABEL`/`CHAPTER_EXERCISES_TITLE`）；内部 canonical 存储仍 `.pdfdesk/exercises/.../{index.json,chapter.html,bank.meta.json}`，`bank.meta.renderer` 由 1→2 强制过期旧缓存；笔记行 link 新增内部保留前缀（不写磁盘文件名，不改旧产物 stem）；`readActMessage` 恢复可选 `group` 键但仅新页带；旧题/自定义产物打开始终走旧 HTML。`HTML_RENDERER_VERSION=26`（旧产物缓存失效）保留；`sessions.json` 前缀续期形状未变。
+- 验证：`node test/chapter-exercise-bank.test.mjs` → **46 checks** exit0（含 7 组分两页/每页 5+2、⊛、无题目内容、1–5 站位、打印只在节级/答案 sheet、渲染器版本2、原有安全/转义/deep link/1s 过渡）；`node test/exercise-quiz-route.test.mjs` → **10 checks** exit0（无 addon 也预建索引+HTML、笔记投影含每源组可跳行、旧产物与 source/notebook 不被改、`afterNoteReady`）；`node test/chapter-answers.test.mjs` 58、`test/chapter-exercise-route.test.mjs` 33、`test/chapter-exercise-gating.test.mjs` 29、`test/exercise-quiz.test.mjs`、`chapter-entries` 15、`note-html` 125、`note-preview` 44、`workspace-split` 361 等均 exit0；最终全量测试 **239/239 文件 exit 0**（76.9s）；`node --check client.js`/`index.js`/全部 `src/host/*.js` + `src/host/routes/*.js` exit0；`arch-snapshot`（routes=149 endpoints=125）、`check-routes`（35 files / 37 context names）、client-modules 9、hook-bindings 33、events 24 均 exit0；真实 c02/c18 只读源+旧产物的临时库渲染核对（c02 7 组/54 题，c18 3 组/34 题，题干/答案/行星计数/哈希/无外链），真实 c17 只读源 5 组/53 题→总览 1 页 5 星系、5 个 `⊛`、单页不显翻页、每节打印按钮；无头 Edge 真实 c02 页面在 **1600×1000 与 1280×900 各 19/19**：初始第1页5星系/圈数点=5,11,8,12,8、全都没题干/无章打印；点下一页→仅剩2星系/2⊛/`02 / 02`且通知 parent galaxy:1；点第一星系→1s 后进入节星图5行星；「打印本节」调用 print 且仅节级1个；点行星→单题页，问 AI act 与生成解答 `exercises/group` act 字段正确；⊛ 直接进 page2 习题八4行星；回来保留 page2；parent restore 回 page1；无 runtime error/外链；无头 Edge 打印 c02 节 s-2.2 → **1页556字符**，只含《整环的商域》当前节题目/解答，不含总览 GALAXIES/其它节；1600 深色主题截图为既有深空青柠；1280/1600 均无水平溢出/标题与星系交叠。`client.js` 重建 → 3,204,811 bytes（3129.7 KB），SHA-256 `F3AAFA54B47776528E56B76796E23BF1ECBE4B82DAD02C910610827C1F7B4DB3`，client-build 16 checks exit0；`build:host-ui` → host-ui.cjs 151,713 B / host-ui.css 18,804 B；最终 `build-dist.ps1` 已重建分发 zip（未升版未 push 未发布）。
+- 风险/未覆盖：真实 DSH 窗口尚未重启手测；未调用真实模型（问 AI/生成解答只验证到真实页面 postMessage、真实 client 路由/队列/写入测试，模型回答质量/成本未测）；新页生成解答聊天端到端仍需用户点一次；旧 c17 的「习题一 解答」无 `.addresses.json` 锚，canonical 按数据安全原则不强行把它的旧稿答案并入新页（仍可从「过往产物」打开原旧页看旧答案），其它有配准的旧稿/新写回答案会按地址合并；新页分节星图/单题沿用上一版 B 的成熟内部视图与已恢复的 F2/G1 接线，本次只重做章级总览与打印/入口/预建/笔记跳转，未重绘节内行星视图；旧 `.pdfdesk/exercises` 缓存会因 renderer2 自动重写；超大章节 HTML 因打印 sheet 携带题干+答案体积增大（c18 约7.4MiB）但低于16MiB上限。
+- CHANGELOG 草稿：章节页现在只有一个「章节习题」入口，打开就是定稿的星系星图：每页最多五颗由各节星图缩成的星系，顶部 ⊛ 直达、底部分页，只有导航不塞题目。点星系进入该节星图，打印只按节打印题目与已有解答。过往产物全部保留；笔记建好时整章习题索引和页面已自动生成，笔记里的习题卡片可直接点进对应题；生成解答同步写回并即时刷新。
+
+## T-20261219-A · 课本习题新增章级 canonical 索引，笔记页打开时后台预热（A 片，暂不可见，B 片接 UI；已由 H2 恢复启用）
+
+- 状态：**已由 H2 恢复并改版启用**（以下为初版历史记录；当前实现以 H2 为准）。
 
 - 入口：`GET /pdfdesk/note-html` 成功后按 `extensions.has('math-figure')` 门控后台 `quizService.schedule(...)`（`src/host/routes/notes.js`，`quizService`/`extensionActive` 在 `createNoteRoutes` 闭包）；数据落在 `<library>/.pdfdesk/exercises/<book>/<code>/index.json`（`src/host/exercise-quiz.js`）。
 - 原因：新三层习题 bank（B 片）需要一份按 **address** 合并、题干只取 source、旧答案/目录/拆解可复用且不猜的章级 canonical 数据；旧产物只在 `产物/` 按组散落，不能直接当新入口。用户 2026-12-19 要求先落 A 片数据层。
@@ -90,7 +106,7 @@
 
 ## T-20261219-B · 课本习题改为按节的章级三层页面；启用 math-figure 时用「课本习题」替换旧习题入口
 
-- 状态：**已撤回（2026-12-19 H）**，以下为历史记录，不随本批发布。
+- 状态：**已由 H2 恢复并改版启用**（以下为初版历史记录；当前实现以 H2 为准）。
 
 - 入口：章页/书页（`ChapterEntries`/`BookSheet`）的「课本习题」→ 保留 html tab `__textbook-exercises__` → `GET /pdfdesk/chapter-exercises?book=&code=[&theme=]`（`src/host/routes/notes.js`）；纯渲染 `renderChapterExerciseHtml`（`src/host/chapter-exercise-bank.js`）；缓存服务 `createChapterExerciseService`（`src/host/chapter-exercise-service.js`）；调试 JSON `GET /pdfdesk/chapter-exercises/index`。新文件 `src/host/chapter-exercise-assets.js`、`src/client/shared/textbook.js`。
 - 原因：用户 2026-12-19 确认「习题全列；题干只取 source；生成解答是进题之后的事；一章一个课本习题 HTML；层级=章星系→节星图→单题；星系→星图 1 秒模糊过场」。旧题库只在 `产物/` 按组存在，必须先选/生成才有页。
@@ -103,7 +119,7 @@
 
 ## T-20261219-D3 · 工作区新增「附加插件」标签：新思维导图开在标签里，旧插图预览多一个「在标签上打开」
 
-- 2026-12-19 H 更新：标签/导图页保留；`onOpenExercise` 不再打开已删除的章级课本习题页，改为提示从旧「习题X 解答」产物进入；mindmap-view 的 `exerciseUrlBase` 与消息里的旧页 `url` 已删除，详见 T-20261219-H。
+- 2026-12-19 H2 更新：标签/导图页保留；H 的“仅提示旧入口”已撤销——`onOpenExercise` 恢复为打开统一「章节习题」标签并定位地址；mindmap-view 的 `exerciseUrlBase` 与 D3 消息恢复，详见 H2。
 
 - 入口：笔记页「本章思维导图」pageAction（Host 现有 `registerNoteExtension` 注入，addon 启用时才出现）→ `ext-math-figure-mindmap` → `packages/math-figure/client.js` → `window.__pdfdeskAddonTabs.openTab(...)` → 工作区 `kind:'addon'` 标签；旧「数学插图」预览顶栏新 SVG 按钮 `#btnOpenTab`「在标签中打开」（`ui.html`，仅当有 book/code 时显示）→ `pdfdesk-ext:open-mindmap-tab` → 同一桥。主插件文件：`workspace/layout.js`、`workspace/addon-registry.js`（新）、`workspace/tabs.js`、`workspace/split.js`、`app/plugin.js`、`app/panes/reader.js`、`features/reader/reader.js`、`shared/locale.js`；`client.js` 重建（3124.4 KB）。
 - 原因：用户要求新思维导图从笔记页/旧预览直接开成宿主工作区标签（可并排、随主题、切标签不丢服务端后台任务），旧「数学插图」浮层仍要看旧图/编辑，只多一个进入新标签的入口；旧 `kind:'mindmap'` 与旧 overlay 行为全部保留。
@@ -114,7 +130,7 @@
 
 ## T-20261219-F2 · 课本习题「问 AI 这道题」只读通道接通（ask-ai act）
 
-- 2026-12-19 H 更新：只读通道保留；入口从已删除的章级新页改挂旧按节单题页「问 AI 这道题」；旧页原始消息不含 `source/ref/bookId/code`，章身份由既有 ArtifactHtmlStage 补，`readActMessage` 接受后 `source` 为空、`ref` 为 null，其余请求/只读标记/队列/气泡恢复逻辑不变。详见 T-20261219-H。
+- 2026-12-19 H2 更新：只读通道保留且有两处入口——旧按节单题页「问 AI 这道题」（H 新增）与重新启用的章级统一页单题视图（F2 原入口）。旧页原始消息不含 `source/ref/bookId/code`，章身份由既有 ArtifactHtmlStage 补；新页带 `source:'textbook-exercise'` 与 ref。两者最后都走同一 `readActMessage`/队列/只读标记/气泡恢复逻辑。详见 H2。
 
 - 入口：章「课本习题」→ 单题 `[data-textbook-ask]`「问 AI 这道题」→ `askCurrent()`（`src/host/chapter-exercise-assets.js`，B 既有）→ `pdfdesk:act action:'ask-ai'`（无 `text`）→ `readActMessage`（`src/client/features/workspace/address-bridge.js`）→ `ArtifactHtmlStage` 转发（既有）→ `dispatchHtmlAction`（既有）→ `queueChatAct`（`src/client/features/chat/act-queue.js`）→ ChatPane 队列 effect → `htmlActRequest`（`src/client/features/chat/pane.js`）→ 在习题对话发一条可见首行为「问 AI 这道题」的用户消息 → `injectedRequestLabel` 在重开会话时恢复同一可见行。`client.js` 重建（3129.7 KB）。
 - 原因：B 题页按契约发 `ask-ai`（`source:'textbook-exercise'`、`address`、`bookId`、`code`、`label:'问 AI 这道题'`、`prompt`、`ref`，无 `text`），而此前 `readActMessage` 只收已登记 action 且非 pane act 要求 `text` 非空，`ask-ai` 会被整条丢掉：点按钮没反应。
@@ -125,7 +141,7 @@
 
 ## T-20261219-G1 · 生成的课本习题解答写进章级 canonical 索引；启用附加插件时旧习题产物从「过往产物」收起
 
-- 状态：**已撤回（2026-12-19 H）**，以下为历史记录，不随本批发布。
+- 状态：**已由 H2 恢复并改版启用**（以下为初版历史记录；当前实现以 H2 为准）。
 
 - 入口：聊天里生成解答（`exercise-solve`）成功后，`ChatPane` 的 `writeSolutions`（`src/client/features/chat/pane.js`）同时 `POST /pdfdesk/exercise-page`（旧链保持不变）与 `POST /pdfdesk/chapter-exercises/answers`（新，`src/host/routes/notes.js`）；章页/书页「过往产物」在 `figureAddon` 时由 `ChapterEntries` 过滤旧习题条目（`src/client/features/artifacts/artifacts.js` `withoutLegacyExerciseArtifacts`）。
 - 原因：B 片接通题内生成解答后，答案仍只落旧 `.solutions.json` + 旧 `.md/.html`（`产物/`）；新「课本习题」页读 A 的 canonical index 却没有写入路径（只能从 legacy 读回）。另外 addon on 时「过往产物」仍列旧习题 HTML/MD/PDF，与新「课本习题」入口并列。

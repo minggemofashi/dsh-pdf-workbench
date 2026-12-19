@@ -302,12 +302,12 @@ async function preview(harness, method = 'POST', body) {
       },
     })
     const response = await preview(harness)
-    ok('the live preview prints one link row for a produced exercise page',
+    ok('the live preview prints the collected group row linked to the unified 章节习题 page',
       response.statusCode === 200
-      && response.text.includes('打开《习题一 解答》')
+      && response.text.includes('打开《章节习题 · 习题三》')
       && response.text.includes('data-pdfdesk-action="open-exercise"')
-      && response.text.includes(`data-pdfdesk-link="${PREVIEW_STEM}"`),
-      response.text?.slice(0, 900) ?? response.json)
+      && response.text.includes('data-pdfdesk-link="__textbook-exercises__~s-1.3"'),
+      { status: response.statusCode, text: response.text?.includes('打开《章节习题 · 习题三》'), links: [...(response.text ?? '').matchAll(/data-pdfdesk-link="([^"]+)"/gu)].map(match => match[1]), json: response.json })
     ok('the preview keeps the reader\'s own note at the covered address',
       response.text.includes('预览答疑'), response.text?.slice(0, 900))
     ok('the preview index carries the exercise link row',
