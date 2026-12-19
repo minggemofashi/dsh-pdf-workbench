@@ -2240,3 +2240,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/routes/notes.js`（新 `POST /pdfdesk/chapter-exercises/answers`）；`src/client/features/chat/pane.js`（`writeSolutions` 双写/失败隔离/事件保留）；`src/client/features/artifacts/artifacts.js`（`withoutLegacyExerciseArtifacts`/`ChapterEntries`）；`client.js` 重建；新增 `test/chapter-answers.test.mjs`(58)；snapshot routes 148→149 / endpoints 124→125。
 - 验证：`chapter-answers`(58)、`chapter-exercise-bank`(40)、`route`(33)、`gating`(29)、`exercise-quiz`(97)、`quiz-route`(26)、`exercise-page`(125)、`exercise-bank`(56)、`note-html`(125)、`routes-notes`(152)、`chat-act-queue`(63)、`chat-pane`(428)、`chat-card`(338)、`chat-question-inject`(38)、`workspace-split`(361)、`client-modules`、`hook-bindings`、`events`、`arch-snapshot`、`check-routes`、`client-build` 均 exit 0。
 - 未覆盖：canonical 读-改-写与后台 ensure 的理论竞争窗口（未改 A 服务）；重复 POST 非零写盘幂等；未真机手测生成解答→刷新；未跑 build:host-ui。
+
+## T-20261219-G2 · 真实模型实测后的导图加固（A/B 决策 + 地址/JSON 容错 + mm-p2）（G2 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-G2 与 `packages/math-figure/docs/MINDMAP-REDESIGN.md` 附录；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：真实模型生成章导图/链图/习题层更稳：模型常见的“习题地址漏/多写 -s2.x 后缀”与“JSON 字符串里公式单反斜杠未转义”会被自动无损纠正（真正缺题/错题仍报错可重试）；提示词升级 mm-p2（旧 mm-p1 图标可能过期可重建）；默认仍为序列 JSON 直出（A）策略，A 实测结构与成本优于 B 底稿方案。
+- 入口：`packages/math-figure/src/mindmap/{schema,guide,service}.js`；新增 `test/mindmap-layer-repair.test.mjs`(16)、`test/mindmap-json-repair.test.mjs`(15)。
+- 验证：真实 c02 e2e：atlas 26 节点/26 边/5 链入口通过；链图 8 节点/7 边通过；问 AI 真实回答 200；图层次轮真实回复经修复后 32 例+54 习题全通过（85/86 有知识节点引用）；真实渲染 1.57 MB、搜索索引 206；headless 截图 7 张（`.dsh-scratch/mindmap-real/shots/`）。A/B 记录 `.dsh-scratch/mindmap-ab/report.md`。测试 `layer-repair`(16)、`json-repair`(15)、`mindmap-core`(383)、`service`(247)、`html`(181)、`ask`(74) 等均 exit 0。
+- 未覆盖：其它模型地址错法仍会报错；LaTeX-safe 解析对合法 `\n` 换行有字面化取舍；A/B 模型为 opencode-go deepseek-v4.1-flash（非 deepseek-account/deepseek-flash 默认）；未在真实 DSH 窗口里点生成（e2e+真实页面截图覆盖）；真实库暂无 mm-p1 图。

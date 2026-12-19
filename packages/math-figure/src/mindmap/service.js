@@ -2398,12 +2398,102 @@ export function createMindmapRouteHandler(ctx, options = {}) {
 }
 
 /**
+ * Double the lone backslashes inside JSON strings so LaTeX a model wrote
+ * unescaped (`"\delta"`, `"\frac{a}{b}"`, `"\theta"`) becomes valid JSON text
+ * instead of breaking `JSON.parse` (or worse, silently turning into a tab /
+ * form-feed because `\t` / `\f` happen to be legal JSON escapes).
+ *
+ * Only applied after the strict parse failed. `\"` and `\\` are preserved;
+ * a real `\n` inside the same broken reply becomes the two characters `\n`
+ * rather than a newline — for this domain (short Chinese summaries with
+ * LaTeX) keeping the formula intact is the right trade.
+ * @param {string} text - candidate JSON text (may be malformed).
+ * @returns {string} the repaired text (not necessarily valid JSON).
+ */
+function latexSafeJson(text) {
+  let out = ''
+  let inString = false
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (!inString) {
+      out += char
+      if (char === '"') inString = true
+      index += 1
+      continue
+    }
+    if (char === '"') {
+      inString = false
+      out += char
+      index += 1
+      continue
+    }
+    if (char === '\\') {
+      const next = text[index + 1] ?? ''
+      if (next === '\\' || next === '"') {
+        out += '\\' + next
+        index += 2
+        continue
+      }
+      out += '\\\\' + next
+      index += 2
+      continue
+    }
+    out += char
+    index += 1
+  }
+  return out
+}
+
+/** Control characters that an unescaped LaTeX command can turn into. */
+const LATEX_CONTROL_COLLISIONS = /[\u0008\u0009\u000a\u000b\u000c\u000d]/u
+
+/**
+ * Whether any string value in a parsed object carries a control character.
+ *
+ * A strict `JSON.parse` is not proof the reply was intended as written: the
+ * legal escapes `\b \t \n \f \r` are exactly the first two letters of `\beta`,
+ * `\theta`, `\nu`, `\frac`, `\rho` etc. A model that wrote `$\frac{a}{b}$`
+ * with one backslash would otherwise silently turn into a form-feed followed
+ * by "rac". Such a reply is re-parsed from the LaTeX-safe form instead.
+ * @param {unknown} value - parsed JSON value.
+ * @returns {boolean} true when a string carries U+0008…U+000D.
+ */
+function hasLatexControlCollision(value) {
+  if (typeof value === 'string') return LATEX_CONTROL_COLLISIONS.test(value)
+  if (Array.isArray(value)) return value.some(item => hasLatexControlCollision(item))
+  if (isRecord(value)) return Object.values(value).some(item => hasLatexControlCollision(item))
+  return false
+}
+
+/** Strict `JSON.parse` that accepts only a JSON object. */
+function parseStrictObject(text) {
+  try {
+    const parsed = JSON.parse(text)
+    return isRecord(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Parse one model reply: `{...}`, a fenced block, or an object surrounded by
  * prose. Only a JSON object is accepted.
+ *
+ * Two real-model failures shape this parser:
+ *   - unescaped LaTeX (`$\delta$`, `$\frac{a}{b}$`) makes strict JSON invalid,
+ *     and the old brace scan then fell through to the first inner item object
+ *     (`{address, summary}`) — producing a nonsense "unknown field address"
+ *     layer error. Candidates are therefore retried in {@link latexSafeJson}
+ *     form before scanning braces;
+ *   - `\frac` / `\beta` / `\theta` / `\rho` / `\nu` ARE valid JSON escapes
+ *     (form-feed, backspace, tab, CR, LF). A reply that parses but carries
+ *     such control characters is treated as corrupted LaTeX and the repaired
+ *     form is preferred when it parses.
  * @param {unknown} text - raw model output.
  * @returns {object|null} parsed object, or null.
  */
-function parseModelJson(text) {
+export function parseModelJson(text) {
   if (typeof text !== 'string' || text.trim() === '') return null
   const source = text.replace(/^\uFEFF/u, '')
   const candidates = []
@@ -2414,14 +2504,30 @@ function parseModelJson(text) {
     const trimmed = candidate.trim()
     if (trimmed === '' || seen.has(trimmed)) continue
     seen.add(trimmed)
-    try {
-      const parsed = JSON.parse(trimmed)
-      if (isRecord(parsed)) return parsed
-    } catch {
-      // Fall through to brace scanning for this candidate.
+    const repaired = latexSafeJson(trimmed)
+    const forms = repaired === trimmed ? [trimmed] : [trimmed, repaired]
+    // 1. Direct parse. Prefer the repaired form when the strict one carries
+    //    control characters that look like corrupted LaTeX.
+    let strictDirect = null
+    for (const form of forms) {
+      const parsed = parseStrictObject(form)
+      if (parsed === null) continue
+      if (form === trimmed) strictDirect = parsed
+      if (!hasLatexControlCollision(parsed)) return parsed
+      if (form !== trimmed) return parsed // repaired form is clean enough
     }
-    const extracted = firstJsonObject(trimmed)
-    if (extracted !== null) return extracted
+    if (strictDirect !== null && forms.length === 1) return strictDirect
+    // 2. Brace scan (prose / broken envelope). Same preference: a clean
+    //    repaired extraction wins over a strict one with control collisions.
+    let strictExtracted = null
+    for (const form of forms) {
+      const extracted = firstJsonObject(form)
+      if (extracted === null) continue
+      if (form === trimmed) strictExtracted = extracted
+      if (!hasLatexControlCollision(extracted)) return extracted
+      if (form !== trimmed) return extracted
+    }
+    if (strictExtracted !== null) return strictExtracted
   }
   return null
 }

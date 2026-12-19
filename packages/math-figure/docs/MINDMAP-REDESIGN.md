@@ -198,3 +198,35 @@
 - **E. 图上的例题/习题层（附加插件）**：全部 ex/ exr 一句话摘要 + AI 自动知识归属 + 可开关图层 + 编号 + 区分 + 点击跳进对应节星图/题。
 - **F. 最后一圈**：答疑上下文“问 AI 此节点/习题问 AI”打磨 + 样式统一、一章整体静态 HTML 导出（不 PDF、不导出 AI 写操作）。
 - 每一区单独落实现/测试/记录，不把“知识图、习题 HTML、笔记搜索、问 AI”混成一个提交。
+
+## 13. 实施结果与 A/B 实测（2026-12-19 晚）
+
+> A–F 已按 §12 分片实现并本地提交（`6ff1334` … `8c8c7ee`，之后 `0ce8417`、G2），未升版/未 push/未发布；完整改动记录见 `docs/changes/next.md`。以下是当时“待定/待实测”项的落地结论。
+
+### 13.1 A/B 实测结论（用户授权，模型 opencode-go `deepseek-v4.1-flash`，reasoning high，temperature 0.2，真实 c02 source）
+
+| 臂 | 调用 | prompt / completion tokens（reasoning） | 缓存命中 | 耗时 | list_cost | 校验 |
+| --- | --- | --- | --- | --- | --- | --- |
+| A 序列 JSON 紧凑投影直出 Atlas | 1 次（48k max） | 9,190 / 23,122（18,998） | 8,960（97.5%，同 prompt 重复调用时；首次 0） | 172.7 s | $0.01393 | `applyGeneratedDoc` 通过 |
+| B 先抽论证底稿→Atlas | 2 次 | 13,466 / 27,311（20,065） | 2,048 | 206.2 s | $0.01811 | 通过 |
+
+- **质量**：A = 33 节点/35 边/6 区/5 条链入口/**2 个独立连通块**/label 均值 11.8 字（最长 16）/无步骤式节点；B = 26/27/5 区/4 入口/**1 个连通块**/均值 15.8（最长 41）。B 的反例更具体（`$2\mathbb Z$ 中 $4\mathbb Z$`、`$\mathbb Z[\sqrt{-3}]$`、`$\mathbb Z[x]$`），但更长、把多条链并成一块、更贵更慢。
+- **决定**：默认保持 **A**（直接序列 JSON 投影；不引入 B 的 brief 缓存/字段）；atlas 材料与提示词结构不改。A 的独立链/边界分区与短 label 更符合“逻辑图而不是压缩提纲”。
+- 校准记录：首轮 A 用 `max_tokens=16000` 两次都被 reasoning 吃满（content 0 / 截断），属校准成本 $0.0206；正式以 48k 结果为准。证据：仓库外 `.dsh-scratch/mindmap-ab/report.md`。
+
+### 13.2 真实模型端到端与加固（G2）
+
+- 真实 c02 经生产 `service.js`（fake `llm.stream` 桥接真实模型）：Atlas 26 节点/26 边/5 区/5 链入口通过；链图 8 节点/7 边（含 Z9 子环反例、R/M≠域化）通过；`/map-ask` 真实回答 200；`/map` 720 KB、导出 645 KB；图层首轮因地址后缀错写失败。
+- 加固 1（schema）：`repairLayerAddresses` 仅在可证明无损时修复两种真实错法——给裸地址多加 `-s2.x`；丢掉节后缀并把裸 id 复用于同题号多个节；其余重复/缺失/未知一律仍拒绝并给 `repaired-address` warning。
+- 加固 2（service/guide）：模型在 JSON 字符串里写单反斜杠 LaTeX（`$\delta$`、`$\frac`，后者本身是合法 JSON 转义会变 `\f`）→ `parseModelJson` 做 LaTeX-safe 修复并优先采用；提示词（全模式）加“LaTeX 反斜杠写双反斜杠”；layers 提示词明确 `thm-exr-5` 与 `thm-exr-5-s2.4` 是不同题。`promptVersion` `mm-p1` → **`mm-p2`**（旧图只标“可能过期”，不自动重生成）。
+- 加固定后，真实第二轮图层回复经修复解析通过：32 例 + 54 习题全列出、85/86 有知识节点引用、2 条 `repaired-address`；应用后真渲染 1.57 MB、搜索索引 206 条、无头截图见 `.dsh-scratch/mindmap-real/shots/`。
+- 仍待后续（非阻塞）：其它模型地址错法的自动修复、真实默认 provider（deepseek-account）质量/成本单独实测、跨进程锁、多版本撤销、图层提示词按 ex/exr 拆两次调用（目前 86 题一次调用，靠修复+提示词已可通过）。
+
+### 13.3 用户其它“待拍板”项的默认落地
+
+- 修改要求成功保留上一版可撤销（`prev` 一版；再撤销即 redo）——已实现。
+- 源文更新只标“可能过期”，手动重生成——已实现（`markStale`，不自动重生成）。
+- 图内搜索默认整章已生成图 + 入口卡 + 已生成图层——已实现（`buildSearchIndex`）。
+- 第一版不做拖拽/双击改字——保持；编辑用“修改要求 + 高级 JSON”。
+- 旧 `kind:'mindmap'` 图仍走旧 store/旧预览，不迁移不入新包；旧“数学插图”浮层只加“在标签中打开”SVG 按钮。
+- 习题生成解答现双写旧 `exercise-page` 与 canonical `chapter-exercises/answers`；旧产物从「过往产物」列表收起但仍留盘。

@@ -54,7 +54,7 @@ export const ATLAS_TITLE = '本章思维导图'
 export const MINDMAP_GENERATOR = Object.freeze({
   name: 'dsh-math-figure/mindmap',
   version: '1',
-  promptVersion: 'mm-p1',
+  promptVersion: 'mm-p2',
   layoutVersion: 'mm-l1',
 })
 
@@ -1502,6 +1502,94 @@ export function decodeGeneratedDoc(bundleSeed, rawDoc, meta = {}) {
 
 /* -------------------------------------------------------------- layers -- */
 
+/** The section suffix an exercise address may carry (`thm-exr-5-s2.4`). */
+const LAYER_SECTION_SUFFIX = /-s[0-9]+(?:\.[0-9]+)?$/u
+
+/**
+ * Repair the two address mistakes the real model actually makes on the layer
+ * prompt, and only those:
+ *   A. a suffix was ADDED to a bare address (`thm-exr-8-s2.3` written for the
+ *      material's `thm-exr-8`), accepted only when the bare form is itself a
+ *      missing material address (never when it is already used by another
+ *      item);
+ *   B. a `-s2.x` section suffix was DROPPED and the bare id reused for every
+ *      question of that number across sections (`thm-exr-5` written for
+ *      `thm-exr-5-s2.4`, `thm-exr-5-s2.5`, …).
+ *
+ * The repair is deliberately conservative — it is applied only when the
+ * mapping is provably lossless: the item count equals the material count,
+ * every unknown address is one of the two shapes above, each repeated base's
+ * surplus occurrence count equals the number of missing suffixed addresses
+ * that share that base, and the re-keyed list is a bijection onto the
+ * material. The repeated occurrences (in output order) take the missing
+ * addresses of their base in material (section) order. Anything else is left
+ * untouched so the normal validator reports `duplicate-address` /
+ * `missing-layer-item` / `unknown-address`.
+ * @param {string[]} addresses - raw item addresses in output order.
+ * @param {object[]} materialItems - the material's items.
+ * @returns {{addresses: string[], repaired: number}} the (possibly) repaired list.
+ */
+function repairLayerAddresses(addresses, materialItems) {
+  if (addresses.length !== materialItems.length || materialItems.length === 0) return { addresses, repaired: 0 }
+  const materialSet = new Set(materialItems.map(item => item.address))
+  const next = addresses.slice()
+  const missingSet = new Set(materialSet)
+  for (const address of next) if (missingSet.has(address)) missingSet.delete(address)
+
+  // Pass A — a suffix was ADDED to an address that is bare in the material
+  // (`thm-exr-8-s2.3` written for `thm-exr-8`). Only accepted when the bare
+  // form is itself a missing material address; never when it is already used.
+  let repaired = 0
+  for (let index = 0; index < next.length; index += 1) {
+    const address = next[index]
+    if (materialSet.has(address)) continue
+    const stripped = address.replace(LAYER_SECTION_SUFFIX, '')
+    if (stripped !== address && materialSet.has(stripped) && missingSet.has(stripped)) {
+      next[index] = stripped
+      missingSet.delete(stripped)
+      repaired += 1
+      continue
+    }
+    return { addresses, repaired: 0 }
+  }
+
+  // Pass B — a suffix was DROPPED and the bare id reused for every section
+  // variant. Counts are computed on the list after Pass A.
+  const counts = new Map()
+  for (const address of next) counts.set(address, (counts.get(address) ?? 0) + 1)
+  const missing = []
+  for (const item of materialItems) if (!counts.has(item.address)) missing.push(item.address)
+  if (missing.length === 0) {
+    if (repaired === 0) return { addresses, repaired: 0 }
+    if (new Set(next).size !== materialItems.length) return { addresses, repaired: 0 }
+    return { addresses: next, repaired }
+  }
+  const missingByBase = new Map()
+  for (const address of missing) {
+    const base = address.replace(LAYER_SECTION_SUFFIX, '')
+    if (base === address) return { addresses, repaired: 0 }
+    if (!missingByBase.has(base)) missingByBase.set(base, [])
+    missingByBase.get(base).push(address)
+  }
+  let surplus = 0
+  for (const [address, count] of counts) {
+    if (count <= 1) continue
+    const wanted = missingByBase.get(address)
+    if (wanted === undefined || wanted.length !== count - 1) return { addresses, repaired: 0 }
+    surplus += count - 1
+  }
+  if (surplus !== missing.length) return { addresses, repaired: 0 }
+  const used = new Map()
+  const resolved = next.map(address => {
+    const nth = used.get(address) ?? 0
+    used.set(address, nth + 1)
+    if (nth === 0) return address
+    return missingByBase.get(address)[nth - 1]
+  })
+  if (new Set(resolved).size !== materialItems.length) return { addresses, repaired: 0 }
+  return { addresses: resolved, repaired: repaired + missing.length }
+}
+
 function parseLayerOutput(raw, material) {
   const ctx = makeCtx()
   const out = { ok: false, items: [], examples: [], exercises: [], errors: ctx.errors, warnings: ctx.warnings }
@@ -1522,6 +1610,15 @@ function parseLayerOutput(raw, material) {
     fail(ctx, 'items', 'invalid-type', 'layer 输出必须带 items 数组')
     return out
   }
+  const rawAddresses = raw.items.map(rawItem => (isRecord(rawItem) && typeof rawItem.address === 'string' ? rawItem.address : ''))
+  const repaired = repairLayerAddresses(rawAddresses, materialItems)
+  if (repaired.repaired > 0) {
+    ctx.warnings.push({
+      path: 'items',
+      code: 'repaired-address',
+      message: `模型写错了 ${repaired.repaired} 个习题 address 的节后缀（漏写或多写 -s2.x）；已按材料中的同一题号与原地址无损补全。`,
+    })
+  }
   const seen = new Set()
   raw.items.forEach((rawItem, index) => {
     const path = `items[${index}]`
@@ -1530,7 +1627,7 @@ function parseLayerOutput(raw, material) {
       return
     }
     checkKeys(ctx, path, rawItem, ['address', 'summary', 'nodeIds'], 'layer 输出 item（只返回 address/summary/nodeIds）')
-    const address = typeof rawItem.address === 'string' ? rawItem.address : ''
+    const address = repaired.addresses[index] ?? ''
     const materialItem = materialsByAddress.get(address) ?? null
     if (materialItem === null) {
       fail(ctx, `${path}.address`, 'unknown-address', `address 不在给定材料中：${address === '' ? '(缺失)' : address}`)

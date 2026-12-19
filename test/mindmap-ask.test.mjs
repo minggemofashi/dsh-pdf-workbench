@@ -326,7 +326,7 @@ section('A. successful node-scoped ask: one model call, exact answer + metadata'
       meta.mapId === 'm-atlas' && meta.rev === ATLAS_REV && meta.rev !== BUNDLE_REV
       && meta.nodeId === 'n1' && meta.nodeLabel === '整环为何能嵌入域？'
       && meta.title === '商域与整环' && meta.kind === 'atlas'
-      && meta.generator?.name === 'dsh-math-figure/mindmap' && meta.generator?.promptVersion === 'mm-p1'
+      && meta.generator?.name === 'dsh-math-figure/mindmap' && meta.generator?.promptVersion === S.MINDMAP_GENERATOR.promptVersion
       && meta.truncated === false && meta.adjacentCount === 1 && meta.includedAdjacent === 1
       && meta.maxChars === 4000 && meta.usedChars === user.length
       && typeof meta.promptVersion === 'string' && meta.promptVersion.length > 0,
