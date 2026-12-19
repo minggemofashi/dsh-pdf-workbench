@@ -2151,3 +2151,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/client/features/reader/reader.js` 该 effect 依赖加入 `reader.phase`；重建 `client.js`（3,169,190 bytes，SHA-256 `41D075C12B5A64F8F99BC25C300BF01CBA3401613CB36012A95C760DDC6D1848`）；新增 `test/reader-continuous-scroll.test.mjs` 3 checks。
 - 验证：无头真实 `useReaderPanel + ReaderView` + Serre c09 夹具预置 remembered continuous，修复前滚到 p4/p5/p6 页码全停 1；修复后 p4→4、开「选择文字」p5→5、p6→6（`CONTINUOUS PROBE OK`，4 PASS）。`reader-continuous-scroll` 3/3、`pdf-text-select` 18/18、`client-build` 16、`arch-snapshot`/`check-routes`/`client-modules`/`hook-bindings`/`build:host-ui`/`node --check` 均 exit 0；全仓 **222/222 文件 exit 0**。
 - 未覆盖：真实 DSH 窗口需刷新/重开加载新 client 后手测；无头夹具 mock Host JSON、仅真实 PDF；未改单页/译文/分屏/共享页协议。
+
+## T-20261219-08 · 所有绘制样式改为一次修改、全局实时记忆（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-08；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：普通笔墨色/粗细、荧光笔形态/颜色/大小、橡皮大小、文字框完整样式（字号、字体、颜色、粗体/斜体、对齐）都改一次全局记住，主栏/右栏/白纸、切页/重开/重启一致；改一个字段不重置其他字段，字号不再被其他面板的旧值拉回；调整已有文字框样式也更新全局记忆。
+- 根因：全局 hook 以前只记 `penWidth`/`eraseSize`，笔色/荧光笔状态是各面板本地 `useState`；`useInkEditorState` 的 `noteStyle` 也是每实例本地副本，只写 font/size 旧键且无订阅，颜色/粗斜体/对齐不持久化；`patchSelection` 改已有文字框不进全局记录。
+- 入口：`src/client/features/settings/ink-style.js`（单一 `InkStyle` 记录 + `noteStyle` 嵌套合并/归一化/订阅 + 旧键只读迁移）；`reader/reader.js`、`reader/side.js`、`ink/state.js`、`blanks/blanks.js` 全部改为消费同一 hook；`settings/highlight.js` 代理兼容；重写 `test/ink-style.test.mjs` 56 checks、`test/note-size-memory.test.mjs` 20 checks。
+- 验证：真实 `ReaderView` 工具栏 UI 改样式→刷新→控件仍保持（27/27 PASS）；多面板真实 hook + `useInkEditorState`（6/6 PASS）；全仓 **222/222 文件 exit 0**；`client-build` 16、`events` 23、`arch-snapshot` 零 diff、`check-routes`、`client-modules` 9、`hook-bindings` 33、`build-host-ui` 无 diff、`node --check` 全过；`client.js` 3,172,923 bytes，SHA-256 `C7D0AD4BE5A466797FC86D700FA17007CBAEE961429D2C0FDF46082C69B078C8`。连续模式/选字回归夹具 4 PASS。
+- 未覆盖：真实 DSH 桌面窗口需刷新/重启后手测；已绘制对象逐对象填充/线型/opacity 不改为全局默认；旧单用途键保留作迁移，回滚旧 build 再写会丢新字段。

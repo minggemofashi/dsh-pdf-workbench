@@ -9,17 +9,17 @@
  * @module dsh-pdf-workbench/client/features/blanks/blanks
  */
 
-import { ColorFieldButton, NOTE_SIZES, NOTE_SIZE_MIN, NOTE_SIZE_MAX, NoteEditor, inkEraseReach, isMonoInk, penPalette, sameList } from '../ink/controls.js'
-import { InkMarks, NOTE_FONTS, ShapeMark, paperInkColor } from '../ink/marks.js'
+import { ColorFieldButton, NOTE_SIZE_MIN, NOTE_SIZE_MAX, NoteEditor, inkEraseReach, isMonoInk, penPalette, sameList } from '../ink/controls.js'
+import { InkMarks, ShapeMark, paperInkColor } from '../ink/marks.js'
 import { ERASER_ICON, annotIcon } from '../reader/icons.js'
 import { useChapterView } from '../reader/state.js'
+import { clampNoteSize, readInkStyle, useInkStyle, writeInkStyle } from '../settings/ink-style.js'
 import { errorText, request } from '../../shared/api.js'
 import { formatTime } from '../../shared/format.js'
 import { inkHit, inkPointOfFree, noteBox, smoothStroke } from '../../shared/geometry.js'
 import { KitButton, KitModal, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
-import { NOTE_FONT_KEY, NOTE_SIZE_KEY } from '../../shared/storage-keys.js'
 import { blankBounds, exportBlankPng, exportSheetJson } from './export.js'
 import { MAX_IMAGE_CHARS, imageBox, sanitizeImported, sheetElementsOf } from './sheet-file.js'
 import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
@@ -520,9 +520,14 @@ import { requestDeskOpen } from '../sessions/host.js'
       const [elements, setElements] = useState(() => (Array.isArray(blank.elements) ? blank.elements : []))
       const elementsRef = useRef(Array.isArray(blank.elements) ? blank.elements : [])
       const [tool, setTool] = useState('pen')
-      const [color, setColor] = useState(() => defaultNoteStyle().color)
-      const [width, setWidth] = useState(2)
-      const [noteStyle, setNoteStyle] = useState(() => defaultNoteStyle())
+      // The blank sheet draws with the same remembered style as the reader:
+      // changing ink, width or note text size here updates every other surface.
+      const [inkStyle, setInkStyle] = useInkStyle()
+      const color = inkStyle.penColor
+      const width = inkStyle.penWidth
+      const noteStyle = inkStyle.noteStyle
+      const setColor = value => setInkStyle({ penColor: value })
+      const setWidth = value => setInkStyle({ penWidth: value })
       const [draftStroke, setDraftStroke] = useState(null)
       const [shapeDraft, setShapeDraft] = useState(null)
       const [textDraft, setTextDraft] = useState(null)
@@ -1015,8 +1020,7 @@ import { requestDeskOpen } from '../sessions/host.js'
         const number = Number(value)
         if (!Number.isFinite(number)) return
         const next = clampNoteSize(number)
-        writeNoteSize(next)
-        setNoteStyle(current => ({ ...current, fontSize: next }))
+        setInkStyle({ noteStyle: { fontSize: next } })
         setNoteEdit(current => (current === null ? current : { ...current, fontSize: next }))
       }
       const editText = (index, event) => {
@@ -2124,90 +2128,26 @@ import { requestDeskOpen } from '../sessions/host.js'
       })
     }
 
-    /**
-     * The note font the user chose last. It is one global preference: notes on
-     * every page and every book start with the same face.
-     * @returns {string} a key of {@link NOTE_FONTS}.
-     */
+    // Compatibility helpers for the old note-only call sites/tests: the one
+    // complete style record in settings/ink-style.js now owns these values.
     function readNoteFont() {
-      try {
-        const raw = window.localStorage.getItem(NOTE_FONT_KEY)
-        return typeof raw === 'string' && NOTE_FONTS[raw] !== undefined ? raw : 'normal'
-      } catch {
-        return 'normal'
-      }
+      return readInkStyle().noteStyle.fontFamily
     }
 
-    /**
-     * Remember the note font for the next note.
-     * @param {string} family - a key of {@link NOTE_FONTS}.
-     * @returns {void}
-     */
     function writeNoteFont(family) {
-      if (typeof family !== 'string' || NOTE_FONTS[family] === undefined) return
-      try {
-        window.localStorage.setItem(NOTE_FONT_KEY, family)
-      } catch {
-        // storage unavailable: the choice lasts for this page visit
-      }
+      if (typeof family === 'string') writeInkStyle({ noteStyle: { fontFamily: family } })
     }
 
-    /**
-     * Clamp a note-text size to the shared slider range, falling back to the
-     * default for an unreadable value.
-     * @param {unknown} value - the stored or proposed size in screen pixels.
-     * @returns {number} an integer between 12 and 48.
-     */
-    function clampNoteSize(value) {
-      const number = Number(value)
-      if (!Number.isFinite(number)) return NOTE_SIZES[0]
-      return Math.max(NOTE_SIZE_MIN, Math.min(NOTE_SIZE_MAX, Math.round(number)))
-    }
-
-    /**
-     * The note-text size the user chose last. One global preference, shared by
-     * the reader's page notes and the whiteboard.
-     * @returns {number} an integer between 12 and 48.
-     */
     function readNoteSize() {
-      try {
-        const raw = window.localStorage.getItem(NOTE_SIZE_KEY)
-        if (raw === null || raw === '') return NOTE_SIZES[0]
-        return clampNoteSize(raw)
-      } catch {
-        return NOTE_SIZES[0]
-      }
+      return readInkStyle().noteStyle.fontSize
     }
 
-    /**
-     * Remember the note-text size for the next note.
-     * @param {number|string} size - the slider's value in screen pixels.
-     * @returns {void}
-     */
     function writeNoteSize(size) {
-      const number = Number(size)
-      if (size === null || size === '' || typeof size === 'boolean' || !Number.isFinite(number)) return
-      try {
-        window.localStorage.setItem(NOTE_SIZE_KEY, String(clampNoteSize(number)))
-      } catch {
-        // storage unavailable: the choice lasts for this page visit
-      }
+      writeInkStyle({ noteStyle: { fontSize: size } })
     }
 
-    /**
-     * The style a new note starts with. The font and size are the remembered
-     * ones; the rest are the long-standing defaults.
-     * @returns {{ fontSize: number, fontFamily: string, color: string, textAlign: string, fontWeight: string, fontStyle: string }} the style.
-     */
     function defaultNoteStyle() {
-      return {
-        fontSize: readNoteSize(),
-        fontFamily: readNoteFont(),
-        color: '#1f1f1f',
-        textAlign: 'left',
-        fontWeight: 'normal',
-        fontStyle: 'normal',
-      }
+      return readInkStyle().noteStyle
     }
 
     /** The shape tools; each saves one `kind: 'shape'` entry per page. */

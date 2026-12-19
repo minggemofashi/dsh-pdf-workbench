@@ -7,8 +7,8 @@
  */
 
 import React from 'react'
-import { SHAPE_TOOLS, createInkGestures, writeNoteFont, writeNoteSize } from '../blanks/blanks.js'
-import { HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
+import { SHAPE_TOOLS, createInkGestures } from '../blanks/blanks.js'
+import { NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
 import { translateEntry } from '../ink/translate.js'
@@ -31,7 +31,7 @@ import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
 import { openHostSession, requestDeskOpen, requestDeskSession, useArchivedIds } from '../sessions/host.js'
 import { SESSION_TITLE, parseSessionTitle, useSessionList } from '../sessions/state.js'
-import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
+import { HIGHLIGHT_OPACITY } from '../settings/highlight.js'
 import { useInkStyle } from '../settings/ink-style.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
 import { nextPaperMode, usePaperMode } from '../settings/prefs.js'
@@ -501,20 +501,22 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // Defaults for the next note; the toolbar's text menu edits this, or the
       // open draft when there is one.
       // Tool defaults and the hover settings panel for the side rail.
-      const [sideColor, setSideColor] = useState('#1f1f1f')
-      // The pen width and the eraser's pad are the two numbers the reader and
-      // this preview share: a stroke handed in either pane keeps the width both
-      // panes show, the eraser wipes to the same pad in both, and a remount
-      // starts from the remembered record instead of 2px/14px.
+      // The same one global style record the reader and blank sheets use: ink,
+      // width, highlighter form/ink/width and eraser pad are shared live.
       const [sideInkStyle, setSideInkStyle] = useInkStyle()
+      const sideColor = sideInkStyle.penColor
       const sideWidth = sideInkStyle.penWidth
+      const setSideColor = value => setSideInkStyle({ penColor: value })
       const setSideWidth = value => setSideInkStyle({ penWidth: value })
       const sideEraseSize = sideInkStyle.eraseSize
       const setSideEraseSize = value => setSideInkStyle({ eraseSize: value })
-      // The right preview's own pen state: the highlighter form of the same pen.
-      const [sideHighlight, setSideHighlight] = useState(false)
-      const [sideHighlightColor, setSideHighlightColor] = useState(HIGHLIGHT_COLORS[0])
-      const [sideHighlightWidth, setSideHighlightWidth] = useHighlightWidth()
+      // The highlighter form of the same pen.
+      const sideHighlight = sideInkStyle.highlight
+      const sideHighlightColor = sideInkStyle.highlightColor
+      const sideHighlightWidth = sideInkStyle.highlightWidth
+      const setSideHighlight = value => setSideInkStyle({ highlight: value === true })
+      const setSideHighlightColor = value => setSideInkStyle({ highlightColor: value })
+      const setSideHighlightWidth = value => setSideInkStyle({ highlightWidth: value })
       const [sidePanel, setSidePanel] = useState(false)
       const [sidePanelTool, setSidePanelTool] = useState('')
       const [sideAnchor, setSideAnchor] = useState(null)
@@ -1048,10 +1050,9 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         noteText.current = text
       }
       const changeNoteStyle = patch => {
-        // The font and size are global preferences: the next note of any book starts with them.
-        if (typeof patch.fontFamily === 'string') writeNoteFont(patch.fontFamily)
-        if (Number.isFinite(patch.fontSize)) writeNoteSize(patch.fontSize)
-        setNoteStyle(current => ({ ...current, ...patch }))
+        // The complete text style is a global preference: the next note of any
+        // book/blank starts with it and the other mounted surfaces follow now.
+        setNoteStyle(patch)
         setNoteEdit(current => (current === null ? current : { ...current, ...patch }))
       }
       const cancelNote = () => setNoteEdit(null)

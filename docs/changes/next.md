@@ -540,3 +540,26 @@
   - 仓库全量 `node test/*.test.mjs` → **222/222 文件 exit 0**。
 - 风险／未覆盖：① 无头夹具是一个真实源 PDF + mock Host JSON 页面；真实 DSH 桌面窗口仍需用户刷新/重启加载新 `client.js` 后手测，尤其确认重开连续模式章节时页码立即跟随，以及切到「选择文字」后继续滚动。② 仅验证连续模式（含打开选择文字）的上报；单页、译文/双语、分屏路径未改也不受本依赖数组影响。③ 连续滚动仍沿用既有 180ms 去抖 + `jumpUntil` 程序滚动窗口；本次没改这些时序，快速跳页后的短时间不发布是原有设计。
 - 给 CHANGELOG 的草稿：连续模式下滚动整章时，顶部页码会正常跟随当前页更新了；即使重新打开章节直接进入连续模式，或打开「选择文字」复制原文，页码也不会再卡在旧的一页。
+
+## T-20261219-08 · 所有绘制样式改为一次修改、全局实时记忆（待用户验收）
+
+- 状态：**待用户验收**；仅本地提交，未 push、未升版、未发布。
+- 用户可感知：工具栏/白纸里改一次就全局记住，不必每个面板、每页、每本书重设。覆盖普通笔的**墨色、粗细**，荧光笔的**形态、颜色、大小**，橡皮的**大小**，以及文字框的**完整样式（字号、字体、颜色、粗体/斜体、对齐）**。主阅读器、右侧预览、白纸、切页/切章、关闭再打开、刷新/重启都使用同一份记录；一个已打开的面板改动后，其他已挂载面板立即同步。改一个字段不会重置其他字段；改字号后，除非再改字号，新文字框一直使用上次字号（字号已在文字工具和已有文字框的选中样式面板中都记忆）。旧的 `pdfdesk:note-size`、`pdfdesk:note-font`、`pdfdesk:highlight-width` 会作为升级回退读取，不会丢原有偏好。
+- 根因：此前只有 `penWidth` 与 `eraseSize` 在一个全局 hook 里；笔色、荧光笔形态/笔色是各组件各自的 `useState('#1f1f1f')` / `useState(false)`，重挂即回到默认，主栏/右栏/白纸互不相认。文字样式则由 `useInkEditorState` 每个实例各自 `useState(defaultNoteStyle())` 保存，font/size 只写不带订阅的旧键，其他字段（颜色、粗体、斜体、对齐）从未持久化；因此在一个面板改了字号，另一个已挂载面板仍拿旧值，下一次新文字框就“变回上次之前的字号”。而右键选中已有文字框改字号走 `patchSelection` 只改该对象，从未写入全局记录。
+- 修复 / 入口：
+  - `src/client/features/settings/ink-style.js`：把原 `pdfdesk:ink-style` JSON 兼容扩展为单一 `InkStyle` 记录：`penWidth, eraseSize, penColor, highlight, highlightColor, highlightWidth, noteStyle{fontSize,fontFamily,color,textAlign,fontWeight,fontStyle}`。新增颜色/枚举/范围归一化、嵌套 `noteStyle` 合并、深比较；`readInkStyle()` 只读旧键兜底迁移、`writeInkStyle(patch)` 合并写整条并通知同窗口全部订阅者；原 `useInkStyle` 继续为唯一 hook。`clampNoteSize/defaultNoteStyle` 也移入该模块统一默认值。
+  - `src/client/features/settings/highlight.js`：旧宽度读写/`useHighlightWidth` 改为代理共享记录；保留 `HIGHLIGHT_WIDTH_EVENT` 派发给外部旧监听，内置面板直接订阅同一记录。
+  - `src/client/features/ink/state.js`：`useInkEditorState` 的 `noteStyle` 不再本地复制，直接取 `useInkStyle().noteStyle`；`setNoteStyle(patch)` 写回全局记录，主栏/右栏/白纸的新文字框实时一致。
+  - `src/client/features/reader/reader.js` 与 `reader/side.js`：删除笔色/荧光笔形态/荧光笔色的本地 state 与旧 `useHighlightWidth`；墨色、粗细、橡皮、荧光笔全部从同一个 `inkStyle` 派生，所有 setter 都走 `setInkStyle`；`changeNoteStyle(patch)` 写全局；`patchSelection` 调整已有文字框时也过滤样式字段写入全局 `noteStyle`（字号/字体/颜色/粗斜体/对齐）。
+  - `src/client/features/blanks/blanks.js`：白纸的 `color`/`width`/`noteStyle` 改用同一个 `useInkStyle`；改字号、笔色、粗细都会同步其他面板和持久记录；旧 `readNoteFont/writeNoteFont/readNoteSize/writeNoteSize/defaultNoteStyle` 保留为委托兼容包装。
+  - 测试：重写 `test/ink-style.test.mjs` → **56 checks**（全字段默认/往返、嵌套合并、颜色/范围归一化、损坏值回退、跨面板订阅、reload/remount、旧键迁移、源码接线）；更新 `test/note-size-memory.test.mjs` → **20 checks**（统一记录读写、旧 `pdfdesk:note-size` 迁移、blocked storage、三方 noteStyle 接线）。
+- 契约：无新存储键、路由、locale 键、依赖、包导出或跨模块事件；已有 `pdfdesk:ink-style` 的 JSON 值**向后兼容地新增字段**（旧读取仍可忽略新字段；旧 build 若再写此键会只保留旧字段，属降级回滚已知限制）；旧的 `pdfdesk:note-font`、`pdfdesk:note-size`、`pdfdesk:highlight-width` 保留为只读迁移来源，不删除不重写；arch snapshot 零 diff：`routes=146/source=modules/prefix=3/zh=en=1823/localStorage=53/endpoints=124`。
+- 验证：
+  - `node test/ink-style.test.mjs` → exit 0，56/56；`node test/note-size-memory.test.mjs` → exit 0，20/20；`node test/events.test.mjs` → exit 0，23/23。
+  - `node test/client-build.test.mjs` → exit 0（16 checks）；`node scripts/build-client.mjs --out client.js` → client.js **3,172,923 bytes**，SHA-256 `C7D0AD4BE5A466797FC86D700FA17007CBAEE961429D2C0FDF46082C69B078C8`；`node scripts/arch-snapshot.mjs`、`node scripts/check-routes.mjs`、`node test/client-modules.test.mjs`（9）、`node test/hook-bindings.test.mjs`（33）、`node scripts/build-host-ui.mjs`（无 diff）、全部改动 JS 的 `node --check` 均 exit 0。
+  - 仓库全量 `node test/*.test.mjs`：首轮发现 `events.test.mjs` 因 `HIGHLIGHT_WIDTH_EVENT` 被删；恢复旧事件派发后重跑 → **222/222 文件 exit 0**。
+  - 无头真实 `ReaderView` + 真实 Serre c09 夹具 `.dsh-scratch/continuous-probe/verify-style-ui.mjs`（真实鼠标 hover 右栏、真实 DOM 改 slider/点色块/点荧光笔/点文本框/点粗体，再 `location.reload()`）：改笔宽 7、蓝色 `#2f6df6`、荧光笔开、高亮宽 30/蓝 `#79b8f3`、字号 31、粗体；重载后打开笔面板仍为荧光笔形态宽 30 蓝墨，切回普通笔仍宽 7 蓝墨，文本框仍 31px 粗体 → **27/27 PASS**，无页面错误。
+  - 无头多面板夹具 `.dsh-scratch/ink-memory-probe/probe.mjs`（两个独立 `useInkStyle` 面板 + 真实 `useInkEditorState`）：一次修改全部面板即时一致；只改字号保留其他字段；编辑器改字号两个面板跟到；重载后完整保留 → **6/6 PASS**。
+  - 连续模式/选字回归夹具 `.dsh-scratch/continuous-probe/probe.mjs` 在改动后重跑 → 4 PASS `CONTINUOUS PROBE OK`，无控制台错误。
+- 风险／未覆盖：① 需刷新/重启真实 DSH 加载新 `client.js` 后由用户手测主栏、右侧预览、白纸与重启后的持久性；无头夹具是真实源 PDF + mock Host JSON，未操控真实 DSH 桌面窗口。② 本次记忆的是“下一次绘制所用样式”与文字框完整样式；已绘制对象仍保留自己的属性，选中形状时的填充/线型/逐对象 opacity 没有纳入全局默认（不改变原语义）。③ 旧的三个单用途键不会清理；若用户回滚到旧 build 并再次保存，旧 build 写 `pdfdesk:ink-style` 时会丢掉新字段，需要重新设置一次再升级回来。④ 没有做跨浏览器窗口的 storage 并发写压力测试；同窗口多面板已通过真实 hook 夹具覆盖。
+- 给 CHANGELOG 的草稿：笔的颜色/粗细、荧光笔的形态/颜色/大小、橡皮大小和文字框的字体/字号/颜色/粗斜体/对齐现在改一次就全局记住，主阅读器、右侧预览、白纸和重启后都保持你的选择；调字号后不会再自己变回旧字号。

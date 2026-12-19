@@ -4,10 +4,8 @@
  * @module dsh-pdf-workbench/client/features/settings/highlight
  */
 
-import { HIGHLIGHT_WIDTH, clampHighlightWidth } from '../ink/controls.js'
+import { readInkStyle, useInkStyle, writeInkStyle } from './ink-style.js'
 import { HIGHLIGHT_WIDTH_EVENT } from '../../shared/events.js'
-import { useCallback, useEffect, useState } from '../../shared/react.js'
-import { HIGHLIGHT_WIDTH_KEY } from '../../shared/storage-keys.js'
 
     const HIGHLIGHT_OPACITY = 0.38
 
@@ -16,12 +14,7 @@ import { HIGHLIGHT_WIDTH_KEY } from '../../shared/storage-keys.js'
      * @returns {number} the width in CSS pixels.
      */
     function readHighlightWidth() {
-      try {
-        const raw = window.localStorage.getItem(HIGHLIGHT_WIDTH_KEY)
-        return raw === null ? HIGHLIGHT_WIDTH : clampHighlightWidth(raw)
-      } catch {
-        return HIGHLIGHT_WIDTH
-      }
+      return readInkStyle().highlightWidth
     }
 
     /**
@@ -30,12 +23,9 @@ import { HIGHLIGHT_WIDTH_KEY } from '../../shared/storage-keys.js'
      * @returns {number} the stored width.
      */
     function writeHighlightWidth(value) {
-      const next = clampHighlightWidth(value)
-      try {
-        window.localStorage.setItem(HIGHLIGHT_WIDTH_KEY, String(next))
-      } catch {
-        // storage unavailable: the choice lasts for this visit
-      }
+      const next = writeInkStyle({ highlightWidth: value }).highlightWidth
+      // Keep the old width event for any external listener; the built-in
+      // panes follow the shared style record directly.
       try {
         window.dispatchEvent(new CustomEvent(HIGHLIGHT_WIDTH_EVENT, { detail: next }))
       } catch {
@@ -49,26 +39,13 @@ import { HIGHLIGHT_WIDTH_KEY } from '../../shared/storage-keys.js'
      * @returns {[number, Function]} the width and a setter.
      */
     function useHighlightWidth() {
-      const [width, setWidthState] = useState(readHighlightWidth)
-      useEffect(() => {
-        const reread = () => setWidthState(readHighlightWidth())
-        const onStorage = event => {
-          if (event !== null && event !== undefined && event.key !== null && event.key !== HIGHLIGHT_WIDTH_KEY) return
-          reread()
-        }
-        window.addEventListener(HIGHLIGHT_WIDTH_EVENT, reread)
-        window.addEventListener('storage', onStorage)
-        return () => {
-          window.removeEventListener(HIGHLIGHT_WIDTH_EVENT, reread)
-          window.removeEventListener('storage', onStorage)
-        }
-      }, [])
-      const setWidth = useCallback(next => {
+      const [style, setStyle] = useInkStyle()
+      const setWidth = next => {
         const written = writeHighlightWidth(next)
-        setWidthState(written)
+        setStyle({ highlightWidth: written })
         return written
-      }, [])
-      return [width, setWidth]
+      }
+      return [style.highlightWidth, setWidth]
     }
 
 export {

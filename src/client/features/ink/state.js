@@ -5,11 +5,11 @@
  * @module dsh-pdf-workbench/client/features/ink/state
  */
 
-import { defaultNoteStyle } from '../blanks/blanks.js'
 import { sameList } from './controls.js'
 import { bumpAnnotRev, mirrorPageAnnotations } from '../reader/sync.js'
 import { chapterEditKind, markEditKind } from '../../shared/edit-kind.js'
-import { h, useRef, useState } from '../../shared/react.js'
+import { useInkStyle } from '../settings/ink-style.js'
+import { h, useCallback, useRef, useState } from '../../shared/react.js'
 
     // Undo/redo per page, shared by the reader and the right column: the state
     // before every ink/box edit is pushed on a stack, so one undo takes back the
@@ -324,7 +324,14 @@ import { h, useRef, useState } from '../../shared/react.js'
       // selects it, while a drag draws a new box through it.
       const textHitRef = useRef(-1)
       const [noteEdit, setNoteEdit] = useState(null)
-      const [noteStyle, setNoteStyle] = useState(() => defaultNoteStyle())
+      // The note style is part of the one global style record: changing the
+      // size/font/colour here updates the reader, preview and blank sheet at
+      // once, and a later note never starts from an older pane's copy.
+      const [inkStyle, setInkStyle] = useInkStyle()
+      const noteStyle = inkStyle.noteStyle
+      const setNoteStyle = useCallback(patch => {
+        if (patch !== null && typeof patch === 'object') setInkStyle({ noteStyle: patch })
+      }, [setInkStyle])
       const [shapeDraft, setShapeDraft] = useState(null)
       const [drag, setDrag] = useState(null)
       const [resize, setResize] = useState(null)

@@ -9,8 +9,8 @@
  */
 
 import React from 'react'
-import { BlankView, SHAPE_TOOLS, createInkGestures, writeNoteFont, writeNoteSize } from '../blanks/blanks.js'
-import { ColorFieldButton, HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
+import { BlankView, SHAPE_TOOLS, createInkGestures } from '../blanks/blanks.js'
+import { ColorFieldButton, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { roughReady } from '../ink/rough.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, sameMasks, useInkEditorState } from '../ink/state.js'
@@ -36,7 +36,7 @@ import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
 import { modeOf } from '../sessions/state.js'
 import { TabAddMenu } from '../workspace/tabs.js'
-import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
+import { HIGHLIGHT_OPACITY } from '../settings/highlight.js'
 import { useInkStyle } from '../settings/ink-style.js'
 import { nextPaperMode, readAiChoice, readPrefBool, usePaperMode } from '../settings/prefs.js'
 import { TOOL_SHORTCUTS, shortcutActionOf } from '../settings/shortcuts.js'
@@ -425,19 +425,24 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         window.addEventListener('keydown', walk)
         return () => window.removeEventListener('keydown', walk)
       }, [props.onHistoryBack, props.onHistoryForward])
-      const [annotColor, setAnnotColor] = useState('#1f1f1f')
-      // The pen's width and the eraser's pad are one remembered record, shared
-      // with the right preview: whichever pane last moved a slider is what the
-      // next visit draws with, instead of each mount starting at 2/14 again.
+      // Every tool's visible style is one remembered record, shared with the
+      // right preview and blank sheet: ink, width, highlighter form/ink/width,
+      // eraser pad and the next text box's style survive a remount and update
+      // every mounted surface at once.
       const [inkStyle, setInkStyle] = useInkStyle()
+      const annotColor = inkStyle.penColor
       const annotWidth = inkStyle.penWidth
       const annotEraseSize = inkStyle.eraseSize
+      const setAnnotColor = value => setInkStyle({ penColor: value })
       const setAnnotWidth = value => setInkStyle({ penWidth: value })
       const setAnnotEraseSize = value => setInkStyle({ eraseSize: value })
       // The pen's highlighter form: same tool, thick translucent marker.
-      const [annotHighlight, setAnnotHighlight] = useState(false)
-      const [annotHighlightColor, setAnnotHighlightColor] = useState(HIGHLIGHT_COLORS[0])
-      const [annotHighlightWidth, setAnnotHighlightWidth] = useHighlightWidth()
+      const annotHighlight = inkStyle.highlight
+      const annotHighlightColor = inkStyle.highlightColor
+      const annotHighlightWidth = inkStyle.highlightWidth
+      const setAnnotHighlight = value => setInkStyle({ highlight: value === true })
+      const setAnnotHighlightColor = value => setInkStyle({ highlightColor: value })
+      const setAnnotHighlightWidth = value => setInkStyle({ highlightWidth: value })
       // Which page `strokes` belongs to. The interactive layer is only drawn
       // once the list matches the page on screen; until then the page shows its
       // committed marks through a read-only copy, so a page turn never paints
@@ -1599,10 +1604,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         noteText.current = text
       }
       const changeNoteStyle = patch => {
-        // The font and size are global preferences: the next note of any book starts with them.
-        if (typeof patch.fontFamily === 'string') writeNoteFont(patch.fontFamily)
-        if (Number.isFinite(patch.fontSize)) writeNoteSize(patch.fontSize)
-        setNoteStyle(current => ({ ...current, ...patch }))
+        // The complete text style is a global preference: the next note of any
+        // book/blank starts with it and the other mounted surfaces follow now.
+        setNoteStyle(patch)
         setNoteEdit(current => (current === null ? current : { ...current, ...patch }))
       }
       const cancelNote = () => setNoteEdit(null)
@@ -1624,6 +1628,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const selectedEntry = selection === null ? undefined : strokes[selection.index]
       const patchSelection = patch => {
         if (selection === null) return
+        const entry = strokesRef.current[selection.index]
+        if (entry !== undefined && entry.kind === 'text') {
+          // Adjusting an existing note is still a style choice: the next note
+          // remembers the last size/family/colour/emphasis/alignment too.
+          const notePatch = {}
+          for (const key of ['fontSize', 'fontFamily', 'color', 'textAlign', 'fontWeight', 'fontStyle']) {
+            if (Object.prototype.hasOwnProperty.call(patch, key)) notePatch[key] = patch[key]
+          }
+          if (Object.keys(notePatch).length > 0) setNoteStyle(notePatch)
+        }
         savePageAnnots(strokesRef.current.map((entry, index) => (index === selection.index ? { ...entry, ...patch } : entry)))
       }
       const deleteSelection = () => {
