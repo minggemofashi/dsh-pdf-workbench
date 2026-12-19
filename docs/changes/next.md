@@ -400,3 +400,13 @@
 - 验证：`node test/pdf-text-select.test.mjs` 15/15；`test/ocr-route.test.mjs` 31/31；`test/ocr.test.mjs` 65/65；`test/theme-scope.test.mjs` 17 checks；`test/note-reader.test.mjs` 65/65；`test/client-modules.test.mjs` 9；`test/client-build.test.mjs` 16；全仓 `test/*.test.mjs` **218/218 通过**；`arch-snapshot` 通过（routes=146/zh=en=1823/localStorage=53/endpoints=124）；`check-routes` 通过；`npm run build:client` 重建 **3093.7 KB**；`npm run build:host-ui` 通过（产物无 diff）。
 - 风险／未覆盖：回退面板使用 OCR sidecar 的 page text（含 Markdown/LaTeX），按页级显示、不是原版面坐标对齐；没有 OCR sidecar 的扫描页只能看到空态提示；本次未再次在真实 DSH 窗口手测 c17 的回退面板，需刷新/重启后确认。新增 locale 键已同步快照，仅本地提交、未 push/未发布。
 - 给 CHANGELOG 的草稿：扫描版 PDF 现在也能用「选择文字」选中该页已识别的 OCR 文本，复制或引用到聊天；还没有 OCR 的页面会明确告诉你原因，不再点了没反应。
+
+
+## T-20261219-02 · 「选择文字」复制/引用按钮可点 + 选区不越界
+
+- 用户可感知：在带 PDF 文字层的页面上选中文字后，浮出的「复制原文 / 引用到聊天」按钮现在可以点击（之前 `pointer-events:none` 从 `.md-pdf-text-select` 继承导致按钮点不下去，Ctrl+C 仍然有效）；拖选不再轻易扩到整页/大量无关文字，选区限制在本页文字层内，复制与引用只取实际选中的文字。
+- 原因：动作条是 `.md-pdf-text-select { pointer-events:none }` 的子元素，原先没有恢复 `pointer-events:auto`；选区越界来自直接使用裸 `TextLayer` 而缺少 PDF.js `TextLayerBuilder` 的 `endOfContent` 选中边界保护，且 `.markedContent` 被当作绝对定位空盒而非 `display:contents`。
+- 入口：`src/client/features/reader/text-select.js` 给动作条 inline style 加 `pointerEvents:'auto'`；挂载后追加 `.endOfContent` 并在 mousedown 加 `.selecting`、pointerup/pointercancel/blur 移除；`src/client/app/theme.js` 把 `.md-pdf-text-layer .markedContent` 改为 `display: contents`，并加 `.endOfContent` / `.selecting .endOfContent { top:0 }` 规则；`test/pdf-text-select.test.mjs` 扩为 18/18。用真实 Serre 第九章带文字层 PDF 的无头 Edge 隔离复现：同行拖选只得到 `CHAPTER9`，双击也只选中 `CHAPTER9`。
+- 验证：`pdf-text-select.test.mjs` 18/18；`theme-scope.test.mjs` 17 checks；`client-build.test.mjs` 16；`npm run build:client` 重建 3094.8 KB；全仓 `test/*.test.mjs` 218/218 通过；`arch-snapshot` 通过。仅本地提交，未 push/未发布。
+- 风险：未在真实 DSH 窗口重新手测按钮点击和再次拖选（用户将手测）；OCR 回退面板为页级文本面板，不在原版面坐标。用户需刷新/重开 DSH 生效。
+- 给 CHANGELOG 的草稿：PDF 选字后的「复制原文 / 引用到聊天」按钮现在能正常点击，拖选不会再把整页内容一起带进来。

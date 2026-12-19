@@ -60,6 +60,14 @@ export function PdfTextSelectLayer(props) {
     setBar(null)
     setStatus('')
     setFallback({ state: 'idle', text: '' })
+    // PDF.js's own selection guard: while the pointer is down, cover the layer
+    // with the end-of-content box so a drag cannot jump past the page's text.
+    const beginSelection = () => { node.classList.add('selecting') }
+    const endSelection = () => { node.classList.remove('selecting') }
+    node.addEventListener('mousedown', beginSelection)
+    document.addEventListener('pointerup', endSelection)
+    document.addEventListener('pointercancel', endSelection)
+    window.addEventListener('blur', endSelection)
     const setup = async () => {
       const page = await props.doc.getPage(props.pageNumber)
       if (selectCancelled) return
@@ -104,6 +112,9 @@ export function PdfTextSelectLayer(props) {
       }
       node.style.width = `${cw}px`
       node.style.height = `${Math.max(1, ch)}px`
+      const end = document.createElement('div')
+      end.className = 'endOfContent'
+      node.append(end)
     }
     void setup().catch(() => {
       if (!selectCancelled) setBar(null)
@@ -113,6 +124,11 @@ export function PdfTextSelectLayer(props) {
       if (layer !== null && typeof layer.cancel === 'function') {
         try { layer.cancel() } catch { /* already done */ }
       }
+      node.removeEventListener('mousedown', beginSelection)
+      document.removeEventListener('pointerup', endSelection)
+      document.removeEventListener('pointercancel', endSelection)
+      window.removeEventListener('blur', endSelection)
+      node.classList.remove('selecting')
       node.replaceChildren()
     }
   }, [props.doc, props.pageNumber, props.scale])
@@ -163,7 +179,7 @@ export function PdfTextSelectLayer(props) {
         position: 'fixed', left: `${bar.x}px`, top: `${bar.y}px`, transform: 'translate(-50%, -100%)',
         display: 'flex', alignItems: 'center', gap: '4px', padding: '4px', zIndex: 80,
         background: 'var(--pdf-surface)', border: '1px solid var(--pdf-border-strong)',
-        borderRadius: '6px', boxShadow: 'var(--pdf-shadow)',
+        borderRadius: '6px', boxShadow: 'var(--pdf-shadow)', pointerEvents: 'auto',
       },
       onMouseDown: event => event.preventDefault(),
     },

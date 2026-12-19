@@ -2100,3 +2100,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：src/host/routes/ocr.js 新增 chapter-ocr 的只读 page-text 动作；src/client/features/reader/text-select.js 在 PDF 无文字层时渲染 OCR 文本可选中面板/空态；src/client/app/theme.js fallback 样式；src/client/shared/locale.js 中英各 +2；	est/pdf-text-select.test.mjs 15/15；rch-snapshot zh=en=1823。
 - 验证：全仓 	est/*.test.mjs **218/218 通过**；rch-snapshot、check-routes 通过；client.js 3093.7 KB；host-ui 无 diff。
 - 风险：回退面板是页级 OCR 文本面板，不是原版面坐标；未 OCR 页只有空态提示；需刷新/重启后真机确认。
+
+## T-20261219-02 · 「选择文字」复制按钮可点 + 选区不越界（待用户验收）
+
+- 状态：**待用户验收**；完整记录见 docs/changes/next.md T-20261219-02。
+- 入口：	ext-select.js 动作条 pointerEvents:auto + endOfContent/.selecting 选区边界；	heme.js .markedContent { display:contents } 与 endOfContent 规则；	est/pdf-text-select.test.mjs 18/18。
+- 验证：pdf-text-select 18/18、	heme-scope 17 checks、client-build 16；client.js 3094.8 KB；全仓 218/218 通过。
+- 未覆盖：需用户刷新 DSH 后手测。
