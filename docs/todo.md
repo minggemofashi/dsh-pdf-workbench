@@ -2329,3 +2329,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 新页：已生成入口卡不再有易误触重建刷新图标；编辑面板重建前确认；新增可见“放大阅读”新窗口链接；宿主sandbox允许 downloads/popups。
 - 漏洞修复：校验错误最多50条；ask纳入总并发上限/dispose abort；插件卸载dispose；导出 emoji 文件名安全截断；pullView single-flight不再误报断线。未修：ask临时面板stale/切tab状态丢失/非Atlas图层按钮无操作及计数/map总数无上限。
 - 验证：新增 `mindmap-section`13；`mindmap-service`253含fake LLM分节生成/缓存/prompt隔离/独立storage；全量 **241/241 exit0，78.8s**；client-build16、client.js 3,218,465 B SHA `F7E054F6…5ECE3`、build:host-ui/arch/routes/keys/deps/release guard通过。真实库只读c02 section=s-2.2返回scope section、atlas标题本节、canonical book/code且不写盘。需手测当前节入口/放大/导出/无旧草稿。
+
+## T-20261220-H12 · 撤回误判的按节改造；章总览恢复整章材料，保留直达新画面与安全修复（待用户验收）
+
+- 状态：**待用户验收**；仅本地提交，未发布。H11 的 sectionId/按节材料/分节 storage/本节文案整链已撤回，章 Atlas 重新吃整章 source，每章一份 bundle；删除节专用测试。
+- 保留：旧浮层可见按钮“打开本章导图”只打开新版 HTML、不再旧 generate；新版入口卡无易误触重建图标，编辑面板重建需确认；可见“放大阅读”新窗口入口；iframe允许 downloads/popups；ask 并发上限+dispose abort；校验错误≤50；导出文件名码点截断；pullView single-flight；插件卸载 dispose。
+- 验证：`math-figure-workbench-client`224含真实 fake DOM `btnMindmap`点击只发 open-mindmap-tab、generate=0；`mindmap-service`247（旧章级API无section）；全量240/240 exit0，79.0s；client.js SHA `0583DE64…0CA9`；需重载手测从笔记/旧浮层都进新标签、章Atlas覆盖整章、放大/导出/不重复旧草稿。

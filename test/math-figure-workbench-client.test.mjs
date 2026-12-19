@@ -503,7 +503,6 @@ const CARD_PAYLOAD = {
   bookId: 'book-a',
   code: 'c01',
   address: 'thm-1.1',
-  sectionId: 's-1.1',
   text: '逻辑图',
 }
 const MINDMAP_PAYLOAD = {
@@ -511,7 +510,6 @@ const MINDMAP_PAYLOAD = {
   bookId: 'book-a',
   code: 'c01',
   address: '',
-  sectionId: 's-1.1',
   text: '本章思维导图',
 }
 const GALLERY_PAYLOAD = {
@@ -519,7 +517,6 @@ const GALLERY_PAYLOAD = {
   bookId: 'book-a',
   code: 'c01',
   address: '',
-  sectionId: 's-1.1',
   text: '本章图库',
 }
 const TARGETS = [
@@ -3256,21 +3253,28 @@ function acceptedJob(overrides = {}) {
   ok('before a chapter is opened the 在标签中打开 button is hidden', wb.el('btnOpenTab').hidden === true)
   await wb.open(CARD_PAYLOAD)
   const openTab = wb.el('btnOpenTab')
-  ok('after opening a chapter with a current section the new-mindmap icon is visible and accessible',
-    openTab.hidden === false && openTab.getAttribute('aria-label') === '打开新版导图'
-    && String(openTab.title).includes('放大阅读') && openTab.disabled !== true,
+  ok('after opening a chapter the 在标签中打开 button is visible and accessible',
+    openTab.hidden === false && openTab.getAttribute('aria-label') === '在标签中打开'
+    && String(openTab.title).includes('在标签中打开') && openTab.disabled !== true,
     { hidden: openTab.hidden, aria: openTab.getAttribute('aria-label'), title: openTab.title })
   wb.parentMessages.length = 0
   await wb.click('btnOpenTab')
   const posted = wb.parentMessages.filter(message => message.data && message.data.type === 'pdfdesk-ext:open-mindmap-tab')
-  ok('clicking the icon asks the parent for this chapter and section’s mindmap tab',
+  ok('clicking 在标签中打开 asks the parent for this chapter’s mindmap tab',
     posted.length === 1 && posted[0].data.bookId === CARD_PAYLOAD.bookId && posted[0].data.code === CARD_PAYLOAD.code
-    && posted[0].data.sectionId === 's-1.1' && posted[0].targetOrigin === '*' && Object.keys(posted[0].data).sort().join(',') === 'bookId,code,sectionId,type',
+    && posted[0].targetOrigin === '*' && Object.keys(posted[0].data).sort().join(',') === 'bookId,code,type',
     wb.parentMessages.map(message => message.data))
-  ok('the click does not close the old preview, generate anything or hide the visible section entry',
+  ok('the click does not close the old preview, generate anything or hide the old entry',
     wb.parentMessages.every(message => !message.data || message.data.type !== 'pdfdesk-ext:close')
     && wb.calls('POST', '/math-figure/generate').length === 0
     && wb.el('btnMindmap').hidden === false && wb.el('btnOpenTab').hidden === false,
+    { generate: wb.calls('POST', '/math-figure/generate').length, messages: wb.parentMessages.map(message => message.data) })
+  wb.parentMessages.length = 0
+  await wb.click('btnMindmap')
+  ok('the visible 打开本章导图 button opens the new chapter HTML tab and never regenerates a legacy draft',
+    wb.el('btnMindmap').hidden === false
+    && wb.parentMessages.filter(message => message.data && message.data.type === 'pdfdesk-ext:open-mindmap-tab').length === 1
+    && wb.calls('POST', '/math-figure/generate').length === 0,
     { generate: wb.calls('POST', '/math-figure/generate').length, messages: wb.parentMessages.map(message => message.data) })
 }
 

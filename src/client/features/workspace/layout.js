@@ -43,8 +43,6 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     const ADDON_TAB_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u
     /** Longest stored page title for an add-on tab. */
     const ADDON_TAB_TITLE_MAX = 120
-    /** The optional note-section scope of one add-on tab (new mindmaps). */
-    const ADDON_SECTION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/u
 
     /**
      * Whether a value is a well-formed add-on tab name (`provider:view`).
@@ -133,13 +131,9 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
         const title = typeof tab.title === 'string'
           ? tab.title.replace(/\s+/gu, ' ').trim().slice(0, ADDON_TAB_TITLE_MAX)
           : ''
-        const sectionId = typeof tab.sectionId === 'string' && ADDON_SECTION_PATTERN.test(tab.sectionId.trim())
-          ? tab.sectionId.trim() : ''
-        return {
-          kind, name, bookId: tab.bookId, code: tab.code,
-          ...(title === '' ? {} : { title }),
-          ...(sectionId === '' ? {} : { sectionId }),
-        }
+        return title === ''
+          ? { kind, name, bookId: tab.bookId, code: tab.code }
+          : { kind, name, bookId: tab.bookId, code: tab.code, title }
       }
       if (kind === 'reader' || kind === 'blank') {
         const owner = chapterOwnerOf(tab)
@@ -165,10 +159,7 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       const owner = chapterOwnerOf(tab)
       if (owner !== null) return `${tab.kind}|${owner.bookId}|${owner.code}`
       if (tab.kind === 'reader' || tab.kind === 'blank') return `${tab.kind}|`
-    if (tab.kind === 'addon') {
-      const section = typeof tab.sectionId === 'string' && tab.sectionId !== '' ? `|${tab.sectionId}` : ''
-      return `${tab.kind}|${tab.name ?? ''}|${tab.bookId ?? ''}|${tab.code ?? ''}${section}`
-    }
+      if (tab.kind === 'addon') return `${tab.kind}|${tab.name ?? ''}|${tab.bookId ?? ''}|${tab.code ?? ''}`
       return `${tab.kind}|${tab.name ?? ''}`
     }
 

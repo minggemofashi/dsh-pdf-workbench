@@ -4,7 +4,9 @@
 >
 > 上一批记录：docs/changes/v2.1.1.md（2026-12-19）。
 
-> **当前口径（2026-12-20 凌晨 H11）**：用户要求修复思维导图并查旧代码。已定位主因：旧“数学插图”浮层仍单独生长旧版导图；按节从未落代码。H11 已把旧浮层主导出按钮改成“打开本节导图”并切到新版标签（不再调用旧 generate），将笔记“本节思维导图”的当前 sectionId 经扩展动作→tab→URL→API→材料投影→独立分节存储→导出贯通；新材料只含本节定理/例/习，提示词与默认标题改为本节；空标签卡片不再有易误触的“重建”刷新图标，重建移编辑面板并要求确认；新增可见“放大阅读”新窗口入口；修导出 sandbox 下载/弹窗权限、ask并发上限、卸载dispose、校验错误放大、导出emoji文件名、pullView并发误报。仍有未修的次要项见 H11。H10 连续滚动修复继续有效。
+> **当前口径（2026-12-20 凌晨 H12，纠正 H11）**：用户澄清上一轮的“本章 vs 本节”是误判：真正原因是点旧浮层按钮没有跳到新版画面；**章总览 Atlas 本来就应该读整章材料，这是开始前定好的**。因此 H11 的“按当前节过滤/分节存储/本节文案”整条链已撤回，恢复 `本章思维导图` / 整章 source / 每章一个 bundle / 旧的 section 参数不识别（不再传）；保留 H11 的正确修复：旧浮层可见按钮“打开本章导图”只打开新版 HTML 不再调用旧 generate；新版已生成入口卡去掉易误触重建图标，编辑面板重建先确认；新增可见“放大阅读”；导出 sandbox 允许下载/弹窗；ask 并发上限、卸载dispose、校验错误封顶50、导出文件名UTF-16安全、pullView单飞不误报断线。H10 连续滚动修复和 A 准备页继续有效的。H11 下方按节条目是已撤回历史，不代表当前行为。
+
+> **已归档且撤回范围（H11）**：错误地将章总览改为按当前节；旧浮层重复生成/入口问题仍有效，但 section 范围、独立存储及相关文案均已由 H12 撤掉。
 
 > **已归档的上一条口径（2026-12-20 凌晨 H10）**：A 准备页 + 连续模式真实输入接管/延迟补报已落地。
 
@@ -47,7 +49,15 @@
 - 验证：`node test/artifact-html.test.mjs` → 123 checks exit 0；`node test/chrome-autohide.test.mjs` → 94 checks exit 0；`node test/exercise-bank.test.mjs` → 59 checks exit 0；全量测试 **233/233 文件 exit 0**（71.8 s）；`node --check src/host/routes/artifacts.js` exit 0。真实库未手改，等 DSH 重载后由正式路由自动重渲染；模型仍未调用。
 - 风险/未覆盖：重渲染会让所有旧笔记/旧产物 HTML 第一次打开时重新生成（版本级缓存失效，属既有机制；源文件不被修改）；仍需用户重启/重载 DSH 验证按钮出现。
 
-## T-20261220-H11 · 思维导图真正按当前节、统一新版入口、重建防误触与并发/导出漏洞修复
+## T-20261220-H12 · 撤回误判的按节改造：章总览恢复整章材料，保留新画面入口与安全修复
+
+- 用户纠正：H11 后“确实是章名符其实”，原因是点击没有跳到新画面造成误判；**章总览输入的数据确实应该是章**，开始前已定。因此回退 H11 的全部按节范围改动，不把整章错切为一节，也不再用“本节”文案。
+- 回退范围：`packages/math-figure/src/mindmap/project.js` 删除 `scopeSourceToSection`；`service.js/chapterOf` 恢复两参数，所有 `storageCode`/section query/body/context/scope metadata/job key 改动撤回，恢复按 book/code 原路径和原键；`schema.createEmptyBundle` 取消 atlasTitle 选项，默认回到 `本章思维导图`；`html.js/html-client.js` 恢复本章标题/搜索/删除/导出文案，不再发送 section GET/POST/export；`illustration-service` 按钮恢复 `本章思维导图`；`packages/math-figure/client.js`、`ui.html` context、`layout.js` addon tab `sectionId`、`addon-registry.js`、`reader.js` 扩展 detail/tab prop、`address-bridge.js` sectionId、`split.js` section props、`html-render.js` BRIDGE_SCRIPT section、`note-reader.js` data-reader-current-section 全部撤回；测试 `mindmap-section.test.mjs` 删除，相关 section 测试与期望撤回/恢复。当前所有新的图生成请求仍然基于整章 source（无 `section`），一个章一个 `.pdfdesk/mindmaps/<book>/<code>/bundle.json`。
+- 保留（H11 中非按节的正确修复）：`packages/math-figure/ui.html` `#btnMindmap` 文案为“打开本章导图”，点击只 `notifyParentOpenMindmapTab()`，不再走旧 `/math-figure/generate`/`generateNew('mindmap')`；旧图标打开新版 HTML 的 D3 链保留。`html.js` 已生成入口卡不再有“刷新=重建”小图标，`html-client.onRebuildCurrent` 明确 `window.confirm`；新导图 app 顶栏新增可见 `data-mm-popout` “放大阅读”新窗口链接，主题变更同步 href；`split.js` addon iframe sandbox 加 `allow-downloads allow-popups allow-popups-to-escape-sandbox` 让导出/弹出可用。`service.js` 仍保留 activeAsks 纳入 MINDMAP_MAX_JOBS 并发上限并在 dispose abort、文件名按 code point 截断；`schema.fail` 错误封顶50；`html-client.pullView` 单飞 Promise；`index.js` dispose effect。
+- 验证：`math-figure-workbench-client` **224** check（新增可见 `btnMindmap`→父级只收 open-mindmap-tab、POST generate数=0）；`mindmap-service` **247**（原章级材料/存储测试）；`mindmap-html`/`mindmap-f-actions` 期望含可见放大入口、无 done-entry重建；`math-figure-service`、`illustration-extensions`、`workspace-addon-tab` 保留 sandbox/downloads与旧浮层新行为检查；全量 **240/240 文件 exit0，79.0s**（删除节专用测试后）；`client-build`16；最终 `client.js` 3,217,421 B SHA-256 `0583DE6448F1B2F22BD0F1B91C1BC73B04B96719D61E63822E5D351DCB830CA9`；`build:host-ui`/arch/routes/keys/deps/release guard exit0。
+- 风险/未覆盖：真实 DSH 仍需重载手测：从笔记页或旧浮层点入口应进入新标签，不是停旧浮层/每次多旧草稿；章 Atlas 应覆盖整章多节，不是只有一节。未调用真实模型；旧两份 c18 legacy drafts 未删除；审计未修的次要项（图层按钮非Atlas无效、切tab丢UI状态、ask旧答案归属、图数无上限）仍留后续。CHANGELOG 草稿：修正思维导图入口直达新画面，章总览继续使用整章内容，阻止重复生成并修复导出与大输入问题。
+
+## T-20261220-H11（按节范围已由 H12 撤回；仅保留入口与安全修复） · 思维导图统一新版入口、重建防误触与并发/导出漏洞修复
 
 - 用户反馈：按钮仍“本章思维导图”、每点一次重建/多旧草稿、找不到放大 HTML 入口；并要求查上一轮代码漏洞且先报告再改。诊断证据：旧浮层 `ui.html` 的 `#btnMindmap` 仍调用旧 `generateNew('mindmap')` → 旧 `/math-figure/generate`，只挡进行中、不查已完成图；真实库 c18 `illustrations` 新增两份旧 `kind:'mindmap',status:'draft'`（00:31:20/00:33:32），而 `.pdfdesk/mindmaps` 不存在；全仓无“本节思维导图”实现，原新系统是整章 `m-atlas`、整章 source/project/guide。
 - **统一入口**：`packages/math-figure/src/illustration-service.js` 笔记按钮 label/title 改 `本节思维导图`/`打开当前节的思维导图`。`ui.html` 旧浮层显眼按钮改“打开本节导图”，点击只 `notifyParentOpenMindmapTab()`，不再调用旧生成器；旧浮层只有拿到当前 sectionId 才显示入口（无当前节不误导）。`packages/math-figure/client.js` `openMindmapTab(bookId,code,sectionId)` 传 tab；overlay/context 都保存 sectionId。旧已生成草稿不删除（保留数据），后续可单独清理。

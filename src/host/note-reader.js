@@ -858,7 +858,6 @@ const NOTE_READER_SCRIPT = `(function () {
       else { sections[index].removeAttribute('inert'); sections[index].removeAttribute('aria-hidden'); }
     }
     root.setAttribute('data-reader-mode', mode);
-    root.setAttribute('data-reader-current-section', anchorOf(sections[current]));
     for (var m = 0; m < modeButtons.length; m += 1) {
       modeButtons[m].setAttribute('aria-pressed', modeButtons[m].getAttribute('data-reader-mode') === mode ? 'true' : 'false');
     }

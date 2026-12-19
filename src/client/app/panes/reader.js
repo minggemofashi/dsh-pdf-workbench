@@ -780,7 +780,6 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
                 address,
                 text: typeof payload.text === 'string' ? payload.text : '',
                 figureId: typeof payload.figure === 'string' ? payload.figure : '',
-                ...(typeof payload.sectionId === 'string' && payload.sectionId !== '' ? { sectionId: payload.sectionId } : {}),
               },
             }))
           }
@@ -1657,7 +1656,6 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           key: `addon-main|${layoutTabId(litTab)}`,
           bookId: typeof litTab.bookId === 'string' && litTab.bookId !== '' ? litTab.bookId : bookId,
           code: typeof litTab.code === 'string' && litTab.code !== '' ? litTab.code : code,
-          sectionId: typeof litTab.sectionId === 'string' ? litTab.sectionId : '',
           name: litTab.name,
           title: typeof litTab.title === 'string' ? litTab.title : '',
           index: -1,

@@ -415,7 +415,7 @@ export function createStubMap(id, kind, title, summary = '') {
  * @param {string} book - book id / name, a safe path segment.
  * @param {string} code - chapter code such as `c02`, a safe path segment.
  * @param {string} [sourceHash] - current chapter source hash (may be '').
- * @param {{now?: number, generator?: object, atlasTitle?: string}} [options] - optional clock / generator / scoped atlas title.
+ * @param {{now?: number, generator?: object}} [options] - optional clock / generator.
  * @returns {object} normalized bundle.
  */
 export function createEmptyBundle(book, code, sourceHash = '', options = {}) {
@@ -432,7 +432,7 @@ export function createEmptyBundle(book, code, sourceHash = '', options = {}) {
       [ATLAS_MAP_ID]: {
         id: ATLAS_MAP_ID,
         kind: 'atlas',
-        title: typeof options.atlasTitle === 'string' && options.atlasTitle.trim() !== '' ? options.atlasTitle.trim() : ATLAS_TITLE,
+        title: ATLAS_TITLE,
         summary: '',
         status: 'none',
         rev: 0,

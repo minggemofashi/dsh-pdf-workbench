@@ -457,7 +457,7 @@ ok('the addon iframe is titled with its provider label (and aria-labelled)',
   rendered.includes('title="思维导图"') && rendered.includes('aria-label="思维导图"'), rendered.slice(0, 400))
 ok('theme is passed to the provider for the first URL and comes from useThemeDark',
   rendered.includes('theme=light') && /const theme = themeDark \? 'dark' : 'light'/u.test(splitText)
-  && splitText.includes('theme: themeNow.current') && splitText.includes('sectionId: props.sectionId'), splitText.slice(splitText.indexOf('function AddonTabStage'), splitText.indexOf('function AddonTabStage') + 1800))
+  && splitText.includes('theme: themeNow.current'), splitText.slice(splitText.indexOf('function AddonTabStage'), splitText.indexOf('function AddonTabStage') + 1800))
 
 /* A dark shell at mount builds a dark URL. */
 globalThis.document = {
@@ -475,7 +475,7 @@ const stageBody = stageAt < 0 ? '' : splitText.slice(stageAt, stageEnd)
 ok('a later theme flip posts one theme message instead of changing the URL',
   /if \(messageType === '' \|\| !ready\.current\) return\s*\n\s*postToFrame\(\{ type: messageType, action: 'theme', theme \}\)/u.test(stageBody)
   && /key: `\$\{props\.index \?\? 0\}\|\$\{layoutTabId\(\{ kind: 'addon'/u.test(stageBody)
-  && /const built = useMemo\(\(\) => \{[\s\S]{0,1000}?theme: themeNow\.current[\s\S]{0,1000}?\}, \[provider, props\.bookId, props\.code, props\.sectionId\]\)/u.test(stageBody),
+  && /const built = useMemo\(\(\) => \{[\s\S]{0,900}?theme: themeNow\.current[\s\S]{0,900}?\}, \[provider, props\.bookId, props\.code\]\)/u.test(stageBody),
   stageBody.slice(0, 1400))
 ok('the stage posts theme only after ready (or on load), never before the page can listen',
   stageBody.includes("if (message.action === 'ready')") && stageBody.includes('ready.current = true')
@@ -831,10 +831,10 @@ const openCalls = storeObj => storeObj.calls.filter(action => action.type === 'o
 
 const openTabButton = /<button[^>]*id="btnOpenTab"[^>]*>([\s\S]*?)<\/button>/u.exec(uiHtml)
 const openTabMarkup = openTabButton === null ? '' : openTabButton[0]
-ok('the old preview has the explicit icon button for the new mindmap view in its top bar',
+ok('the old preview has exactly one “在标签中打开” button in its top bar',
   (uiHtml.match(/id="btnOpenTab"/gu) ?? []).length === 1
-  && openTabMarkup.includes('type="button"') && openTabMarkup.includes('aria-label="打开新版导图"')
-  && openTabMarkup.includes('title="在新版导图标签页中放大阅读"') && /\bhidden\b/u.test(openTabMarkup),
+  && openTabMarkup.includes('type="button"') && openTabMarkup.includes('aria-label="在标签中打开"')
+  && openTabMarkup.includes('title="在标签中打开（本章思维导图）"') && /\bhidden\b/u.test(openTabMarkup),
   openTabMarkup.slice(0, 300))
 ok('the button is an SVG icon (aria-hidden, decorative) with a currentColor stroke',
   (openTabMarkup.match(/<svg\b/gu) ?? []).length === 1 && openTabMarkup.includes('aria-hidden="true"')
@@ -848,13 +848,13 @@ ok('the button sits before the close button in the top bar (not inside the new-f
     const closeAt = bar.indexOf('id="btnClose"')
     return buttonAt > toolbarAt && buttonAt < closeAt
   })())
-ok('the icon button is only visible with a known note section and its click still checks the chapter context',
-  /els\.btnOpenTab\.hidden = !hasSection;/u.test(uiHtml)
+ok('the button is only visible with a chapter context (book/code) and its click checks it too',
+  /els\.btnOpenTab\.hidden = !ready;/u.test(uiHtml)
   && /els\.btnOpenTab\.addEventListener\('click', function \(\) \{\s*\n\s*if \(!contextReady\(\)\) return;\s*\n\s*notifyParentOpenMindmapTab\(\);/u.test(uiHtml))
-ok('clicking it posts { type: pdfdesk-ext:open-mindmap-tab, bookId, code, sectionId } to the parent only',
-  /function notifyParentOpenMindmapTab\(\) \{\s*\n\s*if \(!contextReady\(\) \|\| !window\.parent \|\| window\.parent === window\) return;[\s\S]{0,420}window\.parent\.postMessage\(\{\s*\n\s*type: 'pdfdesk-ext:open-mindmap-tab',\s*\n\s*bookId: state\.context\.bookId,\s*\n\s*code: state\.context\.code,\s*\n\s*sectionId:/u.test(uiHtml),
+ok('clicking it posts { type: pdfdesk-ext:open-mindmap-tab, bookId, code } to the parent only',
+  /function notifyParentOpenMindmapTab\(\) \{\s*\n\s*if \(!contextReady\(\) \|\| !window\.parent \|\| window\.parent === window\) return;[\s\S]{0,420}window\.parent\.postMessage\(\{\s*\n\s*type: 'pdfdesk-ext:open-mindmap-tab',\s*\n\s*bookId: state\.context\.bookId,\s*\n\s*code: state\.context\.code,\s*\n\s*\}, '\*'\);/u.test(uiHtml),
   uiHtml.slice(uiHtml.indexOf('function notifyParentOpenMindmapTab'), uiHtml.indexOf('function notifyParentOpenMindmapTab') + 600))
-ok('old preview no longer generates a mindmap: its button opens the new tab; close/insert notices remain',
+ok('old preview no longer generates a mindmap: its visible button opens the new tab; close/insert notices remain',
   /els\.btnMindmap\.addEventListener\('click', function \(\) \{\s*\n\s*notifyParentOpenMindmapTab\(\);/u.test(uiHtml)
   && uiHtml.includes("els.btnClose.addEventListener('click', function () {") && uiHtml.includes("window.parent.postMessage({ type: 'pdfdesk-ext:close' }, '*');")
   && uiHtml.includes("type: 'pdfdesk-ext:inserted'") && uiHtml.includes("type: 'pdfdesk-ext:changed'"))

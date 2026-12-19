@@ -48,7 +48,7 @@ export const ILLUSTRATION_EXTENSION = Object.freeze({
     Object.freeze({ action: 'ext-math-figure-logic', label: '逻辑图', title: '生成逻辑图', icon: 'logic' }),
   ]),
   pageActions: Object.freeze([
-      Object.freeze({ action: 'ext-math-figure-mindmap', label: '本节思维导图', title: '打开当前节的思维导图' }),
+    Object.freeze({ action: 'ext-math-figure-mindmap', label: '本章思维导图', title: '生成本章思维导图' }),
   ]),
 })
 

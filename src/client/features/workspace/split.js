@@ -1067,7 +1067,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (provider === null || typeof provider.urlOf !== 'function') return { src: '' }
         let raw = ''
         try {
-          raw = provider.urlOf({ bookId: props.bookId, code: props.code, sectionId: props.sectionId, theme: themeNow.current })
+          raw = provider.urlOf({ bookId: props.bookId, code: props.code, theme: themeNow.current })
         } catch {
           return { src: '' }
         }
@@ -1077,7 +1077,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (src === '' || !src.startsWith('/') || src.startsWith('//')) return { src: '' }
         return { src }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [provider, props.bookId, props.code, props.sectionId])
+      }, [provider, props.bookId, props.code])
       const src = built.src
       const messageType = provider !== null && typeof provider.messageType === 'string' ? provider.messageType : ''
 
@@ -1424,7 +1424,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       key: `${props.index}|${layoutTabId(tab)}`,
                       bookId: typeof tab.bookId === 'string' ? tab.bookId : props.bookId,
                       code: typeof tab.code === 'string' ? tab.code : props.code,
-                      sectionId: typeof tab.sectionId === 'string' ? tab.sectionId : '',
                       name: tab.name,
                       title: typeof tab.title === 'string' ? tab.title : '',
                       index: props.index,

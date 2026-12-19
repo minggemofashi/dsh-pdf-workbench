@@ -153,7 +153,6 @@ import { useEffect, useState } from '../../shared/react.js'
           bookId: request.bookId,
           code: request.code,
           title: request.title,
-          sectionId: request.sectionId,
         })
         if (tab === null) return false
         const key = layoutKey(tab.bookId, tab.code)
