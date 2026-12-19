@@ -937,6 +937,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const fill = props.fill === true
       const fullColumn = props.fullColumn === true
       const active = props.active !== false
+      // The lit pane of a split owns Ctrl/Cmd+F; the single-column stage has
+      // no `focused` prop and keeps the old default (true).
+      const focused = props.focused !== false
       const figureAddon = props.figureAddon === true
       const [view, setView] = useState('full')
       const [record, setRecord] = useState(() => getNoteTask(bookId, code))
@@ -1156,6 +1159,42 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
       }, [bookId, code, noteScrollKey, props.onOpenAddress])
+
+      // C (2026-12-19): the find row lives inside the note page's opaque
+      // sandbox, so a focused note stage only hands Ctrl/Cmd+F over to it. The
+      // page owns the shortcut from there (it prevents the browser's own find).
+      // An editable control here, another pane, an already-handled key and an
+      // unfocused pane keep the native shortcut.
+      useEffect(() => {
+        if (!focused || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+        const onNoteFind = event => {
+          if (event === null || event === undefined || event.defaultPrevented === true) return
+          if (!(event.ctrlKey === true || event.metaKey === true) || event.altKey === true || event.shiftKey === true) return
+          if (typeof event.key !== 'string' || event.key.toLowerCase() !== 'f') return
+          const node = frame.current
+          const win = node === null || node === undefined ? null : node.contentWindow
+          if (win === null || win === undefined) return
+          const target = event.target !== null && event.target !== undefined && typeof event.target.closest === 'function'
+            ? event.target
+            : null
+          if (target !== null && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null) return
+          const active = document.activeElement
+          const scope = typeof node.closest === 'function' ? node.closest('[data-pane], .md-reader-area') : null
+          const bodyHasFocus = active === null || active === undefined || active === document.body || active === document.documentElement
+          const paneHasFocus = active === node || (scope !== null && scope !== undefined && scope.contains(active))
+          if (!bodyHasFocus && !paneHasFocus) return
+          event.preventDefault()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+          // Focus the iframe element first: the standard way to hand keyboard
+          // focus to a frame from its parent. A sandboxed frame that was never
+          // clicked otherwise ignores focus() calls made inside it.
+          try { if (typeof node.focus === 'function') node.focus() } catch { /* the frame went away */ }
+          try { win.focus() } catch { /* the frame went away */ }
+          try { win.postMessage({ type: 'pdfdesk:note-find', action: 'open' }, '*') } catch { /* the frame went away */ }
+        }
+        document.addEventListener('keydown', onNoteFind, true)
+        return () => document.removeEventListener('keydown', onNoteFind, true)
+      }, [focused])
 
       useEffect(() => {
         mounted.current = true

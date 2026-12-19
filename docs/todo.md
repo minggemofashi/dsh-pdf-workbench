@@ -2176,3 +2176,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`packages/math-figure/src/mindmap/{schema,layout,project,guide,store}.js`；测试 `test/mindmap-core.test.mjs`。
 - 验证：`mindmap-core`(383)、`math-figure-illustration`(172)、`check-routes`、`arch-snapshot` 均 exit 0；真实 c02/c18 投影预算见 next.md。
 - 未覆盖：服务/路由/jobs（D2）、交互式 HTML 页面（D-page）、宿主导图标签（D3）、图层（E）、问 AI/导出（F）待后续分片。
+
+## T-20261219-C · 笔记页检索（C 片，待用户验收）
+
+- 状态：**待用户验收**；完整记录见 `docs/changes/next.md` T-20261219-C；仅本地提交，未 push/未升版/未发布。
+- 用户可感知：已保存笔记顶栏新增「搜索」；关键词/公式（正文、`\frac` 源、渲染后文本如 `U(R)`）可搜，显示第几处/共几处，上一处/下一处/Enter 回绕；命中自动切到所在节、展开折叠例卡并滚到可见位置；Esc 关闭清高亮；笔记标签聚焦时 `Ctrl/Cmd+F` 归笔记搜索，不再被 PDF 索引抽屉抢。
+- 入口：`src/host/note-reader.js`（顶栏按钮/查找行/`NOTE_READER_SCRIPT` 查找控制器）、`src/host/html-render.js`（仅 noteReader 页 `data-pdfdesk-tex`）、`src/client/features/notes/view.js`（父级 Ctrl+F 转发）、`src/client/features/reader/reader.js`（`!hideTopBar`）、`src/client/features/workspace/split.js`（`focused`）；`client.js` 重建；新增 `test/note-search.test.mjs`。
+- 验证：`note-search`(53)、`note-reader`(65)、`note-html`(125)、`note-view`(111)、`note-title-math`(77)、`note-live-tab`(137)、`html-render`(568)、`client-modules`(9)、`workspace-split`(360)、`client-build`(16)、`arch-snapshot`、`check-routes`、`build:host-ui` 均 exit 0；真实 Edge headless 验收 **42/42**（截图 13 张：`.dsh-scratch/note-search/*.png`）。
+- 未覆盖：子串匹配非语义（`\dfrac`≠`\frac` 等）；跨块不命中；搜索状态不持久；live preview/打印页无搜索；真实 DSH 桌面窗口未手测。

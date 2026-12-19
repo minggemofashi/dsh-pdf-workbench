@@ -3707,7 +3707,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               // page numbers would name the wrong section there. Until the PDF
               // is ready its page count is unknown, and the page box's writer
               // would clamp a jump to page 1.
-              enabled: reader.name === '' && reader.phase === 'ready',
+              // A hidden PDF top bar (notebook / HTML / blank stage) has no PDF
+              // to search: leave Ctrl/Cmd+F to that stage (the note page owns
+              // its own find row, the HTML tab its browser find).
+              enabled: !hideTopBar && reader.name === '' && reader.phase === 'ready',
               // A search result names only a page. TOC rows also carry their
               // row id/title; the drawer reports the target uniformly.
               onJump: target => {

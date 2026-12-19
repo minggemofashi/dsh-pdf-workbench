@@ -302,6 +302,7 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
     </div>
     <span class="pdfdesk-reader-position" data-reader-position aria-live="polite">第 1 / ${visible.length} 节</span>
     <div class="pdfdesk-reader-tools">
+      <button type="button" class="pdfdesk-reader-find-toggle" data-reader-find-toggle aria-controls="pdfdesk-reader-find" aria-expanded="false" data-tip="在当前笔记里查找关键词或公式（Ctrl/⌘+F）">搜索</button>
       ${bridge ? '<button type="button" class="pdfdesk-reader-reflection" data-reader-action="reflection-add-mode" aria-pressed="false" data-tip="添加我的感悟卡片：显示可点击的虚线接缝">我的感悟</button>' : ''}
       <div class="pdfdesk-reader-doc" data-reader-doc-controls role="group" aria-label="笔记范围" hidden>
         <button type="button" data-tip="显示整章笔记，包括被隐藏或删除的卡片" data-reader-view="full" aria-pressed="${view === 'full' ? 'true' : 'false'}">全部</button>
@@ -312,6 +313,13 @@ function decorateNoteReader(bodyHtml, model = {}, labelHtml = escapeReaderHtml) 
         <button type="button" data-tip="全章各节连成一篇连续滚动" data-reader-mode="flow" aria-pressed="false">连读</button>
       </div>
       <button type="button" class="pdfdesk-reader-menu-toggle" data-reader-menu-toggle aria-haspopup="dialog" aria-expanded="false" data-tip="打开笔记操作菜单：视图、图库、打印和管理" aria-label="笔记操作" title="笔记操作" hidden>⋯</button>
+    </div>
+    <div class="pdfdesk-reader-find" id="pdfdesk-reader-find" data-reader-find role="search" aria-label="在本章笔记里查找" hidden>
+      <input type="search" class="pdfdesk-reader-find-input" data-reader-find-input placeholder="查找关键词或公式，如 可逆元、\\frac" aria-label="查找关键词或公式" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <span class="pdfdesk-reader-find-count" data-reader-find-count role="status" aria-live="polite"></span>
+      <button type="button" data-reader-find-prev data-tip="上一处（Shift+Enter）" aria-label="上一处" title="上一处">↑</button>
+      <button type="button" data-reader-find-next data-tip="下一处（Enter）" aria-label="下一处" title="下一处">↓</button>
+      <button type="button" data-reader-find-close data-tip="关闭查找（Esc）" aria-label="关闭查找" title="关闭查找">×</button>
     </div>
   </div>
   <div class="pdfdesk-reader-grid">
@@ -358,6 +366,33 @@ const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-1
 .pdfdesk-has-reader .pdfdesk-reader-print { border-color: var(--note-border) !important; color: var(--note-text) !important; }
 .pdfdesk-has-reader .pdfdesk-reader-bar button:focus-visible, .pdfdesk-has-reader .pdfdesk-reader-nav button:focus-visible, .pdfdesk-has-reader .pdfdesk-reader-nav a:focus-visible, .pdfdesk-has-reader .pdfdesk-reading-next:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
 .pdfdesk-has-reader .pdfdesk-reader-drawer-toggle, .pdfdesk-has-reader .pdfdesk-reader-nav-close { display: none !important; }
+
+/* C (2026-12-19): in-page find for the note page — a top-bar entry, one
+   wrapping find row inside the same sticky bar, and hit highlighting. The bar
+   is dark in both note themes, so the row uses the same light-on-dark inks as
+   its neighbouring controls; the highlight colours are spelled out for both
+   themes because variables inside ::highlight are not dependable. */
+.pdfdesk-has-reader .pdfdesk-reader-bar button.pdfdesk-reader-find-toggle { color: #f1f4e7; }
+.pdfdesk-has-reader .pdfdesk-reader-bar button.pdfdesk-reader-find-toggle[aria-expanded="true"] { background: rgba(223,255,82,.12); color: #f1f4e7; }
+.pdfdesk-has-reader .pdfdesk-reader-find { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px; padding-top: 7px; border-top: 1px solid rgba(241,244,231,.14); }
+.pdfdesk-has-reader .pdfdesk-reader-find[hidden] { display: none !important; }
+.pdfdesk-has-reader .pdfdesk-reader-find input.pdfdesk-reader-find-input { flex: 1 1 180px; width: auto; min-width: 0; height: 32px; box-sizing: border-box; margin: 0; padding: 0 10px; border: 1px solid rgba(241,244,231,.24); border-radius: 8px; background: rgba(241,244,231,.07); color: #f1f4e7; font: inherit; font-size: 13px; font-weight: 500; line-height: 1.4; }
+.pdfdesk-has-reader .pdfdesk-reader-find input.pdfdesk-reader-find-input::placeholder { color: rgba(241,244,231,.46); }
+.pdfdesk-has-reader .pdfdesk-reader-find input.pdfdesk-reader-find-input:focus-visible { outline: 2px solid #dce9a0; outline-offset: 1px; border-color: rgba(220,233,160,.6); }
+.pdfdesk-has-reader .pdfdesk-reader-find-count { flex: none; min-width: 44px; color: #b9c8b6; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.pdfdesk-has-reader .pdfdesk-reader-find-count:empty { display: none; }
+.pdfdesk-has-reader .pdfdesk-reader-find button { flex: none; width: 32px; padding: 0; font-size: 15px; line-height: 1; }
+.pdfdesk-has-reader .pdfdesk-reader-find button:disabled { opacity: .38; }
+::highlight(pdfdesk-note-find) { background-color: #ffe680; color: #17231e; }
+::highlight(pdfdesk-note-find-current) { background-color: #2b4cff; color: #fbfbf3; }
+html[data-theme="dark"] ::highlight(pdfdesk-note-find) { background-color: rgba(220,233,160,.36); color: #f1f4e7; }
+html[data-theme="dark"] ::highlight(pdfdesk-note-find-current) { background-color: #dce9a0; color: #17231e; }
+/* Hidden-Highlight-API fallback: mark the hit block (or formula atom) itself
+   instead of wrapping text, so the page DOM is never rewritten. */
+.pdfdesk-find-hit { background: #ffe680 !important; color: #17231e !important; border-radius: 2px; }
+.pdfdesk-find-current { background: #2b4cff !important; color: #fbfbf3 !important; outline: 2px solid #2b4cff; outline-offset: 1px; }
+html[data-theme="dark"] .pdfdesk-find-hit { background: rgba(220,233,160,.36) !important; color: #f1f4e7 !important; }
+html[data-theme="dark"] .pdfdesk-find-current { background: #dce9a0 !important; color: #17231e !important; outline-color: #dce9a0; }
 
 .pdfdesk-has-reader .pdfdesk-reader-grid { display: grid; grid-template-columns: minmax(236px, 288px) minmax(0, 760px); justify-content: center; align-items: start; gap: 32px; }
 .pdfdesk-has-reader .pdfdesk-reader-nav { position: sticky; top: 86px; align-self: start; max-height: calc(100vh - 110px); overflow-y: auto; padding: 20px 12px 16px; border: 1px solid var(--note-border); border-radius: 16px; background: var(--note-toc-bg); scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--note-text) 20%, transparent) transparent; }
@@ -506,11 +541,18 @@ const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-1
 }
 @media (max-width: 620px) {
   .pdfdesk-has-reader .pdfdesk-reader { padding: 12px 12px 60px; }
-  .pdfdesk-has-reader .pdfdesk-reader-bar { position: sticky; margin-bottom: 18px; }
+  .pdfdesk-has-reader .pdfdesk-reader-bar { position: sticky; display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 4px; margin-bottom: 18px; }
+  .pdfdesk-has-reader .pdfdesk-reader-position { margin-left: auto; }
+  .pdfdesk-has-reader .pdfdesk-reader-tools { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
+  .pdfdesk-has-reader .pdfdesk-reader-find { flex: 1 1 100%; }
   .pdfdesk-has-reader .pdfdesk-reader-bar button { height: 30px; padding: 0 8px; font-size: 12px; }
   .pdfdesk-has-reader .pdfdesk-reader-mode { padding: 1px; }
   .pdfdesk-has-reader .pdfdesk-reader-mode button { height: 26px; padding: 0 7px; }
   .pdfdesk-has-reader .pdfdesk-reader-position { font-size: 11px; }
+  .pdfdesk-has-reader .pdfdesk-reader-find { gap: 4px; }
+  .pdfdesk-has-reader .pdfdesk-reader-find input.pdfdesk-reader-find-input { height: 30px; padding: 0 8px; font-size: 12px; }
+  .pdfdesk-has-reader .pdfdesk-reader-find button { width: 30px; }
+  .pdfdesk-has-reader .pdfdesk-reader-find-count { min-width: 36px; font-size: 11px; }
   .pdfdesk-has-reader .pdfdesk-reading-section > h2 { margin-bottom: 16px; padding-bottom: 12px; font-size: 25px; }
   .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act { height: 30px; padding: 0 9px; }
   .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co:not(.pdfdesk-co--anchor) { padding: 16px 15px 12px; border-radius: 12px; }
@@ -530,6 +572,9 @@ const NOTE_READER_CSS = `/* 笔记阅读页 · 一页一节 / 连读（2026-12-1
   .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act { display: none !important; }
   .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-group, .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co > .pdfdesk-act-block { display: none !important; }
   .pdfdesk-has-reader .pdfdesk-reflection-seam, .pdfdesk-has-reader .pdfdesk-reflection-actions, .pdfdesk-reflection-editor { display: none !important; }
+  .pdfdesk-has-reader .pdfdesk-reader-find, .pdfdesk-has-reader .pdfdesk-reader-find-toggle { display: none !important; }
+  ::highlight(pdfdesk-note-find), ::highlight(pdfdesk-note-find-current) { background-color: transparent !important; color: inherit !important; }
+  .pdfdesk-find-hit, .pdfdesk-find-current { background: transparent !important; color: inherit !important; outline: none !important; }
 }
 `
 
@@ -1020,6 +1065,462 @@ const NOTE_READER_SCRIPT = `(function () {
     recordPosition();
     saveState();
   }
+  /* ---- In-page search (C, 2026-12-19) ---------------------------------
+     The note page lives in an opaque sandbox, so keyword / formula search is
+     an inline controller over this document only. It indexes prose blocks and
+     KaTeX atoms (the data-pdfdesk-tex source plus the rendered text), counts
+     every hit, paints the ranges through the CSS Custom Highlight API (with a
+     block-class fallback and a render cap), navigates with wrap-around, opens
+     folded ancestors of a hit and scrolls it into view after the fold settles.
+     The parent only forwards Ctrl/Cmd+F. No network/storage access. */
+  var findToggle = root.querySelector('[data-reader-find-toggle]');
+  var findRow = root.querySelector('[data-reader-find]');
+  var findInput = findRow === null ? null : findRow.querySelector('[data-reader-find-input]');
+  var findCount = findRow === null ? null : findRow.querySelector('[data-reader-find-count]');
+  var findPrev = findRow === null ? null : findRow.querySelector('[data-reader-find-prev]');
+  var findNext = findRow === null ? null : findRow.querySelector('[data-reader-find-next]');
+  var findState = { open: false, query: '', hits: [], current: -1, timer: 0, scrollTimer: 0, seq: 0, composing: false, marked: [] };
+  var FIND_ALL = 'pdfdesk-note-find';
+  var FIND_CUR = 'pdfdesk-note-find-current';
+  var FIND_CAP = 500;
+  var FIND_BS = String.fromCharCode(92);
+  var FIND_EXCLUDE = '.pdfdesk-reader-bar, .pdfdesk-reader-nav, .pdfdesk-reading-next, .pdfdesk-sec-act, .pdfdesk-card-actions, .pdfdesk-act-group, .pdfdesk-act-block, .pdfdesk-act, .pdfdesk-reflection-seam, .pdfdesk-reflection-actions, button, textarea, select, input, script, style, noscript, template, [hidden]';
+  var FIND_BLOCK = { P: 1, LI: 1, UL: 1, OL: 1, DL: 1, DT: 1, DD: 1, DIV: 1, DETAILS: 1, SUMMARY: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TD: 1, TH: 1, CAPTION: 1, FIGURE: 1, FIGCAPTION: 1, SECTION: 1, ARTICLE: 1, ASIDE: 1, HEADER: 1, FOOTER: 1, NAV: 1, MAIN: 1, BR: 1, HR: 1 };
+  var FIND_SPACE = /[\\s\\u200b\\u200c\\u200d\\ufeff]/;
+  var FIND_GAP = /[\\s\\u200b\\u200c\\u200d\\ufeff]+/g;
+  function findTextOf(value) {
+    return String(value === null || value === undefined ? '' : value).toLowerCase().replace(FIND_GAP, ' ').trim();
+  }
+  function findFormulaText(value) {
+    return String(value === null || value === undefined ? '' : value).replace(FIND_GAP, '').toLowerCase();
+  }
+  /* A query may arrive wrapped in $...$, $$...$$, \\(...\\) or \\[...\\]; strip one
+     outer delimiter pair before comparing it with prose and formula sources. */
+  function findQueryOf(value) {
+    var q = String(value === null || value === undefined ? '' : value).trim();
+    if (q.length >= 4 && q.slice(0, 2) === '$$' && q.slice(q.length - 2) === '$$') return q.slice(2, q.length - 2).trim();
+    if (q.length >= 2 && q.charAt(0) === '$' && q.charAt(q.length - 1) === '$') return q.slice(1, q.length - 1).trim();
+    if (q.length >= 4 && q.slice(0, 2) === FIND_BS + '(' && q.slice(q.length - 2) === FIND_BS + ')') return q.slice(2, q.length - 2).trim();
+    if (q.length >= 4 && q.slice(0, 2) === FIND_BS + '[' && q.slice(q.length - 2) === FIND_BS + ']') return q.slice(2, q.length - 2).trim();
+    return q;
+  }
+  function findSkipElement(node) {
+    if (node === null || node === undefined || node.nodeType !== 1) return false;
+    if (node.classList && node.classList.contains('katex')) return false;
+    return typeof node.matches === 'function' && node.matches(FIND_EXCLUDE);
+  }
+  /* One section -> searchable entries in document order. A prose block is one
+     entry (inline tags are joined; a block boundary or a formula atom ends
+     it); every .katex atom is one entry holding its TeX source and its
+     rendered text with all whitespace removed. */
+  function collectFindEntries(section, sectionIndex, entries) {
+    var chars = [];
+    var map = [];
+    function flush() {
+      while (chars.length > 0 && chars[chars.length - 1] === ' ') {
+        chars.pop();
+        map.pop();
+      }
+      if (chars.length > 0) entries.push({ kind: 'text', section: sectionIndex, hay: chars.join(''), map: map });
+      chars = [];
+      map = [];
+    }
+    function addText(node) {
+      var raw = node.nodeValue || '';
+      for (var i = 0; i < raw.length; i += 1) {
+        var ch = raw.charAt(i);
+        if (FIND_SPACE.test(ch)) {
+          if (chars.length > 0 && chars[chars.length - 1] !== ' ') {
+            chars.push(' ');
+            map.push({ node: node, offset: i });
+          }
+          continue;
+        }
+        var low = ch.toLowerCase();
+        for (var k = 0; k < low.length; k += 1) {
+          chars.push(low.charAt(k));
+          map.push({ node: node, offset: i });
+        }
+      }
+    }
+    function addMath(node) {
+      var inner = node.querySelector('.katex-html');
+      var tex = inner === null || inner === undefined ? '' : String(inner.getAttribute('data-pdfdesk-tex') || '');
+      entries.push({ kind: 'math', section: sectionIndex, node: node, tex: findFormulaText(tex), rendered: findFormulaText(String(node.textContent || '')) });
+    }
+    function walk(node) {
+      if (node === null || node === undefined) return;
+      if (node.nodeType === 3) { addText(node); return; }
+      if (node.nodeType !== 1) return;
+      var tag = String(node.tagName || '').toUpperCase();
+      if (node.classList && node.classList.contains('katex')) {
+        flush();
+        addMath(node);
+        flush();
+        return;
+      }
+      if (findSkipElement(node)) return;
+      var block = FIND_BLOCK[tag] === 1;
+      if (block) flush();
+      if (tag !== 'BR' && tag !== 'HR' && tag !== 'IMG' && tag !== 'SVG' && tag !== 'CANVAS' && tag !== 'VIDEO' && tag !== 'AUDIO' && tag !== 'IFRAME' && tag !== 'OBJECT') {
+        for (var child = node.firstChild; child !== null; child = child.nextSibling) walk(child);
+      }
+      if (block) flush();
+    }
+    for (var child = section.firstChild; child !== null; child = child.nextSibling) walk(child);
+    flush();
+  }
+  function buildFindHits(raw) {
+    var stripped = findQueryOf(raw);
+    var qText = findTextOf(stripped);
+    var qFormula = findFormulaText(stripped);
+    var hits = [];
+    if (qText === '') return hits;
+    var entries = [];
+    for (var s = 0; s < sections.length; s += 1) collectFindEntries(sections[s], s, entries);
+    for (var i = 0; i < entries.length; i += 1) {
+      var entry = entries[i];
+      if (entry.kind === 'math') {
+        if (qFormula !== '' && (entry.tex.indexOf(qFormula) !== -1 || entry.rendered.indexOf(qFormula) !== -1)) {
+          try {
+            var mathRange = document.createRange();
+            mathRange.selectNodeContents(entry.node);
+            hits.push({ kind: 'math', section: entry.section, node: entry.node, range: mathRange });
+          } catch (error) {}
+        }
+        continue;
+      }
+      var at = entry.hay.indexOf(qText, 0);
+      while (at !== -1) {
+        var start = entry.map[at];
+        var end = entry.map[at + qText.length - 1];
+        if (start !== undefined && end !== undefined) {
+          try {
+            var range = document.createRange();
+            range.setStart(start.node, start.offset);
+            range.setEnd(end.node, end.offset + 1);
+            hits.push({ kind: 'text', section: entry.section, node: start.node.parentElement || null, range: range });
+          } catch (error) {}
+        }
+        at = entry.hay.indexOf(qText, at + qText.length);
+      }
+    }
+    return hits;
+  }
+  function findSupportsHighlight() {
+    return typeof CSS !== 'undefined' && CSS !== null && CSS.highlights !== undefined && typeof Highlight === 'function';
+  }
+  function clearFallbackMarks() {
+    var marked = findState.marked;
+    for (var i = 0; i < marked.length; i += 1) {
+      if (marked[i] !== null && marked[i] !== undefined && marked[i].classList) {
+        marked[i].classList.remove('pdfdesk-find-hit');
+        marked[i].classList.remove('pdfdesk-find-current');
+      }
+    }
+    findState.marked = [];
+  }
+  function clearFindHighlight() {
+    if (findSupportsHighlight()) {
+      try {
+        CSS.highlights.delete(FIND_ALL);
+        CSS.highlights.delete(FIND_CUR);
+      } catch (error) {}
+    }
+    clearFallbackMarks();
+  }
+  function findFallbackElement(hit) {
+    if (hit.kind === 'math') return hit.node;
+    var node = hit.range === null ? hit.node : hit.range.startContainer;
+    if (node === null || node === undefined) return null;
+    var el = node.nodeType === 1 ? node : node.parentElement;
+    if (el === null || el === undefined) return null;
+    if (typeof el.closest === 'function') {
+      var block = el.closest('p, li, td, th, dt, dd, summary, h1, h2, h3, h4, h5, h6, blockquote, pre, div, section');
+      if (block !== null) return block;
+    }
+    return el;
+  }
+  function paintFindHighlight() {
+    clearFindHighlight();
+    var hits = findState.hits;
+    if (hits.length === 0) return;
+    var cap = hits.length < FIND_CAP ? hits.length : FIND_CAP;
+    if (findSupportsHighlight()) {
+      try {
+        /* Highlight's constructor is variadic (AbstractRange...), not an
+           array-taking one: add the ranges to a new Highlight instead of
+           passing an array (which throws and would silently drop to the
+           block-class fallback). */
+        var allHighlights = new Highlight();
+        for (var i = 0; i < cap; i += 1) allHighlights.add(hits[i].range);
+        CSS.highlights.set(FIND_ALL, allHighlights);
+        if (findState.current >= 0 && findState.current < hits.length) {
+          var currentHighlights = new Highlight();
+          currentHighlights.add(hits[findState.current].range);
+          CSS.highlights.set(FIND_CUR, currentHighlights);
+        }
+        return;
+      } catch (error) {
+        try {
+          CSS.highlights.delete(FIND_ALL);
+          CSS.highlights.delete(FIND_CUR);
+        } catch (error2) {}
+      }
+    }
+    var marked = [];
+    for (var j = 0; j < cap; j += 1) {
+      var el = findFallbackElement(hits[j]);
+      if (el === null || el === undefined || !el.classList) continue;
+      el.classList.add('pdfdesk-find-hit');
+      if (marked.indexOf(el) === -1) marked.push(el);
+    }
+    if (findState.current >= 0 && findState.current < hits.length) {
+      var cur = findFallbackElement(hits[findState.current]);
+      if (cur !== null && cur !== undefined && cur.classList) {
+        cur.classList.add('pdfdesk-find-current');
+        if (marked.indexOf(cur) === -1) marked.push(cur);
+      }
+    }
+    findState.marked = marked;
+  }
+  function updateFindCount() {
+    var total = findState.hits.length;
+    var hasQuery = findTextOf(findQueryOf(findState.query)) !== '';
+    var text = '';
+    if (hasQuery) text = total === 0 ? '无匹配' : (findState.current + 1) + ' / ' + total;
+    if (findCount !== null) findCount.textContent = text;
+    var disabled = total === 0;
+    if (findPrev !== null) findPrev.disabled = disabled;
+    if (findNext !== null) findNext.disabled = disabled;
+  }
+  function findHitElement(hit) {
+    if (hit.kind === 'math') return hit.node;
+    if (hit.range === null || hit.range === undefined) return hit.node || null;
+    var node = hit.range.startContainer;
+    if (node === null || node === undefined) return hit.node || null;
+    return node.nodeType === 1 ? node : (node.parentElement || hit.node || null);
+  }
+  /* Open every closed ancestor <details> whose summary does not contain the
+     hit; a hit already visible in a summary needs no fold to open. */
+  function openFindAncestors(hit) {
+    var el = findHitElement(hit);
+    if (el === null || el === undefined) return false;
+    var opened = false;
+    var details = typeof el.closest === 'function' ? el.closest('details') : null;
+    while (details !== null && details !== undefined && root.contains(details)) {
+      var summary = null;
+      for (var i = 0; i < details.children.length; i += 1) {
+        if (String(details.children[i].tagName || '').toUpperCase() === 'SUMMARY') { summary = details.children[i]; break; }
+      }
+      if (summary === null || !summary.contains(el)) {
+        if (details.open !== true) {
+          details.open = true;
+          opened = true;
+        }
+      }
+      details = details.parentElement === null || details.parentElement === undefined ? null : details.parentElement.closest('details');
+    }
+    return opened;
+  }
+  function findHitRect(hit) {
+    var rect = null;
+    if (hit.range !== null && hit.range !== undefined) {
+      try { rect = hit.range.getBoundingClientRect(); } catch (error) { rect = null; }
+    }
+    if (rect === null || (rect.width === 0 && rect.height === 0)) {
+      var el = findHitElement(hit);
+      if (el !== null && el !== undefined && typeof el.getBoundingClientRect === 'function') {
+        try { rect = el.getBoundingClientRect(); } catch (error2) { rect = null; }
+      }
+    }
+    return rect;
+  }
+  /* Centre the hit in the room left below the sticky bar; a hit taller than
+     that room aligns its top just under the bar instead. */
+  function scrollFindHit(hit) {
+    var rect = findHitRect(hit);
+    if (rect === null) return;
+    var barRect = bar === null ? null : bar.getBoundingClientRect();
+    var topInset = barRect === null ? 0 : Math.max(0, barRect.bottom);
+    var viewHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+    var room = Math.max(120, viewHeight - topInset);
+    var y;
+    if (rect.height >= room - 16) y = window.scrollY + rect.top - topInset - 12;
+    else y = window.scrollY + rect.top + rect.height / 2 - (topInset + room / 2);
+    if (!isFinite(y) || y < 0) y = Math.max(0, window.scrollY + rect.top - topInset - 24);
+    window.scrollTo(0, Math.round(y));
+  }
+  function locateFindHit(hit) {
+    if (hit === null || hit === undefined) return;
+    findState.seq += 1;
+    var seq = findState.seq;
+    if (findState.scrollTimer !== 0) {
+      window.clearTimeout(findState.scrollTimer);
+      findState.scrollTimer = 0;
+    }
+    var sectionIndex = typeof hit.section === 'number' ? hit.section : -1;
+    var needGo = view !== 'read' || (mode === 'section' && sectionIndex >= 0 && sectionIndex !== current);
+    if (needGo && sectionIndex >= 0 && sectionIndex < sections.length) go(sectionIndex);
+    var opened = openFindAncestors(hit);
+    window.requestAnimationFrame(function () {
+      if (seq !== findState.seq) return;
+      scrollFindHit(hit);
+      if (opened) {
+        /* The fold animates height for 160ms; the first scroll runs while the
+           body may still be zero-height, so correct once after it settles. */
+        findState.scrollTimer = window.setTimeout(function () {
+          findState.scrollTimer = 0;
+          if (seq !== findState.seq) return;
+          scrollFindHit(hit);
+        }, 220);
+      }
+    });
+  }
+  function stepFind(delta) {
+    var hits = findState.hits;
+    if (hits.length === 0) return;
+    var next = findState.current + delta;
+    if (next < 0) next = hits.length - 1;
+    if (next >= hits.length) next = 0;
+    findState.current = next;
+    updateFindCount();
+    paintFindHighlight();
+    locateFindHit(hits[next]);
+  }
+  function runFind(reset) {
+    if (findInput === null) return;
+    var raw = findInput.value;
+    if (findState.timer !== 0) {
+      window.clearTimeout(findState.timer);
+      findState.timer = 0;
+    }
+    findState.query = raw;
+    findState.hits = buildFindHits(raw);
+    findState.current = findState.hits.length === 0 ? -1 : 0;
+    paintFindHighlight();
+    updateFindCount();
+    if (reset !== false && findState.hits.length > 0) locateFindHit(findState.hits[findState.current]);
+  }
+  function scheduleFind() {
+    if (findState.timer !== 0) window.clearTimeout(findState.timer);
+    findState.timer = window.setTimeout(function () {
+      findState.timer = 0;
+      runFind(true);
+    }, 120);
+  }
+  function focusFindInput() {
+    if (findInput === null) return;
+    try { findInput.focus(); } catch (error) {}
+    try { if (typeof findInput.select === 'function') findInput.select(); } catch (error2) {}
+  }
+  function openFind() {
+    if (findRow === null || findInput === null) return;
+    if (view !== 'read') showRead(current, false);
+    closeMenus();
+    if (root.getAttribute('data-reader-nav') === 'open') setNav(false);
+    findState.open = true;
+    findRow.removeAttribute('hidden');
+    if (findToggle !== null) findToggle.setAttribute('aria-expanded', 'true');
+    /* Focus synchronously (the click/key handler already ran), again on the
+       first frame (after the row has been laid out), and once more just after
+       the click's own focus fixup: a real pointer click on 搜索 can leave focus
+       on the button after the handler returns, and an iframe that was never
+       clicked needs its frame focused before an input inside it can take
+       focus (the parent focuses the frame element before its postMessage). */
+    focusFindInput();
+    window.requestAnimationFrame(function () {
+      focusFindInput();
+      if (findState.hits.length === 0 && findInput.value !== '') runFind(true);
+    });
+    window.setTimeout(function () {
+      if (findState.open === true && document.activeElement !== findInput) focusFindInput();
+    }, 60);
+  }
+  function closeFind() {
+    if (findState.timer !== 0) {
+      window.clearTimeout(findState.timer);
+      findState.timer = 0;
+    }
+    if (findState.scrollTimer !== 0) {
+      window.clearTimeout(findState.scrollTimer);
+      findState.scrollTimer = 0;
+    }
+    findState.seq += 1;
+    findState.open = false;
+    findState.query = '';
+    findState.hits = [];
+    findState.current = -1;
+    findState.composing = false;
+    /* Closing clears the query too, like the browser's own find bar: an
+       <input type="search"> would drop its text on Esc anyway, and clearing it
+       here keeps reopen deterministic (open again with Ctrl+F starts empty). */
+    if (findInput !== null) {
+      try { findInput.value = ''; } catch (error) {}
+    }
+    if (findRow !== null) findRow.setAttribute('hidden', '');
+    if (findToggle !== null) findToggle.setAttribute('aria-expanded', 'false');
+    if (findCount !== null) findCount.textContent = '';
+    if (findPrev !== null) findPrev.disabled = true;
+    if (findNext !== null) findNext.disabled = true;
+    clearFindHighlight();
+    if (findToggle !== null) {
+      try { findToggle.focus(); } catch (error) {}
+    }
+  }
+  function toggleFind() {
+    if (findState.open === true) closeFind();
+    else openFind();
+  }
+  function onFindInputKeyDown(event) {
+    if (event.key !== 'Enter') return;
+    if (event.isComposing === true || findState.composing === true || event.keyCode === 229) return;
+    event.preventDefault();
+    if (findState.timer !== 0) {
+      window.clearTimeout(findState.timer);
+      findState.timer = 0;
+      runFind(true);
+      return;
+    }
+    if (findState.query !== findInput.value) {
+      runFind(true);
+      return;
+    }
+    if (findState.hits.length === 0) return;
+    stepFind(event.shiftKey === true ? -1 : 1);
+  }
+  if (findInput !== null) {
+    findInput.addEventListener('input', function (event) {
+      if (event !== null && event !== undefined && event.isComposing === true) return;
+      if (findState.composing === true) return;
+      scheduleFind();
+    });
+    findInput.addEventListener('compositionstart', function () { findState.composing = true; });
+    findInput.addEventListener('compositionend', function () {
+      findState.composing = false;
+      scheduleFind();
+    });
+    findInput.addEventListener('keydown', onFindInputKeyDown);
+  }
+  if (findRow !== null) {
+    findRow.addEventListener('click', function (event) {
+      var target = event.target;
+      if (target === null || target === undefined || typeof target.closest !== 'function') return;
+      if (target.closest('[data-reader-find-close]') !== null) { event.preventDefault(); closeFind(); return; }
+      if (target.closest('[data-reader-find-prev]') !== null) { event.preventDefault(); stepFind(-1); return; }
+      if (target.closest('[data-reader-find-next]') !== null) { event.preventDefault(); stepFind(1); return; }
+    });
+  }
+  if (findToggle !== null) {
+    findToggle.addEventListener('click', function (event) {
+      event.preventDefault();
+      toggleFind();
+    });
+  }
+  window.addEventListener('beforeprint', clearFindHighlight);
+  window.addEventListener('afterprint', function () {
+    if (findState.open === true) paintFindHighlight();
+  });
   function activeFromViewport() {
     var line = (bar === null ? 0 : bar.getBoundingClientRect().bottom) + 28;
     var active = 0;
@@ -1477,9 +1978,22 @@ const NOTE_READER_SCRIPT = `(function () {
     if (name === 'print') { event.preventDefault(); window.print(); return; }
   });
   document.addEventListener('keydown', function (event) {
-    if (event.key !== 'Escape') return;
-    if (menu !== null && !menu.hasAttribute('hidden')) { closeMenus(); return; }
-    if (root.getAttribute('data-reader-nav') === 'open') setNav(false);
+    if (event.key === 'Escape') {
+      /* IME composition keeps Esc for cancelling the candidate, not for
+         closing the find row or the menu. An open find row wins over the
+         directory / host menu so Esc closes only the topmost layer. */
+      if (event.isComposing === true || event.keyCode === 229) return;
+      if (findState.open === true) { closeFind(); return; }
+      if (menu !== null && !menu.hasAttribute('hidden')) { closeMenus(); return; }
+      if (root.getAttribute('data-reader-nav') === 'open') setNav(false);
+      return;
+    }
+    if ((event.ctrlKey === true || event.metaKey === true) && event.altKey !== true && event.shiftKey !== true) {
+      if (typeof event.key === 'string' && event.key.toLowerCase() === 'f' && findRow !== null && findInput !== null) {
+        event.preventDefault();
+        openFind();
+      }
+    }
   });
   root.addEventListener('click', function (event) {
     var target = event.target;
@@ -1532,6 +2046,10 @@ const NOTE_READER_SCRIPT = `(function () {
         var saved = positions[signature()];
         if (typeof saved === 'number' && isFinite(saved)) window.scrollTo(0, saved);
       }, 0);
+      return;
+    }
+    if (data.type === 'pdfdesk:note-find') {
+      if (data.action === 'open') openFind();
     }
   });
   try {

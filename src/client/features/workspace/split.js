@@ -1179,6 +1179,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       bookId: props.bookId,
                       code: props.code,
                       fill: true,
+                      focused,
                       active: true,
                       onOpenAddress: noteAddress,
                       figureAddon: props.figureAddon === true,

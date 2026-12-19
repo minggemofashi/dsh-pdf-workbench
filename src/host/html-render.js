@@ -1177,17 +1177,28 @@ function installRules(md) {
  * Render one TeX snippet, falling back to the escaped source.
  * @param {string} source - TeX without delimiters.
  * @param {boolean} displayMode - whether this is display math.
+ * @param {boolean} [texSource] - carry the TeX source on the inner `.katex-html`
+ *   as `data-pdfdesk-tex`, so the saved note page's own search can match the
+ *   source. Only the note-reader page asks for it; every other page keeps the
+ *   exact bytes it had before.
  * @returns {string} KaTeX HTML, or escaped source when KaTeX rejects it.
  */
-function renderMath(source, displayMode) {
+function renderMath(source, displayMode, texSource) {
   try {
-    return getKatex().renderToString(source, {
+    const rendered = getKatex().renderToString(source, {
       displayMode,
       throwOnError: false,
       strict: 'ignore',
       output: 'html',
       trust: false,
     })
+    if (texSource === true) {
+      // Attach to the inner span, never the outer `.katex`: the reading shell
+      // and its tests pin `<span class="katex">`, and the source attribute rides
+      // with the visual markup that the search indexes as one atom.
+      return rendered.replace('<span class="katex-html"', `<span class="katex-html" data-pdfdesk-tex="${escapeAttr(source)}"`)
+    }
+    return rendered
   } catch {
     const delimiters = displayMode ? ['$$', '$$'] : ['$', '$']
     return `<code class="pdfdesk-math-source">${escapeHtml(delimiters[0] + source + delimiters[1])}</code>`
@@ -1339,10 +1350,12 @@ function installMath(md) {
   md.block.ruler.before('fence', 'math_block', mathBlockRule, {
     alt: ['paragraph', 'reference', 'blockquote', 'list'],
   })
-  md.renderer.rules.math_inline = (tokens, index) => renderMath(tokens[index].content, false)
-  md.renderer.rules.math_inline_display = (tokens, index) =>
-    `<span class="pdfdesk-math-inline-display">${renderMath(tokens[index].content, true)}</span>`
-  md.renderer.rules.math_block = (tokens, index) => `<div class="pdfdesk-math-block">${renderMath(tokens[index].content, true)}</div>\n`
+  md.renderer.rules.math_inline = (tokens, index, options, env) =>
+    renderMath(tokens[index].content, false, env?.pdfdesk?.texSource === true)
+  md.renderer.rules.math_inline_display = (tokens, index, options, env) =>
+    `<span class="pdfdesk-math-inline-display">${renderMath(tokens[index].content, true, env?.pdfdesk?.texSource === true)}</span>`
+  md.renderer.rules.math_block = (tokens, index, options, env) =>
+    `<div class="pdfdesk-math-block">${renderMath(tokens[index].content, true, env?.pdfdesk?.texSource === true)}</div>\n`
 }
 
 /* ------------------------------------------------------------------------- *
@@ -6541,6 +6554,9 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       actions: options.actions === true,
       pageStem: typeof options.pageStem === 'string' && LINK_STEM.test(options.pageStem) ? options.pageStem : '',
       exerciseLeads: options.exerciseLeads !== false,
+      // Only the saved note page's reading shell searches its own formulas;
+      // keeping the TeX source on the math atom is an opt-in for that page.
+      texSource: options.texSource === true,
       chatStack: [],
     reflectionStack: [],
       entryActions: Array.isArray(options.entryActions) ? options.entryActions : [],
@@ -6619,6 +6635,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
   const title = typeof options.title === 'string' ? options.title : ''
+  const noteReaderOn = options.noteReader !== undefined && options.noteReader !== null && typeof options.noteReader === 'object'
   const fragment = await renderMarkdownFragment(markdown, {
     assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
     callouts: options.callouts,
@@ -6629,16 +6646,21 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     actions: options.bridge === true,
     pageStem: options.pageStem,
     entryActions: options.entryActions,
+    texSource: noteReaderOn,
   })
   let body = (options.bridge === true ? extensionPageActionsHtml(options.extensionPageActions) : '')
     + injectSectionActions(fragment.body, options.sectionActions)
     + (options.bridge === true ? pageActionHtml(options.pageAction) : '')
   const coverHtml = typeof options.coverHtml === 'string' ? options.coverHtml : ''
   const coverCss = typeof options.coverCss === 'string' ? options.coverCss : ''
-  const reader = options.noteReader !== undefined && options.noteReader !== null && typeof options.noteReader === 'object'
+  const reader = noteReaderOn
     ? decorateNoteReader(body, { ...options.noteReader, bridge: options.bridge === true }, renderTocLabel)
     : null
   if (reader !== null) body = reader.body
+  // A caller that asked for a reading shell but got no shell (no section to
+  // page) must not keep the source attributes: they belong to note-reader
+  // pages only, so that non-reader output stays byte-identical.
+  if (noteReaderOn && reader === null) body = body.replace(/ data-pdfdesk-tex="[^"]*"/gu, '')
   const hasMath = `${coverHtml}\n${body}`.includes('class="katex')
   const mathCss = hasMath
     ? await katexStylesheet(`${coverHtml}\n${body}`, options.inlineFonts !== false, coverHtml.includes('class="katex') ? ['.pdfdesk-ww'] : [])
