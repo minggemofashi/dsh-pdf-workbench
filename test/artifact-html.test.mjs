@@ -176,7 +176,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-  firstMeta.format === 1 && firstMeta.renderer === 34 && typeof firstMeta.generatedAt === 'number')
+  firstMeta.format === 1 && firstMeta.renderer === 35 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -281,7 +281,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-  upgradedMeta.renderer === 34 && upgradedMeta.generatedAt > 1,
+  upgradedMeta.renderer === 35 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 3
@@ -390,7 +390,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-  anchoredExerciseMeta.renderer === 34 && anchoredExerciseMeta.catalog !== null)
+  anchoredExerciseMeta.renderer === 35 && anchoredExerciseMeta.catalog !== null)
   const exportedExercise = await renderArtifactHtml(library, book, chapter, ['习题.md'], { print: 'all' })
   ok('the Host export renderer builds the static, script-free print page for an exercise bank',
     exportedExercise.ok === true && exportedExercise.kind === 'bank'
@@ -754,10 +754,12 @@ try {
     && !wrongCountDocument.body.toString('utf8').includes('scaffold-same'),
     headingAddresses(wrongCountDocument.body.toString('utf8')))
   // A homework answer written from an attachment has no chapter addresses.
-  // With complete stmt/prf boxes it should still get the new exercise-bank
-  // skin, but no action that would post to a made-up address.
+  // With complete stmt/prf boxes it gets the new exercise-bank skin and, since
+  // H52, a statement-derived local `hw-…` address: the three 拆解 tabs and
+  // 「问 AI 这道题」 work on that local target, while 生成解答 / 在笔记中查看 stay
+  // hidden because neither has a real chapter target here.
   const homeworkName = '作业13 习题十三 解答.md'
-  await writeFile(join(c02Dir, homeworkName), [
+  const homeworkMarkdown = [
     '# 作业十三 解答',
     '',
     '## 1. 不完全 Gamma 函数',
@@ -780,23 +782,52 @@ try {
     '化为指数积分。',
     ':::',
     '',
-  ].join('\n'), 'utf8')
+  ].join('\n')
+  await writeFile(join(c02Dir, homeworkName), homeworkMarkdown, 'utf8')
   const homeworkDocument = await requestHtml({ book: '书', code: 'c02', name: homeworkName })
   const homeworkText = homeworkDocument.body.toString('utf8')
   const homeworkMarkup = homeworkText.slice(0, homeworkText.indexOf('<script type="application/json" id="bank-data">'))
-  ok('an address-less homework answer with complete stmt/prf boxes uses the exercise-bank skin without dead act buttons',
+  const homeworkAddresses = headingAddresses(homeworkText)
+  const homeworkData = bankDataOf(homeworkText)
+  const homeworkTabs = ['same', 'steps', 'auto'].map(tab => (homeworkMarkup.match(new RegExp(`data-bank-tab="${tab}"`, 'gu')) ?? []).length)
+  ok('an address-less homework answer gets stable hw-… addresses, the three 拆解 tabs and 问 AI, not solve/open-note',
     homeworkDocument.status === 200
     && homeworkMarkup.includes('data-bank-root')
     && (homeworkMarkup.match(/data-bank-planet=/gu) ?? []).length === 2
     && (homeworkMarkup.match(/class="bank-question"/gu) ?? []).length === 2
-    && homeworkMarkup.includes('id="addr-hw-1"') && homeworkMarkup.includes('id="addr-hw-2"')
-    && !homeworkMarkup.includes('data-bank-ask-ai')
-    && !homeworkMarkup.includes('data-bank-request-scaffold')
+    && homeworkAddresses.length === 2
+    && homeworkAddresses.every(address => /^hw-[0-9a-f]{16}$/u.test(address))
+    && new Set(homeworkAddresses).size === 2
+    && homeworkTabs.join(',') === '2,2,2'
+    && (homeworkMarkup.match(/data-bank-ask-ai/gu) ?? []).length === 2
+    && (homeworkMarkup.match(/data-bank-request-scaffold=/gu) ?? []).length === 6
     && !homeworkMarkup.includes('data-bank-generate-answer')
     && !homeworkMarkup.includes('data-bank-open-note')
-    && !homeworkMarkup.includes('data-bank-tab="same"')
-    && homeworkMarkup.includes('data-bank-export-pdf'),
-    { status: homeworkDocument.status, size: homeworkText.length })
+    && homeworkMarkup.includes('data-bank-export-pdf')
+    && homeworkData?.homework === true
+    && homeworkData.questions.every(question => /^hw-[0-9a-f]{16}$/u.test(question.address)),
+    { status: homeworkDocument.status, addresses: homeworkAddresses, tabs: homeworkTabs })
+  await writeFile(join(c02Dir, '作业13 习题十三 解答.homework.json'), `${JSON.stringify({
+    format: 1,
+    book: '书',
+    code: 'c02',
+    items: [{
+      address: homeworkAddresses[0],
+      mode: 'same',
+      steps: [{ title: '同逻辑第一步', statement: 'HOMEWORK_SAME_STATEMENT', proof: 'HOMEWORK_SAME_PROOF' }],
+      updatedAt: '2026-12-21T00:00:00.000Z',
+    }],
+  }, null, 2)}\n`, 'utf8')
+  const withHomeworkScaffold = await requestHtml({ book: '书', code: 'c02', name: homeworkName })
+  const withHomeworkText = withHomeworkScaffold.body.toString('utf8')
+  ok('the homework sidecar invalidates the HTML cache and renders its break-down under the hw-… address',
+    withHomeworkScaffold.status === 200 && withHomeworkText !== homeworkText
+    && withHomeworkText.includes('HOMEWORK_SAME_STATEMENT')
+    && withHomeworkText.includes('HOMEWORK_SAME_PROOF')
+    && withHomeworkText.includes('data-bank-regenerate-scaffold="same"')
+    && bankDataOf(withHomeworkText)?.questions[0]?.same === true
+    && bankDataOf(withHomeworkText)?.questions[1]?.same === false,
+    { status: withHomeworkScaffold.status })
   const labelledScaffold = await requestScaffold({
     book: '书', code: 'c02', name: '习题一 解答.md', address: 'thm-exr-5', mode: 'steps',
     steps: [{ title: '5.1 先算辅助题', statement: '先证辅助命题。', proof: '辅助证明。' }],

@@ -1,6 +1,6 @@
 # 功能卡 · 章节习题（总览、按节、单题、写回、打印）
 
-- **状态**：2026-12-21 H51 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试、H51 无地址作业解答的只读星图样式在此文档统一描述。
+- **状态**：2026-12-21 H52 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试、H51 无地址作业解答的只读星图样式、H52 无地址作业的题干指纹本地地址 / 三种拆解 / 问 AI 在此文档统一描述。
 - **先看入口**：[功能实现路径](../feature-paths.md)；详细拆解链看 [拆解任务](scaffold-task.md)。
 
 ## 两条数据来源（最重要）
@@ -26,7 +26,7 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 
 **规则**：题库界面与脚本只有一套（`exercise-bank.js` + `exercise-bank-assets.js`）；动作必须两条来源都跑通，或明确说明该动作只支持哪一条。不要把 canonical 当 legacy 去找 `产物/` Markdown。章节习题源遵守与笔记相同的 OCR 质量门：`prepared.code==='no-ocr'` 时不渲染旧索引，改显示 OCR 缺口说明与缺页数；源解析用习题抬头印刷的节号绑定所属分节（`exr.sectionId` 可选字段），不按页眉猜。
 
-**无地址的 AI 作业解答（H51）**：由附件/图片让 AI 写的「作业N 习题十三 解答」没有 `.addresses.json`，也未必在 canonical `index.json` 的分组里。若 stem 含 `习题N`、`headingAnchors` 为空且每个 `##` 同时有非空 `::: stmt` 和 `::: prf`，`routes/artifacts.js` 生成局部展示锚点 `hw-1…hw-N`，照走 `renderExerciseBankHtml(..., readOnly:true)`（新星图+单题壳；只保留「解答」tab，不输出问 AI/在笔记中查看/生成解答/拆解/重新生成请求），`kind:'bank'` 沿用打印/导出。canonical 和有地址的旧题库仍走原完整功能。`HTML_RENDERER_VERSION` 因此为 **34**（34 / 14）；详见 [CB-33](../cases/CB-33-homework-answer-old-handout-style.md)。
+**无地址的 AI 作业解答（H51→H52）**：由附件/图片让 AI 写的「作业N 习题十三 解答」没有 `.addresses.json`，也未必在 canonical `index.json` 的分组里。若 stem 含 `习题N`、`headingAnchors` 为空且每个 `##` 同时有非空 `::: stmt` 和 `::: prf`，`routes/artifacts.js` 用 `homeworkAnchorsOf` 为每题生成 **`hw-<16位hex>` 题干指纹地址**（归一化 `::: stmt` 正文 + 同文重复序号取 SHA-256 前 16 位；不含标题/证明/顺序/mtime），照走 `renderExerciseBankHtml`（新星图+单题壳），`kind:'bank'` 沿用打印/导出。作业页的显示能力用 `capabilities` 细粒度控制：`asking:true`（问 AI，只进未发送草稿）、`scaffold:true`（同逻辑/按逻辑/自动）、`solve:false`（无生成解答）、`openNote:false`（无在笔记中查看）；有真实地址的 canonical / 旧题库不传 capabilities，走原 `readOnly` 默认，HTML 与共享脚本字节不变。拆解结果写作业自己的 `<stem>.homework.json`（format 1，按 `hw` 地址 + mode 存 steps/updatedAt），`/exercise-scaffold-task` 的 start 带可选 `homework:true` 走 `homeworkTargetOf` → `writeHomeworkScaffoldResult`，复用同一任务服务/过程窗，不写 canonical index、不碰 `.addresses.json`/`.scaffold.json`/md；`bankScriptFor(true)` 只为作业页派生 `homework:true` act 标记与 `address` 视图恢复。`HTML_RENDERER_VERSION` 当前 **35 / 14**（H52 只升 artifact HTML；canonical 未升）；详见 [CB-33](../cases/CB-33-homework-answer-old-handout-style.md)。
 
 ## 用户入口（含 H22 `＋` 菜单）
 
@@ -41,11 +41,11 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 | --- | --- |
 | 章总览/按节生成 | `src/host/chapter-exercise-home.js`：`renderChapterExerciseHtml`（只渲染星系总览/计数，不含题干答案；`ocrBlocked:{pages,coverage,review}` 时只渲染缺口说明 + `data-cx-reocr` 补识别按钮，不显示部分旧组）、`renderChapterSectionHtml`（生成一节旧题库 HTML，传 `theme`、`canonicalSolve:true`、`canonicalSectionId`、`scaffolds`、`backHref`；`print:'all'` 时同源生成静态打印页），`CHAPTER_BANK_RENDERER_VERSION` 当前 **14** |
 | 总览专属资产 | `src/host/chapter-exercise-assets.js`（`--tb-*`、`.cx-*` 星图，含暗色）、`chapter-exercise-home-assets.js`（分页/恢复视图/`data-cx-reocr` 补识别/`refresh-bank` 重载小脚本；0 个星系时仍绑定空态按钮）；章总览用 `--tb-*`，旧题库用 `--bk-*` |
-| 旧题库渲染 | `src/host/exercise-bank.js` `renderExerciseBankHtml(markdown, options)`：Star-map home + 单题页；`options.theme`（H14 起）写 `<html lang="zh" data-theme="…">`；`scaffolds` 从 index/sidecar 传入；canonical HTML 数据在 `bank-data` JSON |
-| 旧题库脚本/样式 | `src/host/exercise-bank-assets.js` `BANK_CSS`、`BANK_SCRIPT`：星图/悬赏单/单题 tab/显示解答/打印/导出/问 AI/拆解请求与重生成（H15） |
+| 旧题库渲染 | `src/host/exercise-bank.js` `renderExerciseBankHtml(markdown, options)`：Star-map home + 单题页；`options.theme`（H14 起）写 `<html lang="zh" data-theme="…">`；`scaffolds` 从 index/sidecar 传入；`capabilities:{asking,scaffold,solve,openNote}`（H52）与 `homework:true`；canonical HTML 数据在 `bank-data` JSON |
+| 旧题库脚本/样式 | `src/host/exercise-bank-assets.js` `BANK_CSS`、`BANK_SCRIPT`：星图/悬赏单/单题 tab/显示解答/打印/导出/问 AI/拆解请求与重生成（H15）；`bankScriptFor(true)` 只为无地址作业页派生 `homework:true` 与 `address` 恢复两行，默认 `BANK_SCRIPT` 逐字不变 |
 | 数据结构/合并 | `src/host/exercise-quiz.js`：`buildChapterQuizIndex`、`chapterQuizHash`、`writeChapterQuiz`、`readChapterQuiz`；`scaffoldEntryOf` 保留 canonical origin/updatedAt；merge：answers canonical 优先，scaffolds 按 mode canonical previous 优先于 legacy，非 canonical previous 只补缺；`QUIZ_INDEX_VERSION=1` 未变 |
 | canonical 服务 | `src/host/chapter-exercise-service.js`：按 `indexHash + renderer + theme + titles` 缓存 `chapter.html` / `sections/*.html`；meta `bank.meta.json`；原子写+锁+hash校验；`CHAPTER_BANK_RENDERER_VERSION` 升后自动重建 |
-| 路由 | `routes/notes.js`：`/chapter-exercises`（OCR `no-ocr` 时不展示旧索引，返回同一主题的缺口页与补识别入口）、`/chapter-exercises/index`、`/chapter-exercises/answers`（canonical 答案写回并重建 light 缓存）、`/exercise-scaffold-task`（拆解任务）；`routes/artifacts.js`：`/artifact-html`（旧产物页，按 theme 响应盖章）、`/artifact-pdf`（导出 PDF）；`HTML_RENDERER_VERSION` 当前 **33** |
+| 路由 | `routes/notes.js`：`/chapter-exercises`（OCR `no-ocr` 时不展示旧索引，返回同一主题的缺口页与补识别入口）、`/chapter-exercises/index`、`/chapter-exercises/answers`（canonical 答案写回并重建 light 缓存）、`/exercise-scaffold-task`（拆解任务；H52 start 可带 `homework:true` 走作业 sidecar 分支）；`routes/artifacts.js`：`/artifact-html`（旧产物页，按 theme 响应盖章；meta 可选带 `homework` 身份）、`/artifact-pdf`（导出 PDF）；`HTML_RENDERER_VERSION` 当前 **35** |
 | 客户端 | `src/client/app/panes/reader.js`（`startScaffoldTask`、`dispatchHtmlAction`、`isTextbookSolveAct`、`loadArtifacts`、`markArtifactWritten`；re-ocr/allow-ocr 后广播 `CHAPTER_EXERCISES_CHANGED_EVENT`）；`features/workspace/split.js` `ArtifactHtmlStage`/`refresh-bank` 监听；`features/workspace/html-view.js` view/scroll memory；`features/workspace/address-bridge.js` 读 act；`features/exercise/{scaffold-panel.js, exercise-picker.js}` |
 | 主题 | `exercise-bank-assets.js` 暗色 `html[data-theme="dark"]` + `--bk-*` / `--tb-*`；`renderExerciseBankHtml`/`renderChapterExerciseHtml` 写入根属性；总览与按节页缓存独立 theme 维度 |
 
@@ -55,8 +55,9 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 | --- | --- | --- | --- | --- |
 | 显示/收起解答 | `.bank-reveal`/tab `answer` | 页内 `paintTabs` | 无 | 解题/未解两态 |
 | 生成解答 / 重新生成解答 | tab `answer` 的 `[data-bank-generate-answer]` → `exercise-solve`；canonical 额外 `exercises`、`group` | `reader.dispatchHtmlAction` → `isTextbookSolveAct` 时交 chat 直写 `/chapter-exercises/answers`；否则 `ExercisePicker` → 旧习题会话 | canonical 写 `index.answers[address]={body,updatedAt,origin:'canonical'}` 并重建；legacy 走旧 `exercise-page` + solutions sidecar | `chapter-answers.test.mjs`、`exercise-quiz-route.test.mjs` 等 |
-| 问 AI 这道题 | `[data-bank-ask-ai]` → `ask-ai`（只带 address/label/prompt；可无 bookId/code） | `ArtifactHtmlStage` 补 chapter 身份 → `readActMessage` 允许缺省继承 → `reader` 拦截 → `askQuoteFromAct` → `addQuoteToChat` → `revealChatNow` | **不调用模型、不入队、不发消息、不写盘**，只把引用 chip 放入未发送答疑草稿 | `test/textbook-ask.test.mjs`、`act-bridge` |
+| 问 AI 这道题 | `[data-bank-ask-ai]` → `ask-ai`（只带 address/label/prompt；可无 bookId/code）；H52 起无地址作业页也输出（address 为 `hw-…`） | `ArtifactHtmlStage` 补 chapter 身份 → `readActMessage` 允许缺省继承 → `reader` 拦截 → `askQuoteFromAct` → `addQuoteToChat` → `revealChatNow` | **不调用模型、不入队、不发消息、不写盘**，只把引用 chip 放入未发送答疑草稿 | `test/textbook-ask.test.mjs`、`act-bridge` |
 | 同逻辑/按逻辑/自动拆解 | 空面板 `[data-bank-request-scaffold]` 或已有面板 `[data-bank-regenerate-scaffold]` → `scaffold-<mode>` act（canonical 带 `section`，重生成带 `regenerate:true`） | `address-bridge` → `reader.startScaffoldTask` → `/exercise-scaffold-task` → 隐藏会话任务服务 | 完成后写 canonical index `scaffolds[address][mode]`（legacy 还写 `.scaffold.json`），重载 iframe；详见 [拆解任务](scaffold-task.md) | `exercise-scaffold-task.test.mjs`、`chapter-exercise-route`43、`act-bridge`79、`prove-scaffold-ui`17、`feature-parity-guards`8 |
+| 无地址作业的三种拆解（H52） | 同一组 `scaffold-<mode>` act，带 `address=hw-<16hex>`、`homework:true`、`link=pageStem` | `address-bridge` 只对 `scaffold*` 保留字面量 `homework:true` → `reader.startScaffoldTask`（`sameTarget` 含 homework、POST 带 `homework:true`）→ `/exercise-scaffold-task` 的 `homeworkTargetOf` → 同一隐藏会话任务服务；`publicTask` 可选回传 `homework:true` | 完成写 `<stem>.homework.json`（format 1，`(address, mode)` 合并；同文件队列串行），重载 iframe 仍停在原题原 tab；不写 canonical index / `.addresses.json` / `.scaffold.json` / md | `homework-scaffold`18、`artifact-html`130、`chapter-exercise-route`50、`exercise-scaffold-task`24、`act-bridge`82 |
 | 自动选择 | `scaffold-auto` | 模型返回实际 same/steps；`scaffoldFromAnswer` 解析；`pendingAutoBefore` 使完成页自动切到对应 tab，不另存第三份 auto | 写对应 mode；不显示第三份 | `exercise-scaffold-task`、`exercise-bank` |
 | 星球/快捷符/悬赏单 | `.bank-planet`、`.bank-shortcut`、`data-bank-investigate` | 页内状态：选择→悬赏单→开始调查；`data-bank-tab` 与 `data-bank-request-scaffold` | 无 | H 历史点击修复在 `chapter-exercise-bank.test`（`elementFromPoint`/真实点击另见测试） |
 | 题内上一题/下一题/目录/从总览进入 | `[data-bank-jump]`、`[data-bank-prev/next]`、`.bank-toc...`、总览 `.cx-galaxy`/`.cx-shortcut` | 页内 `showQuestion/paintTabs`；总览链接 `?section=…[&theme=dark]` | 无；`html-view` 记忆 view+scroll；H4 修切屏记忆 | `chapter-exercise-bank.test`、`html-view.test`、`workspace-split` |
@@ -67,7 +68,7 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 
 ## 缓存/版本与主题（常踩）
 
-- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` 或 `html-render.js` 的桥 → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）和/或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 **34 / 14**（2026-12-21 H51；H51 只改 artifact 的无地址分支和 readOnly 开关，canonical 默认字节未变，未升 14）。
+- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` 或 `html-render.js` 的桥 → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）和/或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 **35 / 14**（2026-12-21 H52；只改 artifact 无地址分支并经 `bankScriptFor(true)` 派生作业脚本，canonical 默认字节未变，仍 14；`.html.meta.json` 可选 `homework:{size,mtimeMs}` 参与 `/artifact-html` 缓存判定）。
 - 主题根属性：`renderChapterExerciseHtml` 与 `renderExerciseBankHtml` 都会写 `<html lang="zh" data-theme="dark|light">`；旧产物页 `/artifact-html` 由 `stampHtmlTheme` 按每次响应 `?theme=` 覆盖（所以同一缓存可服务明暗）。
 - canonical 按节缓存目录 `<库>/.pdfdesk/exercises/<书>/<章>/{index.json,chapter.html,bank.meta.json,sections/section-NN.html}`；不要手改/手删。真实库旧 `.md/.html` 产物不可因 canonical 任务被删除或重写。
 - 服务端会保留旧产物 path；canonical 选择器来自当前章 source 的 `exerciseGroupsOf`；旧 `catalog.json` 的标题/星级的可信迁移规则见 [CB-09](../cases/CB-09-requirement-drift-and-data-migration.md)。
@@ -76,12 +77,13 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 
 - `test/chapter-exercise-bank.test.mjs` 33：总览/按节、theme、scaffold 渲染/重生成按钮、脚本小节号、canonical 静态导出页与 section 消息。
 - `test/chapter-exercise-ocr-gate.test.mjs` 4：flagged OCR 时不显示旧题组；缺口页列出缺页/按钮/深色/运行中禁用；脚本含 re-ocr 与 refresh-bank 且 0 星系仍绑定空态动作。
-- `test/chapter-exercise-route.test.mjs` 43：真实 `createNoteRoutes`+fake 任务：主题、缓存、答案写回、canonical 拆解启动/写回/重生成/legacy 不覆盖/legacy sidecar。
+- `test/chapter-exercise-route.test.mjs` 50：真实 `createNoteRoutes`+fake 任务：主题、缓存、答案写回、canonical 拆解启动/写回/重生成/legacy 不覆盖/legacy sidecar；H52 无地址作业任务写 `<stem>.homework.json`、拒绝错地址/带 section、canonical index/旧 sidecar/地址/md 不变、重排+改证明后仍命中同址。
 - `test/exercise-bank.test.mjs` 60：旧题库渲染、打印、问 AI、导出消息（canonical 带 section）等。
-- `test/exercise-quiz.test.mjs` 101、`exercise-scaffold-task.test.mjs` 19、`act-bridge.test.mjs` 79。
+- `test/exercise-quiz.test.mjs` 101、`exercise-scaffold-task.test.mjs` 24、`act-bridge.test.mjs` 82。
 - `.dsh-scratch/exercise-dark/prove-section-theme.mjs` 28/28：真实 c17 索引 × 1280/1600/1920 × 明/暗点击进入「习题三」+单题。
 - `.dsh-scratch/exercise-parity/prove-scaffold-ui.mjs` 17/17：真实沙箱 iframe + 真鼠标，请求/查看过程/重生成/切 tab。
 - H24：canonical 按节页导出走「页面带 `section` 的导出消息 → Host 读 `index.json` 生成静态打印页 → 本机 Edge」；真实 c04 `s-4.1` 经真实路由与无头 Edge 导出成功（339188 B / 10 页 / 有文本层，见 [CB-22](../cases/CB-22-canonical-exercise-export-name.md)）。
 - H37：真实 c06 补 OCR 后 `chapter-source` 160、`note-projection`343、`chapter-exercise-ocr-gate`4、`chapter-exercise-bank`33、`chapter-exercise-route`43、`artifact-html`128、`client-build`16 全过；无头 Edge `.dsh-scratch/c06-exercise-check.mjs` **14/14**（1280/1600/1920×明暗、真点击 re-ocr act）。见 [CB-29](../cases/CB-29-ocr-exercise-groups-and-stale-index.md)。
 - 以上都是源码/fixture/真实数据+独立浏览器；**真机最终确认需用户重启 DSH 后手测**（H15 未重启）。
 - H51：`artifact-html`129（新增无地址作业答案上新版星图壳的断言）、`exercise-bank`60、`chapter-exercise-bank`33、`chrome-autohide`95 全过；真实 c19 4 行星/4 题、无地址动作按钮；无头 Edge 进第 1 题并点「显示解答」可展开真实证明；真实 DSH 需重启 Host 后重开旧 artifact（renderer33→34 自动重渲染）。H44–H50 的 PDF 记录在 `next.md`/`todo.md`/CB-32，本次未触碰 PDF 代码。
+- H52：`homework-scaffold` 18（题干指纹/重排/改证明/重复题干/独立 sidecar 解析与合并）、`artifact-html` 130（无地址页 → hw-… 地址、三 tab、问 AI、无 solve/open-note；写 `.homework.json` 后缓存失效并显示拆解）、`chapter-exercise-route` 50、`act-bridge` 82、`exercise-scaffold-task` 24、`exercise-bank` 60、`chapter-exercise-bank` 33、`chrome-autohide` 95、`client-build` 16、`node --check`、`build-client`（`client.js` 3,176.8 KB）/`build-host-ui` 全 0；真实 homework13 只读纯渲染 4 题 → 4×三拆解 tab、4 个问 AI、0 生成解答/在笔记按钮（不写真实库）。**未跑全量、未起无头浏览器、未调用真实模型**；真实 DSH 重启后任务请求/完成刷新/重启重开保留需用户手测。

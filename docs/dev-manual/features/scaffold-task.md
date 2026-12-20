@@ -1,6 +1,6 @@
 # 功能卡 · 习题拆解任务（同逻辑 / 按逻辑 / 自动）
 
-- **状态**：2026-12-20 H15 后；代码/夹具已验，待用户重启 DSH 真机手测。
+- **状态**：2026-12-21 H52 后；H15 的 canonical/legacy 链不变，H52 新增无地址作业本地目标（见下面「无地址 AI 作业的拆解目标」）。
 - **先看入口**：[章节习题](exercises.md) · 事故卡 [CB-02](../cases/CB-02-canonical-scaffold-no-target.md) / [CB-03](../cases/CB-03-regenerate-and-reopen-continuity.md)
 
 ## 用户应看到的效果（验收从这 6 条倒推）
@@ -74,10 +74,19 @@
   - 任务任一路径（legacy 也）写过后，canonical index 会持有 canonical origin。
 - 页面刷新：任务完成时 client `markArtifactWritten` 重挂 `ArtifactHtmlStage` → GET `/chapter-exercises?...theme=`（`ensureChapterQuizFor` 重建 index → `chapterExerciseService.ensure` 按 theme/hash 重建 `chapter.html` + sections）或 GET `/artifact-html`（读 `.scaffold.json` 重渲染缓存）；无需手动清缓存。
 
+## 无地址 AI 作业的拆解目标（H52）
+
+- **身份**：H51 的无地址 AI 作业页不再用 `hw-1…N` 做写回身份；`src/host/homework-scaffold.js` 的 `homeworkAnchorsOf(markdown)` 按归一化 `::: stmt` 正文（+ 同文重复序号）取 SHA-256 前 16 位，得到 `hw-<16hex>`。只认题干，不含标题/证明/位置/mtime；重排、只改证明、重渲染/重启保持；改题干视为新题。只用于这类页，不是 canonical 地址。
+- **存储**：`<stem>.homework.json`（`format:1`，`book`、`code`，`items:[{address, mode:'same'|'steps', steps, updatedAt}]`）。同 `(address, mode)` 覆盖、另一 mode/其它题保留；写前读现存并过滤同键（`mergeHomeworkScaffold`）；`writeHomeworkScaffoldResult` 用同文件进程内队列串行原子写。**不**读写 canonical `.pdfdesk/exercises/.../index.json`、`.addresses.json`、`.scaffold.json` 或 md。
+- **页面→桥→客户端**：作业页的 `bank-data.homework:true`；`bankScriptFor(true)` 只为它派生脚本（共享 `BANK_SCRIPT` 原样）——`postAct('scaffold-*')` 带 `homework:true`，`viewPayload()` 带该题 `address`（`html-view` 已支持按 address 恢复）。`address-bridge.readActMessage` 只对 `scaffold*` 保留字面量 `homework:true`；`reader.startScaffoldTask` 将它纳入 `sameTarget` 并随 start POST 传 `homework:true`；`exercise-scaffold-task` 的 `publicTask` 在 `homework` 时回传 `homework:true`。empty 面板请求 / 等待时「查看生成过程」/ 已有面板「重新生成」/ 完成后 `loadArtifacts` 重挂并恢复原题原 tab 均复用原链。
+- **Host**：`POST /pdfdesk/exercise-scaffold-task` 的 `action:'start'` 带 `homework:true` 时走 `routes/notes.js` 的 `homeworkTargetOf`：book/code 存在、name 是本章 artifact 的 `.md/.markdown`、stem 含 `习题N`、每节 stmt/prf 完整、address 命中当前 `homeworkAnchorsOf`；带 `section` 拒绝；通过后仍交给同一 `createExerciseScaffoldService` 的隐藏会话/过程窗/反馈/解析（`scaffoldFromAnswer` 按该 `hw-…` 地址对卡）。完成回调 `writeScaffoldTaskResult` 先看 `target.homework === true` → `writeHomeworkScaffoldResult`。普通 canonical `exerciseTargetOf` 与 legacy 分支原样。
+- **读回**：`routes/artifacts.js` 的 `renderArtifactHtml` 无地址分支读作业 sidecar，按 address→headingIndex 填入既有 `scaffolds`；`HTML_RENDERER_VERSION 35`。`<stem>.html.meta.json` 可选 `homework:{size,mtimeMs}`，`/artifact-html` 的 current 判定带上它（sidecar 增/改/删会重渲染），`materializeExerciseHtml` 也传 `rendered.homework`。`CHAPTER_BANK_RENDERER_VERSION` 仍 14（共享脚本/有地址页字节未变）。
+- **验证与未覆盖**：定向 `homework-scaffold`18、`artifact-html`130、`chapter-exercise-route`50、`act-bridge`82、`exercise-scaffold-task`24、`exercise-bank`60、`chapter-exercise-bank`33、`chrome-autohide`95、`client-build`16；未跑全量、未起无头浏览器、未调用真实模型。真实 DSH 重启后的请求→过程窗→完成/重开手测待用户；题干重写换地址、旧 sidecar 条目不自动清理；跨进程写未覆盖。
+
 ## 关键测试
 
 - `test/chapter-exercise-route.test.mjs` 43：真实 createNoteRoutes + fake session services：canonical start → done → index origin canonical + updatedAt → 按节 HTML 新步骤/重生成按钮 → 写旧 legacy 冲突 sidecar 后 canonical 仍胜 → 第二次重生成替换旧步骤，旧步骤不在 HTML → legacy start 仍写 `.scaffold.json` 且保留 steps，不变。`mutationBody: realMutationBody` 已接入 harness。
-- `test/exercise-scaffold-task.test.mjs` 19：服务状态机/fake 流/解析/feedback/latestFor/关闭隐藏；`test/act-bridge.test.mjs` 79：新可选字段与旧 shape。
+- `test/exercise-scaffold-task.test.mjs` 24：服务状态机/fake 流/解析/feedback/latestFor/关闭隐藏/可选 homework 标记；`test/act-bridge.test.mjs` 82：新可选字段与旧 shape。
 - `test/chapter-exercise-bank.test.mjs` 31、`feature-parity-guards.test.mjs` 8。
 - 真实浏览器：`.dsh-scratch/exercise-parity/prove-scaffold-ui.mjs` 17/17（详见 CB-03）。
 - 真机未验：仍需用户重启 DSH 后点一次（H15）；真实模型返回/反馈 UI 未在本轮自动覆盖。

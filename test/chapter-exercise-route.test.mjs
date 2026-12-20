@@ -39,6 +39,8 @@ import { renderChapterExerciseHtml } from '../src/host/chapter-exercise-bank.js'
 import { CHAPTER_BANK_RENDERER_VERSION } from '../src/host/chapter-exercise-bank.js'
 import { mutationBody as realMutationBody } from '../src/host/routes/context.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
+import { renderArtifactHtml } from '../src/host/routes/artifacts.js'
+import { homeworkAnchorsOf } from '../src/host/homework-scaffold.js'
 import { notebookFile, writeNotebook } from '../src/host/stores/notebook.js'
 import { sourceFile, writeSource } from '../src/host/stores/source.js'
 
@@ -611,6 +613,140 @@ try {
     && indexAfterLegacyTask.scaffolds[firstAddress]?.same?.origin === 'canonical'
     && indexAfterLegacyTask.scaffolds[firstAddress]?.steps?.steps?.[0]?.statement === 'CANONICAL_BREAKDOWN_REGENERATED',
     { sidecar: legacySidecar.items?.map(item => item.mode), scaffold: indexAfterLegacyTask.scaffolds[firstAddress] })
+
+  /* ------------------------- address-less homework scaffold (H52) ------- */
+  const homeworkStem = '作业13 习题十三 解答'
+  const homeworkMd = [
+    '# 作业十三 解答',
+    '',
+    '## 1. 不完全 Gamma 函数',
+    '',
+    '::: stmt',
+    'HOMEWORK_STATEMENT_ONE 求渐近展开式。',
+    ':::',
+    '',
+    '::: prf',
+    '利用分部积分。',
+    ':::',
+    '',
+    '## 2. 积分正弦',
+    '',
+    '::: stmt',
+    'HOMEWORK_STATEMENT_TWO 求 Fresnel 型积分。',
+    ':::',
+    '',
+    '::: prf',
+    '化为指数积分。',
+    ':::',
+    '',
+  ].join('\n')
+  const homeworkPath = join(legacyDir, `${homeworkStem}.md`)
+  await put(homeworkPath, homeworkMd)
+  const homeworkAnchors = homeworkAnchorsOf(homeworkMd)
+  const homeworkAddress = homeworkAnchors[0].address
+  const homeworkIndexBefore = await readChapterQuiz({ library, book: BOOK, code: CODE })
+  const legacyScaffoldBefore = await readFile(join(legacyDir, `${LEGACY_STEM}.scaffold.json`), 'utf8')
+  scaffoldReplyText = scaffoldCard(homeworkAddress, 'steps', [{
+    title: '作业按逻辑第一步', statement: 'HOMEWORK_ROUTE_STEPS', proof: '由题干推出。',
+  }])
+  const homeworkStarted = await postScaffold({
+    action: 'start', book: BOOK, code: CODE, name: `${homeworkStem}.md`, address: homeworkAddress,
+    mode: 'steps', prompt: '请按逻辑拆解这道题。', homework: true,
+  })
+  const homeworkStartedBody = JSON.parse(homeworkStarted.text)
+  ok('a scaffold start for an address-less homework question is accepted with homework:true',
+    homeworkStarted.statusCode === 200 && homeworkStartedBody.ok === true
+    && typeof homeworkStartedBody.taskId === 'string',
+    { status: homeworkStarted.statusCode, body: homeworkStartedBody })
+  const homeworkTask = await waitScaffold(homeworkStartedBody.taskId)
+  const homeworkSidecarPath = join(legacyDir, `${homeworkStem}.homework.json`)
+  const homeworkSidecar = JSON.parse(await readFile(homeworkSidecarPath, 'utf8'))
+  ok('the done homework task writes its own <stem>.homework.json keyed by the hw-… address',
+    homeworkTask.state === 'done' && homeworkTask.homework === true
+    && homeworkTask.address === homeworkAddress && homeworkTask.section === ''
+    && homeworkSidecar.format === 1 && homeworkSidecar.book === BOOK && homeworkSidecar.code === CODE
+    && homeworkSidecar.items.length === 1 && homeworkSidecar.items[0].address === homeworkAddress
+    && homeworkSidecar.items[0].mode === 'steps'
+    && homeworkSidecar.items[0].steps[0].statement === 'HOMEWORK_ROUTE_STEPS'
+    && typeof homeworkSidecar.items[0].updatedAt === 'string',
+    { task: homeworkTask, sidecar: homeworkSidecar })
+  const homeworkIndexAfter = await readChapterQuiz({ library, book: BOOK, code: CODE })
+  ok('a homework scaffold write leaves the canonical index, the legacy sidecar, addresses and Markdown untouched',
+    JSON.stringify(homeworkIndexAfter) === JSON.stringify(homeworkIndexBefore)
+    && await readFile(join(legacyDir, `${LEGACY_STEM}.scaffold.json`), 'utf8') === legacyScaffoldBefore
+    && await readFile(homeworkPath, 'utf8') === homeworkMd
+    && !await exists(join(legacyDir, `${homeworkStem}.addresses.json`))
+    && !await exists(join(legacyDir, `${homeworkStem}.scaffold.json`)),
+    { items: homeworkSidecar.items?.map(item => item.mode) })
+
+  scaffoldReplyText = scaffoldCard(homeworkAddress, 'same', [{
+    title: '作业同逻辑第一步', statement: 'HOMEWORK_ROUTE_SAME', proof: '同逻辑证明。',
+  }])
+  const homeworkSameStarted = await postScaffold({
+    action: 'start', book: BOOK, code: CODE, name: `${homeworkStem}.md`, address: homeworkAddress,
+    mode: 'same', prompt: '请按同逻辑拆解这道题。', homework: true,
+  })
+  await waitScaffold(JSON.parse(homeworkSameStarted.text).taskId)
+  const homeworkSidecarTwo = JSON.parse(await readFile(homeworkSidecarPath, 'utf8'))
+  scaffoldReplyText = scaffoldCard(homeworkAddress, 'steps', [{
+    title: '作业按逻辑新步骤', statement: 'HOMEWORK_ROUTE_STEPS_V2', proof: '新的证明。',
+  }])
+  const homeworkRegenerated = await postScaffold({
+    action: 'start', book: BOOK, code: CODE, name: `${homeworkStem}.md`, address: homeworkAddress,
+    mode: 'steps', prompt: '请按逻辑重新拆解这道题。', homework: true, regenerate: true,
+  })
+  const homeworkRegeneratedTask = await waitScaffold(JSON.parse(homeworkRegenerated.text).taskId)
+  const homeworkSidecarThree = JSON.parse(await readFile(homeworkSidecarPath, 'utf8'))
+  ok('the homework sidecar keeps both modes and a regenerated mode replaces only itself',
+    homeworkSidecarTwo.items.length === 2
+    && homeworkSidecarTwo.items.some(item => item.mode === 'same' && item.steps[0].statement === 'HOMEWORK_ROUTE_SAME')
+    && homeworkRegeneratedTask.state === 'done'
+    && homeworkSidecarThree.items.length === 2
+    && homeworkSidecarThree.items.find(item => item.mode === 'steps')?.steps[0].statement === 'HOMEWORK_ROUTE_STEPS_V2'
+    && homeworkSidecarThree.items.find(item => item.mode === 'same')?.steps[0].statement === 'HOMEWORK_ROUTE_SAME'
+    && !JSON.stringify(homeworkSidecarThree).includes('HOMEWORK_ROUTE_STEPS"'),
+    { two: homeworkSidecarTwo.items?.map(item => [item.mode, item.steps[0].statement]), three: homeworkSidecarThree.items?.map(item => [item.mode, item.steps[0].statement]) })
+  const latestHomeworkTask = JSON.parse((await call(scaffoldRoute, `?book=${BOOK}&code=${CODE}`)).text)
+  ok('the newest task lookup restores the homework flag and its local address',
+    latestHomeworkTask.task?.taskId === JSON.parse(homeworkRegenerated.text).taskId
+    && latestHomeworkTask.task?.homework === true && latestHomeworkTask.task?.address === homeworkAddress,
+    latestHomeworkTask.task)
+
+  const wrongHomework = await postScaffold({
+    action: 'start', book: BOOK, code: CODE, name: `${homeworkStem}.md`,
+    address: 'hw-0000000000000000', mode: 'same', prompt: '请拆解。', homework: true,
+  })
+  const sectionedHomework = await postScaffold({
+    action: 'start', book: BOOK, code: CODE, name: `${homeworkStem}.md`,
+    address: homeworkAddress, mode: 'same', prompt: '请拆解。', homework: true, section: firstGroup.sectionId,
+  })
+  const unhomework = await postScaffold({
+    action: 'start', book: BOOK, code: CODE, name: `${LEGACY_STEM}.md`,
+    address: firstAddress, mode: 'same', prompt: '请拆解。', homework: true,
+  })
+  ok('a homework task refuses an unknown statement fingerprint, a chapter section, or a real thm-exr address',
+    wrongHomework.statusCode === 404 && JSON.parse(wrongHomework.text).error?.code === 'unknown-exercise'
+    && sectionedHomework.statusCode === 400 && JSON.parse(sectionedHomework.text).error?.code === 'bad-target'
+    && unhomework.statusCode === 404 && JSON.parse(unhomework.text).error?.code === 'unknown-exercise',
+    { wrongStatus: wrongHomework.statusCode, sectionedStatus: sectionedHomework.statusCode, unhomeworkStatus: unhomework.statusCode,
+      wrong: wrongHomework.text, sectioned: sectionedHomework.text, unhomework: unhomework.text })
+
+  // The page is rendered again after the answer file is reordered and its
+  // proof is rewritten: the same statement address still finds its scaffolds.
+  const homeworkParts = homeworkMd.split(/(?=^## )/mu)
+  const homeworkReordered = [homeworkParts[0], homeworkParts[2], homeworkParts[1]].join('')
+    .replace('化为指数积分。', '化为指数积分的新证明。')
+  await put(homeworkPath, homeworkReordered)
+  const homeworkMatch = resolveChapter(catalog, BOOK, CODE)
+  const homeworkRendered = await renderArtifactHtml(library, homeworkMatch.book, homeworkMatch.chapter, [`${homeworkStem}.md`])
+  ok('after reorder plus a proof-only rewrite, a fresh render still uses the same hw-… address and shows the sidecar break-down',
+    homeworkRendered.ok === true && homeworkRendered.kind === 'bank'
+    && homeworkRendered.html.includes(homeworkAddress)
+    && homeworkRendered.html.includes('HOMEWORK_ROUTE_STEPS_V2')
+    && homeworkRendered.html.includes('HOMEWORK_ROUTE_SAME')
+    && homeworkRendered.html.includes('"homework":true')
+    && homeworkRendered.homework !== null,
+    { ok: homeworkRendered.ok, kind: homeworkRendered.kind, homework: homeworkRendered.homework })
 
   ok('the source record and notebook are still untouched by every GET (only the source-change test wrote them)',
     await readFile(notebookPath, 'utf8') === notebookBefore

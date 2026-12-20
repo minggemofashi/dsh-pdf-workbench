@@ -1453,3 +1453,34 @@ export const BANK_SCRIPT = String.raw`(function () {
   }
 })();
 `
+
+/*
+ * H52: only an address-less homework page needs the two optional script lines
+ * below.  The shared BANK_SCRIPT text itself stays byte-for-byte what H51
+ * emitted, so every canonical and addressed legacy page is unchanged; the
+ * homework copy is derived at render time.
+ */
+const HOMEWORK_VIEW_NEEDLE = "    if (canonicalSection !== '') {\n      payload.sectionId = canonicalSection;\n      var here = currentQuestion();\n      if (here !== null) payload.address = here.address;\n    }"
+const HOMEWORK_VIEW_REPLACEMENT = "    if (canonicalSection !== '' || data.homework === true) {\n      if (canonicalSection !== '') payload.sectionId = canonicalSection;\n      var here = currentQuestion();\n      if (here !== null) payload.address = here.address;\n    }"
+const HOMEWORK_ACT_NEEDLE = '    if (regenerate === true) payload.regenerate = true;'
+const HOMEWORK_ACT_LINE = "    if (data.homework === true && action.indexOf('scaffold') === 0) payload.homework = true;\n"
+
+/**
+ * The exercise-bank script for one render.
+ *
+ * An addressed page gets the exact shared script (no H52 lines, byte-identical
+ * HTML).  Only an address-less homework page gets the derived copy that marks
+ * its scaffold acts `homework:true` and restores its `hw-…` question address
+ * in the remembered view.
+ * @param {unknown} homework - whether the page is an address-less AI homework answer.
+ * @returns {string} the script for the document.
+ */
+export function bankScriptFor(homework) {
+  if (homework !== true) return BANK_SCRIPT
+  if (!BANK_SCRIPT.includes(HOMEWORK_VIEW_NEEDLE) || !BANK_SCRIPT.includes(HOMEWORK_ACT_NEEDLE)) {
+    throw new Error('exercise bank script: homework hook target not found')
+  }
+  return BANK_SCRIPT
+    .replace(HOMEWORK_VIEW_NEEDLE, () => HOMEWORK_VIEW_REPLACEMENT)
+    .replace(HOMEWORK_ACT_NEEDLE, () => HOMEWORK_ACT_LINE + HOMEWORK_ACT_NEEDLE)
+}

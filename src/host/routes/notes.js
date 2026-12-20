@@ -20,8 +20,9 @@ import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { catalogNameOf, mergeCatalog, normalizeCatalogItem, readCatalog } from '../exercise-catalog.js'
-import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
+import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { exerciseProductsOf } from '../exercise-legacy.js'
+import { homeworkAnchorsOf, homeworkScaffoldNameOf, homeworkStepsForStorage, mergeHomeworkScaffold } from '../homework-scaffold.js'
 import { createExerciseQuizService } from '../exercise-quiz-service.js'
 import { CANONICAL_ANSWER_ORIGIN, CANONICAL_SCAFFOLD_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
 import { textbookExerciseLink } from '../exercise-textbook-link.js'
@@ -682,6 +683,53 @@ export function createNoteRoutes(context) {
   }
 
   /**
+   * Validate one address-less AI homework target (H52).
+   *
+   * The named Markdown must be a real product of this chapter, its stem must
+   * name `习题N`, every section must carry a non-empty statement and proof,
+   * and the address must be one of the statement-derived `hw-…` addresses of
+   * the current text.  Only that exact Markdown file is involved; nothing
+   * here reads or writes the canonical exercise index.
+   * @param {{ book: string, code: string, name: string, address: string }} input - the request's naming.
+   * @returns {Promise<{ ok: true, match: object, library: object, name: string, address: string } | { ok: false, status: number, code: string, message: string }>} the target or the refusal.
+   */
+  async function homeworkTargetOf(input) {
+    const match = resolveChapter(await catalog(), input.book, input.code)
+    if (match.ok !== true) {
+      return { ok: false, status: match.code === 'unknown-chapter' ? 404 : 400, code: match.code, message: match.message }
+    }
+    const name = typeof input.name === 'string' ? input.name : ''
+    if (!/\.(?:md|markdown)$/iu.test(name) || name.includes('/') || name.includes('\\')) {
+      return { ok: false, status: 400, code: 'bad-name', message: '习题页名称不合法' }
+    }
+    if (exerciseLabelFromStem(name.replace(/\.(?:md|markdown)$/iu, '')) === '') {
+      return { ok: false, status: 400, code: 'not-homework', message: '这份产物不是无地址的作业解答' }
+    }
+    const library = await activeLibrary()
+    const dir = chapterArtifactDir(library, match.book.id, match.chapter.code)
+    const info = await stat(join(dir, name)).catch(() => null)
+    if (info === null || !info.isFile()) {
+      return { ok: false, status: 404, code: 'missing-page', message: '这份习题页的 Markdown 已经不在了' }
+    }
+    if (info.size > NOTE_PREVIEW_MAX_BYTES) {
+      return { ok: false, status: 413, code: 'too-large', message: '这份 Markdown 产物超过 16MB' }
+    }
+    const markdown = await readFile(join(dir, name), 'utf8').catch(() => null)
+    if (typeof markdown !== 'string') {
+      return { ok: false, status: 415, code: 'not-text', message: '这份产物不能作为作业解答读取' }
+    }
+    const anchors = homeworkAnchorsOf(markdown)
+    if (anchors === null) {
+      return { ok: false, status: 400, code: 'not-homework', message: '这份产物不是无地址的作业解答（需要每节都有题干和解答）' }
+    }
+    const address = typeof input.address === 'string' ? input.address.trim() : ''
+    if (!anchors.some(anchor => anchor.address === address)) {
+      return { ok: false, status: 404, code: 'unknown-exercise', message: '这道题不在当前作业页的题目指纹里' }
+    }
+    return { ok: true, match, library, name, address }
+  }
+
+  /**
    * The answers an existing page already holds, adopted so a rewrite keeps them.
    *
    * The page's own `<stem>.addresses.json` is the precise map (`headingIndex` →
@@ -742,7 +790,7 @@ export function createNoteRoutes(context) {
       )
       if (rendered.ok !== true) return false
       await writeTextAtomic(htmlPath, rendered.html)
-      await writeTextAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold, rendered.catalog))
+      await writeTextAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold, rendered.catalog, rendered.homework))
       return true
     } catch (error) {
       if (typeof console !== 'undefined' && typeof console.warn === 'function') {
@@ -805,6 +853,55 @@ export function createNoteRoutes(context) {
     return { ...merged, path }
   }
 
+  /** One in-process write chain per homework sidecar, so two tasks finishing together cannot drop one another's entry. */
+  const homeworkWriteQueues = new Map()
+
+  /**
+   * Store one scaffold for an address-less homework question (H52).
+   *
+   * The identity is the question's statement-derived `hw-…` address, not a
+   * heading position, so reordering or a proof-only rewrite keeps it.  The
+   * write goes to `<stem>.homework.json` and nowhere else: no canonical index,
+   * no `.addresses.json`, no `.scaffold.json` and never the Markdown itself.
+   * @param {{ book: string, code: string, name: string, address: string }} target - the clicked homework question.
+   * @param {{ mode: string, steps: Array<object> }} scaffold - the parsed card.
+   * @returns {Promise<void>} resolves after the sidecar is atomically stored.
+   */
+  async function writeHomeworkScaffoldResult(target, scaffold) {
+    const resolved = await homeworkTargetOf({
+      book: target.book,
+      code: target.code,
+      name: target.name,
+      address: target.address,
+    })
+    if (resolved.ok !== true) throw new Error(resolved.message)
+    if (scaffold.mode !== 'same' && scaffold.mode !== 'steps') throw new Error('拆解内容不合法')
+    const steps = homeworkStepsForStorage(scaffold.steps)
+    if (steps === null) throw new Error('拆解内容不合法')
+    const dir = chapterArtifactDir(resolved.library, resolved.match.book.id, resolved.match.chapter.code)
+    const path = join(dir, homeworkScaffoldNameOf(resolved.name))
+    const previous = homeworkWriteQueues.get(path) ?? Promise.resolve()
+    const write = previous.catch(() => {}).then(async () => {
+      const existing = await readFile(path, 'utf8').catch(() => '')
+      const text = mergeHomeworkScaffold(existing, {
+        book: resolved.match.book.id,
+        code: resolved.match.chapter.code,
+      }, {
+        address: resolved.address,
+        mode: scaffold.mode,
+        steps,
+        updatedAt: new Date().toISOString(),
+      })
+      await writeTextAtomic(path, text)
+    })
+    homeworkWriteQueues.set(path, write)
+    try {
+      await write
+    } finally {
+      if (homeworkWriteQueues.get(path) === write) homeworkWriteQueues.delete(path)
+    }
+  }
+
   /**
    * Write one silent scaffold result. A legacy product keeps its
    * `scaffold.json` sidecar; a canonical chapter-sheet target (`section` set)
@@ -815,6 +912,10 @@ export function createNoteRoutes(context) {
    * @returns {Promise<void>} resolves after the result is atomically stored.
    */
   async function writeScaffoldTaskResult(target, scaffold) {
+    if (target.homework === true) {
+      await writeHomeworkScaffoldResult(target, scaffold)
+      return
+    }
     const section = typeof target.section === 'string' ? target.section.trim() : ''
     const resolved = await exerciseTargetOf({ book: target.book, code: target.code, address: target.address, section })
     if (resolved.ok !== true) throw new Error(resolved.message)
@@ -954,8 +1055,13 @@ export function createNoteRoutes(context) {
           const canonical = section !== ''
           const mode = typeof record.mode === 'string' ? record.mode : ''
           const prompt = typeof record.prompt === 'string' ? record.prompt : ''
+          const homework = record.homework === true
           if (!canonical && (!/\.(?:md|markdown)$/iu.test(name) || name.includes('/') || name.includes('\\'))) {
             fail(response, 400, 'bad-name', '习题页名称不合法')
+            return
+          }
+          if (homework && canonical) {
+            fail(response, 400, 'bad-target', '作业题目不能带章节分节')
             return
           }
           if (!SCAFFOLD_MODES.includes(mode) || prompt.trim() === '' || prompt.length > 32000) {
@@ -963,6 +1069,36 @@ export function createNoteRoutes(context) {
             return
           }
           try {
+            if (homework) {
+              // H52: an address-less AI homework answer targets its own
+              // Markdown and its `<stem>.homework.json` sidecar only.  The
+              // canonical target lookup and write below stay untouched.
+              const target = await homeworkTargetOf({
+                book: typeof record.book === 'string' ? record.book : '',
+                code: typeof record.code === 'string' ? record.code.toLowerCase() : '',
+                name,
+                address: typeof record.address === 'string' ? record.address : '',
+              })
+              if (target.ok !== true) {
+                fail(response, target.status, target.code, target.message)
+                return
+              }
+              const book = target.match.book.id
+              const code = target.match.chapter.code
+              const started = scaffoldTasks().start({
+                book,
+                code,
+                name,
+                address: target.address,
+                mode,
+                prompt,
+                section: '',
+                homework: true,
+                target: { book, code, name, address: target.address, section: '', homework: true },
+              })
+              sendJson(response, 200, { ok: true, taskId: started.taskId })
+              return
+            }
             const target = await exerciseTargetOf({
               book: typeof record.book === 'string' ? record.book : '',
               code: typeof record.code === 'string' ? record.code.toLowerCase() : '',

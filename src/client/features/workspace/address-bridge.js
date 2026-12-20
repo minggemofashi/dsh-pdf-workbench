@@ -706,7 +706,7 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, group?: string, figure?: string, source?: string, label?: string, prompt?: string, ref?: { bookId: string, code: string, address: string } | null, section?: string, regenerate?: boolean } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, group?: string, figure?: string, source?: string, label?: string, prompt?: string, ref?: { bookId: string, code: string, address: string } | null, section?: string, regenerate?: boolean, homework?: boolean } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -771,6 +771,11 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
       const scaffoldAct = action.indexOf('scaffold') === 0
       const section = scaffoldAct ? bridgeActSection(data.section) : ''
       const regenerate = scaffoldAct && data.regenerate === true
+      // H52: an address-less homework page marks its scaffold acts so the Host
+      // writes the local `<stem>.homework.json` sidecar instead of the
+      // canonical chapter index.  Only the literal true survives; every other
+      // scaffold act keeps exactly its previous key list.
+      const homework = scaffoldAct && data.homework === true
       // 2026-12-15: the illustration a figure card opens. The field is optional
       // and validated by itself; a bad id never refuses the act.
       const figure = bridgeActFigure(data.figure)
@@ -798,6 +803,7 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
         ...(group === '' ? {} : { group }),
         ...(section === '' ? {} : { section }),
         ...(regenerate ? { regenerate: true } : {}),
+        ...(homework ? { homework: true } : {}),
         // Only a 重载 press may carry the page's KaTeX report; every other act
         // keeps exactly its old key list.
         ...(katex === '' ? {} : { katex }),

@@ -28,7 +28,7 @@ import {
 import { normalizeSolutionBody, PENDING_SOLUTION_TEXT } from './exercise-page.js'
 import { galaxyPagesOf, CATALOG_TAGS_MAX } from './exercise-catalog.js'
 import { galaxyLayout } from './exercise-galaxy.js'
-import { BANK_CSS, BANK_SCRIPT } from './exercise-bank-assets.js'
+import { BANK_CSS, bankScriptFor } from './exercise-bank-assets.js'
 
 /** The number shown as a two-digit label (01, 02, …). */
 function pad2(value) {
@@ -389,7 +389,8 @@ function skySvg(layout, count, pageNumber) {
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   catalog?: { items?: Array<{ address: string, shortTitle?: string, stars?: number, tags?: string[], summary?: string }>, galaxy?: { seed?: string, layoutCount?: number } } | null,
  *   pageStem?: string, bookTitle?: string, chapterTitle?: string, groupLabel?: string,
- *   theme?: 'dark' | 'light', readOnly?: boolean
+ *   theme?: 'dark' | 'light', readOnly?: boolean, homework?: boolean,
+ *   capabilities?: { asking?: boolean, scaffold?: boolean, solve?: boolean, openNote?: boolean }
  * }} [options] - rendered fragments' shared options plus bank metadata.
  * @returns {Promise<string>} a complete self-contained HTML document.
  */
@@ -397,6 +398,16 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
   const assetDir = typeof options.assetDir === 'string' ? options.assetDir : ''
   const theme = options.theme === 'dark' || options.theme === 'light' ? options.theme : ''
   const readOnly = options.readOnly === true
+  // H52: a page can keep its real-address write path while allowing some of
+  // the actions that used to be one all-or-nothing `readOnly` switch.  A
+  // canonical/legacy page passes none of these, so every flag stays true and
+  // its markup is unchanged; a caller of `readOnly` alone keeps H51's none.
+  const capabilities = options.capabilities !== null && typeof options.capabilities === 'object'
+    && !Array.isArray(options.capabilities) ? options.capabilities : null
+  const allowAsking = capabilities !== null ? capabilities.asking === true : !readOnly
+  const allowScaffold = capabilities !== null ? capabilities.scaffold === true : !readOnly
+  const allowSolve = capabilities !== null ? capabilities.solve === true : !readOnly
+  const allowOpenNote = capabilities !== null ? capabilities.openNote === true : !readOnly
   const printAll = options.print === 'all'
   const backHref = typeof options.backHref === 'string' ? options.backHref.trim() : ''
   const canonicalSolve = options.canonicalSolve === true
@@ -595,26 +606,26 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
       ? await fragmentOf(question.solutionMarkdown, assetDir, question.legacySolution ? { exerciseLeads: false } : {})
       : ''
     const tagMarkup = question.tags.map(tag => `<span class="bank-qtag">${escapeHtml(tag)}</span>`).join('')
-    const tabItems = readOnly
-      ? [{ tab: 'answer', label: '解答', present: question.solved }]
-      : [
+    const tabItems = allowScaffold
+      ? [
         { tab: 'answer', label: '解答', present: question.solved },
         { tab: 'same', label: '同逻辑', present: question.scaffold.same !== null },
         { tab: 'steps', label: '按逻辑', present: question.scaffold.steps !== null },
         { tab: 'auto', label: '自动', present: question.scaffold.auto !== null },
       ]
+      : [{ tab: 'answer', label: '解答', present: question.solved }]
     const tabsHtml = tabItems.map(item => `<button type="button" class="bank-tab" role="tab" id="bank-tab-${question.index}-${item.tab}" aria-controls="bank-panel-${question.index}-${item.tab}" aria-selected="false" data-bank-tab="${item.tab}" data-bank-present="${item.present}">${item.label}</button>`).join('')
     const answerEmpty = !question.solved
-      ? (readOnly
-        ? '<div class="bank-empty"><p class="bank-empty-title">暂无解答</p></div>'
-        : '<div class="bank-empty"><p class="bank-empty-title">解答待生成</p><p>这道题还没有生成解答。可以沿用原来的「生成解答」链路，在习题会话里选择要解的题。</p><button type="button" class="bank-btn bank-btn-solid" data-bank-generate-answer>生成解答</button></div>')
+      ? (allowSolve
+        ? '<div class="bank-empty"><p class="bank-empty-title">解答待生成</p><p>这道题还没有生成解答。可以沿用原来的「生成解答」链路，在习题会话里选择要解的题。</p><button type="button" class="bank-btn bank-btn-solid" data-bank-generate-answer>生成解答</button></div>'
+        : '<div class="bank-empty"><p class="bank-empty-title">暂无解答</p></div>')
       : ''
     const answerPanel = `<section class="bank-panel bank-panel-answer" id="bank-panel-${question.index}-answer" role="tabpanel" aria-labelledby="bank-tab-${question.index}-answer" data-bank-panel="answer" data-bank-existing="${question.solved}" hidden>`
       + '<div class="bank-panel-head"><h3>完整解答</h3><span>SOLUTION</span></div>'
       + (question.solved ? `<div class="bank-prose bank-proof-prose">${solutionHtml}</div>` : answerEmpty)
       + '</section>'
     const scaffoldPanels = []
-    for (const mode of readOnly ? [] : ['same', 'steps', 'auto']) {
+    for (const mode of allowScaffold ? ['same', 'steps', 'auto'] : []) {
       const label = mode === 'same' ? '同逻辑拆解' : mode === 'steps' ? '按逻辑拆解' : '自动拆解'
       const english = mode === 'same' ? 'SAME-LOGIC BREAKDOWN' : mode === 'steps' ? 'STEP-BY-STEP BREAKDOWN' : 'AUTO-SELECTED BREAKDOWN'
       const idleTitle = mode === 'same' ? '还没有同逻辑拆解' : mode === 'steps' ? '还没有按逻辑拆解' : '还没有自动拆解'
@@ -658,12 +669,12 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
       + '<div class="bank-qheading">'
       + `<p class="bank-qkicker">${escapeHtml(groupLabel)} · 第 ${question.index + 1} 题</p>`
       + `<h2 class="bank-qtitle" id="bank-qtitle-${question.index}" data-bank-qtitle tabindex="-1">${escapeHtml(question.title)}</h2>`
-      + `<div class="bank-qmeta"><span class="bank-qstars">${escapeHtml(starsLabel(question.stars))}</span>${tagMarkup}${readOnly ? '' : '<button type="button" class="bank-linkbtn" data-bank-open-note>在笔记中查看</button>'}</div>`
+      + `<div class="bank-qmeta"><span class="bank-qstars">${escapeHtml(starsLabel(question.stars))}</span>${tagMarkup}${allowOpenNote ? '<button type="button" class="bank-linkbtn" data-bank-open-note>在笔记中查看</button>' : ''}</div>`
       + '</div></header>'
       + `<section class="bank-statement" aria-label="题干"><div class="bank-sectionlabel"><span>题干</span><i>PROBLEM STATEMENT</i></div><div class="bank-prose bank-statement-prose">${statementHtml}</div></section>`
       + '<div class="bank-actbar">'
       + `<button type="button" class="bank-cta bank-reveal" data-bank-reveal aria-expanded="false">显示解答</button>`
-      + (readOnly ? '' : '<button type="button" class="bank-cta bank-askai" data-bank-ask-ai>问 AI 这道题</button>')
+      + (allowAsking ? '<button type="button" class="bank-cta bank-askai" data-bank-ask-ai>问 AI 这道题</button>' : '')
       + `<div class="bank-tabs" role="tablist" aria-label="题内子页">${tabsHtml}</div>`
       + '</div>'
       + answerPanel + scaffoldPanels.join('')
@@ -706,6 +717,7 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
       actText: clipChars(question.statementMarkdown, 4000),
     })),
   }
+  if (options.homework === true) bankData.homework = true
   const dataJson = JSON.stringify(bankData).replace(/</gu, '\\u003c').replace(/\u2028/gu, '\\u2028').replace(/\u2029/gu, '\\u2029')
   const body = homeHtml + bountyHtml + readerHtml
     + `<script type="application/json" id="bank-data">${dataJson}</script>`
@@ -722,7 +734,7 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
   const html = documentHtml(docTitle, body, mathCss, {
     bridge: !printAll,
     extraCss: BANK_CSS + atlasCss,
-    extraScript: printAll ? '' : BANK_SCRIPT,
+    extraScript: printAll ? '' : bankScriptFor(options.homework === true),
     beforeArticle: atlasBackHtml,
     articleClass: 'pdfdesk-bank',
     articleAttributes: printAll

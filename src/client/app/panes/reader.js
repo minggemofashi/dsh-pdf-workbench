@@ -565,6 +565,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
         if (kind.kind !== 'scaffold') return false
         const prompt = htmlActRequest(payload).replace(/^\u2063/u, '')
         const section = typeof payload.section === 'string' ? payload.section : ''
+        const homework = payload.homework === true
         const name = artifactScaffoldName(payload.link)
         if (name === '' && section === '') {
           if (typeof showNotice === 'function') showNotice('这份习题页没有可写入的文件名')
@@ -576,6 +577,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           && existing.book === payload.bookId && existing.code === payload.code
           && existing.name === name && existing.address === address
           && (existing.section || '') === section
+          && (existing.homework === true) === homework
           && existing.mode === (kind.mode || 'auto')
         // 「重新生成」 asks for a new run even when an earlier finished task is
         // still retained. A running task for the same target/mode is reopened
@@ -589,12 +591,13 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
         }
         setScaffoldTask({
           taskId: '', state: 'starting', phase: 'prepare', thinking: '', reply: '', error: '',
-          mode: kind.mode || 'auto', address, name, section, book: payload.bookId, code: payload.code, hidden: false,
+          mode: kind.mode || 'auto', address, name, section, homework, book: payload.bookId, code: payload.code, hidden: false,
           feedbackState: 'idle', feedbackText: '',
         })
         void request('POST', 'exercise-scaffold-task', {
           action: 'start', book: payload.bookId, code: payload.code, name, address,
           mode: kind.mode || 'auto', prompt, ...(section === '' ? {} : { section }),
+          ...(homework ? { homework: true } : {}),
         }, 60000).then(result => {
           setScaffoldTask(previous => previous === null ? previous : { ...previous, taskId: result.taskId })
         }).catch(reason => {

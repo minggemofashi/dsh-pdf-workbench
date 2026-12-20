@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
+import { BANK_SCRIPT, bankScriptFor } from '../src/host/exercise-bank-assets.js'
 import { exerciseGroupsOf } from '../src/host/exercise-page.js'
 import { createExerciseScaffoldService, scaffoldFromAnswer } from '../src/host/exercise-scaffold-task.js'
 
@@ -122,6 +123,45 @@ ok('feedback on a finished task is accepted', feedbackStarted.ok === true, feedb
 for (let i = 0; i < 30 && service.status(taskId).feedbackState === 'running'; i += 1) await tick()
 const afterFeedback = service.status(taskId)
 ok('feedback returns a model reply in the same task', afterFeedback.feedbackState === 'done' && afterFeedback.feedbackText.includes('更弱的命题'), afterFeedback.feedbackText)
+
+// H52: a homework task is the same hidden-session flow with its target marked
+// homework; the Host write callback receives that flag (and decides the file).
+reply = `\`\`\`pdfdesk-card\n${JSON.stringify({
+  address: 'hw-0123456789abcdef',
+  scaffold: { mode: 'same', steps: [{ title: '更弱命题', statement: 'HOMEWORK_WEAKER', proof: '证明。' }] },
+})}\n\`\`\``
+const homeworkId = service.start({
+  book: '书', code: 'c01', name: '作业13 解答.md', address: 'hw-0123456789abcdef', mode: 'auto',
+  prompt: '请拆解这道作业题。', homework: true,
+  target: { book: '书', code: 'c01', name: '作业13 解答.md', address: 'hw-0123456789abcdef', section: '', homework: true },
+}).taskId
+for (let i = 0; i < 30 && service.status(homeworkId).state !== 'done' && service.status(homeworkId).state !== 'failed'; i += 1) await tick()
+const homeworkSettled = service.status(homeworkId)
+ok('a homework task reaches done, reports homework:true and keeps its target flag for the Host write',
+  homeworkSettled.state === 'done' && homeworkSettled.homework === true
+  && writes.length === 2 && writes[1].target.homework === true
+  && writes[1].target.address === 'hw-0123456789abcdef' && writes[1].scaffold.mode === 'same',
+  { task: homeworkSettled, writes })
+ok('a non-homework task keeps the old public shape and the newest lookup carries the homework flag',
+  !('homework' in settled) && service.latestFor('书', 'c01')?.homework === true,
+  { plain: settled, latest: service.latestFor('书', 'c01') })
+ok('the reader forwards homework:true on the start request and compares it in sameTarget',
+  readerText.includes('const homework = payload.homework === true')
+  && readerText.includes('&& (existing.homework === true) === homework')
+  && readerText.includes('...(homework ? { homework: true } : {})'),
+  true)
+const bridgeText = readFileSync(new URL('../src/client/features/workspace/address-bridge.js', import.meta.url), 'utf8')
+ok('the bridge only forwards the literal homework:true on a scaffold act',
+  bridgeText.includes('const homework = scaffoldAct && data.homework === true')
+  && bridgeText.includes('...(homework ? { homework: true } : {})'),
+  true)
+const homeworkBankScript = bankScriptFor(true)
+ok('the homework bank script posts the homework marker and restores a homework question by its hw-… address without changing the shared script',
+  homeworkBankScript.includes("if (data.homework === true && action.indexOf('scaffold') === 0) payload.homework = true;")
+  && homeworkBankScript.includes("if (canonicalSection !== '' || data.homework === true)")
+  && bankScriptFor(false) === BANK_SCRIPT
+  && !BANK_SCRIPT.includes('data.homework === true'),
+  true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

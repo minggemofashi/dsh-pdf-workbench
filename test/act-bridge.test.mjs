@@ -517,6 +517,34 @@ resetAddressFrames()
   resetAddressFrames()
 }
 
+/* ---------------------- homework scaffold marker (H52) --------------- */
+{
+  resetAddressFrames()
+  const frameHomework = fakeFrame()
+  const offHomework = registerAddressFrame(frameHomework, { kind: 'html', bookId: 'book', code: 'c19' })
+  const hwAddress = 'hw-0123456789abcdef'
+  const homeworkAct = readActMessage(actEvent(frameHomework, {
+    type: BRIDGE_ACT_TYPE, action: 'scaffold-same', address: hwAddress, text: '题干',
+    homework: true, regenerate: true,
+  }), frameHomework)
+  ok('a homework scaffold act carries homework:true with its hw-… address',
+    homeworkAct !== null && homeworkAct.homework === true && homeworkAct.address === hwAddress
+    && homeworkAct.regenerate === true, homeworkAct)
+  const nonBooleanHomework = readActMessage(actEvent(frameHomework, {
+    type: BRIDGE_ACT_TYPE, action: 'scaffold-steps', address: hwAddress, text: '题干', homework: 'yes',
+  }), frameHomework)
+  ok('only the literal homework:true survives and a plain scaffold act keeps its old key shape',
+    nonBooleanHomework !== null && !('homework' in nonBooleanHomework), nonBooleanHomework)
+  const askHomework = readActMessage(actEvent(frameHomework, {
+    type: BRIDGE_ACT_TYPE, action: 'ask-ai', address: hwAddress, prompt: '请只读这道题。', homework: true,
+  }), frameHomework)
+  ok('an ask-ai act keeps its existing shape on an hw-… address (no homework key)',
+    askHomework !== null && askHomework.action === 'ask-ai' && askHomework.address === hwAddress
+    && askHomework.prompt === '请只读这道题。' && !('homework' in askHomework), askHomework)
+  offHomework()
+  resetAddressFrames()
+}
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`ACT BRIDGE FAILED (${failures})`)

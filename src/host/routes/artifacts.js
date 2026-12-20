@@ -20,8 +20,9 @@ import { renderMarkdownHtml } from '../html-render.js'
 import { chapterExerciseSectionsOf, renderChapterSectionHtml } from '../chapter-exercise-home.js'
 import { catalogNameOf, ensureCatalogGalaxy, readCatalog } from '../exercise-catalog.js'
 import { readChapterQuiz } from '../exercise-quiz.js'
-import { bankBoxBodyOf, bankSectionsOf, renderExerciseBankHtml } from '../exercise-bank.js'
+import { renderExerciseBankHtml } from '../exercise-bank.js'
 import { exerciseHeadingCount, exerciseLabelFromStem, inferredExerciseAnchors } from '../exercise-page.js'
+import { homeworkAnchorsOf, homeworkScaffoldNameOf, readHomeworkScaffolds } from '../homework-scaffold.js'
 import { TEXTBOOK_EXERCISES_TAB } from '../exercise-textbook-link.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
@@ -82,8 +83,12 @@ const HTML_META_FORMAT = 1
  * 28 (2026-12-20) makes the export request carry a canonical section page's
  * section id, so the Host can render that section's static print page. A page
  * rendered by 27 would still send only the reserved tab name and fail.
+ * 35 (2026-12-21) gives address-less AI homework answers a statement-derived
+ * local address plus the three 拆解 tabs and 「问 AI 这道题」.  The document
+ * sidecar also records the homework sidecar's identity; a page rendered by 34
+ * stays the old read-only one and is rendered again on its next open.
  */
-const HTML_RENDERER_VERSION = 34
+const HTML_RENDERER_VERSION = 35
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
@@ -142,7 +147,7 @@ function themeOf(value) {
  * renderer wrote it; the caller compares `renderer` so an upgrade re-renders
  * the old page instead of freezing it.
  * @param {string} path - the `<stem>.html.meta.json` path.
- * @returns {Promise<{ renderer: number, size: number, mtimeMs: number, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null } | null>} the sidecar, or null.
+ * @returns {Promise<{ renderer: number, size: number, mtimeMs: number, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null, homework: { size: number, mtimeMs: number } | null } | null>} the sidecar, or null.
  */
 async function readHtmlMeta(path) {
   let parsed
@@ -164,6 +169,7 @@ async function readHtmlMeta(path) {
     mtimeMs,
     scaffold: scaffoldMarkOf(parsed.scaffold),
     catalog: catalogMarkOf(parsed.catalog),
+    homework: scaffoldMarkOf(parsed.homework),
   }
 }
 
@@ -290,14 +296,16 @@ async function writeAtomic(target, body) {
  * @param {{ size: number, mtimeMs: number }} source - the Markdown identity that was rendered.
  * @param {{ size: number, mtimeMs: number } | null} scaffold - the break-down sidecar in place while rendering, or null.
  * @param {{ size: number, mtimeMs: number } | null} [catalog] - the exercise-bank catalog in place while rendering, or null.
+ * @param {{ size: number, mtimeMs: number } | null} [homework] - the homework break-down sidecar in place while rendering, or null.
  * @returns {string} JSON text.
  */
-export function htmlMetaBody(source, scaffold, catalog = null) {
+export function htmlMetaBody(source, scaffold, catalog = null, homework = null) {
   return `${JSON.stringify({
     format: HTML_META_FORMAT,
     source: { size: source.size, mtimeMs: source.mtimeMs },
     scaffold: scaffold === null ? null : { size: scaffold.size, mtimeMs: scaffold.mtimeMs },
     catalog: catalog === null ? null : { size: catalog.size, mtimeMs: catalog.mtimeMs },
+    ...(homework === null ? {} : { homework: { size: homework.size, mtimeMs: homework.mtimeMs } }),
     renderer: HTML_RENDERER_VERSION,
     generatedAt: Date.now(),
   }, null, 2)}\n`
@@ -445,7 +453,7 @@ async function headingAnchorsFor(library, book, chapter, markdownName, markdown,
  * @param {object} chapter - catalog chapter row.
  * @param {string[]} sources - Markdown file names in priority order.
  * @param {{ print?: string }} [options] - `print: 'all'` renders the static print-only page used by PDF export.
- * @returns {Promise<{ ok: true, html: string, kind: 'bank' | 'document', source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, its renderer kind, the source identity and both optional sidecar identities, or why it failed.
+ * @returns {Promise<{ ok: true, html: string, kind: 'bank' | 'document', source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null, catalog: { size: number, mtimeMs: number } | null, homework: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, its renderer kind, the source identity and the optional sidecar identities, or why it failed.
  */
 export async function renderArtifactHtml(library, book, chapter, sources, options = {}) {
     const dir = chapterArtifactDir(library, book.id, chapter.code)
@@ -474,6 +482,8 @@ export async function renderArtifactHtml(library, book, chapter, sources, option
         source: identity,
       })
       const scaffoldInfo = await fileInfo(scaffoldPath)
+      const homeworkPath = join(dir, homeworkScaffoldNameOf(markdownName))
+      const homeworkInfo = await fileInfo(homeworkPath)
       const markdownStem = markdownName.replace(/\.(?:md|markdown)$/iu, '')
       // Only an exercise product with a usable exr address for every heading
       // gets the bank shell. Plain articles / notes and hand-written HTML keep
@@ -495,28 +505,40 @@ export async function renderArtifactHtml(library, book, chapter, sources, option
       }
       const groupLabel = exerciseLabelFromStem(markdownStem) || '习题'
       // A homework answer written from an attachment has no chapter addresses
-      // and no canonical index row. When every section still carries both the
-      // statement and proof boxes, use the same read-only star-map/bank skin
-      // as the new exercise viewer; its write/act buttons would target an
-      // address that does not exist, so they stay out of this rendering.
-      const sections = bankSectionsOf(source.text)
-      const anonymousExercise = headingAnchors.length === 0
-        && exerciseLabelFromStem(markdownStem) !== ''
-        && sections.length > 0
-        && sections.every(section => bankBoxBodyOf(section.body, 'stmt') !== '' && bankBoxBodyOf(section.body, 'prf') !== '')
+      // and no canonical index row.  When every section still carries both the
+      // statement and proof boxes, H52 gives each question its statement's
+      // content fingerprint (plus its occurrence number among identical
+      // statements), never its position.  Reordering, rewriting only the
+      // proof, re-rendering or restarting keeps the same `hw-…` address; a
+      // changed statement is a different question.  This page gets the 拆解
+      // tabs and 「问 AI 这道题」 on that local target; 生成解答 / 在笔记中查看
+      // stay out because they have no real chapter target here.
+      const homeworkAnchors = headingAnchors.length === 0 && exerciseLabelFromStem(markdownStem) !== ''
+        ? homeworkAnchorsOf(source.text)
+        : null
+      const anonymousExercise = homeworkAnchors !== null
       const bankStyle = isBank || anonymousExercise
       const bankAnchors = isBank
         ? headingAnchors
         : anonymousExercise
-          ? sections.map((_, headingIndex) => ({ headingIndex, address: `hw-${headingIndex + 1}` }))
+          ? homeworkAnchors
           : []
+      const homeworkScaffolds = []
+      if (anonymousExercise) {
+        const headingByAddress = new Map(homeworkAnchors.map(anchor => [anchor.address, anchor.headingIndex]))
+        for (const entry of await readHomeworkScaffolds(homeworkPath, { book: book.id, code: chapter.code })) {
+          const headingIndex = headingByAddress.get(entry.address)
+          if (headingIndex === undefined) continue
+          homeworkScaffolds.push({ headingIndex, mode: entry.mode, steps: entry.steps })
+        }
+      }
       const html = bankStyle
         ? await renderExerciseBankHtml(source.text, {
           title: `${book.title ?? book.id} · ${chapter.title ?? chapter.code} · ${groupLabel}`,
           assetDir: dir,
           inlineFonts: true,
           headingAnchors: bankAnchors,
-          scaffolds: isBank ? scaffolds : [],
+          scaffolds: isBank ? scaffolds : anonymousExercise ? homeworkScaffolds : [],
           catalog,
           pageStem: markdownStem,
           bookTitle: book.title ?? book.id,
@@ -524,6 +546,10 @@ export async function renderArtifactHtml(library, book, chapter, sources, option
           chapterCode: chapter.code,
           groupLabel,
           readOnly: !isBank,
+          ...(anonymousExercise ? {
+            homework: true,
+            capabilities: { asking: true, scaffold: true, solve: false, openNote: false },
+          } : {}),
           print: printAll ? 'all' : '',
         })
         : await renderMarkdownHtml(source.text, {
@@ -547,6 +573,7 @@ export async function renderArtifactHtml(library, book, chapter, sources, option
         source: identity,
         scaffold: scaffoldInfo === null ? null : { size: scaffoldInfo.size, mtimeMs: Math.round(scaffoldInfo.mtimeMs) },
         catalog: catalogInfo === null ? null : { size: catalogInfo.size, mtimeMs: Math.round(catalogInfo.mtimeMs) },
+        homework: homeworkInfo === null ? null : { size: homeworkInfo.size, mtimeMs: Math.round(homeworkInfo.mtimeMs) },
       }
     }
     return { ok: false, reason: 'not-found' }
@@ -767,6 +794,9 @@ export function createArtifactRoutes(context) {
           const catalogInfo = markdownName === ''
             ? null
             : await fileInfo(join(chapterArtifactDir(library, match.book.id, match.chapter.code), catalogNameOf(markdownName)))
+          const homeworkInfo = markdownName === ''
+            ? null
+            : await fileInfo(join(chapterArtifactDir(library, match.book.id, match.chapter.code), homeworkScaffoldNameOf(markdownName)))
           // A sidecar always marks the page as ours. It is current only when
           // this renderer wrote it and the Markdown has not moved since; an
           // older renderer's page falls through and is rendered again instead
@@ -779,6 +809,7 @@ export function createArtifactRoutes(context) {
             && meta.mtimeMs === Math.round(markdownInfo.mtimeMs)
             && sameScaffold(meta.scaffold, scaffoldInfo)
             && sameCatalog(meta.catalog, catalogInfo)
+            && sameScaffold(meta.homework, homeworkInfo)
           // No sidecar at all: a file the user put there themselves. It wins
           // even when a same-stem Markdown exists, so a custom export is never
           // replaced.
@@ -822,7 +853,7 @@ export function createArtifactRoutes(context) {
           }
           await writeAtomic(htmlPath, body)
           try {
-            await writeAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold, rendered.catalog))
+            await writeAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold, rendered.catalog, rendered.homework))
           } catch (error) {
             // A document without its sidecar would be mistaken for the user's
             // file on the next request; if this render created it, take it back.
