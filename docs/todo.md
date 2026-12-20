@@ -2617,3 +2617,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 根因：`applyPageZoom` 跳过 anchorTop 以上页；fit 预览沿用，只缩当前及以下；settle 时第3–13页、幽灵槽1–2页等一次性按新 fit 重排，当前页被推几百px，在 fit useEffect 恢复前已绘制。
 - 修法：`page.js applyPageZoom` `allPages:true` 让 fit 预览缩所有已挂载页；`view.js` 同时抓 ghost slot 的 inline minHeight 按 ratio 缩放（cancel 恢复、settle 交给 React）；不传 `allPages` 的普通 zoom 不变。`client.js` 3,172.6KB。
 - 验证：`zoom-gesture`69、`client-build`16、build:client/build:host-ui 全0；夹具 top/mid 连续/单页 PASS；真实 H49 需重启确认。
+
+## T-20261221-H50 · 分栏 SidePdfView 接入主栏 fit 预览（用户澄清真正坏的是分栏 PDF）
+
+- 状态：**已改 + 真实 SidePdfView probe PASS；待重启 DSH 确认**；本地提交、未升版/未 push。
+- 用户澄清：H44–H49 的主栏是好的，问题在另一块（分栏/右侧）PDF 预览；不再继续猜主栏。
+- 证据：真实 SidePdfView+c04 PDF，700↔1040px 200ms 过渡；初接后 settle `scrollTop` 937→1869，anchorY -441.94（drift 465.98px），scrollTop setter 证实是 ContinuousView `padTop` effect 在 next commit 加 +932 盖掉锚点恢复；最终加 rAF/收尾重试与 `fitPadAnchor` 后 drift 0.47–0.48px、bad0。
+- 修法：`side.js` autoFit 时停止每帧 `setStageWidth`，传 `fitMode/onRefit/onFitStart/fitPadAnchor` 给 `PdfViewer`；settle 后一次提交 `stageWidth`+`sideFitCommit` 并用精确 `{page,fraction,reference}` 锚点（immediate+rAF+80/240/600/1000ms）恢复，取消旧 jumpTimers。`view.js` 可选 `fitPadAnchor`：settle 后把 padTop 变化交给同一锚点而非 raw delta（仅 Side 传，主栏不变）。普通手动 zoom 仍走原 `captureSideZoomAnchor`/`scrollToPage`。
+- 验证：`zoom-gesture`72、`client-build`16、client-modules/hook-bindings/workspace-split/side-jump/reader-continuous-scroll 全0；真实 probe 页1与页4、放大与缩小 drift<0.5px、bad0；主栏夹具 top0/mid0.57 回归 PASS；`client.js` 3,176.5KB。未跑全量。

@@ -440,7 +440,25 @@ ok('the single view registers its page box for the gesture',
 ok('the split-pane viewer captures its top page before direct zoom/fit changes and scrolls back after the scale change',
   sideSource.includes('captureSideZoomAnchor()')
   && sideSource.includes('const anchorPage = zoomAnchorPage.current ?? displayPageRef.current')
-  && sideSource.includes('scrollToPage(anchorPage)\n      }, [mode, phase, renderScale, scrollToPage])'))
+  && sideSource.includes('scrollToPage(anchorPage)'))
+const sideFitAnchorEffect = sideSource.slice(sideSource.indexOf('const lastSideScale = useRef(renderScale)'), sideSource.indexOf('// A mode switch invalidates'))
+ok('the split-pane auto-fit pauses stage-width renders and reuses the main viewer fit preview and refit callback',
+  sideSource.includes('const sideFitActive = autoFit && !(follow && typeof followScale === \'number\')')
+  && sideSource.includes('if (!force && sideFitActiveRef.current) return')
+  && sideSource.includes('fitMode: sideFitActive')
+  && sideSource.includes('onRefit: refitSide')
+  && sideSource.includes('onFitStart: onSideFitStart'))
+ok('the split-pane fit settle restores the exact viewport anchor once instead of scrolling to the page top',
+  sideFitAnchorEffect.includes('const fitAnchor = sideFitAnchor.current')
+  && sideFitAnchorEffect.includes('sideFitAnchor.current = null')
+  && sideFitAnchorEffect.includes('fitAnchor.fraction * rect.height - fitAnchor.reference')
+  && sideFitAnchorEffect.includes('sideFitCommit'))
+ok('the split-pane fit anchor retries past the top-plane commit using the same exact anchor',
+  sideFitAnchorEffect.includes('requestAnimationFrame(jump)')
+  && sideFitAnchorEffect.includes('for (const delay of [80, 240, 600, 1000])')
+  && sideSource.includes('fitPadAnchor: sideFitActive')
+  && view.includes('props.fitPadAnchor === true')
+  && view.includes('settledFitAnchor.current = scrollAnchor'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

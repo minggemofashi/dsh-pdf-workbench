@@ -403,7 +403,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
      * so the caller owns the scroll container. Extra layers (the overlay
      * masks) arrive as children so their geometry is the page box, never the
      * stage: that is what keeps a mask on the right spot at any zoom.
-     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object, onRefit?: Function, onFitStart?: Function, fitMode?: boolean, pan?: { x: number, y: number } | null, panEnabled?: boolean, margins?: { left: number, right: number, top: number, bottom: number } | null, panNeeds?: { top?: number, bottom?: number } | null, onPan?: Function, scrollGrab?: boolean, onFollow?: Function, isSettling?: Function, onPageNode?: Function, overlay?: unknown, overlayFor?: Function, overlayPage?: number, stableHost?: boolean, onExpandPlane?: Function, captureLayer?: unknown }} props - the document, the position and the callbacks; `onRefit`/`fitMode` re-fit on a stage resize, `onFitStart` marks the start of a fit-width transition, `pan`/`panEnabled`/`panNeeds`/`onPan`/`scrollGrab` move the page or the column, `stableHost`/`onExpandPlane` keep the plane's edge, and `overlay`/`overlayFor`/`overlayPage` are the page's ink with `captureLayer` as the pointer layer.
+     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object, onRefit?: Function, onFitStart?: Function, fitMode?: boolean, fitPadAnchor?: boolean, pan?: { x: number, y: number } | null, panEnabled?: boolean, margins?: { left: number, right: number, top: number, bottom: number } | null, panNeeds?: { top?: number, bottom?: number } | null, onPan?: Function, scrollGrab?: boolean, onFollow?: Function, isSettling?: Function, onPageNode?: Function, overlay?: unknown, overlayFor?: Function, overlayPage?: number, stableHost?: boolean, onExpandPlane?: Function, captureLayer?: unknown }} props - the document, the position and the callbacks; `onRefit`/`fitMode` re-fit on a stage resize, `onFitStart` marks the start of a fit-width transition, `fitPadAnchor` hands the post-settle top-plane shift to that exact anchor instead of the raw pad delta, `pan`/`panEnabled`/`panNeeds`/`onPan`/`scrollGrab` move the page or the column, `stableHost`/`onExpandPlane` keep the plane's edge, and `overlay`/`overlayFor`/`overlayPage` are the page's ink with `captureLayer` as the pointer layer.
      * @returns {import('react').ReactElement} the view.
      */
     function PdfViewer(props) {
@@ -428,6 +428,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
       // pending, the continuous column can resolve its null "fit" scale from
       // this instead of flashing at scale 1 for one render.
       const baseWidth = useRef({ doc: null, width: 0 })
+      const settledFitAnchor = useRef(null)
       // The parent keeps the same ref for keyboard scrolling and fit width, so
       // the viewer hands its stage to that ref instead of hiding it.
       const attachStage = node => {
@@ -570,6 +571,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
         const cancelPreview = () => {
           if (!preview) return
           preview = false
+          settledFitAnchor.current = null
           applyPageZoom(stage, { phase: 'cancel' })
           restoreGhosts()
           keepScrollAnchor(scrollAnchor)
@@ -583,6 +585,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           preview = false
           const ratio = startAvailable > 0 ? lastAvailable / startAvailable : 1
           if (Math.abs(ratio - 1) < 0.001) {
+            settledFitAnchor.current = null
             applyPageZoom(stage, { phase: 'cancel' })
             restoreGhosts()
             keepScrollAnchor(scrollAnchor)
@@ -594,6 +597,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           applyPageZoom(stage, { phase: 'settle', preview: true, from: 1, to: ratio })
           scaleGhosts(ratio)
           keepScrollAnchor(scrollAnchor)
+          if (props.fitPadAnchor === true && scrollAnchor !== null && scrollAnchor !== undefined) settledFitAnchor.current = scrollAnchor
           scrollAnchor = null
           ghostSlots = []
           onRefit()
@@ -626,6 +630,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
               lastAvailable = available
               preview = true
               scrollAnchor = captureScrollAnchor()
+              settledFitAnchor.current = null
               ghostSlots = captureGhosts()
               if (typeof onFitStart === 'function') {
                 onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction, reference: scrollAnchor.reference } })
@@ -842,6 +847,14 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
         const delta = padTop - lastPadTop.current
         lastPadTop.current = padTop
         if (node === null || delta === 0) return
+        const anchor = settledFitAnchor.current
+        if (props.fitPadAnchor === true && anchor !== null && anchor !== undefined && anchor.box.isConnected === true) {
+          settledFitAnchor.current = null
+          const boxRect = anchor.box.getBoundingClientRect()
+          const stageRect = node.getBoundingClientRect()
+          node.scrollTop = Math.max(0, node.scrollTop + (boxRect.top - stageRect.top) + anchor.fraction * boxRect.height - anchor.reference)
+          return
+        }
         node.scrollTop += delta
       }, [padTop])
       const pageSize = () => {

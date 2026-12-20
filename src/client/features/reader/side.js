@@ -283,6 +283,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // Page-1 width at scale 1 and the stage's content width: the fit inputs.
       const [baseWidth, setBaseWidth] = useState(0)
       const [stageWidth, setStageWidth] = useState(0)
+      const [sideFitCommit, setSideFitCommit] = useState(0)
       // What the tab was opened with, then what the reader switched to. The
       // chapter's shared view already knows, so the first load is the right
       // file instead of loading the source and reloading a moment later.
@@ -721,7 +722,9 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const visibleTimer = useRef(null)
       const jumping = useRef(false)
       const jumpTimers = useRef([])
+      const fitAnchorFrame = useRef(0)
       const zoomAnchorPage = useRef(null)
+      const sideFitAnchor = useRef(null)
       const pageRef = useRef(1)
       // The page the document can paint, read by the subscription which runs in
       // a stale-count closure otherwise.
@@ -1381,6 +1384,21 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // identity-stable across renders.
       const renderScaleRef = useRef(renderScale)
       renderScaleRef.current = renderScale
+      // The main column already transitions fit-width changes as a transform
+      // preview and commits the real scale once after the width settles. Do the
+      // same here instead of feeding every intermediate width into renderScale.
+      const sideFitActive = autoFit && !(follow && typeof followScale === 'number')
+      const sideFitActiveRef = useRef(sideFitActive)
+      sideFitActiveRef.current = sideFitActive
+      const stageWidthRef = useRef(stageWidth)
+      stageWidthRef.current = stageWidth
+      const refitSide = useCallback(() => {
+        const node = stage.current
+        if (node === null || node === undefined) return
+        const content = Math.max(0, node.clientWidth - 20)
+        if (content > 0 && Math.abs(stageWidthRef.current - content) > 0.01) setStageWidth(content)
+        setSideFitCommit(value => value + 1)
+      }, [])
       const captureSideZoomAnchor = useCallback(() => {
         const scrollport = stage.current
         if (mode !== 'continuous' || scrollport === null || scrollport === undefined) return
@@ -1487,7 +1505,8 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         let cancelled = false
         let frames = 0
         let observer = null
-        const apply = width => {
+        const apply = (width, force = false) => {
+          if (!force && sideFitActiveRef.current) return
           const content = Math.max(0, width - 20)
           if (content > 0) setStageWidth(current => (Math.abs(current - content) <= 1 ? current : content))
         }
@@ -1507,7 +1526,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             })
             observer.observe(node)
           }
-          apply(node.clientWidth)
+          apply(node.clientWidth, true)
         }
         bind()
         return () => {
@@ -1592,7 +1611,17 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const clearJumpTimers = useCallback(() => {
         for (const timer of jumpTimers.current) window.clearTimeout(timer)
         jumpTimers.current = []
+        if (fitAnchorFrame.current !== 0) {
+          window.cancelAnimationFrame(fitAnchorFrame.current)
+          fitAnchorFrame.current = 0
+        }
       }, [])
+      const onSideFitStart = useCallback(payload => {
+        clearJumpTimers()
+        jumping.current = false
+        const anchor = payload !== null && payload !== undefined ? payload.anchor : null
+        sideFitAnchor.current = anchor !== null && anchor !== undefined ? anchor : null
+      }, [clearJumpTimers])
       const takeOverSideScroll = useCallback(() => {
         clearJumpTimers()
         jumping.current = false
@@ -1723,11 +1752,43 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       useEffect(() => {
         const changed = lastSideScale.current !== renderScale
         lastSideScale.current = renderScale
-        if (!changed || mode !== 'continuous' || phase !== 'ready') return
+        if (mode !== 'continuous' || phase !== 'ready') {
+          sideFitAnchor.current = null
+          return
+        }
+        const fitAnchor = sideFitAnchor.current
+        if (fitAnchor !== null && fitAnchor !== undefined) {
+          sideFitAnchor.current = null
+          zoomAnchorPage.current = null
+          clearJumpTimers()
+          jumping.current = true
+          const jump = () => {
+            const scrollport = stage.current
+            const node = slots.current.get(fitAnchor.page)
+            if (scrollport === null || scrollport === undefined || node === null || node === undefined) return
+            if (scrollport.getAttribute('data-mode') !== 'continuous') return
+            const box = node.querySelector('.md-reader-page-wrap') ?? node
+            const rect = box.getBoundingClientRect()
+            const stageRect = scrollport.getBoundingClientRect()
+            if (!(rect.height > 0)) return
+            scrollport.scrollTop = Math.max(0, scrollport.scrollTop + rect.top - stageRect.top
+              + fitAnchor.fraction * rect.height - fitAnchor.reference)
+          }
+          jump()
+          if (fitAnchorFrame.current !== 0) window.cancelAnimationFrame(fitAnchorFrame.current)
+          fitAnchorFrame.current = window.requestAnimationFrame(jump)
+          // The continuous column shifts scrollTop by the top plane margin
+          // when the new page height arrives on its next commit. Retry after
+          // that commit, exactly like the main column's fit anchor.
+          for (const delay of [80, 240, 600, 1000]) jumpTimers.current.push(window.setTimeout(jump, delay))
+          jumpTimers.current.push(window.setTimeout(() => { jumping.current = false }, 1100))
+          return
+        }
+        if (!changed) return
         const anchorPage = zoomAnchorPage.current ?? displayPageRef.current
         zoomAnchorPage.current = null
         scrollToPage(anchorPage)
-      }, [mode, phase, renderScale, scrollToPage])
+      }, [mode, phase, renderScale, scrollToPage, sideFitCommit, clearJumpTimers])
 
       // A mode switch invalidates any report the view being left had queued:
       // that report would otherwise rename the shared page right after the
@@ -2534,6 +2595,10 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
               count,
               scale: renderScale,
               fitScale: noopScale,
+              fitMode: sideFitActive,
+              fitPadAnchor: sideFitActive,
+              onRefit: refitSide,
+              onFitStart: onSideFitStart,
               stageRef: stage,
               onScale: noopScale,
               showBlocks: false,

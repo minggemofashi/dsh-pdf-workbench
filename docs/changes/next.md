@@ -129,3 +129,15 @@
 - 验证（定向）：`zoom-gesture` **69/69**（新增 allPages/allPages与fit effect 断言）；`client-build`16；夹具 top0 连续/单页、页中连续(0.57px)/单页(0.48px)、blankFrames=0 仍全 PASS；`build:client`/`build:host-ui` 成功；未跑全量。真实 live capture 是 H48 下的失败证据；H49 需用户重启后再按一次最终确认。
 - 风险/未覆盖：幽灵槽高度用其 minHeight 按 ratio 缩放（与真实 measuredBase 四舍五入可能差≤1px/槽）；真实 DSH 的 grid 过渡仍需重启手测；分栏 `SidePdfView` 不在路径。
 - CHANGELOG 草稿：修复中后段页面收起/展开侧边栏时，成片页面到结束瞬间才重排导致 PDF 上下闪一下的问题；预览时全部页面统一缩放。
+
+## T-20261221-H50 · 分栏 SidePdfView 改用主栏的 fit 预览（用户澄清：主栏是好的，坏的是分栏 PDF）
+
+- 用户可见：收起/展开 DSH 原生侧边栏或拖分栏时，**右侧/分栏 PDF 预览**不再上下闪；主栏保持 H44–H49 的平滑效果不动。用户澄清此前“整页/主栏是好的”指主栏，问题在另一块 PDF 阅读区。
+- 定位修正：H44–H49 改的是主栏 `PdfViewer`+`ReaderView`；分栏 `SidePdfView` 仍走自己的 auto-fit：ResizeObserver 每个宽度帧都 `setStageWidth` → `renderScale` 直接换数值 → `lastSideScale` 用 `scrollToPage` 拉回页顶。本轮不再改主栏行为。
+- 真实现场（无头真实 `SidePdfView` + 真实 c04 PDF，700↔1040px 200ms 宽度过渡，连续模式，读页1/4）：接入第一版后宽 690→1030，`anchorY` 在 settle 前保持24，settle 时 `transform` 被清空、canvas 1022→1010，scrollTop **937→1869**，之后跳到 y=-441.94，drift **465.98px**。monkeypatch scrollTop setter 抓到两次写入：48号锚点 `jump` 写937，随后 `view.js` ContinuousView 的 padTop effect 因 pageHeight 更新再加 +932 写成1869；80/240/600/1000ms 重试最终回到1403，但期间已有画出的跳帧。加 rAF 重试后单帧采样仍有 465px 漂移。
+- 修法（两个源码文件）：
+  - `side.js`：`sideFitActive = autoFit && !(follow && number)`；ResizeObserver 的 `apply` 在 autoFit 动画中跳过 `setStageWidth`（首次挂载 `force` 仍设、manual/follow 照旧），改由 `PdfViewer` 的 `fitMode` 预览驱动；settle 后 `refitSide` 只提交一次 `stageWidth`+`sideFitCommit`。`onSideFitStart` 保存主栏同款精确锚点并清旧 jumpTimers/jumping；`lastSideScale` 用 `{page,fraction,reference}` 恢复（不再 scrollToPage），并安排 immediate + rAF + 80/240/600/1000ms 重试与 1100ms jumping 收尾；单页模式清掉未消费锚点；手动 zoom 仍走原来的 `captureSideZoomAnchor`/`zoomAnchorPage`。
+  - `view.js`：新增可选内部 prop `fitPadAnchor`（仅 Side 传 true）；fit settle 后保存 `settledFitAnchor = scrollAnchor`，让随后 `padTop` 变化时用同一精确锚点补偿，而不是叠加 raw `padTop - lastPadTop` delta（主栏不传，完全不变）。preview 开始/cancel/ratio≈1 清掉暂存锚点。
+- 验证（定向）：真实 SidePdfView probe，页1 700→1040 anchor drift **0.47px**、页4 700→1040 **0.48px**、页4 1040→700 **0.48px**；rAF 与 post-task poll 的 `bad=0`、`errors=[]`，预览期 transform 逐帧生效、最后 canvas 1010/宽1030 收敛。主栏夹具 top drift0、mid0.57px 仍 PASS。`zoom-gesture` **72/72**、`client-build`16、`client-modules`9、`hook-bindings`33、`workspace-split`361、`side-jump`14、`reader-continuous-scroll`9 全通过；`build:client`/`build:host-ui` 成功；`client.js` **3,176.5KB**；无 Host 路由/schema/存储/公开接口变更。未跑全量。
+- 风险/未覆盖：probe 用 CSS transition 模拟侧栏宽度，真实 DSH grid 过渡与原生按钮仍需用户重启确认；分栏单页模式未由 probe 单独测（共用同一 fit 预览路径，不走 continuous 锚点恢复）；主栏保持不变，只新增可选 prop。
+- CHANGELOG 草稿：修复右侧分栏 PDF 预览在侧边栏收起/展开时上下跳动的问题；现在与主阅读栏一样逐帧平滑缩放，并在结束后保持读到的那一行不动。
