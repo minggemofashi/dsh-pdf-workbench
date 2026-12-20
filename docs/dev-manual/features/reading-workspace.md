@@ -1,6 +1,6 @@
 # 功能卡 · 阅读器外壳、工作台与嵌入舞台
 
-- **状态**：当前实现（2026-12-20，H16 后）。
+- **状态**：当前实现（2026-12-20，H22 后）。
 - **先看入口**：[功能实现路径](../feature-paths.md) · [CB-05 嵌入舞台事故](../cases/CB-05-embedded-controls-and-host-chrome.md)
 
 ## 这层管什么
@@ -25,6 +25,14 @@
 - `ReaderView` 在 `.md-reader` 根写：`data-chat-stage`、`data-html-stage`、`data-blank-stage`、`data-addon-stage` = `'true'`。
 - **PDF 标注 rail 属于 PDF 舞台**：`src/client/app/theme.js` 对上述 html/addon/blank 属性隐藏 `.md-rail-wrap` 与 `.md-rail-tab`；chat 舞台另由 `features/chat/flux-style.js` 的 `[data-chat-stage='true']` 隐藏。新增舞台必须同时处理，不要只挪 CSS 文件。
 - 判定是否有“用不了的右工具条”，先问它在哪一个 `.md-reader` 子舞台里、哪个 `data-*-stage` 属性生效；不要用 `:has()` 猜。
+
+## `＋` 菜单（H22 起）
+
+- **100% 主栏**：`features/reader/reader.js` 的 `ReaderView` 在 tab strip 末尾渲染 `TabAddMenu`（`features/workspace/tabs.js`）；它只拿 `props.onStartChat`、`props.onNewBlank`、新增 `props.onOpenTextbook`，三者全缺时 `＋` 不渲染。三项都有时菜单顺序为 **聊天 → 章节习题 → 白纸**。
+- `onOpenTextbook` 由 `app/panes/reader.js` 的 `openTextbookFromPlus` 提供：调用 `chapterOpenActions(live, key, { kind:'html', name: TEXTBOOK_EXERCISES_TAB })`（不是 `placeTabActions`），在聚焦 pane 打开保留 HTML tab、切回 `single`，显示主栏；与聊天/白纸的“单栏主入口”一致，复用 store 的 one-copy 规则，不新建页面/数据。`TEXTBOOK_EXERCISES_LABEL` 是共享的「章节习题」。
+- **分栏每个 pane**：`SplitWorkspace` 新增 `openTextbook(index)` → `openInPane(index, { kind:'html', name: TEXTBOOK_EXERCISES_TAB })`；两处 `SplitPane` 都拿到 `onOpenTextbook`；菜单 `PaneAddMenu` 在“开始聊天”后增加 **章节习题** 行，仅当该 pane 当前 tab 不是这个保留 HTML 页时显示（`exerciseActive`），打开后保持 `split`、留在点开 `＋` 的 pane，PDF 与另一个 pane 不动。`onTextbook` 回调缺失时旧调用/单测不会多出这一行（向后兼容）。
+- 分栏、主栏入口最终都打开同一 `{kind:'html', name:TEXTBOOK_EXERCISES_TAB}` tab / `/pdfdesk/chapter-exercises?...`；章节页 `ChapterEntries` 的「章节习题」按钮仍是第三条纯导航入口，不许另造一套习题页。
+- 验证：`test/chapter-exercise-plus.test.mjs`（12 checks：reducer 单栏/分栏 one-copy、两处 wiring、实际 `renderToStaticMarkup(PaneAddMenu)` 行与 active 隐藏、空 `onTextbook` 兼容、TabAddMenu 空/单入口）；`build:client`、`build:host-ui`、`client-build`/`client-modules`/`panes-render` 全部通过。真实 DSH 需重启后点开两个 `＋` 菜单手测。
 
 ## 自包含 HTML 舞台（`ArtifactHtmlStage`）
 

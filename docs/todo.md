@@ -2394,3 +2394,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：studio 接管视图状态（scale/fitMode/scroll，同图重渲染保视角；`fitBoard(true)` 重置）；滚轮上下、Shift 左右、Ctrl/Meta 指针锚局部缩放（0.1–8 clamp，deltaMode 换算）；`+/-/0/F/方向键` 生效；核心 `studioViewOn()` 委派并在 legacy fallback 统一映射。聚焦目录新增真实 toggle 按钮/aria，折叠为 64px 竖条、中央 1968px + 三列重居中并重画边线；明暗 token 适配。
 - 验证：`test/mindmap-pan-zoom.test.mjs` 18/18；9 个 mindmap 测试 exit0；全量 **244/244 exit 0**；真实 Chrome `prove-panzoom.mjs` 32/32（真实 mouseWheel+修饰键、键盘、真实按钮、1280/1600/1920×明暗、缩放后点选邻接概念）；legacy rail fallback `prove-panzoom-fallback.mjs` 5/5。详见 `docs/changes/next.md` T-20261220-H21。
 - 风险：未重启 DSH 真机手测；折叠状态只在当前页面会话内保留，刷新默认展开；没有新增可见 zoombar。
+
+## T-20261220-H22 · 章节习题加入主栏与分栏 pane 的 `＋` 菜单（待用户重启 DSH 手测）
+
+- 状态：**源码/静态守门/真实 React+Chrome 菜单夹具已验，待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 修法：复用既有 `{kind:'html', name:TEXTBOOK_EXERCISES_TAB}` 保留 tab 与 `chapterOpenActions`。100% 主栏 `TabAddMenu` 新增 `onOpenTextbook`（菜单顺序聊天 → 章节习题 → 白纸），`ReaderView`/`app/panes/reader.js` 接通 `openTextbookFromPlus`（单栏打开）；分栏 `PaneAddMenu` 新增 `onTextbook`/`exerciseActive`（聊天后一行、当前 pane 已是章节习题时隐藏），`SplitWorkspace.openTextbook(index)` 用 `openInPane` 在点开 `＋` 的 pane 打开并保持分栏。无新路由/存储/schema/依赖/locale 键。
+- 验证：`test/chapter-exercise-plus.test.mjs` **12/12 PASS**；`client-build`16、`client-modules`9、`panes-render` PASS、`hook-bindings`33、`chapter-exercise-gating`29、`workspace-split`361、`notebook-tab`91、`workspace-layout`120 exit0；全量 **245/245 exit 0**（首跑偶发 note-task EPERM，单跑 382/382 后全量重跑绿）；真实 React+Chrome 夹具 `.dsh-scratch/plus-menu-harness/prove-plus.mjs` **6/6 PASS**。`build:client` 产物 3,227,831 B，SHA-256 `1B8B4E60…8ECAA`；`build:host-ui` exit0。详见 `docs/changes/next.md` T-20261220-H22。
+- 风险：未重启 DSH 真机手测；React 夹具不覆盖 DSH 全壳的焦点/弹层定位/真实章节切换。`client.js` 已重建，旧进程必须重载后才加载。

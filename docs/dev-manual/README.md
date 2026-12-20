@@ -74,7 +74,7 @@ docs/dev-manual/
 ## 当前基线与来源
 
 - 日期：2026-12-20。
-- 发布基线：package `2.1.1`；本仓库 `main` 上 H19–H21 为未发布的本地批次（以 `git log -1` 与 `docs/changes/next.md` 顶部为准）。
+- 发布基线：package `2.1.1`；本仓库 `main` 上 H19–H22 为未发布的本地批次（以 `git log -1` 与 `docs/changes/next.md` 顶部为准）。
 - 手册扩写依据：`CHANGELOG.md`、`docs/changes/v*.md`、`docs/changes/next.md`、`docs/decisions.md`、`docs/features.md`、README、当前源码与测试；由六个只读调研底稿汇总，不替代源码。
 - 主入口：[常见 bug](common-bugs.md) · [功能实现路径](feature-paths.md) · [项目演变](history/evolution.md) · [对齐清单](workflows/feature-parity-checklist.md)。
 - 文档守门：`test/dev-manual.test.mjs` 检查链接、结构、入口长度、全部事故/功能卡从入口可达、CB 编号唯一；改动手册后跑它。

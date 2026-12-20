@@ -1469,6 +1469,21 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
       }
 
       /**
+       * The main-column `＋ → 章节习题` entry: open the reserved chapter
+       * textbook-exercise HTML tab in the focused pane and show it in the
+       * single column, exactly like chat / blank from the 100% `＋` menu.
+       * The tab name is the shared contract; no second exercise page is built.
+       * @returns {void}
+       */
+      const openTextbookFromPlus = () => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        if (key === '') return
+        const live = chapterLayout(getWorkspace(), key)
+        for (const action of chapterOpenActions(live, key, { kind: 'html', name: TEXTBOOK_EXERCISES_TAB })) dispatchWorkspace(action)
+      }
+
+      /**
        * Make this chapter's chat visible for a queued 给简单题 act (B7,
        * 2026-12-13; main-column entry 2026-12-17).
        *
@@ -1788,6 +1803,7 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           figureAddon,
           onBilingual: openBilingual,
           onStartChat: openChat,
+          onOpenTextbook: openTextbookFromPlus,
           onEnvRequired: setEnvPrompt,
           onTranslateConfirm: setTranslateAsk,
           onGeneralSession: openGeneralSession,

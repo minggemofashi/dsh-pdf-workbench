@@ -1,6 +1,6 @@
 # 功能卡 · 章节习题（总览、按节、单题、写回、打印）
 
-- **状态**：2026-12-20 H15 后；H14 深色适配、H15 拆解对齐在此文档统一描述。
+- **状态**：2026-12-20 H22 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题` 在此文档统一描述。
 - **先看入口**：[功能实现路径](../feature-paths.md)；详细拆解链看 [拆解任务](scaffold-task.md)。
 
 ## 两条数据来源（最重要）
@@ -25,6 +25,13 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 ```
 
 **规则**：题库界面与脚本只有一套（`exercise-bank.js` + `exercise-bank-assets.js`）；动作必须两条来源都跑通，或明确说明该动作只支持哪一条。不要把 canonical 当 legacy 去找 `产物/` Markdown。
+
+## 用户入口（含 H22 `＋` 菜单）
+
+- 章节页 `ChapterEntries` 的「章节习题」按钮 → 打开保留 tab `{kind:'html', name:TEXTBOOK_EXERCISES_TAB}`（`TEXTBOOK_EXERCISES_LABEL` = 章节习题）。
+- **100% 主栏** `＋` 菜单新增「章节习题」行（顺序：聊天 → 章节习题 → 白纸）；`TabAddMenu` 的 `onOpenTextbook` → `app/panes/reader.js` `openTextbookFromPlus` → `chapterOpenActions(live, key, reservedTab)`，显示为主栏单栏 active tab。
+- **分栏 pane** 的 `＋` 菜单（`PaneAddMenu`）在开始聊天后新增「章节习题」行；点哪个 pane 的 `＋` 就在哪个 pane 打开保留 tab，保持分栏不变；当前 pane 已显示章节习题时该行隐藏（`exerciseActive`）。两处入口共用同一保留 tab 与 one-copy 规则，不新增页面/路由/数据。
+- 测试：`chapter-exercise-plus.test.mjs` 12 checks、`chapter-exercise-gating` 29 checks；菜单契约详见 [阅读器与工作台](reading-workspace.md) 的 `＋` 菜单一节，本轮完整改动记录在 `docs/changes/next.md` H22。
 
 ## 关键文件/函数
 

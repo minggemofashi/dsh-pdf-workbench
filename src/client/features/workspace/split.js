@@ -39,7 +39,7 @@ import { useMindmapStyle, writeMindmapStyle } from '../../shared/mindmap-style.j
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { CHAPTER_EXERCISES_CHANGED_EVENT } from '../../shared/events.js'
-import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
+import { TEXTBOOK_EXERCISES_LABEL, TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
 import {
   LAYOUT_SINGLE,
   chapterLayout,
@@ -552,8 +552,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   translation: { exists: boolean | null, translating: boolean },
      *   chatActive: boolean,
      *   notebookActive?: boolean,
+     *   exerciseActive?: boolean,
      *   onReader: Function, onBlank: Function, onProduct: Function, onTranslated: Function,
-     *   onChapter: Function, onStartChat: Function, onNotebook: Function,
+     *   onChapter: Function, onStartChat: Function, onNotebook: Function, onTextbook?: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
@@ -608,6 +609,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             role: 'menuitem',
             onClick: () => props.onStartChat(),
           }, format('chatStart')),
+        typeof props.onTextbook === 'function' && props.exerciseActive !== true
+          ? h('button', {
+            type: 'button',
+            className: 'md-view-row',
+            role: 'menuitem',
+            title: TEXTBOOK_EXERCISES_LABEL,
+            onClick: () => props.onTextbook(),
+          }, TEXTBOOK_EXERCISES_LABEL)
+          : null,
         chapters.length === 0
           ? null
           : h('button', {
@@ -1243,6 +1253,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   figureAddon?: boolean,
      *   artifactRevision?: number, onArtifactWritten?: Function,
      *   onOpenExercise?: Function,
+ *   onOpenTextbook?: (index: number) => void,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -1270,6 +1281,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const chatActive = tab !== undefined && tab.kind === 'chat'
       // The same holds for the notebook (B1): it is a tab of this pane too.
       const notebookActive = tab !== undefined && tab.kind === 'notebook'
+      // The reserved chapter-exercise HTML tab is a normal tab of this pane.
+      const exerciseActive = tab !== undefined && tab.kind === 'html' && tab.name === TEXTBOOK_EXERCISES_TAB
       // Whether this chapter keeps the notebook open at all (either pane): the
       // exercise page's clicks can only light a tab that exists, so this is the
       // gate for reading that page before a click asks for it.
@@ -1311,6 +1324,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         translation: props.translation,
         chatActive,
         notebookActive,
+        exerciseActive,
         onReader: () => props.onOpenReader(props.index),
         onChapter: item => props.onOpenChapter(props.index, item),
         onBlank: () => props.onOpenBlank(props.index),
@@ -1324,6 +1338,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         // Boss 2026-12-11 10:2x: the chat row opens in this pane — the one whose
         // `＋` menu was used — so the PDF being read stays here beside it.
         onStartChat: () => props.onStartChat(props.index),
+        onTextbook: typeof props.onOpenTextbook === 'function'
+          ? () => props.onOpenTextbook(props.index)
+          : undefined,
       })
       return h('div', {
         className: 'md-split-pane',
@@ -1546,6 +1563,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   figureAddon?: boolean,
      *   artifactRevision?: number, onArtifactWritten?: Function,
      *   onOpenExercise?: Function,
+ *   onOpenTextbook?: (index: number) => void,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
@@ -1931,6 +1949,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         index,
         typeof name === 'string' && /\.html$/iu.test(name) ? { kind: 'html', name } : { kind: 'note', name },
       ), [openInPane])
+      // H22: the split `＋ → 章节习题` opens the reserved chapter-exercise HTML
+      // tab in the pane whose menu was used, beside the PDF; no layout switch.
+      const openTextbook = useCallback(index => openInPane(index, { kind: 'html', name: TEXTBOOK_EXERCISES_TAB }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
       // B1 (2026-12-11): the chapter's saved notebook opens as a tab of the
       // pane the caller names. The `＋` menu names *this* pane, so the notebook
@@ -2339,6 +2360,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenReader: openReader,
             onOpenBlank: openBlank,
             onOpenProduct: openProduct,
+            onOpenTextbook: openTextbook,
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
@@ -2406,6 +2428,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenReader: openReader,
             onOpenBlank: openBlank,
             onOpenProduct: openProduct,
+            onOpenTextbook: openTextbook,
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,

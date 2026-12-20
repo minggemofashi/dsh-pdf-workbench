@@ -369,7 +369,7 @@ import { createPortal } from 'react-dom'
      * button; otherwise the row's overflow would clip it.
      * A missing verb hides its row, and with neither verb the button does not
      * render at all.
-     * @param {{ onStartChat?: Function, onNewBlank?: Function }} props - the
+     * @param {{ onStartChat?: Function, onNewBlank?: Function, onOpenTextbook?: Function }} props - the
      *   actions the menu may offer.
      * @returns {import('react').ReactElement|null} the button and its menu.
      */
@@ -408,7 +408,8 @@ import { createPortal } from 'react-dom'
       }, [open])
       const startChat = typeof props.onStartChat === 'function' ? props.onStartChat : null
       const newBlank = typeof props.onNewBlank === 'function' ? props.onNewBlank : null
-      if (startChat === null && newBlank === null) return null
+      const openTextbook = typeof props.onOpenTextbook === 'function' ? props.onOpenTextbook : null
+      if (startChat === null && newBlank === null && openTextbook === null) return null
       const reader = addRef.current === null || typeof addRef.current.closest !== 'function'
         ? null
         : addRef.current.closest('.md-reader')
@@ -447,6 +448,15 @@ import { createPortal } from 'react-dom'
               role: 'menuitem',
               onClick: () => pick(startChat),
             }, format('chatStart')),
+          openTextbook === null
+            ? null
+            : h('button', {
+              type: 'button',
+              className: 'md-view-row',
+              role: 'menuitem',
+              title: TEXTBOOK_EXERCISES_LABEL,
+              onClick: () => pick(openTextbook),
+            }, TEXTBOOK_EXERCISES_LABEL),
           newBlank === null
             ? null
             : h('button', {

@@ -3531,6 +3531,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 ? props.onStartChat
                 : undefined,
               onNewBlank: newBlankHere,
+              onOpenTextbook: typeof props.onOpenTextbook === 'function'
+                ? props.onOpenTextbook
+                : undefined,
             }),
             h(KitButton, {
               type: 'button',
