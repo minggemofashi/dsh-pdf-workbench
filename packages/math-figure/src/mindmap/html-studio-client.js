@@ -109,6 +109,7 @@
   var MAX_ZOOM = 8
   var focusByMap = Object.create(null)
   var lastRailMapId = ''
+  var railHeight = RAIL_H
 
   function qs(sel, el) { return (el || doc).querySelector(sel) }
   function qsa(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)) }
@@ -185,10 +186,34 @@
     }
     return d.nodes.length === 35
   }
+  function railLayoutFor(d) {
+    if (!d || !Array.isArray(d.nodes) || d.nodes.length === 0) return null
+    if (railLayoutMatches(d)) return { conf: RAIL_LAYOUT, titleBreaks: RAIL_TITLE_BREAKS, height: RAIL_H, curated: true }
+    var zones = zoneCollections(d), groups = Object.create(null)
+    zones.forEach(function (z) { groups[z.id] = [] })
+    d.nodes.forEach(function (n) { var zid = n.zone || ''; if (!groups[zid]) groups[zid] = []; groups[zid].push(n.id) })
+    var maxCols = 1, packed = []
+    zones.forEach(function (z) {
+      var ids = groups[z.id] || []
+      var perCol = Math.max(1, Math.ceil(ids.length / 6)), cols = []
+      for (var i = 0; i < ids.length; i += perCol) cols.push(ids.slice(i, i + perCol))
+      if (cols.length === 0) cols = [[]]
+      packed.push({ z: z, cols: cols }); maxCols = Math.max(maxCols, cols.length)
+    })
+    var step = maxCols > 1 ? Math.min(500, Math.floor((BOARD_W - 86 - 250 - 334) / (maxCols - 1))) : 500
+    var conf = {}, total = 0
+    packed.forEach(function (item) {
+      var rows = Math.max.apply(null, item.cols.map(function (c) { return c.length }).concat([1]))
+      var height = Math.max(168, rows * 156 + 30)
+      conf[item.z.id] = { height: height, first: 334, step: step, cols: item.cols }
+      total += height
+    })
+    return { conf: conf, titleBreaks: {}, height: Math.max(RAIL_H, 158 + total + 80), curated: false }
+  }
   function canRender() {
     var d = api.currentDoc()
     if (!canFocus(d)) return false
-    if (dataNow().style === 'rail') return railLayoutMatches(d)
+    if (dataNow().style === 'rail') return railLayoutFor(d) !== null
     return dataNow().style === 'focus'
   }
   function extractParts(temp, d) {
@@ -312,23 +337,25 @@
       + station + '<div class="node-title" data-raw="' + esc(n.label) + '">' + titleHtml(n, parts) + '</div><div class="node-summary" data-raw="' + esc(n.summary || '') + '">' + summaryHtml(n, parts) + '</div></div>'
   }
   function railShellHtml(d, info, parts, map) {
+    var layout = railLayoutFor(d) || { conf: RAIL_LAYOUT, titleBreaks: RAIL_TITLE_BREAKS }
     var palette = zonePalette('rail'), byId = nodeIndex(d), D = dataNow()
+    var laneCountText = info.zones.length === 6 ? '沿六条主题线阅读' : '沿 ' + info.zones.length + ' 条主题线阅读'
     var title = D.chapterTitle || (map && map.title) || '思维导图'
     var eyebrow = [D.bookTitle, D.chapterTitle, D.code].filter(Boolean).join('  ·  ')
     var lanes = info.zones.map(function (z, zi) {
-      var conf = RAIL_LAYOUT['z' + (zi + 1)], p = paletteAt(palette, zi)
+      var conf = layout.conf[z.id], p = paletteAt(palette, zi)
       var zoneNodes = d.nodes.filter(function (n) { return (n.zone || '') === z.id })
       var cols = conf.cols.map(function (ids, ci) {
         var x = conf.first + ci * conf.step
         return '<div class="stack" style="left:' + x + 'px;width:250px">' + ids.map(function (id) { return byId[id] ? railNodeHtml(byId[id], info, parts, palette, zi) : '' }).join('') + '</div>'
       }).join('')
-      var br = RAIL_TITLE_BREAKS['z' + (zi + 1)] || [z.title]
+      var br = (layout.titleBreaks && layout.titleBreaks[z.id]) || [z.title]
       return '<section class="lane" data-zone="' + esc(z.id) + '" data-mm-zone-id="' + esc(z.id) + '" data-zone-index="' + (zi + 1) + '" data-order="' + esc(z.order) + '" style="height:' + conf.height + 'px;--zc:' + p.ink + ';--zc-strong:' + p.strong + ';--zc-pale:' + p.pale + '">'
         + '<aside class="lane-rail"><div class="lane-no" aria-hidden="true">' + String(zi + 1).padStart(2, '0') + '</div><div class="lane-copy"><div class="lane-title" data-zone-title="' + esc(z.title) + '">' + br.map(esc).join('<br>') + '</div><div class="lane-count">' + zoneNodes.length + ' 个概念<span class="rail-rule"></span></div></div></aside>'
         + cols + '</section>'
     }).join('')
     return '<header class="masthead"><div class="mast-left"><div class="eyebrow">' + esc(eyebrow) + '</div><div class="title-row"><h1 class="chapter-title">' + esc(title) + '</h1><span class="subtitle">本章思维导图&nbsp;&nbsp;/&nbsp;&nbsp;章总览 rev ' + esc((map && map.rev) || 0) + '</span></div></div>'
-      + '<div class="mast-right"><div class="scheme-tag"><span class="tag-box">轨道图</span><span>沿六条主题线阅读</span></div><div class="legend-wrap"><div class="legend-caption">线色 = 主题分区&nbsp;&nbsp;·&nbsp;&nbsp;线型 = 关系类型&nbsp;&nbsp;·&nbsp;&nbsp;共 ' + info.zones.length + ' 条线 / ' + d.nodes.length + ' 个站点 / ' + (d.edges || []).length + ' 段关系</div><div class="legend" aria-label="关系线型图例">' + railLegendHtml() + '</div></div></div></header>'
+      + '<div class="mast-right"><div class="scheme-tag"><span class="tag-box">轨道图</span><span>' + laneCountText + '</span></div><div class="legend-wrap"><div class="legend-caption">线色 = 主题分区&nbsp;&nbsp;·&nbsp;&nbsp;线型 = 关系类型&nbsp;&nbsp;·&nbsp;&nbsp;共 ' + info.zones.length + ' 条线 / ' + d.nodes.length + ' 个站点 / ' + (d.edges || []).length + ' 段关系</div><div class="legend" aria-label="关系线型图例">' + railLegendHtml() + '</div></div></div></header>'
       + '<div class="map-stage" data-mm-rail-stage>' + lanes + '<svg class="routes" data-mm-studio-routes aria-hidden="true"></svg><div class="edge-labels" data-mm-studio-labels aria-hidden="true"></div></div>'
       + '<footer class="footer"><div class="footer-left"><span>读法：先沿左侧编号进入主题线，再从左向右追踪站点；跨线关系用带标签的跨区线表示。</span><span class="foot-symbol"><i class="foot-dot"></i>概念站点</span><span class="foot-symbol"><i class="foot-dot entry"></i>可进入子图（点双环打开）</span></div><div class="footer-right">原文、方向、节点角色与关系措辞均取自章总览 rev ' + esc((map && map.rev) || 0) + '</div></footer>'
   }
@@ -340,7 +367,9 @@
     var d = api.currentDoc(), mapId = S.mapId, map = api.currentMap()
     var style = D.style
     if ((style !== 'focus' && style !== 'rail') || !canFocus(d)) return false
-    if (style === 'rail' && !railLayoutMatches(d)) return false
+    var layout = style === 'rail' ? railLayoutFor(d) : null
+    if (style === 'rail' && layout === null) return false
+    railHeight = layout !== null ? layout.height : RAIL_H
     if (!opts || opts.useSelection !== false) trackFor(d, mapId)
     else if (!focusByMap[mapId] || !nodeIndex(d)[focusByMap[mapId]]) focusByMap[mapId] = defaultFocus(d)
     var th = theme(), info = refsAndZones(d), parts = { labels: {}, summaries: {}, layerRail: null }
@@ -358,6 +387,7 @@
     shell = root.querySelector('.mm-studio-shell')
     paper = root.querySelector('.mm-studio-paper')
     board = root.querySelector('.mm-studio-board')
+    if (style === 'rail' && layout !== null) board.style.height = layout.height + 'px'
     if (parts.layerRail) root.appendChild(parts.layerRail)
     root.setAttribute('data-mm-studio-style', style)
     root.setAttribute('data-mm-studio-map', mapId)
@@ -375,7 +405,7 @@
   function fittedScale() {
     var aw = root.clientWidth || 1, ah = root.clientHeight || 1
     var style = dataNow().style
-    var h = style === 'rail' ? RAIL_H : FOCUS_H
+    var h = style === 'rail' ? railHeight : FOCUS_H
     var fitW = aw / BOARD_W, fitH = ah / h
     var scale = Math.min(fitW, Math.max(MIN_SCALE, fitH))
     if (!isFinite(scale) || scale <= 0) scale = fitW
@@ -392,7 +422,7 @@
     if (!board || !paper) return
     currentScale = scale
     board.style.transform = 'scale(' + scale + ')'
-    var h = dataNow().style === 'rail' ? RAIL_H : FOCUS_H
+    var h = dataNow().style === 'rail' ? railHeight : FOCUS_H
     paper.style.width = Math.round(BOARD_W * scale) + 'px'
     paper.style.height = Math.round(h * scale) + 'px'
     syncZoomLabel()
@@ -575,22 +605,67 @@
       var mpath = mk('path', { d: 'M0 0.6 L9 5 L0 9.4 Z', fill: paletteAt(zonePalette('rail'), zi - 1).ink }); marker.appendChild(mpath); defs.appendChild(marker)
     })
     var cm = mk('marker', { id: 'mmst-rail-arr-counter', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '10', markerHeight: '10', markerUnits: 'userSpaceOnUse', orient: 'auto' }); cm.appendChild(mk('path', { d: 'M0 0.6 L9 5 L0 9.4 Z', fill: counterColor })); defs.appendChild(cm); svg.appendChild(defs)
+    var layout = railLayoutFor(d), curated = !!(layout && layout.curated)
+    if (!layout) return
     var rows = {}, metrics = {}
     qsa('.lane', board).forEach(function (lane) {
-      var r = boardLocal(lane); rows[lane.getAttribute('data-zone')] = { top: r.y - b.y, bottom: r.bottom - b.y, height: r.h, left: r.x - b.x, right: r.right - b.x, conf: RAIL_LAYOUT[lane.getAttribute('data-zone')] }
+      var r = boardLocal(lane), zoneId = lane.getAttribute('data-zone')
+      rows[zoneId] = { top: r.y - b.y, bottom: r.bottom - b.y, height: r.h, left: r.x - b.x, right: r.right - b.x, conf: layout.conf[zoneId], index: Number(lane.getAttribute('data-zone-index')) }
     })
     qsa('.node', board).forEach(function (el) {
       var id = el.getAttribute('data-mm-node-id'), n = nodeIndex(d)[id], r = boardLocal(el), dotEl = qs('.station', el), dotR = dotEl ? boardLocal(dotEl) : null
       var r2 = { x: r.x - b.x, y: r.y - b.y, w: r.w, h: r.h, right: r.right - b.x, bottom: r.bottom - b.y }
       var dot = dotR ? { x: dotR.x - b.x, y: dotR.y - b.y, w: dotR.w, h: dotR.h } : { x: r2.x, y: r2.y + 12, w: 18, h: 18 }
-      metrics[id] = { node: n, r: r2, dot: dot, zone: n.zone, col: -1 }
-      rows[n.zone].conf.cols.forEach(function (ids, ci) { if (ids.indexOf(id) >= 0) metrics[id].col = ci })
+      metrics[id] = { node: n, r: r2, dot: dot, zone: n.zone || '', col: -1 }
+      rows[metrics[id].zone].conf.cols.forEach(function (ids, ci) { if (ids.indexOf(id) >= 0) metrics[id].col = ci })
     })
-    var jobs = []
+    var jobs = [], crossLabels = []
     ;(d.edges || []).forEach(function (edge) {
       var s = metrics[edge.from], t = metrics[edge.to]
       if (!s || !t) return
       var same = s.zone === t.zone, pathEl = null, dpath = ''
+      if (!curated) {
+        var sRow = rows[s.zone], tRow = rows[t.zone]
+        if (!sRow || !tRow) return
+        var edgeNo = Number(String(edge.id).replace(/\D/g, '')) || 1
+        var marker = 'url(#mmst-rail-arr-' + sRow.index + ')'
+        if (same) {
+          var row = sRow, gap, desired, labelW = Math.min(170, row.conf.step - 250 - 6)
+          var sy = s.dot.y + s.dot.h / 2, ty = t.dot.y + t.dot.h / 2
+          if (t.col > s.col) {
+            var sx = s.r.right, tx = t.dot.x - 11, dx = Math.max(30, (tx - sx) * .47)
+            dpath = 'M ' + sx.toFixed(2) + ' ' + sy.toFixed(2) + ' C ' + (sx + dx).toFixed(2) + ' ' + sy.toFixed(2) + ' ' + (tx - dx).toFixed(2) + ' ' + ty.toFixed(2) + ' ' + tx.toFixed(2) + ' ' + ty.toFixed(2)
+            gap = Math.min(Math.max(0, row.conf.cols.length - 2), t.col - 1)
+            desired = (sy + ty) / 2
+          } else if (t.col === s.col) {
+            var cx = s.r.x + s.r.w / 2
+            var downward = t.r.y > s.r.y
+            var y1 = downward ? s.r.bottom : s.r.y
+            var y2 = downward ? t.r.y : t.r.bottom
+            dpath = roundPolyline([[cx, y1], [cx, y2]], 10)
+            gap = Math.min(Math.max(0, row.conf.cols.length - 2), s.col)
+            desired = (y1 + y2) / 2
+          } else {
+            var railY = row.top + 8 + (edgeNo % 3) * 5
+            var startX = s.r.right, vx1 = startX + 15, vx2 = t.dot.x - 18, endX = t.dot.x - 11
+            dpath = roundPolyline([[startX, sy], [vx1, sy], [vx1, railY], [vx2, railY], [vx2, ty], [endX, ty]], 11)
+            gap = Math.min(Math.max(0, row.conf.cols.length - 2), Math.min(s.col, t.col))
+            desired = railY
+          }
+          if (gap === undefined) gap = 0
+          pathEl = mk('path', { d: dpath, class: 'route kind-' + String(edge.kind || 'implies'), 'data-edge-id': edge.id, 'data-from': edge.from, 'data-to': edge.to, 'data-kind': edge.kind, fill: 'none', stroke: edge.kind === 'counter' ? counterColor : paletteAt(zonePalette('rail'), Math.max(0, (row.index || 1) - 1)).ink, 'stroke-width': edge.kind === 'equiv' ? 2.7 : 2.25, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'marker-end': marker })
+          jobs.push({ edge: edge, row: row, gap: gap, width: labelW, desired: desired })
+        } else {
+          var srcX = s.r.x + s.r.w / 2, dstX = t.dot.x + t.dot.w / 2
+          var down = (tRow.index || 0) > (sRow.index || 0)
+          var edgeBy = down ? sRow.bottom - 3 : sRow.top + 3
+          dpath = roundPolyline(down ? [[srcX, s.r.bottom], [srcX, edgeBy], [dstX, edgeBy], [dstX, t.dot.y]] : [[srcX, s.r.y], [srcX, edgeBy], [dstX, edgeBy], [dstX, t.r.bottom]], 12)
+          pathEl = mk('path', { d: dpath, class: 'route cross-route kind-' + String(edge.kind || 'implies'), 'data-edge-id': edge.id, 'data-from': edge.from, 'data-to': edge.to, 'data-kind': edge.kind, fill: 'none', stroke: paletteAt(zonePalette('rail'), Math.max(0, (sRow.index || 1) - 1)).ink, 'stroke-width': 2.25, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'marker-end': marker })
+          crossLabels.push({ edge: edge, x: (srcX + dstX) / 2, y: edgeBy, w: Math.min(170, Math.max(96, Math.abs(dstX - srcX) * .46)) })
+        }
+        if (pathEl !== null) svg.appendChild(pathEl)
+        return
+      }
       if (same) {
         var row = rows[s.zone], gap = LABEL_GAP[edge.id]
         if (gap === undefined) return
@@ -628,7 +703,7 @@
     var groups = new Map()
     jobs.forEach(function (job) {
       var colLeft = job.row.conf.first + job.gap * job.row.conf.step, gapLeft = colLeft + 250, cx = gapLeft + (job.row.conf.step - 250) / 2
-      job.cx = cx; var key = job.row.left + ':' + job.gap
+      job.cx = cx; var key = job.row.left + ':' + job.row.top + ':' + job.gap
       if (!groups.has(key)) groups.set(key, [])
       groups.get(key).push(job)
     })
@@ -644,12 +719,23 @@
       if (group[0].top < minTop) { var diff = minTop - group[0].top; group.forEach(function (job) { job.top += diff }) }
       group.forEach(function (job) { job.el.style.left = (job.cx - job.width / 2) + 'px'; job.el.style.top = job.top + 'px' })
     })
-    var crossCfg = { e5: { x: (metrics.reg_entry.r.x + metrics.reg_entry.r.w / 2 + metrics.imp_entry.r.x + metrics.imp_entry.r.w / 2) / 2, y: rows.z1.bottom - 2, w: 128 }, e14: { x: 535, y: rows.z2.bottom - 3, w: 126 }, e22: { x: 1089, y: rows.z4.bottom - 3, w: 122 }, e29: { x: 395, y: rows.z2.bottom - 4, w: 116 }, e31: { x: 412, y: rows.z4.top + 18, w: 160 }, e32: { x: 1578, y: rows.z5.bottom - 3, w: 150 } }
-    Object.keys(crossCfg).forEach(function (id) {
-      var edge = edgeIndex(d)[id], cfg = crossCfg[id]; if (!edge) return
-      var el = doc.createElement('div'); el.className = 'edge-label cross-label'; el.setAttribute('data-edge-id', id); el.setAttribute('data-kind', edge.kind); el.setAttribute('data-select-edge', id); el.style.width = cfg.w + 'px'; el.textContent = edge.label; el.title = (KIND_LABEL[edge.kind] || edge.kind) + '：' + edge.label
-      labelLayer.appendChild(el); var h = el.getBoundingClientRect().height / (board.getBoundingClientRect().width / BOARD_W || 1); el.style.left = (cfg.x - cfg.w / 2) + 'px'; el.style.top = (cfg.y - h / 2) + 'px'
-    })
+    if (curated) {
+      var crossCfg = { e5: { x: (metrics.reg_entry.r.x + metrics.reg_entry.r.w / 2 + metrics.imp_entry.r.x + metrics.imp_entry.r.w / 2) / 2, y: rows.z1.bottom - 2, w: 128 }, e14: { x: 535, y: rows.z2.bottom - 3, w: 126 }, e22: { x: 1089, y: rows.z4.bottom - 3, w: 122 }, e29: { x: 395, y: rows.z2.bottom - 4, w: 116 }, e31: { x: 412, y: rows.z4.top + 18, w: 160 }, e32: { x: 1578, y: rows.z5.bottom - 3, w: 150 } }
+      Object.keys(crossCfg).forEach(function (id) {
+        var edge = edgeIndex(d)[id], cfg = crossCfg[id]; if (!edge) return
+        var el = doc.createElement('div'); el.className = 'edge-label cross-label'; el.setAttribute('data-edge-id', id); el.setAttribute('data-kind', edge.kind); el.setAttribute('data-select-edge', id); el.style.width = cfg.w + 'px'; el.textContent = edge.label; el.title = (KIND_LABEL[edge.kind] || edge.kind) + '：' + edge.label
+        labelLayer.appendChild(el); var h = el.getBoundingClientRect().height / (board.getBoundingClientRect().width / BOARD_W || 1); el.style.left = (cfg.x - cfg.w / 2) + 'px'; el.style.top = (cfg.y - h / 2) + 'px'
+      })
+    } else {
+      crossLabels.forEach(function (job) {
+        var edge = job.edge, el = doc.createElement('div')
+        el.className = 'edge-label cross-label'; el.setAttribute('data-edge-id', edge.id); el.setAttribute('data-kind', edge.kind); el.setAttribute('data-select-edge', edge.id)
+        el.style.width = job.w + 'px'; el.textContent = edge.label; el.title = (KIND_LABEL[edge.kind] || edge.kind) + '：' + edge.label
+        labelLayer.appendChild(el)
+        var h = el.getBoundingClientRect().height / (board.getBoundingClientRect().width / BOARD_W || 1)
+        el.style.left = (job.x - job.w / 2) + 'px'; el.style.top = (job.y - h / 2) + 'px'
+      })
+    }
     // The server fragment's DOM is the trusted source for labels; geometry is deterministic.
   }
 

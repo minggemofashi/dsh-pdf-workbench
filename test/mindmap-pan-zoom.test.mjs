@@ -101,6 +101,15 @@ ok('stage aria label advertises the new wheel mapping instead of the old wheel-t
   htmlJs.includes('滚轮上下移动，Shift+滚轮左右移动，Ctrl+滚轮缩放，方向键平移') && !htmlJs.includes('拖拽平移，滚轮缩放，方向键平移'))
 ok('studio client remains present in both app and export bundles (read-only export also pans/zooms)',
   app.includes('__MM_STUDIO__') && exp.includes('__MM_STUDIO__') && app.includes('onWheel: onWheel') && exp.includes('onWheel: onWheel'))
+ok('rail layout is generic: the c17 curated coordinates stay first, any non-empty atlas gets packed lanes otherwise',
+  studio.includes('function railLayoutFor(d) {')
+  && studio.includes("if (railLayoutMatches(d)) return { conf: RAIL_LAYOUT, titleBreaks: RAIL_TITLE_BREAKS, height: RAIL_H, curated: true }")
+  && studio.includes('var perCol = Math.max(1, Math.ceil(ids.length / 6)), cols = []')
+  && studio.includes("if (dataNow().style === 'rail') return railLayoutFor(d) !== null")
+  && !studio.includes("if (style === 'rail' && !railLayoutMatches(d)) return false"))
+ok('rail edge labels group inside their own lane, so different lanes cannot stack at the first lane top',
+  studio.includes("job.row.left + ':' + job.row.top + ':' + job.gap")
+  && studio.includes("var y1 = downward ? s.r.bottom : s.r.y") && studio.includes("var y2 = downward ? t.r.y : t.r.bottom"))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) { console.log(`MINDMAP PAN ZOOM FAILED (${failures})`); process.exit(1) }

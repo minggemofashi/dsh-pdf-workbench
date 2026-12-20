@@ -1,6 +1,6 @@
 # 功能卡 · 通用会话、附件库与问题 HTML
 
-- **状态**：2026-12-20 H26 后（v2.1 新增；独立于章节答疑）；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-16](../cases/CB-16-library-import-backup-gaps.md) / [CB-24](../cases/CB-24-general-chat-view-lost-on-sidebar-switch.md)
+- **状态**：2026-12-20 H36 后（v2.1 新增；独立于章节答疑）；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-16](../cases/CB-16-library-import-backup-gaps.md) / [CB-24](../cases/CB-24-general-chat-view-lost-on-sidebar-switch.md)
 - **先看入口**：[功能实现路径](../feature-paths.md)
 
 ## 1. 用户可见能力 / 正确效果
@@ -13,6 +13,7 @@
 - **只读书库/附件工具**：`general_library_read`、`general_attachment_read` 供模型查当前书库目录元数据/当前会话附件（正文、笔记、日记要显式引用或由只读工具取，标明来源）；书库背景可按聊天关闭；工具只读，不改 PDF/笔记/批注/附件。是否可调用由 DSH Agent include/授权控制（`cordis.patch.yml` 的 `preset-chat` 是官方预设完整副本，升级 DSH 后必须重同步，否则工具可能消失/污染其他 Agent）。
 - **问题 HTML**：在普通聊天点「整理此条/整段」或切到「问题 HTML」模式；先列候选题，人确认/改题后生成；同一会话可有多份主题文档；`documents.json` 存模式、题面与已渲染解答，文档自动进本会话附件列表。文档页签可关闭不删文档；星图首页+单题页（目录/打印/导出 PDF）；可单题重答/改题/补充要求/移除，文档内反馈只回写对应题；导出 PDF 靠本机 Edge/Chrome（或 `PDFDESK_CHROMIUM_PATH`），失败提示可读；删除/隐藏/清空动作分清。
 - **停留界面记忆（H26）**：每个通用会话在当前页面内存里记住最后一次停留的界面——问题 HTML 文档（含题锚点）、附件 PDF 页签与活动 PDF、附件库是否打开、已关闭的文档页签；点击原生 DSH 左侧会话导致 `WorkbenchRoot`/`GeneralChat` 卸载，再点「PDF阅读」回来仍停在同一界面。`openGeneralChat` 的搜索目标（正文/附件/HTML）优先于记忆；返回列表/关闭页面不清记忆；不落 localStorage；整页刷新/重启回到默认聊天页。
+- **安静滚动条（H36）**：通用会话问题页是两栏各自滚动——左侧 `bank-toc` sticky 100vh + overflow-y auto、右正文 body 根滚动。默认都透明且轨透明，10px 宽里 3px 边距 ⇒ 4px 圆角 fillet；只有该栏正在滚动（`html.gd-page-scrolling` / `.bank-toc.gd-toc-scrolling`，520ms 撤）或 mouse over 目录时才显形；根颜色取 `--gd-scroll-thumb` 明暗。只挂在通用页 `GENERAL_DOCUMENT_CSS/SCRIPT` / `html:has(body.gd-body)`，不改共享 `BANK_CSS`（章节习题页不受影响）。
 
 ## 2. 主要实现路径
 
@@ -31,6 +32,7 @@
 - **通用会话内部界面在原生侧栏切换后归零**（CB-24 / H26）：`generalNavigation` 只记 list/chat 与 sessionId；文档/PDF/附件面板是 `GeneralChat` 局部 state，主槽位切换卸载后丢。`general/state.js` 的 `generalChatViews` Map + `readGeneralChatView`/`rememberGeneralChatView` 按 sessionId 记六字段，`GeneralChat` 初始化/同步/重置 effect 全部读它；搜索定向仍覆盖，所以别把 `props.general.openDocumentId` 再做唯一来源；整页刷新不在记忆范围。
 - **通用问题 HTML 白屏 / lossless JSON 错**（T-20261218-08）：`chapterSummary` 固定带值为 `undefined` 的 `from/to`，DSH lossless JSON 校验拒绝 → 可选字段只在有值时展开；文档 HTML 响应头 `frame-ancestors 'none'` 阻止同源 iframe → 改 `'self'`；页签 `×` 只藏不删（`general-library-tool`, `general-routes`）。
 - **通用文档/附件漏迁移包**（T-20261218?）：在 v2.1.0 后期才补；改数据面必须同时改 `backup.js` 白名单/恢复路径/测试（[CB-16](../cases/CB-16-library-import-backup-gaps.md)）；只备份 `sessions.json` 不够。
+- **两根粗滚动条（H36）**：`general-document-html.js` 的目录 + 根文档都没写 scrollbar 样式 → Windows 原厂粗条带上下箭头。用阅读舞台同款的 thin/透明轨/滚动时才显细滑块；无新 DOM/存储键，不能去改 `exercise-bank-assets.js` 的共享 BANK_CSS，否则习题页一起变。
 - **原生会话 vs 旧章节模式**：不要尝试用章节 `chatSlot` 或旧 `general/extract/guide` 迁就通用会话；它有自己的 `GeneralPane`/路由/存储；旧 `general` 标题只解析为章节 `qa`。
 - **长文/错误态**：流式悬挂与章节聊天共用 `chatTurnRowPlan`（CB-18）；附件上限/纯文本截断/扫描件提示要诚实，不把无文本层伪装可读。
 

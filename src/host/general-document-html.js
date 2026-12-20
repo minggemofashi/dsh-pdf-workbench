@@ -186,6 +186,23 @@ const GENERAL_DOCUMENT_CSS = `
 .gd-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .gd-action-question { margin: 0 0 10px; color: var(--bk-ink); font: 14px/1.6 var(--bk-sans); }
 .gd-action-status { min-height: 1.3em; margin: 8px 0 0; color: var(--bk-ink-2); font: 12px/1.5 var(--bk-sans); }
+/* The question reader has two independently scrolling panes. Keep both bars
+   quiet like the reader stage: an invisible track, a slim rounded thumb that
+   only shows while that pane is scrolling (or while the directory is hovered).
+   The root bar needs its own colours because --bk-* lives on <body>. */
+html:has(body.gd-body) { --gd-scroll-thumb: rgba(24, 57, 91, .34); scrollbar-width: thin; scrollbar-color: transparent transparent; }
+html[data-theme="dark"]:has(body.gd-body) { --gd-scroll-thumb: rgba(211, 255, 99, .34); }
+html:has(body.gd-body)::-webkit-scrollbar { width: 10px; height: 10px; }
+html:has(body.gd-body)::-webkit-scrollbar-track { background: transparent; }
+html:has(body.gd-body)::-webkit-scrollbar-thumb { background: transparent; border: 3px solid transparent; border-radius: 8px; background-clip: content-box; }
+html.gd-page-scrolling { scrollbar-color: var(--gd-scroll-thumb) transparent; }
+html.gd-page-scrolling::-webkit-scrollbar-thumb { background: var(--gd-scroll-thumb); background-clip: content-box; }
+.gd-doc .bank-toc { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.gd-doc .bank-toc:hover, .gd-doc .bank-toc.gd-toc-scrolling { scrollbar-color: var(--bk-line-strong) transparent; }
+.gd-doc .bank-toc::-webkit-scrollbar { width: 10px; height: 10px; }
+.gd-doc .bank-toc::-webkit-scrollbar-track { background: transparent; }
+.gd-doc .bank-toc::-webkit-scrollbar-thumb { background: transparent; border: 3px solid transparent; border-radius: 8px; background-clip: content-box; }
+.gd-doc .bank-toc:hover::-webkit-scrollbar-thumb, .gd-doc .bank-toc.gd-toc-scrolling::-webkit-scrollbar-thumb { background: var(--bk-line-strong); background-clip: content-box; }
 @media print {
   .gd-feedback, .gd-actions { display: none !important; }
   /* General questions have no tab strip: "打印本页" shows the whole question,
@@ -423,6 +440,30 @@ const GENERAL_DOCUMENT_SCRIPT = String.raw`(function () {
       setStatus(article, '操作未完成，请查看文档上方提示后重试。');
     }
   });
+
+  /* Same quiet-scrollbar cue as the reading stage: no timer until the pane
+     really scrolls, then drop the visible thumb about half a second later. */
+  var pageScrollTimer = 0;
+  window.addEventListener('scroll', function () {
+    document.documentElement.classList.add('gd-page-scrolling');
+    if (pageScrollTimer !== 0) window.clearTimeout(pageScrollTimer);
+    pageScrollTimer = window.setTimeout(function () {
+      document.documentElement.classList.remove('gd-page-scrolling');
+      pageScrollTimer = 0;
+    }, 520);
+  }, { passive: true });
+  var tocScroll = root.querySelector('.bank-toc');
+  if (tocScroll !== null) {
+    var tocScrollTimer = 0;
+    tocScroll.addEventListener('scroll', function () {
+      tocScroll.classList.add('gd-toc-scrolling');
+      if (tocScrollTimer !== 0) window.clearTimeout(tocScrollTimer);
+      tocScrollTimer = window.setTimeout(function () {
+        tocScroll.classList.remove('gd-toc-scrolling');
+        tocScrollTimer = 0;
+      }, 520);
+    }, { passive: true });
+  }
 
   openFromHash();
 })()`

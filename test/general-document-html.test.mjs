@@ -148,6 +148,11 @@ ok('打印本页 on a general question includes its answer even though there is 
 ok('the reader exposes a button that asks its same-origin parent to export the document as PDF',
   article.includes('data-gd-export-pdf') && html.includes("type: 'pdfdesk:general-export-pdf'")
     && html.includes("message.type === 'pdfdesk:general-export-pdf-result'"))
+ok('the two reader scrollbars use quiet slim thumbs that only appear while that pane scrolls',
+  html.includes('html.gd-page-scrolling::-webkit-scrollbar-thumb') && html.includes('.gd-doc .bank-toc.gd-toc-scrolling::-webkit-scrollbar-thumb')
+    && html.includes('html:has(body.gd-body)::-webkit-scrollbar-thumb { background: transparent;')
+    && html.includes("classList.add('gd-page-scrolling')") && html.includes("classList.add('gd-toc-scrolling')")
+    && html.includes('window.clearTimeout(pageScrollTimer)') && html.includes('window.clearTimeout(tocScrollTimer)'))
 const printHtml = await renderGeneralDocumentPrintHtml(document)
 ok('the print/export page is static, prints all questions with answers, and runs no reader script',
   printHtml.includes('data-print="all"') && printHtml.includes('data-print-tab="all"')

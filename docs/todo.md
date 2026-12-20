@@ -2498,3 +2498,21 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修：page-tool forgetChapter + index sessionServices + note-task pending 后调 forgetChapter 再 toolVisibilityChanged；prompt 禁 cua/终端/文件/联网并缺工具即停；section 按钮改名「发现并填充本节卡片」，fillEmpty 文案「补齐漏卡（全章扫描）」，note-reader 菜单+过程提示同步；撤下 organize/rebuild 的 UI 入口（后端兼容保留）；build client/host-ui。
 - 测试：branch-brief 92（新增负缓存清）；note-task 382、note-html 127、note-reader ok、note-cover ok、note-view 111、note-live-tab 137、note-task-client 257、html-render 568、workspace-split ok、routes-notes 152、client-build ok；client.js 3,230,845 B（SHA-256 `859F5D7D…5576727`）；全量 **245/245 exit 0，96.2s**。
 - 风险：未重启手点；cua_run_code 仍可能在 tools（需 DSH 侧支持）；整理/重建底层 API 仍在；16 definitions kept; no rerun model.
+
+## T-20261220-H35 · 轨道图对任意章总览自动排版
+
+- 状态：已修（工作区），待重启 DSH 看真实页；用户确认 **A：所有章节统一成卓里奇 c17 那种轨道图**。
+- 根因：H13 `railLayoutMatches` 只认 35 节点 c17 定稿；c02 39 节点（6 区）不匹配，高亮「轨道图」却静默回退旧画布。H13 手册写过“其他章回退”的旧限制，经用户裁决改。
+- 修：`packages/math-figure/src/mindmap/html-studio-client.js` 增 `railLayoutFor(d)`：非 c17 按 zone 打包最多 6 列、自适应 step/高度/board；同区/跨区通用连线、同列竖线、回退绕行、动态标签；curated c17 走原 RAIL_LAYOUT。修标签分组键（加 row.top，避免跨区叠到第一区）和 `.r.y` 取 top 的坐标错误（4 个同列标签 top 丢失）。`railShellHtml` 的 lane 数文案按实际区数。
+- 实测（无头 Edge 1600×1000，真实 bundle）：c02 studio rail active，39 节点 / 41 paths / 41 labels，全部同区标签落区，node×label overlap 0，overflowX false；c17 35/37/37 同前，overlap 0。截图 `.dsh-scratch/h35-rail/c02-rail-1600.png`、`c17-rail-1600.png`。
+- 测试：`mindmap-pan-zoom` 20（新增 2），其余 mindmap-* exit 0；全量 **245/245 exit 0，107.1s**。无 client.js 改动。
+- 风险：仅 light/1600 新截图；未重启；极密/极长标题只按经验行高（rows*156+30）；c17 标签因修复分组键位置变好（不再全部叠第一区）。
+
+## T-20261220-H36 · 通用会话问题页滚动条安静化
+
+- 状态：已改 Host HTML（改完需重启 DSH 才能看到新页），只动 `src/host/general-document-html.js`。
+- 现场：通用会话问题页 20 题，左侧 sticky 目录 100vh+overflow-y auto、右侧 body 根滚动各一根 Windows 原厂粗滚动条（箭头）。
+- 修：GENERAL_DOCUMENT_CSS + SCRIPT 加 quiet scrollbar：10px 透明轨/3px padding 后 4px 可见圆角细条；滚动时给 html 加 gd-page-scrolling / toc 加 gd-toc-scrolling，520ms 后撤；toc hover 也显示；根 scrollbar 颜色 --gd-scroll-thumb 明暗取自既有 --bk-line-strong。只挂 `.gd-*` 与 `html:has(body.gd-body)`，不动 BANK_CSS/习题页。
+- 实测（无头 Edge 1600×1000，去掉 --hide-scrollbars 的 scratch harness 副本，30 题，展开第 2 题）：idle 无条；滚动时 html/toc 类均出现；scrollbarWidth thin，clientW 1600→1590=10px；scrollH 3522；截图 `.dsh-scratch/h35-rail/general-scrollbar-idle.png` / `-scrolling.png`。light 实测；深色未截图。
+- 验证：general-document-html.test 25（+1）、node --check；全量 **245/245 exit 0，107.1s**。
+- 风险：:has 需现有 Chromium（DSH 满足）；深色/1280 未截；不改习题共享样式。
