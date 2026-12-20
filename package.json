@@ -1,6 +1,6 @@
 {
   "name": "dsh-pdf-workbench",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "private": false,
   "type": "module",
   "description": "DSH plugin for close-reading math and technical textbooks: chapter-aware Q&A, section notes with example-based proofs and self-tests, and exercise solutions or step-by-step scaffolds. PDF only; Windows 10/11.",
