@@ -1851,7 +1851,14 @@ export function createNoteRoutes(context) {
           const ocrSource = prepared !== null && prepared !== undefined && prepared.ok === true
             && prepared.chosen !== null && typeof prepared.chosen === 'object'
             && prepared.chosen.provider === 'ocr'
-          const ocr = unavailable || ocrSource
+          // A chapter that already has notebook cards keeps rendering them
+          // when its OCR is blocked (`no-ocr`), so `unavailable` stays false.
+          // The blocked sidecar still owns the re-OCR repair for the pages the
+          // recogniser left empty or truncated: read its report and offer the
+          // same page action on top of the existing notes (2026-12-20).
+          const ocrBlocked = prepared !== null && prepared !== undefined
+            && prepared.ok !== true && prepared.code === 'no-ocr'
+          const ocr = unavailable || ocrSource || ocrBlocked
             ? await ocrGateReport(
               library.libraryDir, match.book.id, match.chapter.code, options?.ocrVault ?? null,
               typeof chapterPdf === 'function' ? (await chapterPdf(library, match.book.id, match.chapter.code)) ?? '' : '',

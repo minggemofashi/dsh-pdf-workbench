@@ -24,7 +24,7 @@ import { resolveChapter } from '../src/host/artifacts.js'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterCacheDir, chapterTextPath } from '../src/host/chapter-text.js'
 import { buildNoteIndex } from '../src/host/note-cards.js'
-import { ocrPaths, writeOcrAllow } from '../src/host/ocr.js'
+import { ocrAllowPath, ocrPaths, writeOcrAllow } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { notebookFile, writeNotebook } from '../src/host/stores/notebook.js'
 import { sourceFile, writeSource } from '../src/host/stores/source.js'
@@ -1065,6 +1065,35 @@ async function noteHtml(harness, input = {}) {
     && allowed.text.includes('data-pdfdesk-pages="3"'), allowed.text?.slice(-500))
   ok('an allowed page no longer begins with the refusal',
     !allowed.text.includes('这一章还不能生成笔记'), allowed.text?.slice(0, 300))
+
+  // H28: the c02 case — a chapter already has a source/skeleton from an earlier
+  // OCR, then that OCR is blocked for pages the recogniser left empty. The
+  // existing notes must still render, and the page must still carry the
+  // re-OCR action; the old `unavailable` gate only covered an empty projection.
+  await rm(ocrAllowPath(libraryDir, 'book1', 'c08'), { force: true })
+  const c08Source = buildSourceRecord({
+    book: 'book1', code: 'c08',
+    text: await readFile(scanPaths.markdown, 'utf8'),
+    provider: 'ocr', quality: 'ok', pdf: null,
+  })
+  await writeSource(library, 'book1', 'c08', c08Source)
+  const existingNotesBlocked = await noteHtml(makeHarness(), { query: '?book=book1&code=c08' })
+  ok('a blocked OCR with an existing chapter source keeps its notes and still offers the re-ocr page action',
+    existingNotesBlocked.statusCode === 200
+      && existingNotesBlocked.text.includes('1.1 集合')
+      && !existingNotesBlocked.text.includes('这一章还不能生成笔记')
+      && existingNotesBlocked.text.includes('data-pdfdesk-action="re-ocr"')
+      && existingNotesBlocked.text.includes('data-pdfdesk-pages="3"')
+      && !existingNotesBlocked.text.includes('data-pdfdesk-action="allow-ocr"'),
+    {
+      status: existingNotesBlocked.statusCode,
+      section: existingNotesBlocked.text?.includes('1.1 集合'),
+      reocr: existingNotesBlocked.text?.includes('data-pdfdesk-action="re-ocr"'),
+      pages: existingNotesBlocked.text?.includes('data-pdfdesk-pages="3"'),
+      allow: existingNotesBlocked.text?.includes('data-pdfdesk-action="allow-ocr"'),
+      blockedText: existingNotesBlocked.text?.includes('这一章还不能生成笔记'),
+      hasChapter: existingNotesBlocked.text?.includes('第 8 章'),
+    })
 }
 
 /* ------------- sidecar-less exercise product discovered by its stem -- */

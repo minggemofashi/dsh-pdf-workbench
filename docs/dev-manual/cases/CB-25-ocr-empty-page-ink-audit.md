@@ -19,6 +19,7 @@
 - `tools/pdf_ocr_embed.py` 增加 `ink <pdf> <pages>`：40dpi 灰度页身（去上下各 12%）暗像素比例 ≥1% 记为 `ink:true`；纯白/仅页码的页判 false。用真实 c02 验证 2/4/5 三页均 true。
 - `src/host/ocr-vault.js` 暴露 `pageInk(source,pages)`；`src/host/ocr.js` `auditOcrEmptyPages(vault,source,sidecar)` 只对 `chars=0` 且未 flagged 的页量墨迹，`ink:true` 的页号并入 `quality.needsReview`；不改 coverage/text/cost/schema，不重新计费 OCR。`createOcrService.start` 在写盘/内嵌前审计；`loadOcrDurable` 缓存/内嵌读回时审计并把 enriched `needsReview` 写回可重建缓存；`note-task.js readOcrCandidate` 直读缓存分支也调用，所以笔记质量门、`ocrGateReport`、translation 等同步看到；补丁后空页仍被标 → `still-incomplete` 明示。
 - 真实 c02 已跑 `loadOcrDurable` + 真 PyMuPDF：cache `needsReview` 从 `[]` 变 `[2,4,5]`，coverage 留 0.9142857，missingOcrPages=[]；源 PDF/文字未改，未调用 OCR API。重启/刷新后笔记页会给出缺页说明 + 「重新识别这 3 页」或「仍然用当前 OCR 生成笔记」。习题一内容要用户点补识别成功并重建 source/index 后才回来（约 ¥0.0045，未付）。
+- **H28 补漏（用户复测「没有出现」）**：`/note-html` 原来只在 `unavailable`（投影为空）或 `ocrSource`（`prepared.ok` 且 OCR 源）时取 `ocrGateReport`。c02 已有 source/笔记→`prepared.code='no-ocr'`、`prepared.ok=false`、投影非空→`unavailable=false`、`ocrSource=false`→review=[]、无 pageAction。修：`ocrBlocked`（prepared.ok!==true && code==='no-ocr'）也取 report，既有笔记本照常显示，`pageAction` 追加「重新识别这 3 页」；`allow-ocr` 仍只在空投影分支。测试 `note-html` 126/126（新增有旧 source 的被阻塞 OCR 笔记页仍含 re-ocr/pages=3）。
 
 ## 防回归（已跑证据）
 

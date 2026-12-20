@@ -2439,3 +2439,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`tools/pdf_ocr_embed.py ink <pdf> <pages>` 低分辨率页身墨迹阈值（40dpi，暗像素≥1%）；`ocr-vault.js pageInk` → `ocr.js auditOcrEmptyPages` 把 chars=0 且未 flagged 的有墨迹页并入 `quality.needsReview`（不改 coverage/text/cost/schema、不调 OCR API、不改 PDF）；`createOcrService.start` / `loadOcrDurable` / `readOcrCandidate` 直读分支都审；缓存回写 enriched flags；补丁后仍空页纳入 still-incomplete。真实 c02 cache 已从 `[]`→`[2,4,5]`（仍 missing=[]、coverage 0.9142857），源 PDF/文字未改，未付费。
 - 验证：`ocr.test.mjs` **72/72**（+8）；ocr-vault 33、ocr-vault-index 11、ocr-route 31、ocr-prefix 38、note-task 382、note-html 125、chapter-source-route 47、ocr-translation-source 13 exit0；全量 **245/245 exit 0（80.5s）**；真 CLI c02 `ink 2,4,5` 三页 ink=true，合成空白页 false/20行文字页 true；真实 `loadOcrDurable` 写回 needsReview [2,4,5] 后 RAW `loadOcr` 也读到。详见 `docs/changes/next.md` T-20261220-H27 与 `CB-25`。未改 client.js。
 - 风险/未覆盖：未重启真机点「重新识别这 3 页」；未真实调用付费 OCR；阈值（页身暗像素≥1%）会漏极少量字迹/纯图页或误报含图页；旧 sidecar 仅走 vault/source 的读取才会懒审计，`existingChapterSource` citation 直读不主动量墨迹；习题一文字要用户点击补识别后才重建回来（3 页约 ¥0.0045）。
+
+## T-20261220-H28 · 已有笔记/已有 source 的笔记页也显示 OCR 缺页「重新识别」入口（待用户重启 DSH 手测）
+
+- 状态：**源码/单测/全量已验，待用户重启 DSH 后手测**；本地提交、未升版/未 push。
+- 根因：`/note-html` 只在 `unavailable`（投影为空）或 `ocrSource`（prepared.ok 且 chosen.provider ocr）时取 `ocrGateReport`。H27 后 c02 `needsReview=[2,4,5]` → `prepared.code='no-ocr'`、`prepared.ok=false`，但既有 source/notebook 仍投影非空 → `unavailable=false`、`ocrSource=false` → ocr=null、review=[]、pageActions=[] → 无按钮。不是 H27 flags 没生效。
+- 修法：`src/host/routes/notes.js` `/note-html` 新增 `ocrBlocked`（prepared.ok!==true && code==='no-ocr'）并纳入 `ocrGateReport` 触发；既有笔记照常渲染，pageAction 追加 re-ocr「重新识别这 3 页」；allow-ocr 仍只在 unavailable 分支。
+- 验证：`note-html.test.mjs` **126/126**（新增 1 条：有旧 source 的被阻塞 OCR 笔记页仍渲染 §1.1 集合、含 re-ocr/pages=3、不含 allow）；全量 **245/245 exit 0（109.2s）**；`node --check routes/notes.js` 通过。详见 `docs/changes/next.md` T-20261220-H28 与 CB-25。
+- 风险：未重启真机手点；`/note-preview` 不变；已有笔记时不显示 allow-ocr；按钮在阅读壳中的可见度待用户确认。
