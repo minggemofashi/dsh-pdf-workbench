@@ -2464,3 +2464,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 二次恢复：从 c02 ocr.md 重建 source 9节/123条/54 exr → 按原哈希+P0004 回补 `def-prose-c8b0c3de8d0d` → 22/22 张卡匹配、124 theorems → rebuild canonical index 7组/54题 + chapter.html；needsReview 仍 [2,4,5]。
 - 真实集成验证：`integration-chapter-route.mjs` 用真实 `createChapterRoutes` 调 `/chapter-source` 两次（默认+refresh=1），返回 text fallback 但 source mtime/sha/updatedAt 完全不变、仍 ocr/9节/124条；`integration-note-html.mjs` 用真实 `createNoteRoutes` 渲染 c02 得到 200/1.32MB，cover/章节标题/定义卡/re-ocr(2,4,5)/「重新识别这 3 页」=true，「未归类」「第1–12页」=false（只背景 chapter.html 预热遇沙箱 EPERM 警告，无影响）。回归 245/245 成立。无付费 OCR。
 - 风险：实际窗口需用户手动刷新；未做浏览器端到端；chapter-source 返回 text fallback 是既有语义；习题一仍待点击。
+
+## T-20261220-H31 · 阅读壳里把页面操作放正文前；实机验证旧缓存与恢复后的页面
+
+- 状态：**已修改+测试；H29 数据恢复已在当前窗口实机确认（切「节选」后显示封面 8 小节/23 卡、§2.1 卡片正常）；H31 需重启 DSH 加载 Host 新渲染**；本地提交。
+- 实机：当前窗口点章节习题显示 07 GROUPS/54 EXERCISES/习题二…八；切回笔记「全部」仍旧；点「节选」后（另一 note-html 缓存键）显示正常封面和 §2.1。定位：`noteHtmlCache` 是 `book|code|view`，Ctrl+R/F5 未清（我试了）；H30 的“无需重启”不准确，需重启或换未缓存 view。三张截图里看到的旧样貌是旧缓存。
+- 按钮位置根因：`renderMarkdownHtml` 原把 pageActionHtml 放 fragment.body 末；note-reader 按 h2 切节 → 落在最后 §2.8 底部、§2.1 顶部看不到。实 HTML 改前 reOcrAt=373235 > firstSectionAt=378843（位于最后 section）。
+- 修：`html-render.js` `noteReaderOn` 时把 pageActions 放 `fragment.body` 之前 → 在 `.pdfdesk-reader-preamble`（CSS 只隐藏 h1/toc）里，正文首个 h2 上方；非 reader 页面顺序不变。
+- 验证：note-html **127/127**（新增 readerAt < reOcrAt < firstSectionAt）；html-render 568 checks ok；真数据 `/note-html` 集成 `{readerAt:360619,reOcrAt:373235,firstSectionAt:378843,inPreamble:true}`；全量首跑 244/245 仅 note-task EPERM 临时 rename，单跑 note-task **382/382**，全量复跑 **245/245 exit 0（79.3s）**；`node --check` 0。
+- 风险：需用户重启（一次）加载 H31；当前客户端缓存的「节选」新页仍旧 Host 渲染（按钮不在 preamble），重启后全刷新；未付费 OCR。

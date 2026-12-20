@@ -6648,9 +6648,16 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     entryActions: options.entryActions,
     texSource: noteReaderOn,
   })
+  const pageActions = options.bridge === true ? pageActionHtml(options.pageAction) : ''
+  // The note reader splits the body by h2. A page action appended after the
+  // last section therefore lands at the foot of the final section (for c02,
+  // §2.8), invisible from the top of the chapter. Put it in the preamble
+  // instead when the reader shell is on; blocked pages without a reader keep
+  // the existing order, so their explanation and buttons are unchanged.
   let body = (options.bridge === true ? extensionPageActionsHtml(options.extensionPageActions) : '')
+    + (noteReaderOn ? pageActions : '')
     + injectSectionActions(fragment.body, options.sectionActions)
-    + (options.bridge === true ? pageActionHtml(options.pageAction) : '')
+    + (noteReaderOn ? '' : pageActions)
   const coverHtml = typeof options.coverHtml === 'string' ? options.coverHtml : ''
   const coverCss = typeof options.coverCss === 'string' ? options.coverCss : ''
   const reader = noteReaderOn

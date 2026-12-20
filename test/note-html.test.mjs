@@ -1094,6 +1094,12 @@ async function noteHtml(harness, input = {}) {
       blockedText: existingNotesBlocked.text?.includes('这一章还不能生成笔记'),
       hasChapter: existingNotesBlocked.text?.includes('第 8 章'),
     })
+  const readerAt = existingNotesBlocked.text.indexOf('class="pdfdesk-reader"')
+  const firstSectionAt = existingNotesBlocked.text.indexOf('<section class="pdfdesk-reading-section')
+  const reOcrAt = existingNotesBlocked.text.indexOf('data-pdfdesk-action="re-ocr"')
+  ok('the reader puts the re-ocr page action in its preamble, before the first reading section',
+    readerAt >= 0 && reOcrAt > readerAt && firstSectionAt > reOcrAt,
+    { readerAt, reOcrAt, firstSectionAt })
 }
 
 /* ------------- sidecar-less exercise product discovered by its stem -- */
