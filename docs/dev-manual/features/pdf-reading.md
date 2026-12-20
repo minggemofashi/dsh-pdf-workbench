@@ -1,6 +1,6 @@
 # 功能卡 · PDF 阅读与导航
 
-- **状态**：2026-12-20；基于 `v2.1.1` 与当前源码/调研；`docs/features.md` 部分内容基线 v2.0.0，以本卡/源码为准。
+- **状态**：2026-12-20 H25 后；基于 `v2.1.1` 与当前源码/调研；`docs/features.md` 部分内容基线 v2.0.0，以本卡/源码为准。
 - **先看入口**：[功能实现路径](../feature-paths.md)；事故卡 [CB-10](../cases/CB-10-pdf-render-page-state.md) / [CB-08](../cases/CB-08-input-races-and-scroll.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md)
 
 ## 用户可见能力与正确效果
@@ -39,6 +39,7 @@
 
 - 连续快速滚动白页、旧页抢帧 → `paint-queue.test.mjs`（14 checks）。
 - 连续缩放每档白闪、当前页被推走/重试多次 → `zoom-gesture.test.mjs`；滚轮/触控板真实输入在 `.dsh-scratch`/H10 手测；H10 修复了切模式后立即滚轮被旧跳转定时器拉回。
+- H25 分栏 `SidePdfView` 连续模式页码不更新：pane body 要等 `doc`+`baseWidth` 才挂载 `.md-reader-stage`，上报 effect 只依赖 `phase` 会在 stage=null 时退出并永不再订阅——依赖补 `doc/baseWidth`；真实分栏 pane 无头探针修前 1/22 不变、修后 1→2→3→4（[CB-23](../cases/CB-23-side-pane-continuous-scroll-stage.md)）。
 - 单栏已卸载但仍接方向键；分栏方向键无效 → `split-shortcuts.test.mjs`（22）。
 - 点原生会话导致分栏 PDF 退页/旧快照覆盖新页 → `split-page-memory.test.mjs`（21）、统一 reader.page 写穿，`visibilitychange` 兜底。
 - 切换页面/回填滚动时页码在 1–3 页间回弹、程序滚动被误报 → 单一页码写入 + 800ms 回声抑制（历史 `v0.73.0`；H10 真实输入接管 `takeOverContinuousScroll`）。
@@ -48,4 +49,4 @@
 ## 验证入口
 
 - 测试：`paint-queue`、`zoom-gesture`、`split-shortcuts`、`split-page-memory`、`reader-history-test`（仓库外历史）、`pdf-text-select`（18）、`chapter-text`/`reader-search` 相关、`question-document-scope`、`chrome-autohide`（94）、`paper-mode`（20）、`page-bookmarks`/`translation-pages`（共享书签/位置）等；实际数量/文件名以 `test/` 当前为准。
-- 真实交互用真实 wheel/touch/pointer/keyboard 与真实页面；无头测试程序设 `scrollTop` 不能替代真实滚动（CB-08）。真机重载后需用户手测：连续滚动后页码、分栏切回位置、选字/引用、自动收起、双栏页码。
+- 真实交互用真实 wheel/touch/pointer/keyboard 与真实页面；无头测试程序设 `scrollTop` 不能替代真实滚动（CB-08）。真机重载后需用户手测：连续滚动后页码（100% 主阅读器与分栏 pane 都要）、分栏切回位置、选字/引用、自动收起、双栏页码。

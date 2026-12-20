@@ -2415,3 +2415,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`BANK_SCRIPT.exportPdf` 在 canonical 页把 `canonicalSectionId` 作为可选 `section` 放进导出消息；`ArtifactHtmlStage` 校验后传给 `downloadArtifactPdf`；`api.js` 仅在 section 非空时把它加入请求体；`/pdfdesk/artifact-pdf` 走 canonical 分支 `readChapterQuiz` → `chapterExerciseSectionsOf` 验证节 → `renderChapterSectionHtml(...,{print:'all'})` → 既有 `htmlToPdf`；旧 `.md` 路径/请求不变。`HTML_RENDERER_VERSION` 27→28、`CHAPTER_BANK_RENDERER_VERSION` 8→9；`client.js` 重建，`build:host-ui` 重跑。
 - 验证：`artifact-html` **128**、`chapter-exercise-bank` **33**、`exercise-bank` **60**、`workspace-split` **361**、`chrome-autohide` **94**、`client-build` **16**、`client-modules` **9**、`dev-manual` **10** 均 exit0；全量 **245/245 exit 0（80.8s）**；arch-snapshot、check-routes、check-keys、check-deps、全部语法检查 exit0。真实 c04 只读端到端：`/pdfdesk/artifact-pdf {book:'代数学基础',code:'c04',name:'__textbook-exercises__',section:'s-4.1'}` → **200 / 339188 B / 3794 ms**，Edge PDF **10 页 / 1771 字符**有文本层；文件名「代数学基础 第四章 习题一.pdf」。`host-test.mjs` 既有备份 rename EPERM（环境，非本次改动）仍现。详见 `docs/changes/next.md` T-20261220-H24 与 `docs/dev-manual/cases/CB-22-canonical-exercise-export-name.md`。
 - 风险：未重启 DSH 真机手测（Host/client 都需重载）；旧 `.md` 导出回归也待手点；`__ungrouped__` 节 id 已放行但无真实样章。
+
+## T-20261220-H25 · 修复分栏 PDF 连续模式页码不更新（待用户重启 DSH 手测）
+
+- 状态：**源码/定向测试/全量/真实分栏无头 Edge 探针已验，待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 根因：分栏 pane 的 `SidePdfView` 连续模式上报 effect 依赖只有 `mode/phase/bookId/code/takeOverSideScroll`；但 `.md-reader-stage` 要等 `doc` + `baseWidth` 才挂载。`phase=ready` 首次 render 时 `baseWidth` 仍 0，effect 拿 `stage.current=null` 退出；之后 stage 挂载但依赖不变，不再订阅，页码永远停在旧值（主阅读器没有这层延迟挂载）。
+- 修法：`src/client/features/reader/side.js` 连续上报 effect 依赖补 `doc, baseWidth`（并注释 stage 延迟挂载原因）；`client.js` 重建 3,228,289 B SHA-256 `12B2971C…D5FB93`；`build:host-ui` 通过。
+- 验证：新增 `reader-continuous-scroll` 1 条（**9 checks**）；`side-jump`14、`split-shortcuts`22、`split-page-memory`21、`workspace-split`361、`client-build`16、`client-modules`9、`chrome-autohide`94、`dev-manual`10 exit0；全量 **245/245 exit 0（93.9s）**；真实 c04 分栏探针 `.dsh-scratch/side-continuous-probe/probe.mjs`：修前真实滚轮 3 次 scrollTop 858→4158 页码 1/22 不变，修后 1→2→3→4 / 22 且 panePages 收到 2/3/4。详见 `docs/changes/next.md` T-20261220-H25。
+- 风险：未重启 DSH 真机手测；探针覆盖分栏连续滚动/页码/回调，不覆盖切回单栏、拖分栏宽度、双 PDF pane、触摸板惯性。

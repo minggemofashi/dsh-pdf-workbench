@@ -1623,7 +1623,10 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // In continuous mode the page is the one at the viewport's top edge, not
       // the page whose center crossed 50%: the latter reports the next/previous
       // page while the current one is still being read, which made the shared
-      // page number and this preview drift by one.
+      // page number and this preview drift by one. The stage is rendered only
+      // after `doc` and `baseWidth` exist (the body shows the loading state
+      // before that), so `phase` alone is not a sufficient trigger: the first
+      // ready render can have no scroller yet. Re-run when they make it mount.
       useEffect(() => {
         if (mode !== 'continuous' || phase !== 'ready') return undefined
         const scrollport = stage.current
@@ -1668,7 +1671,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             visibleTimer.current = null
           }
         }
-      }, [mode, phase, bookId, code, takeOverSideScroll])
+      }, [mode, phase, bookId, code, doc, baseWidth, takeOverSideScroll])
 
       const scrollToPage = useCallback(number => {
         clearJumpTimers()

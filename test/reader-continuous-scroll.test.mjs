@@ -53,6 +53,9 @@ ok('the right preview also lets wheel/touch/pointer cancel tracked jump timers',
   sideSource.includes("scrollport.addEventListener('wheel', takeOverSideScroll")
   && /const takeOverSideScroll = useCallback\(\(\) => \{[\s\S]{0,160}clearJumpTimers\(\)[\s\S]{0,160}jumping\.current = false/u.test(sideSource)
   && sideSource.includes('jumpTimers.current.push(window.setTimeout(jumpTo, delay))'))
+ok('the split-pane scroll subscription re-runs after the deferred scroller mounts (doc/baseWidth), not only on phase',
+  sideSource.includes('}, [mode, phase, bookId, code, doc, baseWidth, takeOverSideScroll])')
+  && /The stage is rendered only\s*\n\s*\/\/ after `doc` and `baseWidth` exist/u.test(sideSource))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {
