@@ -974,7 +974,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           // chapter page's heading focus (a real click/keydown may still move
           // focus for accessibility) and log a policy violation. Delegate only
           // this one feature; no other permission is granted.
-          allow: 'focus-without-user-activation *',
+          allow: 'focus-without-user-activation *; fullscreen *',
+          allowFullScreen: true,
           style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
         }),
         quotePick === null ? null : h(QuotePickButton, { onPick: pickQuote }))

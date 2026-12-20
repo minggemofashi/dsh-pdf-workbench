@@ -962,7 +962,7 @@ function renderTopbar(norm, mode) {
     + `<span class="mm-sep-v" aria-hidden="true"></span>`
     + `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="fullscreen" aria-pressed="false" aria-label="进入专注模式（页内全屏）" title="专注模式（页内全屏，Esc 退出）">${icon('focus')}<span class="mm-btn-label">专注</span></button>`
     + (app
-      ? `<a class="mm-btn mm-btn--ghost mm-popout" data-mm-popout href="${escAttr(popoutHref)}" target="_blank" rel="noopener" aria-label="在新窗口放大阅读导图" title="在新窗口放大阅读导图">${icon('open')}<span class="mm-btn-label">放大阅读</span></a>`
+      ? `<a class="mm-btn mm-btn--ghost mm-popout" data-mm-popout href="${escAttr(popoutHref)}" target="_blank" rel="noopener" aria-label="全屏放大阅读导图" title="全屏放大阅读导图（Esc 退出）">${icon('open')}<span class="mm-btn-label">放大阅读</span></a>`
         + `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="ask-toggle" data-mm-panel-toggle="ask" aria-pressed="false" aria-label="问 AI 此节点（先选中一个节点）" title="先选中一个节点" disabled>${icon('ask')}<span class="mm-btn-label">问 AI 此节点</span></button>`
         + `<button type="button" class="mm-btn mm-btn--ghost" data-mm-action="edit-toggle" data-mm-panel-toggle="edit" aria-pressed="false" aria-controls="mm-edit-panel" aria-label="打开编辑面板" title="编辑当前图：标题、修改要求、高级 JSON">${icon('edit')}<span class="mm-btn-label">编辑</span></button>`
         + exportLink
@@ -1126,6 +1126,7 @@ export function renderMindmapPage(view, opts = {}) {
     '</aside>',
     '</div>',
     renderFooter(norm, norm.mode),
+    `<button type="button" class="mm-btn mm-focus-exit" data-mm-action="fullscreen" aria-label="退出专注模式（Esc）" title="退出专注模式（Esc）">${icon('focus')}<span class="mm-btn-label">退出专注</span></button>`,
     '</div>',
     '<noscript><p style="padding:12px 16px;margin:0;font-size:13px">当前为静态视图：启用脚本后可平移缩放、搜索与切换图层。图本身已完整渲染。</p></noscript>',
     `<script type="application/json" id="mm-view-data">${jsonForScript(payload)}</script>`,

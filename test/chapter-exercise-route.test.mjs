@@ -22,6 +22,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { Readable } from 'node:stream'
 
 import { resolveChapter } from '../src/host/artifacts.js'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
@@ -36,6 +37,7 @@ import {
 } from '../src/host/chapter-exercise-service.js'
 import { renderChapterExerciseHtml } from '../src/host/chapter-exercise-bank.js'
 import { CHAPTER_BANK_RENDERER_VERSION } from '../src/host/chapter-exercise-bank.js'
+import { mutationBody as realMutationBody } from '../src/host/routes/context.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { notebookFile, writeNotebook } from '../src/host/stores/notebook.js'
 import { sourceFile, writeSource } from '../src/host/stores/source.js'
@@ -200,6 +202,7 @@ try {
       options: { ...options, chapterExerciseService },
       catalog: async () => catalog,
       activeLibrary: async () => library,
+      mutationBody: realMutationBody,
       chapterFromQuery: async url => {
         const match = resolveChapter(catalog, url.searchParams.get('book') ?? '', (url.searchParams.get('code') ?? '').toLowerCase())
         if (match.ok) return match
@@ -490,6 +493,125 @@ try {
     JSON.stringify((await readdir(exercisesDir)).sort()) === '["bank.meta.json","chapter.html","index.json","sections"]'
     && JSON.stringify((await readdir(legacyDir)).sort()) === JSON.stringify([...legacyBefore, `${LEGACY_STEM}.solutions.json`].sort()),
     { exercises: await readdir(exercisesDir), legacy: await readdir(legacyDir) })
+
+  /* --------------------------- canonical scaffold task + regenerate -- */
+  let scaffoldReplyText = ''
+  const scaffoldEvents = []
+  let scaffoldSeq = 0
+  const scaffoldAgent = {
+    followup() {
+      scaffoldEvents.push({ type: 'turn/start', seq: ++scaffoldSeq })
+      const text = scaffoldReplyText
+      setTimeout(() => {
+        scaffoldEvents.push({ type: 'assistant/message', seq: ++scaffoldSeq, data: { message: { role: 'assistant', content: [{ type: 'text', text }] } } })
+      }, 0)
+    },
+    whenIdle() { return new Promise(resolve => setTimeout(resolve, 15)) },
+  }
+  const scaffoldServices = {
+    agents: { create: async () => ({ agent: scaffoldAgent, dispose() {} }) },
+    query: { readSession: async () => ({ events: scaffoldEvents.map(event => ({ ...event })) }) },
+    workspace: { archiveSession: async () => {} },
+    agentOptions: () => ({}),
+  }
+  const scaffoldHarness = makeHarness({ sessionServices: () => scaffoldServices })
+  const scaffoldRoute = scaffoldHarness.routes.find(route => route.path === '/pdfdesk/exercise-scaffold-task')
+  const postScaffold = async body => {
+    const response = fakeResponse()
+    const request = Readable.from([Buffer.from(JSON.stringify(body), 'utf8')])
+    request.method = 'POST'
+    request.headers = { host: '127.0.0.1:53276' }
+    request.socket = { remoteAddress: '127.0.0.1' }
+    await scaffoldRoute.handler(request, response, new URL(`http://127.0.0.1${scaffoldRoute.path}`))
+    return response
+  }
+  const waitScaffold = async taskId => {
+    let state = null
+    for (let i = 0; i < 120; i += 1) {
+      const response = await call(scaffoldRoute, `?taskId=${encodeURIComponent(taskId)}`)
+      state = JSON.parse(response.text)
+      if (state.state === 'done' || state.state === 'failed') return state
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    return state
+  }
+  const scaffoldCard = (address, mode, steps) => ['```pdfdesk-card', JSON.stringify({ address, scaffold: { mode, steps } }), '```'].join('\n')
+  const firstAddress = firstGroup.addresses[0]
+  const scaffoldStart = {
+    action: 'start', book: BOOK, code: CODE, name: '', address: firstAddress,
+    mode: 'steps', prompt: '请按逻辑拆解这道题。', section: firstGroup.sectionId,
+  }
+  scaffoldReplyText = scaffoldCard(firstAddress, 'steps', [{ title: '第一步', statement: 'CANONICAL_BREAKDOWN_FIRST', proof: '由定义可得。' }])
+  const startedFirst = await postScaffold(scaffoldStart)
+  const startedFirstBody = JSON.parse(startedFirst.text)
+  ok('a generated canonical chapter sheet can start a scaffold task without a legacy Markdown product',
+    startedFirst.statusCode === 200 && startedFirstBody.ok === true && typeof startedFirstBody.taskId === 'string',
+    { status: startedFirst.statusCode, body: startedFirstBody })
+  const scaffoldFirst = await waitScaffold(startedFirstBody.taskId)
+  const indexAfterScaffold = await readChapterQuiz({ library, book: BOOK, code: CODE })
+  ok('the background task writes its steps into the canonical index while preserving the section for reopen',
+    scaffoldFirst.state === 'done' && scaffoldFirst.section === firstGroup.sectionId
+    && indexAfterScaffold.scaffolds[firstAddress]?.steps?.origin === 'canonical'
+    && indexAfterScaffold.scaffolds[firstAddress]?.steps?.steps?.[0]?.statement === 'CANONICAL_BREAKDOWN_FIRST'
+    && typeof indexAfterScaffold.scaffolds[firstAddress]?.steps?.updatedAt === 'string',
+    { task: scaffoldFirst, scaffold: indexAfterScaffold.scaffolds[firstAddress] })
+  const afterScaffold = await getHtml(scaffoldHarness, `${sectionQuery}&theme=dark`)
+  ok('the regenerated section renders the new steps plus a 重新生成 control and stays linked to its section',
+    afterScaffold.statusCode === 200 && afterScaffold.text.includes('<html lang="zh" data-theme="dark">')
+    && afterScaffold.text.includes('CANONICAL_BREAKDOWN_FIRST')
+    && afterScaffold.text.includes('data-bank-regenerate-scaffold="steps"')
+    && afterScaffold.text.includes('data-bank-idle-label="重新生成"')
+    && JSON.parse(/<script type="application\/json" id="bank-data">([\s\S]*?)<\/script>/u.exec(afterScaffold.text)[1]).canonicalSectionId === firstGroup.sectionId,
+    { status: afterScaffold.statusCode, hasSteps: afterScaffold.text.includes('CANONICAL_BREAKDOWN_FIRST') })
+
+  // A tutorial sidecar can still be rewritten by other tools; a newer
+  // canonical scaffold must win over that same mode instead of disappearing.
+  await put(join(legacyDir, `${LEGACY_STEM}.scaffold.json`), JSON.stringify({
+    format: 1, book: BOOK, code: CODE,
+    source: { size: legacyInfo.size, mtimeMs: Math.round(legacyInfo.mtimeMs) },
+    items: [{ headingIndex: 0, mode: 'steps', steps: [{ title: '旧稿步骤', statement: 'LEGACY_SCAFFOLD_SHOULD_NOT_WIN', proof: '旧稿。' }] }],
+  }, null, 2))
+  const afterLegacyScaffold = await getHtml(scaffoldHarness, `${sectionQuery}&theme=dark`)
+  const indexAfterLegacy = await readChapterQuiz({ library, book: BOOK, code: CODE })
+  ok('a canonical scaffold overrides the legacy sidecar for its mode on the next index rebuild',
+    afterLegacyScaffold.text.includes('CANONICAL_BREAKDOWN_FIRST')
+    && !afterLegacyScaffold.text.includes('LEGACY_SCAFFOLD_SHOULD_NOT_WIN')
+    && indexAfterLegacy.scaffolds[firstAddress]?.steps?.origin === 'canonical',
+    { origin: indexAfterLegacy.scaffolds[firstAddress]?.steps?.origin })
+
+  scaffoldReplyText = scaffoldCard(firstAddress, 'steps', [{ title: '新步骤', statement: 'CANONICAL_BREAKDOWN_REGENERATED', proof: '新的证明。' }])
+  const regenerated = await postScaffold(scaffoldStart)
+  const regeneratedBody = JSON.parse(regenerated.text)
+  const scaffoldSecond = await waitScaffold(regeneratedBody.taskId)
+  const afterRegenerate = await getHtml(scaffoldHarness, `${sectionQuery}&theme=dark`)
+  const indexAfterRegenerate = await readChapterQuiz({ library, book: BOOK, code: CODE })
+  ok('a second scaffold request for the same mode replaces the old steps in place and renders them',
+    regenerated.statusCode === 200 && regeneratedBody.taskId !== startedFirstBody.taskId
+    && scaffoldSecond.state === 'done'
+    && indexAfterRegenerate.scaffolds[firstAddress].steps.steps[0].statement === 'CANONICAL_BREAKDOWN_REGENERATED'
+    && afterRegenerate.text.includes('CANONICAL_BREAKDOWN_REGENERATED')
+    && !afterRegenerate.text.includes('CANONICAL_BREAKDOWN_FIRST'),
+    { firstTask: startedFirstBody.taskId, secondTask: regeneratedBody.taskId, task: scaffoldSecond })
+  ok('canonical scaffold writes leave the legacy product bytes untouched (no new 产物/ file was required)',
+    await readFile(legacyMdPath, 'utf8') === legacyMarkdown
+    && JSON.stringify((await readdir(legacyDir)).sort()) === JSON.stringify([...legacyBefore, `${LEGACY_STEM}.solutions.json`, `${LEGACY_STEM}.scaffold.json`].sort()),
+    await readdir(legacyDir))
+  scaffoldReplyText = scaffoldCard(firstAddress, 'same', [{ title: '同逻辑旧页步骤', statement: 'LEGACY_SAME_BREAKDOWN', proof: '同逻辑证明。' }])
+  const legacyStarted = await postScaffold({
+    action: 'start', book: BOOK, code: CODE, name: `${LEGACY_STEM}.md`, address: firstAddress,
+    mode: 'same', prompt: '请按同逻辑拆解这道题。',
+  })
+  const legacyStartedBody = JSON.parse(legacyStarted.text)
+  const legacyTask = await waitScaffold(legacyStartedBody.taskId)
+  const legacySidecar = JSON.parse(await readFile(join(legacyDir, `${LEGACY_STEM}.scaffold.json`), 'utf8'))
+  const indexAfterLegacyTask = await readChapterQuiz({ library, book: BOOK, code: CODE })
+  ok('a legacy artifact target still writes its .scaffold.json sidecar and syncs the canonical index',
+    legacyStarted.statusCode === 200 && legacyTask.state === 'done' && legacyTask.section === ''
+    && legacySidecar.items.some(item => item.mode === 'same' && item.steps[0].statement === 'LEGACY_SAME_BREAKDOWN')
+    && indexAfterLegacyTask.scaffolds[firstAddress]?.same?.origin === 'canonical'
+    && indexAfterLegacyTask.scaffolds[firstAddress]?.steps?.steps?.[0]?.statement === 'CANONICAL_BREAKDOWN_REGENERATED',
+    { sidecar: legacySidecar.items?.map(item => item.mode), scaffold: indexAfterLegacyTask.scaffolds[firstAddress] })
+
   ok('the source record and notebook are still untouched by every GET (only the source-change test wrote them)',
     await readFile(notebookPath, 'utf8') === notebookBefore
     && typeof sourceBefore === 'string' && (await readFile(sourcePath, 'utf8')).includes('修订'),

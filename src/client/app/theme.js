@@ -1347,6 +1347,14 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    (the bar showed but could not be dragged). */
 .md-rail-wrap[data-side="right"] { right: 20px; }
 .md-rail-wrap[data-side="left"] { left: 0; }
+/* A lit HTML / add-on / blank stage replaces the PDF document; the PDF-only
+   annotation rail and its edge chevron must not float over that page. */
+.md-reader[data-html-stage="true"] .md-rail-wrap,
+.md-reader[data-html-stage="true"] .md-rail-tab,
+.md-reader[data-addon-stage="true"] .md-rail-wrap,
+.md-reader[data-addon-stage="true"] .md-rail-tab,
+.md-reader[data-blank-stage="true"] .md-rail-wrap,
+.md-reader[data-blank-stage="true"] .md-rail-tab { display: none !important; }
 /* flex: none: without it the 44px frame is squeezed into the wrap's old 30px
    column, so the 34px buttons hung out of the frame and the icons sat right of
    its centre. The frame is exactly as wide as its wrap now. */

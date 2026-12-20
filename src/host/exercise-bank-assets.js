@@ -522,8 +522,9 @@ p.bank-qkicker { margin: 0 0 9px; color: var(--bk-muted); font: 600 10px/1.4 var
 .bank-tab[data-bank-present="true"]::after { content: ""; display: inline-block; width: 4px; height: 4px; margin-left: 6px; border-radius: 50%; background: var(--bk-accent); vertical-align: 2px; }
 
 .bank-panel { margin-top: 22px; padding: clamp(22px, 2.8vw, 36px); border: 1px solid var(--bk-line); border-radius: 14px; background: var(--bk-panel); box-shadow: var(--bk-shadow); }
-.bank-panel-head { padding-bottom: 14px; margin-bottom: 24px; border-bottom: 1px solid var(--bk-line); }
+.bank-panel-head { flex-wrap: wrap; align-items: center; padding-bottom: 14px; margin-bottom: 24px; border-bottom: 1px solid var(--bk-line); }
 .bank-panel-head h3 { margin: 0; padding: 0; border: 0; color: var(--bk-ink); font: 650 15px/1.3 var(--bk-sans); letter-spacing: .03em; }
+.bank-panel-head > .bank-panel-regen { margin: 0 0 0 auto; padding: 6px 12px; }
 .bank-proof-prose { max-width: 760px; }
 .bank-proof-prose > p:not(:first-child), .bank-step-proof .bank-prose > p:not(:first-child) { text-indent: 2em; }
 
@@ -687,7 +688,7 @@ p.bank-qkicker { margin: 0 0 9px; color: var(--bk-muted); font: 600 10px/1.4 var
     min-height: 0 !important; padding: 0 !important; color: #111 !important; background: #fff !important;
   }
   .bank-home, .bank-bounty, .bank-arrival, .bank-toc, .bank-toc-scrim, .bank-qtoolbar,
-  .bank-actbar, .bank-linkbtn, .bank-empty .bank-btn, .bank-galaxy-nav, .bank-foot-note {
+  .bank-actbar, .bank-linkbtn, .bank-empty .bank-btn, .bank-panel-regen, .bank-galaxy-nav, .bank-foot-note {
     display: none !important;
   }
   .bank-reader { display: block !important; min-height: 0 !important; background: #fff !important; }
@@ -942,13 +943,18 @@ export const BANK_SCRIPT = String.raw`(function () {
     var host = parentWindow();
     if (host !== null) host.postMessage({ type: 'pdfdesk:bank-view', view: viewPayload() }, '*');
   }
-  function postAct(action, question, text) {
+  function postAct(action, question, text, regenerate) {
     var host = parentWindow();
     if (host === null || question === null) return;
     var payload = {
       type: 'pdfdesk:act', action: action, address: question.address,
       text: String(text || ''), link: String(data.pageStem || '')
     };
+    if (data.canonicalSolve === true && action.indexOf('scaffold') === 0) {
+      var canonicalSection = String(data.canonicalSectionId || '');
+      if (canonicalSection !== '') payload.section = canonicalSection;
+    }
+    if (regenerate === true) payload.regenerate = true;
     if (data.canonicalSolve === true && action === 'exercise-solve') {
       payload.exercises = String(data.canonicalExercises || '');
       payload.group = String(data.groupLabel || '');
@@ -969,9 +975,11 @@ export const BANK_SCRIPT = String.raw`(function () {
       label: '问 AI 这道题', prompt: prompt
     }, '*');
   }
-  function requestScaffold(tab) {
+  function requestScaffold(tab, regenerate) {
     var question = currentQuestion();
-    if (state.view !== 'question' || question === null || tab === 'answer' || hasContent(question, tab)) return;
+    if (state.view !== 'question' || question === null || tab === 'answer') return;
+    var hasExisting = hasContent(question, tab);
+    if (hasExisting && regenerate !== true) return;
     if (state.waiting !== null && state.waiting.index === state.index && state.waiting.tab === tab) {
       // The waiting panel's button is 「查看生成过程」 now: ask the parent to
       // reopen the existing process panel, never to launch a second task.
@@ -987,7 +995,7 @@ export const BANK_SCRIPT = String.raw`(function () {
     state.tab = tab;
     paintTabs();
     announceView();
-    postAct('scaffold-' + tab, question, question.actText || question.title || '');
+    postAct('scaffold-' + tab, question, question.actText || question.title || '', hasExisting);
   }
   function waitTitle(tab) {
     if (tab === 'same') return '正在生成同逻辑拆解…';
@@ -1005,16 +1013,23 @@ export const BANK_SCRIPT = String.raw`(function () {
       var owner = panel.closest ? panel.closest('[data-bank-question]') : null;
       var ownerIndex = owner === null ? -1 : Number(owner.getAttribute('data-bank-question'));
       var tab = String(panel.getAttribute('data-bank-panel'));
+      var taskWaiting = state.waiting !== null && state.waiting.index === ownerIndex && state.waiting.tab === tab;
       var empty = panel.querySelector('.bank-empty');
-      if (empty === null) continue;
-      var waiting = state.waiting !== null && state.waiting.index === ownerIndex && state.waiting.tab === tab && panel.getAttribute('data-bank-existing') !== 'true';
-      empty.setAttribute('data-bank-waiting', waiting ? 'true' : 'false');
-      var title = empty.querySelector('[data-bank-wait-title]');
-      var note = empty.querySelector('[data-bank-wait-note]');
-      var requestButton = empty.querySelector('[data-bank-request-scaffold]');
-      if (title !== null) title.textContent = waiting ? waitTitle(tab) : (empty.getAttribute('data-bank-idle-title') || title.getAttribute('data-bank-idle-title') || title.textContent);
-      if (note !== null) note.textContent = waiting ? waitNote(tab) : (empty.getAttribute('data-bank-idle-note') || note.getAttribute('data-bank-idle-note') || '');
-      if (requestButton !== null) requestButton.textContent = waiting ? '查看生成过程' : (requestButton.getAttribute('data-bank-idle-label') || requestButton.textContent);
+      if (empty !== null) {
+        var waiting = taskWaiting && panel.getAttribute('data-bank-existing') !== 'true';
+        empty.setAttribute('data-bank-waiting', waiting ? 'true' : 'false');
+        var title = empty.querySelector('[data-bank-wait-title]');
+        var note = empty.querySelector('[data-bank-wait-note]');
+        var requestButton = empty.querySelector('[data-bank-request-scaffold]');
+        if (title !== null) title.textContent = waiting ? waitTitle(tab) : (empty.getAttribute('data-bank-idle-title') || title.getAttribute('data-bank-idle-title') || title.textContent);
+        if (note !== null) note.textContent = waiting ? waitNote(tab) : (empty.getAttribute('data-bank-idle-note') || note.getAttribute('data-bank-idle-note') || '');
+        if (requestButton !== null) requestButton.textContent = waiting ? '查看生成过程' : (requestButton.getAttribute('data-bank-idle-label') || requestButton.textContent);
+      }
+      var regenButton = panel.querySelector('[data-bank-regenerate-scaffold]');
+      if (regenButton !== null) {
+        regenButton.textContent = taskWaiting ? '查看生成过程' : (regenButton.getAttribute('data-bank-idle-label') || '重新生成');
+        regenButton.setAttribute('data-bank-waiting', taskWaiting ? 'true' : 'false');
+      }
     }
   }
   function paintTabs() {
@@ -1046,7 +1061,6 @@ export const BANK_SCRIPT = String.raw`(function () {
     var question = currentQuestion();
     if (question === null) return;
     var next = tab === 'answer' || tab === 'same' || tab === 'steps' || tab === 'auto' ? tab : '';
-    if (state.waiting !== null && state.waiting.tab !== next) state.waiting = null;
     if (next !== 'auto') state.pendingAutoBefore = null;
     state.tab = next;
     paintTabs();
@@ -1060,10 +1074,7 @@ export const BANK_SCRIPT = String.raw`(function () {
     // 2026-12-16: opening a tab never spends a model request. A missing page
     // (same / steps / auto, like an unsolved answer) opens the quiet empty
     // panel first; only its explicit request button posts the act.
-    if (tab === 'answer' || hasContent(question, tab)) {
-      state.waiting = null;
-      state.pendingAutoBefore = null;
-    }
+    if (tab === 'answer' || hasContent(question, tab)) state.pendingAutoBefore = null;
     switchTab(tab);
   }
 
@@ -1360,13 +1371,15 @@ export const BANK_SCRIPT = String.raw`(function () {
     if (target.closest('[data-bank-prev]') !== null) { if (state.index > 0) goQuestion(state.index - 1, { focus: true }); return; }
     if (target.closest('[data-bank-next]') !== null) { if (state.index < questions.length - 1) goQuestion(state.index + 1, { focus: true }); return; }
     if (target.closest('[data-bank-reveal]') !== null) {
-      if (state.view === 'question') { if (state.tab === 'answer') { state.waiting = null; switchTab(''); } else { state.waiting = null; state.pendingAutoBefore = null; switchTab('answer'); } }
+      if (state.view === 'question') { if (state.tab === 'answer') { switchTab(''); } else { state.pendingAutoBefore = null; switchTab('answer'); } }
       return;
     }
     var tabButton = target.closest('[data-bank-tab]');
     if (tabButton !== null) { chooseTab(String(tabButton.getAttribute('data-bank-tab'))); return; }
     var request = target.closest('[data-bank-request-scaffold]');
     if (request !== null) { requestScaffold(String(request.getAttribute('data-bank-request-scaffold'))); return; }
+    var regenerate = target.closest('[data-bank-regenerate-scaffold]');
+    if (regenerate !== null) { requestScaffold(String(regenerate.getAttribute('data-bank-regenerate-scaffold')), true); return; }
     if (target.closest('[data-bank-generate-answer]') !== null) {
       var q = currentQuestion();
       if (q !== null) postAct('exercise-solve', q, data.groupLabel || '');

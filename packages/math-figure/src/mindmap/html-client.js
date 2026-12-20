@@ -843,6 +843,54 @@
     else { clampPan(); applyTransform() }
     buildMinimap()
   }
+  /* 「放大阅读」 is an in-app full-screen reading action. The old target=_blank
+     link was denied by the desktop host (it opens an external browser, which
+     loses the DSH session). Taking the current document full-screen keeps the
+     same SPA state and is available inside the embedded iframe via allowFullscreen. */
+  function readingFullscreenActive() {
+    return !!(doc.fullscreenElement || doc.webkitFullscreenElement)
+  }
+  function syncReadingFullscreen() {
+    var active = readingFullscreenActive()
+    appEl.classList.toggle('is-reading-fullscreen', active)
+    appEl.setAttribute('data-mm-reading-fullscreen', active ? '1' : '0')
+    var link = qs('[data-mm-popout]', appEl)
+    if (link) {
+      var label = link.querySelector('.mm-btn-label')
+      if (label) label.textContent = active ? '退出放大' : '放大阅读'
+      link.setAttribute('aria-label', active ? '退出全屏放大阅读' : '全屏放大阅读导图')
+      link.title = active ? '退出全屏放大阅读（Esc）' : '全屏放大阅读导图（Esc 退出）'
+    }
+    if (S.fitMode) fitView()
+  }
+  function toggleReadingFullscreen() {
+    if (readingFullscreenActive()) {
+      var exit = doc.exitFullscreen || doc.webkitExitFullscreen
+      if (typeof exit === 'function') {
+        try {
+          var leaving = exit.call(doc)
+          if (leaving && typeof leaving.catch === 'function') leaving.catch(function () {})
+        } catch (_) {}
+      }
+      return
+    }
+    var root = doc.documentElement
+    var request = root.requestFullscreen || root.webkitRequestFullscreen
+    if (typeof request !== 'function') {
+      notify('当前窗口不支持全屏放大，可使用「专注」模式', true)
+      return
+    }
+    try {
+      var entered = request.call(root)
+      if (entered && typeof entered.then === 'function') {
+        entered.then(function () { syncReadingFullscreen() }).catch(function () {
+          notify('当前窗口不允许全屏放大，可使用「专注」模式', true)
+        })
+      }
+    } catch (_) {
+      notify('当前窗口不允许全屏放大，可使用「专注」模式', true)
+    }
+  }
 
   /* ------------------------------------------------------ map switching -- */
   function renderCurrentCanvas(preserve) {
@@ -958,6 +1006,12 @@
   function onCoreClick(e) {
     var t = e.target
     if (!t || typeof t.closest !== 'function') return
+    var popoutLink = t.closest('[data-mm-popout]')
+    if (popoutLink) {
+      if (e.preventDefault) e.preventDefault()
+      toggleReadingFullscreen()
+      return
+    }
     var resultBtn = t.closest('[data-mm-result-index]')
     if (resultBtn) {
       jumpToResult(Number(resultBtn.getAttribute('data-mm-result-index')))
@@ -1118,6 +1172,8 @@
     doc.addEventListener('click', onDocClick)
     doc.addEventListener('click', onCoreClick)
     doc.addEventListener('keydown', onKeyDown)
+    doc.addEventListener('fullscreenchange', syncReadingFullscreen)
+    doc.addEventListener('webkitfullscreenchange', syncReadingFullscreen)
     window.addEventListener('resize', onResize)
     var st = stage()
     if (st) {

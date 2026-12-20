@@ -3397,6 +3397,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         // the root and keeps the moving bar out of reach of the pointer.
         'data-bar-motion': barMotion === null ? undefined : barMotion,
         'data-chat-stage': chatStage === null ? undefined : 'true',
+        'data-html-stage': htmlStage === null ? undefined : 'true',
         'data-blank-stage': blankStage === null ? undefined : 'true',
         'data-addon-stage': addonStage === null ? undefined : 'true',
         tabIndex: -1,

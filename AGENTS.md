@@ -7,6 +7,7 @@
 ## 1. 角色与会话
 
 - **单会话单任务**：一个会话只做一件事；按任务阶段切分，不按时间或 bug 数量切分。
+- **开工先读两手册**：每次改 UI/功能前先读 `docs/COMMON-BUGS.md`（历史事故与防回归清单）和 `docs/FEATURE-PATHS.md`（现有能力、数据来源与复用路径），再读 `docs/changes/next.md` 顶部当前口径与 `docs/todo.md`；先列功能对齐表，不重搭已有流程。
 - **单写者 + 自查**：只有 **programmer** 可以修改业务代码（含 `locale/*.json` 等纯字符串值）。programmer 完成后先按自查清单自查，再交用户手测；不再设独立 code-reviewer / tester 常驻角色。
 - **需求只在对话里**：`requirements` 把用户想法写成需求块，直接发给 programmer；不写 `docs/requirements/`、不落盘。
 - **CI 独立**：只有 `ci` 可以在用户明确发布时升版本、打 tag、push、发 Release、发 npm、改市场条目；programmer 不做任何发布动作。

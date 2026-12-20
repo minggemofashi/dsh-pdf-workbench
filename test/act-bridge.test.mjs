@@ -489,6 +489,34 @@ resetAddressFrames()
     branch)
 }
 
+/* ------------------- canonical scaffold section / regenerate tokens -- */
+{
+  resetAddressFrames()
+  const frameAgain = fakeFrame()
+  const offAgain = registerAddressFrame(frameAgain, { kind: 'html', bookId: 'book', code: 'c17' })
+  const scaffold = readActMessage(actEvent(frameAgain, {
+    type: BRIDGE_ACT_TYPE, action: 'scaffold-steps', address: 'thm-exr-1-s3',
+    text: '题干', section: 's-3', regenerate: true,
+  }), frameAgain)
+  ok('a scaffold act carries its canonical section and regenerate intent',
+    scaffold !== null && scaffold.action === 'scaffold-steps' && scaffold.section === 's-3'
+    && scaffold.regenerate === true, scaffold)
+  const plainScaffold = readActMessage(actEvent(frameAgain, {
+    type: BRIDGE_ACT_TYPE, action: 'scaffold-same', address: 'thm-exr-1', text: '题干',
+  }), frameAgain)
+  ok('a plain scaffold act keeps its old key shape (no section/regenerate keys)',
+    plainScaffold !== null && !('section' in plainScaffold) && !('regenerate' in plainScaffold),
+    plainScaffold)
+  const badSection = readActMessage(actEvent(frameAgain, {
+    type: BRIDGE_ACT_TYPE, action: 'scaffold-steps', address: 'thm-exr-1', text: '题干',
+    section: '../escape', regenerate: 'yes',
+  }), frameAgain)
+  ok('a malformed section/regenerate token is dropped without refusing the scaffold act',
+    badSection !== null && !('section' in badSection) && !('regenerate' in badSection), badSection)
+  offAgain()
+  resetAddressFrames()
+}
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`ACT BRIDGE FAILED (${failures})`)

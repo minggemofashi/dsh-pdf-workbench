@@ -6,7 +6,9 @@
 
 > **当前口径（2026-12-20 凌晨 H12，纠正 H11）**：用户澄清上一轮的“本章 vs 本节”是误判：真正原因是点旧浮层按钮没有跳到新版画面；**章总览 Atlas 本来就应该读整章材料，这是开始前定好的**。因此 H11 的“按当前节过滤/分节存储/本节文案”整条链已撤回，恢复 `本章思维导图` / 整章 source / 每章一个 bundle / 旧的 section 参数不识别（不再传）；保留 H11 的正确修复：旧浮层可见按钮“打开本章导图”只打开新版 HTML 不再调用旧 generate；新版已生成入口卡去掉易误触重建图标，编辑面板重建先确认；新增可见“放大阅读”；导出 sandbox 允许下载/弹窗；ask 并发上限、卸载dispose、校验错误封顶50、导出文件名UTF-16安全、pullView单飞不误报断线。H10 连续滚动修复和 A 准备页继续有效的。H11 下方按节条目是已撤回历史，不代表当前行为。
 
-> **当前口径（2026-12-20 H14，最新）**：章节习题的按节星图/单题页已接通深色：生成按节 HTML 时把请求的 `theme` 写为 `<html data-theme>`，渲染器版本 6→7 自动重建缺主题标记的旧缓存。章总览、思维导图等其它界面不变；详见下方 T-20261220-H14。
+> **当前口径（2026-12-20 H15–H17，最新）**：章节习题拆解恢复完整闭环——canonical 按节页与旧产物页都能真正启动后台拆解与写回；运行中「查看生成过程」重开同一任务；已生成同逻辑/按逻辑面板提供「重新生成」；关闭面板/切标签/离页不打断，重进可接上。思维导图「专注」隐藏顶栏并出现退出钮（Esc 可退）；「放大阅读」改为应用内真实全屏（iframe 允许 fullscreen），不再依赖被桌面拦截的 `target=_blank`；HTML/思维导图/白纸等非 PDF 舞台隐藏 PDF 右侧工具条。新开发前先读 `docs/COMMON-BUGS.md` 与 `docs/FEATURE-PATHS.md`（已写入 AGENTS 与 programmer 角色卡）。详见 T-20261220-H15/H16/H17。
+>
+> **当前口径（2026-12-20 H14）**：章节习题的按节星图/单题页已接通深色：生成按节 HTML 时把请求的 `theme` 写为 `<html data-theme>`，渲染器版本 6→7 自动重建缺主题标记的旧缓存。详见下方 T-20261220-H14。
 >
 > **当前口径（2026-12-20 H13）**：思维导图新增两种可切换阅读样式——默认 **C 聚焦图谱**，可切 **A 轨道图**；浅色沿用 A 暖纸墨色，深色沿用 C 午夜色系，明暗跟 DSH 主题。设置 → 阅读 → 思维导图样式与导图顶栏“聚焦图谱 / 轨道图”双入口同步；顶栏、侧栏、图层抽屉、工作区分栏外壳统一同套 token。详见下方 T-20261220-H13。
 
@@ -357,3 +359,44 @@
 - 验证：`node test/chapter-exercise-bank.test.mjs` → exit 0（29 checks，含深浅按节 HTML 的 `data-theme` 与回到总览的 theme 链接）；`node test/chapter-exercise-route.test.mjs` → exit 0（36 checks，含 `?section=s-1&theme=dark` 返回带暗色标记的按节页面且缓存命中）；`node test/exercise-bank.test.mjs` → exit 0（59 checks）；`node test/artifact-html.test.mjs` → exit 0（123 checks）；全量 `test/*.test.mjs` → **241/241 文件 exit 0，0 失败**；修改的 host 文件与全部 host/routes/index/client `node --check` → exit 0；`scripts/arch-snapshot.mjs`（routes=149/endpoints=125/zh=en=1830/localStorage=54）、`scripts/check-routes.mjs`、`client-build`16、`client-modules`9、`check-keys`、`check-deps`、`release-guard-test` → 均 exit 0。真实 c17 索引经更新后渲染器 + 无头 Edge 实测 `.dsh-scratch/exercise-dark/prove-section-theme.mjs`：**28/28 PASS**，输出 `.dsh-scratch/exercise-dark/proof-report.json`；覆盖 1280×800 / 1600×900 / 1920×1080 × 明/暗，每档用真实鼠标点击「习题三」星系并校验 `<html data-theme>`、body/title/accent 计算色、`scrollWidth <= clientWidth`、11 道题与返回总览链接；暗色再走星球→悬赏单→开始调查进入单题页，确认题干标题/正文颜色仍为暗色且无异常、无外网请求。6 张主截图 + 1 张单题暗色截图在 `.dsh-scratch/exercise-dark/shots/`（`section-{1280,1600,1920}-{light,dark}.png`、`question-1600-dark.png`）。
 - 风险/未覆盖：未重启当前承载本会话的 DSH 桌面主进程，旧进程仍持有渲染器 6，需用户重启/重载 DSH 后再打开章节习题；下一次请求会按新版本自动重建相关缓存。浏览器证明使用当前源码渲染真实 c17 索引并直接以文件级页面校验，不是已重载 DSH 的嵌入式 iframe 截图；运行中的真实 DSH 最终观感需用户重载后确认。未调用模型、OCR 或写真实书库数据；打印规则已经对 `html[data-theme="dark"]` 显式覆白，未改打印逻辑。
 - CHANGELOG 草稿：修复章节习题点进各节星图或单题页后深色模式失效、整屏显示浅色的问题；现在暗色下会正确沿用题库的深空荧光绿配色，旧缓存自动更新，浅色与其它页面不受影响。
+
+## T-20261220-H15 · 章节习题拆解功能对齐：canonical 写回、查看过程、重新生成、离页继续
+
+- 用户反馈与复现：真实 DSH 的 c17「习题三」按节页点「请求按逻辑拆解」后画面立刻变成“正在生成按逻辑拆解… / 查看生成过程”，但点「查看生成过程」没有任何过程窗；已经生成的同逻辑/按逻辑面板没有「重新生成」；离开页面再回来，等待状态消失、看似退出就打断。代码与实机对照确认：这是 canonical 生成的按节页没有可用写目标，而不是模型慢。
+- 根因：
+  1. `renderChapterSectionHtml` 给旧 bank 脚本的 `pageStem` 为 `''`；`postAct` 只发 `link:''`，`reader.startScaffoldTask` 用 `artifactScaffoldName('')` 得到空文件名并只提示“这份习题页没有可写入的文件名”后返回，但页面脚本已乐观置为 waiting。Host 从未创建任务，所以查看过程无窗、退出即“断”。
+  2. 空面板的 `requestScaffold` 在 `hasContent(question,tab)` 为真时早退；渲染器对已有 scaffold 只输出步骤，没有“重新生成”控件；等待态也只同步 `.bank-empty`。
+  3. `writeScaffoldTaskResult` 只会写旧产物的 `.scaffold.json` 并要求一个真实 Markdown；canonical index 的 scaffold merge 是 legacy 优先，直接写 canonical 也会在下一次重建时被旧 sidecar 覆盖。
+- 修复：
+  - `exercise-bank-assets.js`：`postAct(action,question,text,regenerate)` 对 canonical 的 scaffold act 带 `section=canonicalSectionId`、重生成带 `regenerate:true`；`requestScaffold(tab,regenerate)` 区分空面板请求、已有面板重生成与等待中的“查看生成过程”；`syncWaitingPanels` 同步已有面板按钮文字；切 tab / 显示解答不再清掉进行中等待态。
+  - `exercise-bank.js`：已有 scaffold 的 panel head 增加 `data-bank-regenerate-scaffold="<mode>"` 的「重新生成」按钮（print 隐藏）。
+  - `address-bridge.js`：仅 scaffold 类 act 透传合法 `section`（`[A-Za-z0-9_.-]{1,100}`）与布尔 `regenerate:true`；旧 act 键集合不变。
+  - `reader.startScaffoldTask`：合法目标改为 legacy 有 `name` 或 canonical 有 `section`；同目标同模式且处于 starting/running 时只 `hidden:false` 重开，已完成时只有 `regenerate:true` 才开新任务；新任务与 POST 带 `section`。`exercise-scaffold-task.js` 的 publicTask/start 记录 `section`。
+  - `routes/notes.js`：`/pdfdesk/exercise-scaffold-task` 的 start 允许 canonical（section 非空、name 可空），用 `exerciseTargetOf({address,section})` 校验同一 group；`writeScaffoldTaskResult` 对 canonical 直接（对 legacy 先写原 `.scaffold.json` 再）同步 canonical index 的 `scaffolds[address][mode]={steps,origin:'canonical',updatedAt}`；下一次 GET `/chapter-exercises` 按 indexHash 自动重建总览/分节缓存。
+  - `exercise-quiz.js`：`CANONICAL_SCAFFOLD_ORIGIN`；`scaffoldEntryOf` 保留 canonical origin/updatedAt；`buildChapterQuizIndex` 按 mode 合并，canonical previous 优先于 legacy，非 canonical previous 只补缺；`QUIZ_INDEX_VERSION` 不变，旧无 origin 数据仍可读。
+  - 缓存版本：`CHAPTER_BANK_RENDERER_VERSION` 7→8、`HTML_RENDERER_VERSION` 26→27（旧产物页也获得重新生成按钮与新脚本）。
+- 契约：无新增/修改路由，复用既有 `/pdfdesk/exercise-scaffold-task`；act 仅对 scaffold 增量字段 `section`/`regenerate`（旧形态兼容）；task public 对象新增 `section`；canonical index 的 scaffold slot 新增可选 `origin/updatedAt`（向后兼容，无 schema 版本升级）；无 locale/localStorage/package/事件名改动。`arch-snapshot` 零 diff。
+- 验证：`node test/chapter-exercise-bank.test.mjs` → exit 0（31 checks：已有面板重生成控件、脚本 regenerate/section 接线）；`node test/chapter-exercise-route.test.mjs` → exit 0（43 checks：真实 `createNoteRoutes` + fake 隐藏会话，canonical 无 Markdown 启动 → done → 写 index origin=canonical → 按节 HTML 含新步骤与重新生成 → legacy 冲突不覆盖 → 第二次重生成覆盖旧步骤 → legacy 仍写 sidecar）；`node test/exercise-bank.test.mjs` 59、`exercise-quiz.test.mjs` 101、`exercise-scaffold-task.test.mjs` 19、`act-bridge.test.mjs` 79、`feature-parity-guards.test.mjs` 8 全 exit 0。无头 Edge 真实沙箱 iframe + 真实鼠标：`.dsh-scratch/exercise-parity/prove-scaffold-ui.mjs` **17/17 PASS**（c17 真实索引：空按逻辑→请求 act 带 s-3→查看生成过程重发→已有步骤页点击重新生成带 regenerate:true→等待时旧步骤仍在且按钮变查看生成过程→再点不重复→切 tab 回来仍是等待态）；截图 `.dsh-scratch/exercise-parity/shots/{scaffold-existing,regenerate-waiting}-1600-dark.png`。全量 **242/242 test files exit 0**（第三次最终重跑；早先两次 `note-task.test.mjs` 遇临时目录 rename EPERM，单跑 382/382 通过）；`build:client` exit 0（client.js 3,226,062 B，SHA-256 `CC54A245DE35C0DA0E700E516ACA02FE831536B1FB692BA48AB34E4D74D3B741`）、`build:host-ui` exit 0、语法/`arch-snapshot`/`check-routes`/`client-build`/`client-modules`/`check-keys`/`check-deps`/`release-guard-test` 全 exit 0。
+- 风险/未覆盖：未重启当前承载本会话的 DSH（用户重启前仍是旧 Host/旧 client.js），真实 DSH 中的最终点击与模型生成需重启后手测；浏览器证明用 fake 父层记录消息 + fake 隐藏会话，不调用真实模型。任务表仍只在 Host 内存，重开/退出不丢，但重启 DSH 会丢在途任务（原有限制）；同一题并发点不同模式未做强制单飞（沿用现有 2.5s 页面节流，同目标同模式会重开不重复）。
+- CHANGELOG 草稿：修复习题页「请求按逻辑/同逻辑」点了不真正生成、查看过程没反应、切走就像被打断的问题；现在生成在后台继续，可从「查看生成过程」重新进入；已生成的拆解面板新增「重新生成」，旧产物页与章节生成的按节页都可用。
+
+## T-20261220-H16 · 思维导图专注/放大阅读真正生效，非 PDF 舞台隐藏右侧 PDF 工具条
+
+- 用户反馈与复现：真实 DSH c17 思维导图点「专注」只把按钮文字换成“退出专注”（并让顶栏换行）画面不变；点「放大阅读」无任何 DSH 内变化；思维导图 / HTML 舞台右边长期悬浮一条用不了的 PDF 标注工具条（折叠成小箭头，展开也没有作用于 PDF）。
+- 根因：① `.mm-app.is-focus` 只是 `position:fixed;inset:0;100vh`，iframe 内 app 本来就是 100vh，没有任何可见差异；② `data-mm-popout` 是 `target="_blank"` 链接，DSH 桌面主窗 `setWindowOpenHandler` 对 http(s) 走 `shell.openExternal` 并 `deny` 弹窗，外部浏览器没有 DSH 会话/用户看不到；③ `.md-rail-wrap`/`.md-rail-tab` 由 `ReaderView` 无条件渲染，只有 chat 舞台被 flux CSS 隐藏，HTML/addon/blank 舞台没有隐藏规则。
+- 修复：
+  - `packages/math-figure/src/mindmap/html-client.js`：新增 `readingFullscreenActive/syncReadingFullscreen/toggleReadingFullscreen`；`onCoreClick` 拦截 `[data-mm-popout]` 的 `preventDefault` 并调 `requestFullscreen`（再点或 Esc 退出），监听 `fullscreenchange/webkitfullscreenchange`，同步 `is-reading-fullscreen` 与顶栏文字“放大阅读/退出放大”。`target`/`href` 只作无 JS 回退。
+  - `html-style.js`：`.mm-app.is-focus .mm-topbar{display:none}`、`.mm-app.is-focus .mm-focus-exit{display:inline-flex}`（打印隐藏）；`html.js`：app 和 export 的 `.mm-app` 尾部新增 `.mm-focus-exit` 退出按钮（`data-mm-action="fullscreen"`，Esc/点击退出）。专注模式走可视的页内去顶栏模式，放大阅读走真实 Fullscreen API。
+  - `split.js`：`AddonTabStage` iframe 加 `allowFullScreen: true` 与 `allow="focus-without-user-activation *; fullscreen *"`。`reader.js` 的 `.md-reader` 加 `data-html-stage`；`src/client/app/theme.js` 用 `data-html-stage`/`data-addon-stage`/`data-blank-stage` 隐藏 `.md-rail-wrap` 与 `.md-rail-tab`。
+- 契约：无新路由/存储/locale/包字段；addon iframe 权限池增加 fullscreen（同源 trusted companion）；新增内部 data 属性/class 与点击行为。旧 `data-mm-popout` 锚点仍保留。
+- 验证：`test/mindmap-html.test.mjs` 181、`mindmap-reading-style.test.mjs` 27、`mindmap-f-actions.test.mjs` 60、`workspace-addon-tab.test.mjs` 108、`workspace-split.test.mjs` 361、`theme-scope.test.mjs` 17、`feature-parity-guards.test.mjs` 8 均 exit 0。真实 Chrome（`withPage`；聚焦页面后再真实指针点击）：`.dsh-scratch/mindmap-parity/prove-controls.mjs` **17/17 PASS**，覆盖 `focus-dark` 与 `rail-light`：专注 → 顶栏 `display:none`、stage 增高、显示可点的“退出专注”、Esc/按钮退出恢复；放大阅读 → `document.fullscreenElement===document.documentElement`、标签切“退出放大”、再点退出恢复。另用与宿主相同的 iframe sandbox + `allowfullscreen` + `allow="… fullscreen *"` 在本地同源 HTTP 页面实测内嵌全屏：`innerFull:true`、`topFull:true`、标签“退出放大”（`.dsh-scratch/mindmap-parity/prove-iframe-fullscreen.mjs`）。截图 `.dsh-scratch/mindmap-parity/focus-mode-focus-dark.png`、`focus-mode-rail-light.png`、`reading-fullscreen-focus-dark.png`。全量 242/242 exit 0；`build:client`/`build:host-ui`/语法/各守门全 0。
+- 风险/未覆盖：未重启当前 DSH，故需重启后才在真实桌面加载新 client.js 与 iframe `allowFullScreen`；真实 DSH WebView 对 Fullscreen API 的最终表现以用户重载后手测为准（同源 Chrome 的 iframe 规格测试已通过）。专注模式隐藏顶栏是刻意行为，退出按钮固定在右上、Esc 可退。`target=_blank` 无 JS 回退仍可能在外部浏览器打开但不影响启用 JS 的宿主。真实 DSH 中右侧工具条隐藏依赖 `data-html-stage`/`data-addon-stage` 与实际 `ReaderView` 属性，已由源码哨兵与构建验证，尚未重载实看。
+- CHANGELOG 草稿：思维导图「专注」现在会进入无顶栏专注视图并显示退出按钮（Esc 可退）；「放大阅读」现在会在当前窗口真正全屏放大，再点或 Esc 退出，不再被桌面弹窗策略吞掉；打开思维导图、HTML 习题或其他嵌入页面时，不再叠着一条无用的 PDF 右侧工具条。
+
+## T-20261220-H17 · 开发注意手册（常见 bug / 功能实现路径）与开工前必读
+
+- 用户要求：读以前修的 bug，整理两份长期手册——记录 bug 与解决手段；记录当前功能、应实现的效果、可复用的实现路径，以后开发优先看这两份。
+- 新增：`docs/COMMON-BUGS.md`（十条硬规则、13 类历史事故现场/根因/防回归检查、固定开发顺序、最低验证命令与已知边界）；`docs/FEATURE-PATHS.md`（全局结构、阅读器/iframe/标签、习题两条数据来源与动作矩阵、拆解任务完整链、新版思维导图入口/交互/全屏、常改入口速查、功能对齐模板）。`AGENTS.md` §1 与 `docs/roles/programmer.md` 增加“开工先读两手册”。新增 `test/feature-parity-guards.test.mjs`（8 checks）盯住非 PDF 舞台 rail、专注/放大阅读、canonical scaffold/regenerate 接线。
+- 验证：`node test/feature-parity-guards.test.mjs` → exit 0（8 checks）；文档/代码引用文件均存在；全量 242/242 exit 0。
+- 风险：手册需随每次新事故更新；本轮已把 H15/H16 的根因类型写进第 2 节，后续 programmer 若只读旧交接不读两手册仍可能重犯，因此 AGENTS 与角色卡已列为必读。
+- CHANGELOG 草稿：无用户界面变化；内部新增长期开发注意手册与功能路径手册，要求以后改界面前先做旧功能对齐，避免重搭、漏接线和旧 bug 回归。

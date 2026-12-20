@@ -56,6 +56,9 @@ export const QUIZ_INDEX_NAME = 'index.json'
  */
 export const CANONICAL_ANSWER_ORIGIN = 'canonical'
 
+/** Origin of a scaffold written by the canonical exercise-sheet action. */
+export const CANONICAL_SCAFFOLD_ORIGIN = 'canonical'
+
 /** The two origins the legacy reader produces; those are re-read every rebuild. */
 export const LEGACY_ANSWER_ORIGINS = Object.freeze(['solutions', 'md'])
 
@@ -295,7 +298,11 @@ function scaffoldEntryOf(value) {
         proof: textOf(step.proof),
       })
     }
-    if (steps.length > 0) out[mode] = { steps }
+    if (steps.length > 0) {
+      out[mode] = textOf(slot.origin) === CANONICAL_SCAFFOLD_ORIGIN
+        ? { steps, origin: CANONICAL_SCAFFOLD_ORIGIN, updatedAt: trimOf(slot.updatedAt) }
+        : { steps }
+    }
   }
   return Object.keys(out).length > 0 ? out : null
 }
@@ -318,9 +325,11 @@ function scaffoldEntryOf(value) {
  *   - `orphanAnswers`: canonical orphan answers from `previous` plus the
  *     current legacy answers whose address is not a current `exr`; an answer
  *     whose question returns moves back into `answers`.
- *   - `meta`/`scaffolds`: freshly derived from the legacy sidecars; a previous
- *     row is kept only as fallback when the legacy side has nothing for that
- *     address. (Old flows still write those sidecars; they must stay visible.)
+ *   - `meta`: freshly derived from the legacy sidecars; a previous row is kept
+ *     only as fallback when the legacy side has nothing for that address.
+ *   - `scaffolds`: each mode is merged separately. A canonical scaffold in
+ *     `previous` wins over the legacy sidecar for that mode; any other
+ *     previous mode only fills a gap the fresh legacy sidecars leave.
  *   - `statement` comes only from the source; the legacy Markdown is never used
  *     to replace it.
  *
@@ -479,12 +488,20 @@ export function buildChapterQuizIndex(input = {}) {
   }
   const scaffolds = {}
   for (const question of questions) {
-    let entry = legacyScaffolds.get(question.address)
-    if (entry === undefined && isRecord(previous?.scaffolds)) {
-      const prior = scaffoldEntryOf(previous.scaffolds[question.address])
-      if (prior !== null) entry = prior
+    const prior = isRecord(previous?.scaffolds)
+      ? scaffoldEntryOf(previous.scaffolds[question.address])
+      : null
+    const legacy = legacyScaffolds.get(question.address)
+    const entry = {}
+    if (legacy !== undefined) {
+      for (const [mode, slot] of Object.entries(legacy)) entry[mode] = slot
     }
-    if (entry !== undefined) scaffolds[question.address] = entry
+    if (prior !== null) {
+      for (const [mode, slot] of Object.entries(prior)) {
+        if (slot.origin === CANONICAL_SCAFFOLD_ORIGIN || entry[mode] === undefined) entry[mode] = slot
+      }
+    }
+    if (Object.keys(entry).length > 0) scaffolds[question.address] = entry
   }
 
   // Report what the legacy side carried but the current source cannot place.

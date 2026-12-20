@@ -23,7 +23,7 @@ import { catalogNameOf, mergeCatalog, normalizeCatalogItem, readCatalog } from '
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { exerciseProductsOf } from '../exercise-legacy.js'
 import { createExerciseQuizService } from '../exercise-quiz-service.js'
-import { CANONICAL_ANSWER_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
+import { CANONICAL_ANSWER_ORIGIN, CANONICAL_SCAFFOLD_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
 import { textbookExerciseLink } from '../exercise-textbook-link.js'
 import { createChapterExerciseService } from '../chapter-exercise-service.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
@@ -805,50 +805,74 @@ export function createNoteRoutes(context) {
   }
 
   /**
-   * Write one silent scaffold result into the product's `scaffold.json`,
-   * using the same one-entry-per-(headingIndex, mode) rule as
-   * `/artifact-scaffold`. The product is named by the page that asked (`name`,
-   * a `.md` in this chapter); the address is mapped through the same group the
-   * exercise routes use.
-   * @param {{ book: string, code: string, name: string, address: string }} target - the clicked page.
+   * Write one silent scaffold result. A legacy product keeps its
+   * `scaffold.json` sidecar; a canonical chapter-sheet target (`section` set)
+   * needs no Markdown product. Both also update the canonical chapter index,
+   * so a result written from either page survives the next index rebuild.
+   * @param {{ book: string, code: string, name: string, address: string, section?: string }} target - the clicked page.
    * @param {{ mode: string, steps: Array<object> }} scaffold - the parsed card.
-   * @returns {Promise<void>} resolves after the sidecar is atomically written.
+   * @returns {Promise<void>} resolves after the result is atomically stored.
    */
   async function writeScaffoldTaskResult(target, scaffold) {
-    const resolved = await exerciseTargetOf({ book: target.book, code: target.code, address: target.address, section: '' })
+    const section = typeof target.section === 'string' ? target.section.trim() : ''
+    const resolved = await exerciseTargetOf({ book: target.book, code: target.code, address: target.address, section })
     if (resolved.ok !== true) throw new Error(resolved.message)
     const library = resolved.library
     const group = resolved.group
-    const dir = chapterArtifactDir(library, target.book, target.code)
-    const mdPath = join(dir, target.name)
-    const info = await stat(mdPath).catch(() => null)
-    if (info === null || !info.isFile()) throw new Error('这份习题页的 Markdown 已经不在了')
-    if (!/\.(?:md|markdown)$/iu.test(target.name) || target.name.includes('/') || target.name.includes('\\')) throw new Error('习题页名称不合法')
+    if (section !== '' && group.sectionId !== section) throw new Error('这个地址不属于所请求的分节')
     const headingIndex = group.addresses.indexOf(target.address)
     if (headingIndex < 0) throw new Error('这个地址不在这份习题页的地址表里')
     if (!SCAFFOLD_MODES.includes(scaffold.mode) || !Array.isArray(scaffold.steps)
       || scaffold.steps.length === 0 || scaffold.steps.length > 6) throw new Error('拆解内容不合法')
-    const identity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
-    const scaffoldPath = join(dir, scaffoldNameOf(target.name))
-    const existing = await readFile(scaffoldPath, 'utf8').catch(() => null)
-    const kept = typeof existing === 'string'
-      ? parseScaffold(existing, { book: target.book, code: target.code, source: identity })
-      : []
-    const items = kept.filter(entry => !(entry.headingIndex === headingIndex && entry.mode === scaffold.mode))
-    items.push({ headingIndex, mode: scaffold.mode, steps: scaffold.steps.map(step => ({
+    const steps = scaffold.steps.map(step => ({
       title: step.title,
       statement: step.statement,
       proof: step.proof,
-    })) })
-    items.sort((left, right) => left.headingIndex - right.headingIndex
-      || SCAFFOLD_MODES.indexOf(left.mode) - SCAFFOLD_MODES.indexOf(right.mode))
-    await writeTextAtomic(scaffoldPath, `${JSON.stringify({
-      format: SCAFFOLD_FORMAT,
-      book: target.book,
-      code: target.code,
-      source: identity,
-      items,
-    }, null, 2)}\n`)
+    }))
+    if (section === '') {
+      // Legacy artifact target: keep its sidecar current for /artifact-html.
+      const dir = chapterArtifactDir(library, target.book, target.code)
+      const mdPath = join(dir, target.name)
+      const info = await stat(mdPath).catch(() => null)
+      if (info === null || !info.isFile()) throw new Error('这份习题页的 Markdown 已经不在了')
+      if (!/\.(?:md|markdown)$/iu.test(target.name) || target.name.includes('/') || target.name.includes('\\')) throw new Error('习题页名称不合法')
+      const identity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+      const scaffoldPath = join(dir, scaffoldNameOf(target.name))
+      const existing = await readFile(scaffoldPath, 'utf8').catch(() => null)
+      const kept = typeof existing === 'string'
+        ? parseScaffold(existing, { book: target.book, code: target.code, source: identity })
+        : []
+      const items = kept.filter(entry => !(entry.headingIndex === headingIndex && entry.mode === scaffold.mode))
+      items.push({ headingIndex, mode: scaffold.mode, steps })
+      items.sort((left, right) => left.headingIndex - right.headingIndex
+        || SCAFFOLD_MODES.indexOf(left.mode) - SCAFFOLD_MODES.indexOf(right.mode))
+      await writeTextAtomic(scaffoldPath, `${JSON.stringify({
+        format: SCAFFOLD_FORMAT,
+        book: target.book,
+        code: target.code,
+        source: identity,
+        items,
+      }, null, 2)}\n`)
+    }
+    // The canonical index is the shared store for both page kinds. A new run
+    // replaces this mode while keeping the other modes for the same question.
+    const quiz = await ensureChapterQuizFor(resolved.match)
+    if (quiz.index === null) throw new Error('章节习题索引不可用')
+    const now = new Date().toISOString()
+    const current = optionalRecord(quiz.index.scaffolds[target.address]) ?? {}
+    const scaffolds = {
+      ...quiz.index.scaffolds,
+      [target.address]: {
+        ...current,
+        [scaffold.mode]: { steps, origin: CANONICAL_SCAFFOLD_ORIGIN, updatedAt: now },
+      },
+    }
+    await writeChapterQuiz({
+      library,
+      book: resolved.match.book.id,
+      code: resolved.match.chapter.code,
+      index: { ...quiz.index, scaffolds, generatedAt: now },
+    })
   }
 
   /** @type {ReturnType<typeof createExerciseScaffoldService> | null} */
@@ -925,9 +949,11 @@ export function createNoteRoutes(context) {
             return
           }
           const name = typeof record.name === 'string' ? record.name : ''
+          const section = typeof record.section === 'string' ? record.section.trim() : ''
+          const canonical = section !== ''
           const mode = typeof record.mode === 'string' ? record.mode : ''
           const prompt = typeof record.prompt === 'string' ? record.prompt : ''
-          if (!/\.(?:md|markdown)$/iu.test(name) || name.includes('/') || name.includes('\\')) {
+          if (!canonical && (!/\.(?:md|markdown)$/iu.test(name) || name.includes('/') || name.includes('\\'))) {
             fail(response, 400, 'bad-name', '习题页名称不合法')
             return
           }
@@ -940,17 +966,23 @@ export function createNoteRoutes(context) {
               book: typeof record.book === 'string' ? record.book : '',
               code: typeof record.code === 'string' ? record.code.toLowerCase() : '',
               address: typeof record.address === 'string' ? record.address : '',
-              section: typeof record.section === 'string' ? record.section : '',
+              section,
             })
             if (target.ok !== true) {
               fail(response, target.status, target.code, target.message)
               return
             }
-            const dir = chapterArtifactDir(target.library, target.match.book.id, target.match.chapter.code)
-            const info = await stat(join(dir, name)).catch(() => null)
-            if (info === null || !info.isFile()) {
-              fail(response, 404, 'missing-page', '这份习题页的 Markdown 已经不在了')
+            if (section !== '' && target.group.sectionId !== section) {
+              fail(response, 404, 'unknown-exercise', '这个地址不属于所请求的分节')
               return
+            }
+            if (!canonical) {
+              const dir = chapterArtifactDir(target.library, target.match.book.id, target.match.chapter.code)
+              const info = await stat(join(dir, name)).catch(() => null)
+              if (info === null || !info.isFile()) {
+                fail(response, 404, 'missing-page', '这份习题页的 Markdown 已经不在了')
+                return
+              }
             }
             const book = target.match.book.id
             const code = target.match.chapter.code
@@ -961,7 +993,8 @@ export function createNoteRoutes(context) {
               address: String(record.address ?? ''),
               mode,
               prompt,
-              target: { book, code, name, address: typeof record.address === 'string' ? record.address : '' },
+              section,
+              target: { book, code, name, address: typeof record.address === 'string' ? record.address : '', section },
             })
             sendJson(response, 200, { ok: true, taskId: started.taskId })
           } catch (error) {

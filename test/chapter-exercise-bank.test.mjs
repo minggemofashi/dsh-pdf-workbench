@@ -62,7 +62,7 @@ const htmlAgain = await renderChapterExerciseHtml({ ...index, generatedAt: '2099
 const htmlDark = await renderChapterExerciseHtml(index, { ...options, theme: 'dark' })
 
 ok('renderer version is bumped for the final architecture and the title is 章节习题',
-  CHAPTER_BANK_RENDERER_VERSION === 7 && CHAPTER_EXERCISES_TITLE === '章节习题')
+  CHAPTER_BANK_RENDERER_VERSION === 8 && CHAPTER_EXERCISES_TITLE === '章节习题')
 ok('the chapter page renders only the approved overview: 7 galaxy links across two pages (5 + 2), no retired inner views',
   (html.match(/class="cx-galaxy"/gu) ?? []).length === 7
   && (html.match(/data-cx-page="[01]"/gu) ?? []).length === 2
@@ -162,6 +162,19 @@ ok('old-bank metadata/scaffolds come from the canonical index (title, stars, tag
   bankData !== null && bankData.questions[0].title === '傅里叶系数' && bankData.questions[0].stars === '★★★★☆'
   && bankData.questions[0].tags.includes('#Fourier') && bankData.questions[0].summary === 'META_SUMMARY_FIRST'
   && bankData.questions[0].same === true && bankData.questions[1].solved === true)
+ok('an existing same/steps scaffold exposes its own 重新生成 control while missing modes keep the request button',
+  section.includes('data-bank-regenerate-scaffold="same"')
+  && section.includes('aria-label="重新生成同逻辑拆解"')
+  && section.includes('data-bank-idle-label="重新生成"')
+  && !section.includes('data-bank-regenerate-scaffold="steps"')
+  && section.includes('data-bank-request-scaffold="steps"'))
+ok('the bank script reopens the running task, distinguishes regenerate, and names the canonical section in scaffold acts',
+  section.includes("if (hasExisting && regenerate !== true) return;")
+  && section.includes("postAct('scaffold-' + tab, question, question.actText || question.title || '', hasExisting);")
+  && section.includes("if (data.canonicalSolve === true && action.indexOf('scaffold') === 0) {")
+  && section.includes("if (regenerate === true) payload.regenerate = true;")
+  && section.includes("regenButton.textContent = taskWaiting ? '查看生成过程'")
+  && section.includes("var regenerate = target.closest('[data-bank-regenerate-scaffold]');"))
 ok('generated old-bank section pages carry canonical solve scope so 生成解答 still reaches the unified collection',
   bankData?.canonicalSolve === true
   && bankData?.canonicalExercises === 'q-1-1,q-1-2,q-1-3,q-1-4,q-1-5'

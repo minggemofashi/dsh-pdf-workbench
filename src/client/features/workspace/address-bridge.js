@@ -256,6 +256,9 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
      */
     const BRIDGE_ACT_LINK_PATTERN = /^[^\\/:*?"<>|]{1,160}$/
 
+    /** The canonical section id a generated exercise page names for a scaffold write. */
+    const BRIDGE_ACT_SECTION_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
+
     /**
      * The page list an act may name: comma-separated 1-based page numbers, the
      * same shape the renderer emits for a page action. `re-ocr` is the one pane
@@ -494,6 +497,15 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
     }
 
     /**
+     * The canonical section a scaffold act belongs to, or '' when absent or malformed.
+     * @param {*} value - the message's `section`.
+     * @returns {string} the section id to carry, or ''.
+     */
+    function bridgeActSection(value) {
+      return typeof value === 'string' && BRIDGE_ACT_SECTION_PATTERN.test(value) ? value : ''
+    }
+
+    /**
      * One act's page list, or '' when the field is absent or malformed.
      * @param {*} value - the message's `pages`.
      * @returns {string} the list to carry, or ''.
@@ -694,7 +706,7 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, group?: string, figure?: string, source?: string, label?: string, prompt?: string, ref?: { bookId: string, code: string, address: string } | null } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string, katex?: string, exercises?: string, group?: string, figure?: string, source?: string, label?: string, prompt?: string, ref?: { bookId: string, code: string, address: string } | null, section?: string, regenerate?: boolean } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -753,6 +765,12 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
       // This is the picker's own `group` string; a malformed value is dropped
       // and every act without it keeps exactly the old key list.
       const group = bridgeActExercises(data.group)
+      // Only scaffold acts on a generated chapter sheet carry the canonical
+      // section and the explicit "start a new run" flag; old acts keep their
+      // exact key shape.
+      const scaffoldAct = action.indexOf('scaffold') === 0
+      const section = scaffoldAct ? bridgeActSection(data.section) : ''
+      const regenerate = scaffoldAct && data.regenerate === true
       // 2026-12-15: the illustration a figure card opens. The field is optional
       // and validated by itself; a bad id never refuses the act.
       const figure = bridgeActFigure(data.figure)
@@ -778,6 +796,8 @@ import { isTextbookExerciseLink, TEXTBOOK_EXERCISES_TAB } from '../../shared/tex
         // Only the new textbook question page names the whole section; older
         // acts keep exactly the key list they always had.
         ...(group === '' ? {} : { group }),
+        ...(section === '' ? {} : { section }),
+        ...(regenerate ? { regenerate: true } : {}),
         // Only a 重载 press may carry the page's KaTeX report; every other act
         // keeps exactly its old key list.
         ...(katex === '' ? {} : { katex }),

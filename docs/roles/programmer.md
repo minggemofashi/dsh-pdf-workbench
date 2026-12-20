@@ -6,6 +6,7 @@
 - **上游**：需求块（来自 requirements 或用户当前指令）、`docs/todo.md`、`AGENTS.md`
 - **下游**：用户手测 → `ci`（仅用户明确发布时）
 - **输出**：代码改动 + 根因说明 + 改动清单 + 验证证据 + **`docs/changes/next.md` 改动记录（给 ci 审阅、用于写更新说明）**
+- **开工先读**：`docs/COMMON-BUGS.md`（常见 bug 与防回归）+ `docs/FEATURE-PATHS.md`（功能实现路径与复用）；改任何已有界面前先列旧功能对齐表。
 
 ## 定位
 

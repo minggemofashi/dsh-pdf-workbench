@@ -72,8 +72,12 @@ const HTML_META_FORMAT = 1
  * 25 (2026-12-18) adds the textbook exercise page's 「导出 PDF」 control to the
  * existing print button group. A page rendered by 24 keeps the old toolbar and
  * is rendered again on its next open; old files are never edited in place.
+ * 27 (2026-12-20) gives every generated exercise bank page the regenerate
+ * control and canonical scaffold-write target for 同逻辑 / 按逻辑 / 自动.
+ * A page rendered by 26 keeps the old request-only panels and is rendered again
+ * on its next open.
  */
-const HTML_RENDERER_VERSION = 26
+const HTML_RENDERER_VERSION = 27
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

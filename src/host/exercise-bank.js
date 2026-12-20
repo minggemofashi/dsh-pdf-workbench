@@ -640,8 +640,11 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
       } else {
         panelBody = `<div class="bank-empty"><p class="bank-empty-title" data-bank-wait-title data-bank-idle-title="${escapeAttr(idleTitle)}">${escapeHtml(idleTitle)}</p><p>${escapeHtml(idleDescription)}</p><p class="bank-empty-note" data-bank-wait-note data-bank-idle-note=""></p><button type="button" class="bank-btn" data-bank-request-scaffold="${mode}" data-bank-idle-label="${escapeAttr(requestLabel)}">${escapeHtml(requestLabel)}</button></div>`
       }
+      const regenButton = entry === null
+        ? ''
+        : `<button type="button" class="bank-btn bank-panel-regen" data-bank-regenerate-scaffold="${mode}" data-bank-idle-label="重新生成" aria-label="重新生成${label}">重新生成</button>`
       scaffoldPanels.push(`<section class="bank-panel bank-panel-scaffold" id="bank-panel-${question.index}-${mode}" role="tabpanel" aria-labelledby="bank-tab-${question.index}-${mode}" data-bank-panel="${mode}" data-bank-existing="${entry !== null}" data-bank-sig="${sig}" hidden>`
-        + `<div class="bank-panel-head"><h3>${label}</h3><span>${english}</span></div>${panelBody}</section>`)
+        + `<div class="bank-panel-head"><h3>${label}</h3><span>${english}</span>${regenButton}</div>${panelBody}</section>`)
     }
     questionsHtml.push(`<article class="bank-question" id="addr-${escapeAttr(question.address)}" data-pdfdesk-address="${escapeAttr(question.address)}" data-bank-question="${question.index}" data-bank-address="${escapeAttr(question.address)}" data-solved="${question.solved}" hidden tabindex="-1" aria-labelledby="bank-qtitle-${question.index}">`
       + '<header class="bank-qhead">'

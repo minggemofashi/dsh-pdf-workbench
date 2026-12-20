@@ -2349,3 +2349,22 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 状态：**待用户验收**；仅本地改动，未升版、未 push、未发布。需重启/重载 DSH 后手测（当前桌面主进程承载本会话，未安全重启）。
 - 根因与修法：按节星图由 `renderChapterSectionHtml` 交给 `renderExerciseBankHtml` 生成，theme 传入但旧 bank 渲染器未写到 `<html>`；真实 c17 的 `chapter.html` 已带 dark，`sections/section-03.html` 仍是 `<html lang="zh">`。现在 `renderExerciseBankHtml` 接受 theme 并补 `data-theme`；`CHAPTER_BANK_RENDERER_VERSION` 6→7 让缓存自动重建；未传 theme 的 artifact-html 旧路径保持原样。无新 token/路由/schema/依赖。
 - 验证：`chapter-exercise-bank` 29 checks、`chapter-exercise-route` 36 checks、`exercise-bank` 59、`artifact-html` 123 全 exit0；全量 **241/241 test files exit 0**；host/routes/index/client syntax、`arch-snapshot`、`check-routes`、`client-build`16、`client-modules`9、`check-keys`/`check-deps`/`release-guard-test` 全 exit0。真实 c17 索引无头 Edge：`exercise-dark/prove-section-theme.mjs` **28/28 PASS**，1280/1600/1920 × 明/暗真实点击进入「习题三」并校验计算色/无横溢，暗色继续进入单题页仍为暗色；6 张主截图 + 1 张单题深色截图在 `.dsh-scratch/exercise-dark/shots/`。详见 `docs/changes/next.md` T-20261220-H14。
+
+## T-20261220-H15 · 章节习题拆解功能对齐：查看过程、重新生成、canonical 写回、离页继续（待用户验收）
+
+- 状态：**待用户验收**；仅本地改动，未升版、未 push、未发布。需重启/重载 DSH 后手测（当前桌面主进程承载本会话，未安全重启）。
+- 根因与修法：canonical 按节页 `pageStem:''`，旧脚本只发 link=''；`startScaffoldTask` 拒绝并提示无文件名但页面已进 waiting。现在 scaffold act 对 canonical 带 `section`、对已生成重跑带 `regenerate:true`；`reader.startScaffoldTask` 接受 section 目标并区分重开/重生成；`/pdfdesk/exercise-scaffold-task` 的 canonical start 无需 Markdown，`writeScaffoldTaskResult` 写 canonical `index.scaffolds`（origin canonical）并保留 legacy `.scaffold.json` 写回；`exercise-quiz` 合并 canonical 优先；已有面板新增「重新生成」并保留等待态。
+- 版本：`CHAPTER_BANK_RENDERER_VERSION` 7→8，`HTML_RENDERER_VERSION` 26→27。
+- 验证：`chapter-exercise-bank`31、`chapter-exercise-route`43、`exercise-bank`59、`exercise-quiz`101、`exercise-scaffold-task`19、`act-bridge`79、`feature-parity-guards`8 全 exit0；无头 Edge 真实沙箱 iframe + 真实鼠标 `exercise-parity/prove-scaffold-ui.mjs` **17/17 PASS**（请求/查看过程/重新生成/切 tab 保持）。全量 **242/242 test files exit 0**（第三次最终重跑；先前两次 note-task 临时 EPERM 单跑通过）；`build:client`/`build:host-ui`/语法/守门全 exit0；client.js SHA-256 `CC54A245…D74D3B741`。
+- 风险：未调用真实模型、未重启 DSH 真机点测；Host 任务表仍在内存，重启 DSH 会丢在途任务；同题不同模式并发未强制单飞。详见 `docs/changes/next.md` T-20261220-H15。
+
+## T-20261220-H16 · 思维导图专注/放大阅读生效；非 PDF 舞台隐藏 PDF 右侧工具条（待用户验收）
+
+- 状态：**待用户验收**；仅本地改动，未升版、未 push、未发布，需重启/重载 DSH 后手测。
+- 修法：`专注`（`toggleFocus`/`.is-focus`）隐藏 `.mm-topbar` 并显示 `.mm-focus-exit` 浮动退出钮（Esc 可退）；`放大阅读` 点击改为 `preventDefault` + `toggleReadingFullscreen()` → 根元素 `requestFullscreen()`，`fullscreenchange` 同步标签（放大阅读/退出放大）；`AddonTabStage` iframe 加 `allowFullScreen` 与 `allow="… fullscreen *"`；`ReaderView` 写 `data-html-stage`，`theme.js` 对 html/addon/blank 舞台隐藏 `.md-rail-wrap`、`.md-rail-tab`。
+- 验证：`mindmap-html`181、`mindmap-reading-style`27、`mindmap-f-actions`60、`workspace-addon-tab`108、`workspace-split`361、`theme-scope`17、`feature-parity-guards`8 全 exit0；真实 Chrome `mindmap-parity/prove-controls.mjs` **17/17 PASS**（focus-dark/rail-light：真实指针专注→顶栏隐藏/stage 增高/退出钮/Esc；放大→真实 Fullscreen 进入/标签翻转/再点退出）；同源 HTTP iframe（与宿主相同 sandbox+allowfullscreen）内嵌全屏实测通过；全量 242/242 exit 0；构建全通过，client.js 3,226,062 B SHA `CC54A245…D74D3B741`。截图 `.dsh-scratch/mindmap-parity/focus-mode-{focus-dark,rail-light}.png` 等。
+- 风险：真实 DSH WebView 的 Fullscreen 最终表现与右栏隐藏需用户重载后确认；无 JS 时 `target=_blank` 回退仍在。详见 `docs/changes/next.md` T-20261220-H16。
+
+## T-20261220-H17 · 开发注意手册与功能实现路径手册（并入本轮）
+
+- 状态：**已落盘**。新增 `docs/COMMON-BUGS.md`、`docs/FEATURE-PATHS.md`；`AGENTS.md` §1 与 `docs/roles/programmer.md` 列为开工先读；新增 `test/feature-parity-guards.test.mjs`（8 checks）。详见 `docs/changes/next.md` T-20261220-H17。

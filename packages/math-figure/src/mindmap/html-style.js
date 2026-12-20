@@ -226,6 +226,7 @@ svg{display:block}
   border-radius:0;
   box-shadow:var(--mm-shadow-lg);
 }
+.mm-app.is-focus .mm-topbar{display:none}
 
 /* ===== topbar ======================================================== */
 .mm-topbar{
@@ -336,6 +337,11 @@ button.mm-crumb:hover{background:var(--mm-surface);color:var(--mm-text);border-c
 .mm-btn--primary:hover:not(:disabled){background:var(--mm-accent-strong);border-color:var(--mm-accent-strong)}
 .mm-btn--danger{color:var(--mm-danger);border-color:var(--mm-danger-border);background:var(--mm-danger-soft)}
 .mm-btn--danger:hover:not(:disabled){background:var(--mm-danger);border-color:var(--mm-danger);color:#fff}
+.mm-focus-exit{
+  display:none;position:absolute;top:12px;right:12px;z-index:80;
+  background:var(--mm-surface);box-shadow:var(--mm-shadow);
+}
+.mm-app.is-focus .mm-focus-exit{display:inline-flex}
 .mm-icon-btn{
   display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:none;
   padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--mm-text-muted);
@@ -719,7 +725,7 @@ button.mm-crumb:hover{background:var(--mm-surface);color:var(--mm-text);border-c
   .mm-spinner{animation:none;border-right-color:currentColor;opacity:.7}
 }
 @media print{
-  .mm-topbar,.mm-zoombar,.mm-minimap,.mm-side,.mm-layer-rail,.mm-toast,.mm-foot{display:none !important}
+  .mm-topbar,.mm-zoombar,.mm-minimap,.mm-side,.mm-layer-rail,.mm-toast,.mm-foot,.mm-focus-exit{display:none !important}
   html,body,.mm-app{height:auto;overflow:visible;background:#fff}
   .mm-stage{overflow:visible;background:#fff}
   .mm-canvas-root,.mm-canvas,.mm-world{position:static;inset:auto;overflow:visible;transform:none !important}
