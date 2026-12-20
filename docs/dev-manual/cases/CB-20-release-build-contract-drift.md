@@ -21,7 +21,7 @@
 
 - **改完运行**：Host/路由跑 `node --check` + `scripts/arch-snapshot.mjs` + `scripts/check-routes.mjs` + 相关 routes/tests；client 跑 `npm.cmd run build:client` + `test/client-build.test.mjs` + `client-modules` + `panes-render`/`hook-bindings`；改 client/vendor UI 跑 `build:host-ui`，失败停止不绕过。真实 DSH 重载前不改运行中的旧进程、不手改缓存掩盖。
 - **升级依赖/DSH 后**：同步 `cordis.patch.yml` preset 副本，检查工具注册 API/Agent include/授权与实际模型可见性（v2.1 已踩过），检查新 API 返回形状/lossless JSON/CSP/iframe权限；用新版本真实 DSH 冒烟（无头解析不能替代），再发版。当前 `engines.dsh >=0.3.0-rc.3` 只是最低线，升级要读 changelog/assistant notes。
-- **版本/缓存**：`HTML_RENDERER_VERSION`（当前 27）、`CHAPTER_BANK_RENDERER_VERSION`（当前 8）、`QUIZ_INDEX_VERSION`、store schema 版本、`TRANSLATION_PROMPT_VERSION`/`TRANSLATED_RENDER_REVISION` 各管一层，不混。旧 Host 重载前不打开/不手删生成缓存；升级后确认新 build 写新 meta。
+- **版本/缓存**：`HTML_RENDERER_VERSION`（当前 28）、`CHAPTER_BANK_RENDERER_VERSION`（当前 9）、`QUIZ_INDEX_VERSION`、store schema 版本、`TRANSLATION_PROMPT_VERSION`/`TRANSLATED_RENDER_REVISION` 各管一层，不混。旧 Host 重载前不打开/不手删生成缓存；升级后确认新 build 写新 meta。
 - **发布**（仅 ci/用户明确授权）：按 `docs/ci.md`/`RELEASE.md`/`PREFLIGHT.md` 逐项给命令退出码、版本、sha256、asset URL；市场/Release/npm 用同一构建验证；不改版本号冒充发布；失败不写“已发布”。不把旧 `docs/features.md`（v2.0.0 基线）或 `docs/TESTING.md`（4 页签）当现行手册，以源码/最新 T/README 为准并在交付中指出陈旧。
 - **测试真实验证**：改 UI 不要用 `includes` 当点击成功；关键接线用区域切片/真实渲染断言；像 H16 的 wrong-iframe 必须加“正确定位”测试；假 DOM/fixture 要说明未验宿主。每次发现假绿，把假绿案例写进 CB-06/本卡并升级测试。
 

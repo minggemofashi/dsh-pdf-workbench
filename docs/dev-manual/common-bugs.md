@@ -17,7 +17,7 @@
 9. **异步“暂缺”不是“已删除”。** `[]`/null/loading 不等于不存在；UI 与后台读到的数据类型/返回形状要对；书/章/题/页身份不能拿文件名/本地页码凑；旧数据只读兼容、不静默覆盖。
 10. **写进手册才算记住。** 新 bug → 本页一行 + 一张事故卡 + 一个回归测试；新功能 → 一张功能卡；改完在手册里留“真实测了什么/没测什么”。
 
-## 常见 bug 速查（CB-01…CB-21）
+## 常见 bug 速查（CB-01…CB-22）
 
 | 编号 | 用户会看到的症状 | 真正原因（一句话） | 以后必须怎么防 | 详情 |
 | --- | --- | --- | --- | --- |
@@ -42,6 +42,7 @@
 | CB-19 | 打开图库就自动生成/卡永久 generating；插错卡/删图后笔记还在；JSON 裸公式失败；H16 全屏权限加错 iframe | 打开≠生成；target/usedIn 不一致；payload 无校验修复；分不清两套 addon iframe，测试只搜整文件 | 打开只浏览；同一 target/实时 usedIn；JSON 修复+校验；权限按组件区域断言+渲染测试+正确属性夹具，再真机 | [详情](cases/CB-19-math-figure-data-and-jobs.md) |
 | CB-20 | 重启后 HTML 倒回旧版本；新版 DSH 工具消失；发布资产不一致；旧文档/测试数过期 | 多份版本/缓存/构建真相；DSH 外部契约会漂；发布手工步骤多；假绿/抄旧基线 | 分层验证+重启；升级重同步 preset/真实宿主冒烟；版本/资产回读；文档注基线（当前 2.1.1+H19/H20 未发布） | [详情](cases/CB-20-release-build-contract-drift.md) |
 | CB-21 | 新版聚焦图谱/轨道图里左侧概念目录没法收起，滚轮上下/Shift 左右/Ctrl 局部放大都没有反应 | studio 接管画布只做了整板 fit，核心滚轮/缩放/键盘都被 `studio.active()` 提前跳过；目录只有固定三栏没有折叠状态；旧测试只验 legacy 路径 | 新渲染层必须接平移缩放状态与真实事件；按指针锚缩放；目录折叠给按钮/aria/重排；真滚轮+真键盘测试覆盖 studio active | [详情](cases/CB-21-mindmap-studio-canvas-controls.md) |
+| CB-22 | canonical「章节习题」按节页点「导出 PDF」提示导出失败 | 保留 tab 名 `__textbook-exercises__` 被当产物文件名；Host 只认 `.md/.markdown/.html`，400 `bad-name` | 导出消息/请求带 canonical 节身份；Host 读 `index.json` 生成静态打印页；两套 renderer 同步升版 | [详情](cases/CB-22-canonical-exercise-export-name.md) |
 
 ## 每次改动的固定动作
 

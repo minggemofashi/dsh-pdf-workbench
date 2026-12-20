@@ -17,8 +17,8 @@
 ## 规则
 
 1. **生成 HTML/CSS/JS 改变 → 找到它自己的 renderer version 并 +1**
-   - 章节总览/按节生成物：`src/host/chapter-exercise-home.js` 的 `CHAPTER_BANK_RENDERER_VERSION`（H14 6→7，H15 7→8）。
-   - 普通产物/旧题库页：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION`（H15 26→27）。
+   - 章节总览/按节生成物：`src/host/chapter-exercise-home.js` 的 `CHAPTER_BANK_RENDERER_VERSION`（H14 6→7，H15 7→8，H24 8→9）。
+   - 普通产物/旧题库页：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION`（H15 26→27，H24 27→28）。
    - 同时更新 pin 版本的相关测试（`chapter-exercise-bank`、`artifact-html`、`chrome-autohide`）和 `exercise-bank`/`chapter-exercise-route`。
 2. **数据变了靠 hash，不靠手删缓存**：canonical index 的 `chapterQuizHash` 覆盖 questions/answers/meta/scaffolds/theme 等；`chapter-exercise-service.js` 按 `indexHash + theme + renderer + titles` 重建 `chapter.html` 与 `sections/`。旧产物缓存用源/元数据 sidecar stat + renderer。
 3. **不手改真实库内的生成缓存**来“修”展示；版本升后，下一次 GET 自动重建。
@@ -32,7 +32,7 @@
 - `test/artifact-html.test.mjs`、`chrome-autohide.test.mjs` 断言 `HTML_RENDERER_VERSION` 当前值；`chapter-exercise-bank.test.mjs` 断言 `CHAPTER_BANK_RENDERER_VERSION` 当前值。
 - 流程：凡是“改完看不到”先查三个版本/构建/重启，再怀疑逻辑。不要先删库缓存。
 
-## 当前基线（2026-12-20 H15/H16/H18 后）
+## 当前基线（2026-12-20 H24 后）
 
-- `CHAPTER_BANK_RENDERER_VERSION = 8`；`HTML_RENDERER_VERSION = 27`。
-- `client.js` 3,226,062 B，SHA-256 `CC54A245DE35C0DA0E700E516ACA02FE831536B1FB692BA48AB34E4D74D3B741`（H15/H16 构建；后续改动以 `docs/changes/next.md` 最新为准）。
+- `CHAPTER_BANK_RENDERER_VERSION = 9`；`HTML_RENDERER_VERSION = 28`。
+- `client.js` 3,228,273 B，SHA-256 `08A6ED871A8DDCDB6E0FADD9B3A6F4E373B369AAD3E9FDC2C06560D1F8940058`（H24 构建；后续改动以 `docs/changes/next.md` 最新为准）。

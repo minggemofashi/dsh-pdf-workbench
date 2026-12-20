@@ -1,13 +1,13 @@
 # 功能卡 · HTML 产物、笔记页、题框、打印与导出
 
-- **状态**：2026-12-20；`HTML_RENDERER_VERSION=27`（H15 后）；相关事故 [CB-04](../cases/CB-04-dark-theme-missing.md) / [CB-07](../cases/CB-07-cache-versions-and-reload.md) / [CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-19](../cases/CB-19-math-figure-data-and-jobs.md)
+- **状态**：2026-12-20；`HTML_RENDERER_VERSION=28`（H24 后）；相关事故 [CB-04](../cases/CB-04-dark-theme-missing.md) / [CB-07](../cases/CB-07-cache-versions-and-reload.md) / [CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-19](../cases/CB-19-math-figure-data-and-jobs.md) / [CB-22](../cases/CB-22-canonical-exercise-export-name.md)
 - **先看入口**：[功能实现路径](../feature-paths.md) · [笔记](notes.md) · [章节习题](exercises.md)
 
 ## 1. 普通 HTML 产物（`.md` 产物 → 自包含 HTML）
 
 - 章节「过往产物」按同 stem 合成一个产品（md/html/pdf 同一行，主点击优先真实 `.html`；没有真实 html 时懒合成 `<stem>.html` 描述符；排序 HTML > Markdown 源 > PDF > 其它）。用户自己手写的 html 没有 `.html.meta.json`，**永远不覆盖**；md 删除但孤立 HTML 仍在时继续原样提供。
 - `/pdfdesk/artifact-html` 返回完整自包含字节文档（不是 `/artifact` 的 512KB JSON 文本预览）：内联 CSS、实际用到的 KaTeX 字体/图片，CSP 禁网；markdown-it `html:false`，外链降为文字，只保留本文档 `#id` 自跳。含 md、既有 html、渲染结果任一 >16MiB 都拒绝，避免内存/写盘爆炸。
-- 缓存证明 `<stem>.html.meta.json` 与源/旧 html stat、renderer version 等有关；损坏/过旧 cache 下次打开重写；首次访问懒生成用临时+rename 原子写。源码/缓存改动必须 bump `HTML_RENDERER_VERSION`（`src/host/routes/artifacts.js`，当前 27）；相关测试 pin 版本（`artifact-html` 123、`chrome-autohide` 94 等）。
+- 缓存证明 `<stem>.html.meta.json` 与源/旧 html stat、renderer version 等有关；损坏/过旧 cache 下次打开重写；首次访问懒生成用临时+rename 原子写。源码/缓存改动必须 bump `HTML_RENDERER_VERSION`（`src/host/routes/artifacts.js`，当前 28）；相关测试 pin 版本（`artifact-html` 128、`chrome-autohide` 94 等）。
 - 普通文档的打印走浏览器 `window.print()`；旧题框/答案折叠在 `beforeprint` 自动展开、`afterprint` 恢复；普通 Markdown 不能走习题导出 PDF 路由（422 `not-exercises`）。产物菜单「转 PDF」/打印版 PDF 需环境与排版引擎（见 [设置](settings-environment.md)）。
 
 ## 2. 笔记 HTML（保存页，非普通产物）
@@ -33,18 +33,18 @@
 | --- | --- | --- |
 | 普通 HTML/笔记浏览器打印 | 页面 `window.print` + `beforeprint` | 屏幕自包含 HTML 零依赖，可离线 Ctrl+P；打印 CSS 管展开/隐藏；不走排版引擎 |
 | 习题「打印全部/本页」 | 题库脚本 `window.print` + `@media print` | 白底黑字，控制条隐藏；星图首页不打印；题干/题面文字点击不触发打印（历史坑） |
-| 习题/通用问题「导出 PDF」 | Host `/pdfdesk/artifact-print` 或 general 打印走本机 Chromium/Edge（可选 `PDFDESK_CHROMIUM_PATH`） | 带文本层、可搜可复制；通用问题导出整份（不含星图首页）；无浏览器给可读提示 |
+| 习题/通用问题「导出 PDF」 | 习题旧 `.md` 与 canonical 按节页走 Host `/pdfdesk/artifact-pdf`（canonical 请求带 `section`，读 `index.json` 静态打印页）；通用问题走 general 导出；最终都由本机 Chromium/Edge（可选 `PDFDESK_CHROMIUM_PATH`） | 带文本层、可搜可复制；通用问题导出整份（不含星图首页）；无浏览器给可读提示 |
 | 产物菜单「转 PDF」/打印版 PDF | 排版引擎（Typst/TeX） | 覆盖翻译/打印仍是原书，不是译文；需环境，和 HTML 屏幕版分离 |
 | `_translated.pdf` / `_overlay.pdf` | 翻译 Job 从逐页缓存重渲 | 不重复付费；渲染版本 revision 变更才重排，见 [翻译与 OCR](translation-ocr.md) |
 
 ## 5. 历史坑与防回归
 
 - 主题：生成 HTML 的根 `<html>` 漏 `data-theme`，外层深色但文档白（[CB-04](../cases/CB-04-dark-theme-missing.md)）；`renderExerciseBankHtml`/`renderChapterExerciseHtml` 根属性；普通 HTML 用 `stampHtmlTheme`/withDocumentTheme。暗色规则只写 `html[data-theme]` 不命中就是根属性断。
-- 缓存：改渲染器/脚本不 bump renderer version，用户仍见旧按钮/旧主题（[CB-07](../cases/CB-07-cache-versions-and-reload.md)）；旧 Host 进程把新 HTML/meta 写回 v20 是历史事故（[CB-20](../cases/CB-20-release-build-contract-drift.md)）。旧产物/生成 HTML 的 `HTML_RENDERER_VERSION`、章节 `CHAPTER_BANK_RENDERER_VERSION=8`、`note-html` 无磁盘缓存——三套要分清。
+- 缓存：改渲染器/脚本不 bump renderer version，用户仍见旧按钮/旧主题（[CB-07](../cases/CB-07-cache-versions-and-reload.md)）；旧 Host 进程把新 HTML/meta 写回 v20 是历史事故（[CB-20](../cases/CB-20-release-build-contract-drift.md)）。旧产物/生成 HTML 的 `HTML_RENDERER_VERSION=28`、章节 `CHAPTER_BANK_RENDERER_VERSION=9`、`note-html` 无磁盘缓存——三套要分清。
 - 打印：题干/文字点击被误绑 print；星图首页被打印；打印未展开折叠/答案/隐藏节；控制按钮出现在打印件；测试应查 `@media print` 规则+真实打印样式（`artifact-html.test`、`exercise-bank.test`、`chapter-exercise-bank.test`）。
 - `html:false`/CSP/用户手写 HTML 不可覆盖：安全边界；不为了“更丰富渲染”开 raw HTML/网络资源。
 - 旧题框/习题卡/迁移：可信字段缺失诚实占位（不编造星级/摘要）；旧题目信息只在可信迁移（[CB-09](../cases/CB-09-requirement-drift-and-data-migration.md)）；`docs/features.md` 的 HTML 行停在 v2.0.0，缓存版本 20 是旧值，不要读成当前。
 
 ## 6. 验证入口
 
-`artifact-html.test.mjs` 123、`html-render.test.mjs`、`note-html.test.mjs`、`note-reader.test.mjs`、`note-projection.test.mjs`、`note-cards.test.mjs`、`artifact-print.test.mjs`/`exercise-page.test.mjs` 等（按实际文件名 grep）；真实 Chrome 打印/无头导出只在仓库外或手测。任何模板/CSS/内联脚本改动都要 `build:client`（若有 client）与 renderer 版本检查；只跑字符串测试不能证明页面可点/打印好看（[CB-06](../cases/CB-06-static-tests-vs-real-host.md)）。
+`artifact-html.test.mjs` 128、`html-render.test.mjs`、`note-html.test.mjs`、`note-reader.test.mjs`、`note-projection.test.mjs`、`note-cards.test.mjs`、`exercise-page.test.mjs` 等（按实际文件名 grep）；真实 Chrome 打印/无头导出只在仓库外或手测。任何模板/CSS/内联脚本改动都要 `build:client`（若有 client）与 renderer 版本检查；只跑字符串测试不能证明页面可点/打印好看（[CB-06](../cases/CB-06-static-tests-vs-real-host.md)）。

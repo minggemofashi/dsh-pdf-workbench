@@ -467,6 +467,11 @@ ok('the export button posts to its parent and restores its label from the result
   && BANK_SCRIPT.includes('pdfdesk:artifact-export-pdf-result') && BANK_SCRIPT.includes('function finishExport(message)')
   && BANK_SCRIPT.includes("button.textContent = '正在生成 PDF…'") && BANK_SCRIPT.includes("button.disabled = true")
   && BANK_SCRIPT.includes("button.disabled = false") && BANK_SCRIPT.includes('导出失败，重试'))
+ok('a canonical export request adds its section id; a legacy page sends only the message type',
+  BANK_SCRIPT.includes("var message = { type: 'pdfdesk:artifact-export-pdf' };")
+  && BANK_SCRIPT.includes("var canonicalSection = data.canonicalSolve === true ? String(data.canonicalSectionId || '') : '';")
+  && BANK_SCRIPT.includes("if (canonicalSection !== '') message.section = canonicalSection;")
+  && BANK_SCRIPT.includes("host.postMessage(message, '*');"))
 const printOnly = await renderExerciseBankHtml(MARKDOWN, { ...OPTIONS, print: 'all', inlineFonts: false })
 ok('the export page is static and prints every question with its complete answer, without the reader script',
   printOnly.includes('data-print="all"') && printOnly.includes('data-print-tab="all"')

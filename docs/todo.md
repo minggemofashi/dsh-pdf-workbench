@@ -2407,3 +2407,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 状态：**已落盘**；纯文档/规则 + 单测，不改业务代码，不升版/不 push。
 - 内容：`AGENTS.md` §1/§6、`docs/roles/programmer.md`（改动前必须确认/禁止/工作流）、`docs/dev-manual/README.md` 维护硬规则第 5 条（四要素报告模板 + 等用户裁决）、`common-bugs.md`/`feature-paths.md`/`feature-parity-checklist.md` 同步；`test/dev-manual.test.mjs` 新增规则守门。
 - 验证：`node test/dev-manual.test.mjs` **10/10 PASS**；全量 **245/245 exit 0**。详见 `docs/changes/next.md` T-20261220-H23。
+
+## T-20261220-H24 · 修复 canonical「章节习题」按节页导出 PDF（待用户重启 DSH 手测）
+
+- 状态：**源码/定向测试/全量/真实 c04 无头 Edge 已验，待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 根因：canonical 章节习题保留 tab 的 `name='__textbook-exercises__'` 被当产物文件名发给 `/pdfdesk/artifact-pdf`，Host `htmlNameOf` 只认 `.md/.markdown/.html` → 400 `bad-name`（按钮显示「导出失败，重试」）；请求里没带 iframe 的 `canonicalSectionId`，Host 也没有 canonical 导出分支。
+- 修法：`BANK_SCRIPT.exportPdf` 在 canonical 页把 `canonicalSectionId` 作为可选 `section` 放进导出消息；`ArtifactHtmlStage` 校验后传给 `downloadArtifactPdf`；`api.js` 仅在 section 非空时把它加入请求体；`/pdfdesk/artifact-pdf` 走 canonical 分支 `readChapterQuiz` → `chapterExerciseSectionsOf` 验证节 → `renderChapterSectionHtml(...,{print:'all'})` → 既有 `htmlToPdf`；旧 `.md` 路径/请求不变。`HTML_RENDERER_VERSION` 27→28、`CHAPTER_BANK_RENDERER_VERSION` 8→9；`client.js` 重建，`build:host-ui` 重跑。
+- 验证：`artifact-html` **128**、`chapter-exercise-bank` **33**、`exercise-bank` **60**、`workspace-split` **361**、`chrome-autohide` **94**、`client-build` **16**、`client-modules` **9**、`dev-manual` **10** 均 exit0；全量 **245/245 exit 0（80.8s）**；arch-snapshot、check-routes、check-keys、check-deps、全部语法检查 exit0。真实 c04 只读端到端：`/pdfdesk/artifact-pdf {book:'代数学基础',code:'c04',name:'__textbook-exercises__',section:'s-4.1'}` → **200 / 339188 B / 3794 ms**，Edge PDF **10 页 / 1771 字符**有文本层；文件名「代数学基础 第四章 习题一.pdf」。`host-test.mjs` 既有备份 rename EPERM（环境，非本次改动）仍现。详见 `docs/changes/next.md` T-20261220-H24 与 `docs/dev-manual/cases/CB-22-canonical-exercise-export-name.md`。
+- 风险：未重启 DSH 真机手测（Host/client 都需重载）；旧 `.md` 导出回归也待手点；`__ungrouped__` 节 id 已放行但无真实样章。

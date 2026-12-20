@@ -1338,7 +1338,10 @@ export const BANK_SCRIPT = String.raw`(function () {
     if (button.disabled === true) return;
     button.disabled = true;
     button.textContent = '正在生成 PDF…';
-    host.postMessage({ type: 'pdfdesk:artifact-export-pdf' }, '*');
+    var message = { type: 'pdfdesk:artifact-export-pdf' };
+    var canonicalSection = data.canonicalSolve === true ? String(data.canonicalSectionId || '') : '';
+    if (canonicalSection !== '') message.section = canonicalSection;
+    host.postMessage(message, '*');
   }
   window.addEventListener('beforeprint', function () {
     if (root.getAttribute('data-print') === 'all' || root.getAttribute('data-print') === 'current') return;

@@ -62,7 +62,7 @@ const htmlAgain = await renderChapterExerciseHtml({ ...index, generatedAt: '2099
 const htmlDark = await renderChapterExerciseHtml(index, { ...options, theme: 'dark' })
 
 ok('renderer version is bumped for the final architecture and the title is 章节习题',
-  CHAPTER_BANK_RENDERER_VERSION === 8 && CHAPTER_EXERCISES_TITLE === '章节习题')
+  CHAPTER_BANK_RENDERER_VERSION === 9 && CHAPTER_EXERCISES_TITLE === '章节习题')
 ok('the chapter page renders only the approved overview: 7 galaxy links across two pages (5 + 2), no retired inner views',
   (html.match(/class="cx-galaxy"/gu) ?? []).length === 7
   && (html.match(/data-cx-page="[01]"/gu) ?? []).length === 2
@@ -188,6 +188,17 @@ ok('generated sections also report canonicalSectionId/address and restore their 
   && section.includes("if (view.view === 'home' || view.view === 'section')")
   && section.includes("if (typeof view.address === 'string' && view.address !== '')")
   && section.includes("if (data.canonicalSolve === true && action === 'exercise-solve')"))
+ok('a canonical section export carries its section id so the Host can print that exact section',
+  section.includes("var message = { type: 'pdfdesk:artifact-export-pdf' };")
+  && section.includes("var canonicalSection = data.canonicalSolve === true ? String(data.canonicalSectionId || '') : '';")
+  && section.includes("if (canonicalSection !== '') message.section = canonicalSection;")
+  && section.includes("host.postMessage(message, '*');"))
+const sectionPrint = await renderChapterSectionHtml(index, 's-1', { ...options, print: 'all' })
+ok('a canonical section renders a static print-all page for PDF export without reader script or back link',
+  sectionPrint.includes('data-print="all"') && sectionPrint.includes('data-print-tab="all"')
+  && sectionPrint.includes('CANONICAL_FIRST_ANSWER') && sectionPrint.includes('SECOND_ANSWER')
+  && !sectionPrint.includes('function printAll()') && !sectionPrint.includes('data-bank-export-pdf-result')
+  && !sectionPrint.includes('class="bank-atlas-back"'))
 ok('single-newline multi-part statements and answers are kept as separate prose paragraphs while math structure survives',
   section.includes('UNIQUE_STATEMENT_1_2') && /<\/p>\s*<p>a\) 第一小问/u.test(section)
   && /<\/p>\s*<p>b\) 第二小问/u.test(section)

@@ -1,6 +1,6 @@
 # 功能卡 · 章节习题（总览、按节、单题、写回、打印）
 
-- **状态**：2026-12-20 H22 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题` 在此文档统一描述。
+- **状态**：2026-12-20 H24 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF 在此文档统一描述。
 - **先看入口**：[功能实现路径](../feature-paths.md)；详细拆解链看 [拆解任务](scaffold-task.md)。
 
 ## 两条数据来源（最重要）
@@ -37,13 +37,13 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 
 | 层 | 位置与职责 |
 | --- | --- |
-| 章总览/按节生成 | `src/host/chapter-exercise-home.js`：`renderChapterExerciseHtml`（只渲染星系总览/计数，不含题干答案）、`renderChapterSectionHtml`（生成一节旧题库 HTML，传 `theme`、`canonicalSolve:true`、`canonicalSectionId`、`scaffolds`、`backHref`），`CHAPTER_BANK_RENDERER_VERSION` 当前 **8** |
+| 章总览/按节生成 | `src/host/chapter-exercise-home.js`：`renderChapterExerciseHtml`（只渲染星系总览/计数，不含题干答案）、`renderChapterSectionHtml`（生成一节旧题库 HTML，传 `theme`、`canonicalSolve:true`、`canonicalSectionId`、`scaffolds`、`backHref`；`print:'all'` 时同源生成静态打印页），`CHAPTER_BANK_RENDERER_VERSION` 当前 **9** |
 | 总览专属资产 | `src/host/chapter-exercise-assets.js`（`--tb-*`、`.cx-*` 星图，含暗色）、`chapter-exercise-home-assets.js`（分页/恢复视图小脚本）；章总览用 `--tb-*`，旧题库用 `--bk-*` |
 | 旧题库渲染 | `src/host/exercise-bank.js` `renderExerciseBankHtml(markdown, options)`：Star-map home + 单题页；`options.theme`（H14 起）写 `<html lang="zh" data-theme="…">`；`scaffolds` 从 index/sidecar 传入；canonical HTML 数据在 `bank-data` JSON |
 | 旧题库脚本/样式 | `src/host/exercise-bank-assets.js` `BANK_CSS`、`BANK_SCRIPT`：星图/悬赏单/单题 tab/显示解答/打印/导出/问 AI/拆解请求与重生成（H15） |
 | 数据结构/合并 | `src/host/exercise-quiz.js`：`buildChapterQuizIndex`、`chapterQuizHash`、`writeChapterQuiz`、`readChapterQuiz`；`scaffoldEntryOf` 保留 canonical origin/updatedAt；merge：answers canonical 优先，scaffolds 按 mode canonical previous 优先于 legacy，非 canonical previous 只补缺；`QUIZ_INDEX_VERSION=1` 未变 |
 | canonical 服务 | `src/host/chapter-exercise-service.js`：按 `indexHash + renderer + theme + titles` 缓存 `chapter.html` / `sections/*.html`；meta `bank.meta.json`；原子写+锁+hash校验；`CHAPTER_BANK_RENDERER_VERSION` 升后自动重建 |
-| 路由 | `routes/notes.js`：`/chapter-exercises`、`/chapter-exercises/index`、`/chapter-exercises/answers`（canonical 答案写回并重建 light 缓存）、`/exercise-scaffold-task`（拆解任务）；`routes/artifacts.js`：`/artifact-html`（旧产物页，按 theme 响应盖章）、`/artifact-print`（导出 PDF）；`HTML_RENDERER_VERSION` 当前 **27** |
+| 路由 | `routes/notes.js`：`/chapter-exercises`、`/chapter-exercises/index`、`/chapter-exercises/answers`（canonical 答案写回并重建 light 缓存）、`/exercise-scaffold-task`（拆解任务）；`routes/artifacts.js`：`/artifact-html`（旧产物页，按 theme 响应盖章）、`/artifact-pdf`（导出 PDF）；`HTML_RENDERER_VERSION` 当前 **28** |
 | 客户端 | `src/client/app/panes/reader.js`（`startScaffoldTask`、`dispatchHtmlAction`、`isTextbookSolveAct`、`loadArtifacts`、`markArtifactWritten`）；`features/workspace/split.js` `ArtifactHtmlStage`；`features/workspace/html-view.js` view/scroll memory；`features/workspace/address-bridge.js` 读 act；`features/exercise/{scaffold-panel.js, exercise-picker.js}` |
 | 主题 | `exercise-bank-assets.js` 暗色 `html[data-theme="dark"]` + `--bk-*` / `--tb-*`；`renderExerciseBankHtml`/`renderChapterExerciseHtml` 写入根属性；总览与按节页缓存独立 theme 维度 |
 
@@ -59,22 +59,23 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 | 星球/快捷符/悬赏单 | `.bank-planet`、`.bank-shortcut`、`data-bank-investigate` | 页内状态：选择→悬赏单→开始调查；`data-bank-tab` 与 `data-bank-request-scaffold` | 无 | H 历史点击修复在 `chapter-exercise-bank.test`（`elementFromPoint`/真实点击另见测试） |
 | 题内上一题/下一题/目录/从总览进入 | `[data-bank-jump]`、`[data-bank-prev/next]`、`.bank-toc...`、总览 `.cx-galaxy`/`.cx-shortcut` | 页内 `showQuestion/paintTabs`；总览链接 `?section=…[&theme=dark]` | 无；`html-view` 记忆 view+scroll；H4 修切屏记忆 | `chapter-exercise-bank.test`、`html-view.test`、`workspace-split` |
 | 打印全部/本页 | `button[data-bank-print-all]` / `button[data-bank-print-current]` | `BANK_SCRIPT` → `window.print()`；`@media print` 强制白底 | 控制条隐藏，只打印正文；旧页面点击题干不触发（历史 bug） | `exercise-bank.test`、`chapter-exercise-bank.test`、`artifact-html` |
-| 导出 PDF | `[data-bank-export-pdf]` → 父层 `pdfdesk:artifact-export-pdf` | `ArtifactHtmlStage` → `/pdfdesk/artifact-print` 本机 Chromium | 下载 PDF；不改源/不依赖页面网络 | `workspace-split.test`、`artifact-print` 相关 |
+| 导出 PDF | `[data-bank-export-pdf]` → 父层 `pdfdesk:artifact-export-pdf`（canonical 带 `section`） | `ArtifactHtmlStage` → `/pdfdesk/artifact-pdf` 本机 Chromium：旧 `.md` 走 `renderArtifactHtml({print:'all'})`；canonical 节走 `readChapterQuiz` + `renderChapterSectionHtml(..., {print:'all'})` | 下载 PDF（文件名=书+章+节）；不改源/不依赖页面网络 | `artifact-html.test`、`exercise-bank.test`、`chapter-exercise-bank.test`、`workspace-split.test` |
 | 返回章总览 / 主题 | `.bank-atlas-back`、`?theme=dark` | 普通 `<a href>`，dark 保留 theme，`reset=1` 回第一页；浅色省略 theme | 回总览 | `chapter-exercise-bank.test`、`prove-section-theme`28 |
 
 ## 缓存/版本与主题（常踩）
 
-- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 27 / 8（2026-12-20 H15）。
+- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 28 / 9（2026-12-20 H24）。
 - 主题根属性：`renderChapterExerciseHtml` 与 `renderExerciseBankHtml` 都会写 `<html lang="zh" data-theme="dark|light">`；旧产物页 `/artifact-html` 由 `stampHtmlTheme` 按每次响应 `?theme=` 覆盖（所以同一缓存可服务明暗）。
 - canonical 按节缓存目录 `<库>/.pdfdesk/exercises/<书>/<章>/{index.json,chapter.html,bank.meta.json,sections/section-NN.html}`；不要手改/手删。真实库旧 `.md/.html` 产物不可因 canonical 任务被删除或重写。
 - 服务端会保留旧产物 path；canonical 选择器来自当前章 source 的 `exerciseGroupsOf`；旧 `catalog.json` 的标题/星级的可信迁移规则见 [CB-09](../cases/CB-09-requirement-drift-and-data-migration.md)。
 
 ## 测试与浏览器证据（当前基线）
 
-- `test/chapter-exercise-bank.test.mjs` 31：总览/按节、theme、scaffold 渲染/重生成按钮、脚本小节号。
+- `test/chapter-exercise-bank.test.mjs` 33：总览/按节、theme、scaffold 渲染/重生成按钮、脚本小节号、canonical 静态导出页与 section 消息。
 - `test/chapter-exercise-route.test.mjs` 43：真实 `createNoteRoutes`+fake 任务：主题、缓存、答案写回、canonical 拆解启动/写回/重生成/legacy 不覆盖/legacy sidecar。
-- `test/exercise-bank.test.mjs` 59：旧题库渲染、打印、问 AI 等。
+- `test/exercise-bank.test.mjs` 60：旧题库渲染、打印、问 AI、导出消息（canonical 带 section）等。
 - `test/exercise-quiz.test.mjs` 101、`exercise-scaffold-task.test.mjs` 19、`act-bridge.test.mjs` 79。
 - `.dsh-scratch/exercise-dark/prove-section-theme.mjs` 28/28：真实 c17 索引 × 1280/1600/1920 × 明/暗点击进入「习题三」+单题。
 - `.dsh-scratch/exercise-parity/prove-scaffold-ui.mjs` 17/17：真实沙箱 iframe + 真鼠标，请求/查看过程/重生成/切 tab。
+- H24：canonical 按节页导出走「页面带 `section` 的导出消息 → Host 读 `index.json` 生成静态打印页 → 本机 Edge」；真实 c04 `s-4.1` 经真实路由与无头 Edge 导出成功（339188 B / 10 页 / 有文本层，见 [CB-22](../cases/CB-22-canonical-exercise-export-name.md)）。
 - 以上都是源码/fixture；**真机最终确认需用户重启 DSH 后手测**（H15 未重启）。

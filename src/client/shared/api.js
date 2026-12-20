@@ -186,20 +186,24 @@ import { CHAPTER_EXERCISES_PATH, TEXTBOOK_EXERCISES_TAB } from './textbook.js'
      * @param {string} bookId - catalog book id.
      * @param {string} code - chapter code.
      * @param {string} name - the product name shown in the artifact tab.
+     * @param {string} [section] - canonical chapter-exercise section id; omitted for legacy artifacts.
      * @returns {Promise<string>} the downloaded file name.
      */
-    async function downloadArtifactPdf(bookId, code, name) {
+    async function downloadArtifactPdf(bookId, code, name, section = '') {
       if (typeof bookId !== 'string' || bookId === '' || typeof code !== 'string' || code === ''
         || typeof name !== 'string' || name === '') throw new Error('没有可导出的习题')
       const controller = typeof AbortController === 'function' ? new AbortController() : null
       const timer = controller === null ? null : setTimeout(() => controller.abort(), 120000)
+      const payload = { book: bookId, code, name }
+      const canonicalSection = typeof section === 'string' ? section.trim() : ''
+      if (canonicalSection !== '') payload.section = canonicalSection
       let response
       try {
         response = await fetch(`${ENDPOINT}artifact-pdf`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { accept: 'application/pdf', 'content-type': 'application/json' },
-          body: JSON.stringify({ book: bookId, code, name }),
+          body: JSON.stringify(payload),
           signal: controller === null ? undefined : controller.signal,
         })
       } catch (error) {

@@ -819,14 +819,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
        * The page only asks; this surface owns the current book/chapter/product
        * and asks the Host to render that exact product's static print page.
        * @param {Window} win - this stage's html iframe window.
+       * @param {string} [section] - canonical section id reported by a chapter-exercise page.
        * @returns {Promise<void>}
        */
-      const exportArtifactPdf = useCallback(async win => {
+      const exportArtifactPdf = useCallback(async (win, section = '') => {
         if (artifactExportBusy.current) return
         artifactExportBusy.current = true
         const result = { type: 'pdfdesk:artifact-export-pdf-result', ok: false, message: '' }
         try {
-          await downloadArtifactPdf(props.bookId, props.code, props.name)
+          await downloadArtifactPdf(props.bookId, props.code, props.name, section)
           result.ok = true
         } catch (reason) {
           result.message = errorText(reason)
@@ -852,7 +853,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           const data = event.data
           if (event.source === win && data !== null && typeof data === 'object'
             && data.type === 'pdfdesk:artifact-export-pdf') {
-            void exportArtifactPdf(win)
+            const section = props.name === TEXTBOOK_EXERCISES_TAB
+              && typeof data.section === 'string'
+              && /^[A-Za-z0-9_][A-Za-z0-9._:-]{0,199}$/u.test(data.section.trim())
+              ? data.section.trim()
+              : ''
+            void exportArtifactPdf(win, section)
             return
           }
           const bankView = readBankViewMessage(event, win)

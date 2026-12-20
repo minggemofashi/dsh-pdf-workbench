@@ -24,8 +24,12 @@ import {
 import { renderExerciseBankHtml } from './exercise-bank.js'
 import { CHAPTER_HOME_CSS, CHAPTER_HOME_SCRIPT } from './chapter-exercise-home-assets.js'
 
-/** Bump when the generated overview or its inline CSS/JS changes. */
-export const CHAPTER_BANK_RENDERER_VERSION = 8
+/**
+ * Bump when the generated overview or its inline CSS/JS changes.
+ * 9 (2026-12-20): the section page's export message carries its canonical
+ * section id, so a cached section page is rendered again with the new script.
+ */
+export const CHAPTER_BANK_RENDERER_VERSION = 9
 export const CHAPTER_EXERCISES_TITLE = '章节习题'
 const CHAPTER_HOME_PAGE_SIZE = 5
 const CHAPTER_HOME_POSITIONS = Object.freeze({
@@ -423,6 +427,7 @@ export async function renderChapterSectionHtml(index, sectionId, options = {}) {
   const book = trimOf(opts.book) || trimOf(record.book)
   const code = trimOf(opts.code) || trimOf(record.code)
   const theme = opts.theme === 'dark' ? 'dark' : 'light'
+  const printAll = opts.print === 'all'
   const homeQuery = [`book=${encodeURIComponent(book)}`, `code=${encodeURIComponent(code)}`]
   if (theme === 'dark') homeQuery.push('theme=dark')
   return renderExerciseBankHtml(markdown, {
@@ -439,9 +444,10 @@ export async function renderChapterSectionHtml(index, sectionId, options = {}) {
     chapterCode: code,
     groupLabel: group.label,
     canonicalSolve: true,
-    backHref: `?${homeQuery.join('&')}&reset=1`,
+    backHref: printAll ? '' : `?${homeQuery.join('&')}&reset=1`,
     backLabel: CHAPTER_EXERCISES_TITLE,
     canonicalSectionId: group.sectionId,
+    print: printAll ? 'all' : '',
     theme,
   })
 }

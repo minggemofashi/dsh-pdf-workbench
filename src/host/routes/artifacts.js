@@ -17,9 +17,12 @@ import { htmlToPdf } from '../chromium-pdf.js'
 import { revealInFileManager } from '../exports.js'
 import { fail, isSameOrigin, sendBytes, sendJson } from '../http.js'
 import { renderMarkdownHtml } from '../html-render.js'
+import { chapterExerciseSectionsOf, renderChapterSectionHtml } from '../chapter-exercise-home.js'
 import { catalogNameOf, ensureCatalogGalaxy, readCatalog } from '../exercise-catalog.js'
+import { readChapterQuiz } from '../exercise-quiz.js'
 import { renderExerciseBankHtml } from '../exercise-bank.js'
 import { exerciseHeadingCount, exerciseLabelFromStem, inferredExerciseAnchors } from '../exercise-page.js'
+import { TEXTBOOK_EXERCISES_TAB } from '../exercise-textbook-link.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
 import { readSource } from '../stores/source.js'
@@ -76,8 +79,11 @@ const HTML_META_FORMAT = 1
  * control and canonical scaffold-write target for 同逻辑 / 按逻辑 / 自动.
  * A page rendered by 26 keeps the old request-only panels and is rendered again
  * on its next open.
+ * 28 (2026-12-20) makes the export request carry a canonical section page's
+ * section id, so the Host can render that section's static print page. A page
+ * rendered by 27 would still send only the reserved tab name and fail.
  */
-const HTML_RENDERER_VERSION = 27
+const HTML_RENDERER_VERSION = 28
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
@@ -531,6 +537,9 @@ export async function renderArtifactHtml(library, book, chapter, sources, option
 
 export function createArtifactRoutes(context) {
   const { catalog, chapterFromQuery, activeLibrary, options, mutationBody } = context
+  const renderPdf = options !== null && typeof options === 'object' && typeof options.htmlToPdf === 'function'
+    ? options.htmlToPdf
+    : htmlToPdf
 
   return [
     {
@@ -827,8 +836,14 @@ export function createArtifactRoutes(context) {
         if (body === undefined) return
         const record = bodyRecord(body)
         const requested = htmlNameOf(record.name)
-        if (requested === null) {
+        const canonical = requested === null && record.name === TEXTBOOK_EXERCISES_TAB
+        if (requested === null && !canonical) {
           fail(response, 400, 'bad-name', '只有教材习题的 .md / .markdown 产物可以导出 PDF')
+          return
+        }
+        const sectionId = canonical && typeof record.section === 'string' ? record.section.trim() : ''
+        if (canonical && sectionId === '') {
+          fail(response, 400, 'bad-section', '章节习题导出缺少分节标识')
           return
         }
         const lookup = new URL('http://127.0.0.1/')
@@ -841,6 +856,41 @@ export function createArtifactRoutes(context) {
         }
         const library = await activeLibrary()
         try {
+          if (canonical) {
+            // 章级「章节习题」按节页没有 产物/*.md 文件名；它的身份是书+章+
+            // canonical 分节 id。读同一份 index.json，现场生成这一节的静态
+            // 打印页（无脚本、无总览），再走同一个本机 Chromium 写出。
+            const index = await readChapterQuiz({ library, book: match.book.id, code: match.chapter.code })
+            if (index === null) {
+              fail(response, 404, 'not-found', '这一章还没有可导出的章节习题')
+              return
+            }
+            const section = chapterExerciseSectionsOf(index).find(item => item.sectionId === sectionId)
+            if (section === undefined) {
+              fail(response, 404, 'unknown-exercise-section', '这一分节不在本章习题中')
+              return
+            }
+            const bookTitle = typeof match.book.title === 'string' && match.book.title.trim() !== ''
+              ? match.book.title.trim() : match.book.id
+            const chapterTitle = typeof match.chapter.title === 'string' && match.chapter.title.trim() !== ''
+              ? match.chapter.title.trim() : match.chapter.code
+            const html = await renderChapterSectionHtml(index, sectionId, {
+              book: match.book.id,
+              code: match.chapter.code,
+              bookTitle,
+              chapterTitle,
+              assetDir: join(library.libraryDir, '.pdfdesk', 'illustrations', match.book.id, match.chapter.code),
+              theme: 'light',
+              print: 'all',
+            })
+            const pdf = await renderPdf(html)
+            const stem = [bookTitle, chapterTitle, section.label].join(' ')
+              .replace(/[\\/:*?"<>|\u0000-\u001f]+/gu, ' ').trim().slice(0, 80) || '习题'
+            const name = `${stem}.pdf`
+            const encoded = encodeURIComponent(name).replace(/[!'()*]/gu, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+            sendBytes(response, 200, pdf, 'application/pdf', `attachment; filename="exercises.pdf"; filename*=UTF-8''${encoded}`)
+            return
+          }
           const rendered = await renderArtifactHtml(library, match.book, match.chapter, requested.sources, { print: 'all' })
           if (rendered.ok !== true) {
             const tooLarge = rendered.reason === 'too-large'
@@ -857,7 +907,7 @@ export function createArtifactRoutes(context) {
             fail(response, 422, 'not-exercises', '这份产物不是教材习题，不能使用习题导出')
             return
           }
-          const pdf = await htmlToPdf(rendered.html)
+          const pdf = await renderPdf(rendered.html)
           const stem = requested.stem.replace(/[\\/:*?"<>|\u0000-\u001f]+/gu, ' ').trim().slice(0, 80) || '习题'
           const name = `${stem}.pdf`
           const encoded = encodeURIComponent(name).replace(/[!'()*]/gu, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)

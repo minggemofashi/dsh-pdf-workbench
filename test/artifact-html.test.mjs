@@ -30,6 +30,7 @@ import {
 import { collectBackup, destinationOf } from '../src/host/backup.js'
 import { createArtifactRoutes, renderArtifactHtml } from '../src/host/routes/artifacts.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
+import { writeChapterQuiz } from '../src/host/exercise-quiz.js'
 import { adaptDirectoryFiles, productFileKind, readProducts } from '../src/host/stores/products.js'
 import { traceAndRecord } from '../src/host/trace-products.js'
 
@@ -86,9 +87,16 @@ try {
 
   /** The body the next mutated request carries; the artifact routes read no mutating body of their own. */
   let postBody = {}
+  const pdfCalls = []
+  const routeOptions = {
+    htmlToPdf: async html => {
+      pdfCalls.push(html)
+      return Buffer.from('%PDF-1.4 fixture')
+    },
+  }
   const routes = createArtifactRoutes({
     config: library,
-    options: {},
+    options: routeOptions,
     catalog: async () => catalog,
     chapterFromQuery: async url => {
       const match = resolveChapter(catalog, url.searchParams.get('book') ?? '', (url.searchParams.get('code') ?? '').toLowerCase())
@@ -168,7 +176,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-  firstMeta.format === 1 && firstMeta.renderer === 27 && typeof firstMeta.generatedAt === 'number')
+  firstMeta.format === 1 && firstMeta.renderer === 28 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -273,7 +281,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-  upgradedMeta.renderer === 27 && upgradedMeta.generatedAt > 1,
+  upgradedMeta.renderer === 28 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 3
@@ -382,7 +390,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-  anchoredExerciseMeta.renderer === 27 && anchoredExerciseMeta.catalog !== null)
+  anchoredExerciseMeta.renderer === 28 && anchoredExerciseMeta.catalog !== null)
   const exportedExercise = await renderArtifactHtml(library, book, chapter, ['习题.md'], { print: 'all' })
   ok('the Host export renderer builds the static, script-free print page for an exercise bank',
     exportedExercise.ok === true && exportedExercise.kind === 'bank'
@@ -399,6 +407,43 @@ try {
   pdfResult = await requestPdf({ book: 'missing', name: '习题.md' })
   ok('the artifact PDF export route reports an unknown chapter before rendering',
     pdfResult.status === 404 && JSON.parse(pdfResult.body).error.code === 'unknown-chapter', pdfResult.body)
+
+  // 2026-12-20 H24: canonical 章级「章节习题」按节页没有 产物/*.md 文件名，导出
+  // 请求携带该页的 canonical 节 id；Host 读同一份 index.json 现场生成静态打印页。
+  await writeChapterQuiz({
+    library, book: '书', code: 'c01',
+    index: {
+      format: 1, version: 1, kind: 'chapter-exercise-index', book: '书', code: 'c01',
+      source: { sha256: 'fixture' },
+      groups: [{ sectionId: 's-1.1', label: '习题一', order: 0, number: '1.1', title: '测试节', addresses: ['thm-exr-1'] }],
+      questions: [{ address: 'thm-exr-1', sectionId: 's-1.1', position: 0, number: '1', page: 1, statement: '证明 $1+1=2$。' }],
+      answers: { 'thm-exr-1': { body: '由皮亚诺公理直接得到。', updatedAt: '2026-12-20T00:00:00.000Z', origin: 'canonical' } },
+      orphanAnswers: {}, meta: {}, scaffolds: {},
+      legacy: { products: [], unmapped: [], warnings: [] },
+      generatedAt: '2026-12-20T00:00:00.000Z',
+    },
+  })
+  pdfCalls.length = 0
+  const canonicalPdf = await requestPdf({ name: '__textbook-exercises__', section: 's-1.1' })
+  const canonicalHtml = pdfCalls[0] ?? ''
+  ok('the artifact PDF export route accepts the canonical chapter-exercise section id and returns a PDF',
+    canonicalPdf.status === 200 && pdfCalls.length === 1
+    && canonicalPdf.headers['content-type'] === 'application/pdf'
+    && Buffer.isBuffer(canonicalPdf.body) && canonicalPdf.body.toString('latin1').startsWith('%PDF-'), canonicalPdf.body)
+  ok('the canonical section export renders that section as a static all-question print page',
+    canonicalHtml.includes('data-print="all"') && canonicalHtml.includes('data-print-tab="all"')
+    && canonicalHtml.includes('证明') && canonicalHtml.includes('由皮亚诺公理直接得到。')
+    && !canonicalHtml.includes('function printAll()') && !canonicalHtml.includes('data-bank-export-pdf-result')
+    && !canonicalHtml.includes('class="bank-atlas-back"'))
+  ok('the canonical section download is named after the book, chapter and exercise group',
+    decodeURIComponent(String(canonicalPdf.headers['content-disposition']).split("filename*=UTF-8''")[1]) === '书 第一章 习题一.pdf',
+    canonicalPdf.headers['content-disposition'])
+  pdfResult = await requestPdf({ name: '__textbook-exercises__' })
+  ok('a canonical export without a section id is refused before a browser starts',
+    pdfResult.status === 400 && JSON.parse(pdfResult.body).error.code === 'bad-section' && pdfCalls.length === 1, pdfResult.body)
+  pdfResult = await requestPdf({ name: '__textbook-exercises__', section: 'missing' })
+  ok('a canonical export names only a section of this chapter',
+    pdfResult.status === 404 && JSON.parse(pdfResult.body).error.code === 'unknown-exercise-section' && pdfCalls.length === 1, pdfResult.body)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)
