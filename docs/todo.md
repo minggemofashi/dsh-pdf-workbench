@@ -2456,3 +2456,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`routes/chapter.js` `/chapter-source` 在 chosen=text、textQuality=low、blocked OCR markdown 存在、previous source 为 current-gen OCR 时不写 fallback（照旧返回 text source + cached:false）；保留 OCR source 快照，gate 仍挡生成。真实修复：用 c02 `ocr.md` 重建 source，并按原哈希回补丢失的 `def-prose-c8b0c3de8d0d` 定义行（9节/124条/54 exr，chars37441 pages35，22/22 张卡地址匹配）；quiz service 重建 canonical index 7组/54题，chapter.ensure 重渲 chapter.html 成功；坏 source 备份在 scratch。
 - 验证：chapter-source-route **48/48**（+1）；note-html 126、note-task 382；全量 **245/245 exit 0（104s）**；真实 c02 文件核对通过；未付费重 OCR。
 - 风险：未重启真实 DSH 手测；旧 Host 若在重启前再调 `/chapter-source` 可再次覆盖（需重启）；source 回退返回 text 是既有语义；习题一仍须点击补 OCR。
+
+## T-20261220-H30 · 首轮恢复被旧 Host 再覆盖：二次恢复 c02 + 真实路由集成验证
+
+- 状态：**已二次恢复（17:21:50）并做真实数据/真实路由代码集成验证通过；当前 DSH 进程 17:19 启动已加载 H29；待用户刷新已打开的笔记页确认**。
+- 实证：17:21 截图时 source mtime=14:59:41 仍是 `provider:'text', 3节/0 theorem`，index 0 组；14:53 首轮恢复在 H29 提交（14:59:15）后 26 秒被尚未重启的旧 Host 再次覆盖。当前进程启动 17:19:46/17:20:01，晚于 H29，故截图是旧覆盖残留。
+- 二次恢复：从 c02 ocr.md 重建 source 9节/123条/54 exr → 按原哈希+P0004 回补 `def-prose-c8b0c3de8d0d` → 22/22 张卡匹配、124 theorems → rebuild canonical index 7组/54题 + chapter.html；needsReview 仍 [2,4,5]。
+- 真实集成验证：`integration-chapter-route.mjs` 用真实 `createChapterRoutes` 调 `/chapter-source` 两次（默认+refresh=1），返回 text fallback 但 source mtime/sha/updatedAt 完全不变、仍 ocr/9节/124条；`integration-note-html.mjs` 用真实 `createNoteRoutes` 渲染 c02 得到 200/1.32MB，cover/章节标题/定义卡/re-ocr(2,4,5)/「重新识别这 3 页」=true，「未归类」「第1–12页」=false（只背景 chapter.html 预热遇沙箱 EPERM 警告，无影响）。回归 245/245 成立。无付费 OCR。
+- 风险：实际窗口需用户手动刷新；未做浏览器端到端；chapter-source 返回 text fallback 是既有语义；习题一仍待点击。
