@@ -176,7 +176,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-  firstMeta.format === 1 && firstMeta.renderer === 33 && typeof firstMeta.generatedAt === 'number')
+  firstMeta.format === 1 && firstMeta.renderer === 34 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -281,7 +281,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-  upgradedMeta.renderer === 33 && upgradedMeta.generatedAt > 1,
+  upgradedMeta.renderer === 34 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 3
@@ -390,7 +390,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-  anchoredExerciseMeta.renderer === 33 && anchoredExerciseMeta.catalog !== null)
+  anchoredExerciseMeta.renderer === 34 && anchoredExerciseMeta.catalog !== null)
   const exportedExercise = await renderArtifactHtml(library, book, chapter, ['习题.md'], { print: 'all' })
   ok('the Host export renderer builds the static, script-free print page for an exercise bank',
     exportedExercise.ok === true && exportedExercise.kind === 'bank'
@@ -753,6 +753,50 @@ try {
     && headingAddresses(wrongCountDocument.body.toString('utf8')).length === 0
     && !wrongCountDocument.body.toString('utf8').includes('scaffold-same'),
     headingAddresses(wrongCountDocument.body.toString('utf8')))
+  // A homework answer written from an attachment has no chapter addresses.
+  // With complete stmt/prf boxes it should still get the new exercise-bank
+  // skin, but no action that would post to a made-up address.
+  const homeworkName = '作业13 习题十三 解答.md'
+  await writeFile(join(c02Dir, homeworkName), [
+    '# 作业十三 解答',
+    '',
+    '## 1. 不完全 Gamma 函数',
+    '',
+    '::: stmt',
+    '★★★★★ 求渐近展开式。',
+    ':::',
+    '',
+    '::: prf',
+    '利用分部积分。',
+    ':::',
+    '',
+    '## 2. 积分正弦',
+    '',
+    '::: stmt',
+    '★★★★☆ 求渐近展开式。',
+    ':::',
+    '',
+    '::: prf',
+    '化为指数积分。',
+    ':::',
+    '',
+  ].join('\n'), 'utf8')
+  const homeworkDocument = await requestHtml({ book: '书', code: 'c02', name: homeworkName })
+  const homeworkText = homeworkDocument.body.toString('utf8')
+  const homeworkMarkup = homeworkText.slice(0, homeworkText.indexOf('<script type="application/json" id="bank-data">'))
+  ok('an address-less homework answer with complete stmt/prf boxes uses the exercise-bank skin without dead act buttons',
+    homeworkDocument.status === 200
+    && homeworkMarkup.includes('data-bank-root')
+    && (homeworkMarkup.match(/data-bank-planet=/gu) ?? []).length === 2
+    && (homeworkMarkup.match(/class="bank-question"/gu) ?? []).length === 2
+    && homeworkMarkup.includes('id="addr-hw-1"') && homeworkMarkup.includes('id="addr-hw-2"')
+    && !homeworkMarkup.includes('data-bank-ask-ai')
+    && !homeworkMarkup.includes('data-bank-request-scaffold')
+    && !homeworkMarkup.includes('data-bank-generate-answer')
+    && !homeworkMarkup.includes('data-bank-open-note')
+    && !homeworkMarkup.includes('data-bank-tab="same"')
+    && homeworkMarkup.includes('data-bank-export-pdf'),
+    { status: homeworkDocument.status, size: homeworkText.length })
   const labelledScaffold = await requestScaffold({
     book: '书', code: 'c02', name: '习题一 解答.md', address: 'thm-exr-5', mode: 'steps',
     steps: [{ title: '5.1 先算辅助题', statement: '先证辅助命题。', proof: '辅助证明。' }],

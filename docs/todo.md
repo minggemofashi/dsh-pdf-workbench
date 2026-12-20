@@ -2625,3 +2625,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 证据：真实 SidePdfView+c04 PDF，700↔1040px 200ms 过渡；初接后 settle `scrollTop` 937→1869，anchorY -441.94（drift 465.98px），scrollTop setter 证实是 ContinuousView `padTop` effect 在 next commit 加 +932 盖掉锚点恢复；最终加 rAF/收尾重试与 `fitPadAnchor` 后 drift 0.47–0.48px、bad0。
 - 修法：`side.js` autoFit 时停止每帧 `setStageWidth`，传 `fitMode/onRefit/onFitStart/fitPadAnchor` 给 `PdfViewer`；settle 后一次提交 `stageWidth`+`sideFitCommit` 并用精确 `{page,fraction,reference}` 锚点（immediate+rAF+80/240/600/1000ms）恢复，取消旧 jumpTimers。`view.js` 可选 `fitPadAnchor`：settle 后把 padTop 变化交给同一锚点而非 raw delta（仅 Side 传，主栏不变）。普通手动 zoom 仍走原 `captureSideZoomAnchor`/`scrollToPage`。
 - 验证：`zoom-gesture`72、`client-build`16、client-modules/hook-bindings/workspace-split/side-jump/reader-continuous-scroll 全0；真实 probe 页1与页4、放大与缩小 drift<0.5px、bad0；主栏夹具 top0/mid0.57 回归 PASS；`client.js` 3,176.5KB。未跑全量。
+
+## T-20261221-H51 · 附件作业的 AI 解答启用新版习题星图样式（H44–H50 PDF 记录不删）
+
+- 状态：**已改 + 定向测试/真实数据渲染 PASS；待重启 DSH 手测**；本地提交、未升版/未 push。
+- 现场：`session-b1aaa31a…`（`[卓里奇数分二 c19] 习题（续 2）`）01:26 用户发「看到附件作业13，解答一下」；模型按旧 `exerciseContract` 写 `习题十三 解答.md` + `article_pdf handout`，生成 `产物/.../习题十三 解答.html`。无 `.addresses.json`、stem 不在 c19 的两个 canonical 组里，`renderArtifactHtml` 落到 `renderMarkdownHtml` 旧 handout（renderer33）；不是 canonical 缓存，也不是 SidePdfView。
+- 修法：`routes/artifacts.js` 识别无地址且每节 stmt/prf 完整的作业解答，用局部 `hw-N` 展示锚点仍调用 `renderExerciseBankHtml(... readOnly:true)`，`kind:'bank'`；`exercise-bank.js` 新增 `readOnly` 隐藏所有需真实地址的动作，只留解答 tab/星图/单题/显示解答/打印导出。`HTML_RENDERER_VERSION 33→34`；canonical 默认不变（仍14）。
+- 验证：`artifact-html`129（含无地址作业新断言）、`exercise-bank`60、`chapter-exercise-bank`33、`chrome-autohide`95；真实 c19 md 渲染4行星4题0后端动作；无头 Edge 进题展开真实 `prf` 成功。未跑全量、未改 client.js。

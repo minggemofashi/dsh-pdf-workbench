@@ -1,6 +1,6 @@
 # 功能卡 · 章节习题（总览、按节、单题、写回、打印）
 
-- **状态**：2026-12-20 H38 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试在此文档统一描述。
+- **状态**：2026-12-21 H51 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试、H51 无地址作业解答的只读星图样式在此文档统一描述。
 - **先看入口**：[功能实现路径](../feature-paths.md)；详细拆解链看 [拆解任务](scaffold-task.md)。
 
 ## 两条数据来源（最重要）
@@ -25,6 +25,8 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 ```
 
 **规则**：题库界面与脚本只有一套（`exercise-bank.js` + `exercise-bank-assets.js`）；动作必须两条来源都跑通，或明确说明该动作只支持哪一条。不要把 canonical 当 legacy 去找 `产物/` Markdown。章节习题源遵守与笔记相同的 OCR 质量门：`prepared.code==='no-ocr'` 时不渲染旧索引，改显示 OCR 缺口说明与缺页数；源解析用习题抬头印刷的节号绑定所属分节（`exr.sectionId` 可选字段），不按页眉猜。
+
+**无地址的 AI 作业解答（H51）**：由附件/图片让 AI 写的「作业N 习题十三 解答」没有 `.addresses.json`，也未必在 canonical `index.json` 的分组里。若 stem 含 `习题N`、`headingAnchors` 为空且每个 `##` 同时有非空 `::: stmt` 和 `::: prf`，`routes/artifacts.js` 生成局部展示锚点 `hw-1…hw-N`，照走 `renderExerciseBankHtml(..., readOnly:true)`（新星图+单题壳；只保留「解答」tab，不输出问 AI/在笔记中查看/生成解答/拆解/重新生成请求），`kind:'bank'` 沿用打印/导出。canonical 和有地址的旧题库仍走原完整功能。`HTML_RENDERER_VERSION` 因此为 **34**（34 / 14）；详见 [CB-33](../cases/CB-33-homework-answer-old-handout-style.md)。
 
 ## 用户入口（含 H22 `＋` 菜单）
 
@@ -65,7 +67,7 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 
 ## 缓存/版本与主题（常踩）
 
-- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` 或 `html-render.js` 的桥 → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）和/或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 33 / 14（2026-12-21 H43）。
+- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` 或 `html-render.js` 的桥 → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）和/或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 **34 / 14**（2026-12-21 H51；H51 只改 artifact 的无地址分支和 readOnly 开关，canonical 默认字节未变，未升 14）。
 - 主题根属性：`renderChapterExerciseHtml` 与 `renderExerciseBankHtml` 都会写 `<html lang="zh" data-theme="dark|light">`；旧产物页 `/artifact-html` 由 `stampHtmlTheme` 按每次响应 `?theme=` 覆盖（所以同一缓存可服务明暗）。
 - canonical 按节缓存目录 `<库>/.pdfdesk/exercises/<书>/<章>/{index.json,chapter.html,bank.meta.json,sections/section-NN.html}`；不要手改/手删。真实库旧 `.md/.html` 产物不可因 canonical 任务被删除或重写。
 - 服务端会保留旧产物 path；canonical 选择器来自当前章 source 的 `exerciseGroupsOf`；旧 `catalog.json` 的标题/星级的可信迁移规则见 [CB-09](../cases/CB-09-requirement-drift-and-data-migration.md)。
@@ -82,3 +84,4 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 - H24：canonical 按节页导出走「页面带 `section` 的导出消息 → Host 读 `index.json` 生成静态打印页 → 本机 Edge」；真实 c04 `s-4.1` 经真实路由与无头 Edge 导出成功（339188 B / 10 页 / 有文本层，见 [CB-22](../cases/CB-22-canonical-exercise-export-name.md)）。
 - H37：真实 c06 补 OCR 后 `chapter-source` 160、`note-projection`343、`chapter-exercise-ocr-gate`4、`chapter-exercise-bank`33、`chapter-exercise-route`43、`artifact-html`128、`client-build`16 全过；无头 Edge `.dsh-scratch/c06-exercise-check.mjs` **14/14**（1280/1600/1920×明暗、真点击 re-ocr act）。见 [CB-29](../cases/CB-29-ocr-exercise-groups-and-stale-index.md)。
 - 以上都是源码/fixture/真实数据+独立浏览器；**真机最终确认需用户重启 DSH 后手测**（H15 未重启）。
+- H51：`artifact-html`129（新增无地址作业答案上新版星图壳的断言）、`exercise-bank`60、`chapter-exercise-bank`33、`chrome-autohide`95 全过；真实 c19 4 行星/4 题、无地址动作按钮；无头 Edge 进第 1 题并点「显示解答」可展开真实证明；真实 DSH 需重启 Host 后重开旧 artifact（renderer33→34 自动重渲染）。H44–H50 的 PDF 记录在 `next.md`/`todo.md`/CB-32，本次未触碰 PDF 代码。

@@ -20,7 +20,7 @@ import { renderMarkdownHtml } from '../html-render.js'
 import { chapterExerciseSectionsOf, renderChapterSectionHtml } from '../chapter-exercise-home.js'
 import { catalogNameOf, ensureCatalogGalaxy, readCatalog } from '../exercise-catalog.js'
 import { readChapterQuiz } from '../exercise-quiz.js'
-import { renderExerciseBankHtml } from '../exercise-bank.js'
+import { bankBoxBodyOf, bankSectionsOf, renderExerciseBankHtml } from '../exercise-bank.js'
 import { exerciseHeadingCount, exerciseLabelFromStem, inferredExerciseAnchors } from '../exercise-page.js'
 import { TEXTBOOK_EXERCISES_TAB } from '../exercise-textbook-link.js'
 import { PREFIX } from '../contracts.js'
@@ -83,7 +83,7 @@ const HTML_META_FORMAT = 1
  * section id, so the Host can render that section's static print page. A page
  * rendered by 27 would still send only the reserved tab name and fail.
  */
-const HTML_RENDERER_VERSION = 33
+const HTML_RENDERER_VERSION = 34
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
@@ -494,19 +494,36 @@ export async function renderArtifactHtml(library, book, chapter, sources, option
         catalogInfo = await fileInfo(catalogPath)
       }
       const groupLabel = exerciseLabelFromStem(markdownStem) || '习题'
-      const html = isBank
+      // A homework answer written from an attachment has no chapter addresses
+      // and no canonical index row. When every section still carries both the
+      // statement and proof boxes, use the same read-only star-map/bank skin
+      // as the new exercise viewer; its write/act buttons would target an
+      // address that does not exist, so they stay out of this rendering.
+      const sections = bankSectionsOf(source.text)
+      const anonymousExercise = headingAnchors.length === 0
+        && exerciseLabelFromStem(markdownStem) !== ''
+        && sections.length > 0
+        && sections.every(section => bankBoxBodyOf(section.body, 'stmt') !== '' && bankBoxBodyOf(section.body, 'prf') !== '')
+      const bankStyle = isBank || anonymousExercise
+      const bankAnchors = isBank
+        ? headingAnchors
+        : anonymousExercise
+          ? sections.map((_, headingIndex) => ({ headingIndex, address: `hw-${headingIndex + 1}` }))
+          : []
+      const html = bankStyle
         ? await renderExerciseBankHtml(source.text, {
           title: `${book.title ?? book.id} · ${chapter.title ?? chapter.code} · ${groupLabel}`,
           assetDir: dir,
           inlineFonts: true,
-          headingAnchors,
-          scaffolds,
+          headingAnchors: bankAnchors,
+          scaffolds: isBank ? scaffolds : [],
           catalog,
           pageStem: markdownStem,
           bookTitle: book.title ?? book.id,
           chapterTitle: chapter.title ?? chapter.code,
           chapterCode: chapter.code,
           groupLabel,
+          readOnly: !isBank,
           print: printAll ? 'all' : '',
         })
         : await renderMarkdownHtml(source.text, {
@@ -526,7 +543,7 @@ export async function renderArtifactHtml(library, book, chapter, sources, option
       return {
         ok: true,
         html,
-        kind: isBank ? 'bank' : 'document',
+        kind: bankStyle ? 'bank' : 'document',
         source: identity,
         scaffold: scaffoldInfo === null ? null : { size: scaffoldInfo.size, mtimeMs: Math.round(scaffoldInfo.mtimeMs) },
         catalog: catalogInfo === null ? null : { size: catalogInfo.size, mtimeMs: Math.round(catalogInfo.mtimeMs) },
