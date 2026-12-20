@@ -1,0 +1,49 @@
+# 功能卡 · 书库、书架、导入拆分、备份与书身份
+
+- **状态**：2026-12-20；覆盖 `docs/changes/v1.7.0` 以来的书身份/备份修复与平台调研。
+- **先看入口**：[功能实现路径](../feature-paths.md)；事故卡 [CB-15](../cases/CB-15-book-identity-and-migrations.md) / [CB-16](../cases/CB-16-library-import-backup-gaps.md)
+
+## 1. 用户能做什么 / 正确效果
+
+### 书库与书架
+
+- 多书库（最多 24 个）：`设置 → 数据` 可添加/切换/移除（移除只是忘记登记，不删磁盘）。一个书库目录含：`分片/<书id>/`、`整本/`（也兼容库根 PDF）、`产物/`、`封面/`、`.pdfdesk/`、`回收站/`、`工具/`、`索引.json`。没有书也能启动到空书库页，可加示例书《中国剩余定理》。
+- 主书架 + 自定义书架（可嵌套、可拖书移动/排序、隐藏书、封面、回收站、年度热力图卡）。隐藏只记 `hidden` 列表，不动文件；回收站恢复不丢元数据。没有自动章界识别，章节由拆分工具/会话写入 `索引.json`。
+- 书身份：分片书 id = `分片/` 下目录名；整本书默认 = PDF 文件名 stem。整本与同名分片同 id 时用 `assignUniqueIds` 追加短 hash（`<id>@<hash>`），分片裸 id 优先。存在 `书 id 修复`（设置→数据）与工作台内完整改名：
+  - 外部改名修复读 `缓存/重命名记录/*.json` 账本，只在“旧 id 已不在、新 id 现在存在、候选唯一”时改四个 store（shelves/state/links/pending）及 `.pdfdesk/{questions,bookmarks,attachments,cache,exercises}/<旧id>`、`产物/<旧id>`；改前备份 `~/.dsh/pdfdesk/backup/book-ids-<时间>/`；**不迁 blanks/translation/concepts/notebook/source/products/cover**，旧会话标题不变——不要宣称完整改名。
+  - 工作台内完整改名（`book-rename.js`）覆盖面更大：预览→备份→失败逆序回滚→写账本，覆盖批注/白纸/疑问/书签/附件/翻译/缓存/产物/习题/概念/封面/索引与 stores；仍不支持非 `_cNN` 书和 DSH 会话标题。
+- 书架树规则唯一权威在 Host 的 `src/host/domain/shelf-tree.js`（`normalizedGroups/assertAcyclic/addChild/moveBooks/removeShelf/subtreeBooks/dedupeAncestorBooks`），`stores/shelves.js` 的 `sanitizeGroups()` 保存时修复父不存在/自引用/成环/链深>60；后代去重保留最深，保存前备份重复数据。客户端 `features/shelf/view.js` 只做展示/乐观更新；保存后必须采用 Host `POST /pdfdesk/shelves` 的答复。
+
+### 导入、拆分
+
+- 导入 PDF / 包；按页拆分、每 N 页、拆分会话并行、`book_intake.py` 书签/卷册识别；整本→分片写 `索引.json`；可配置覆盖/跳过/合并；`设置 → 数据 → 导入向导`。
+- 拆分面板缩略图：有阅读工具包走 Host Python 缩略图；没有时退回浏览器 pdf.js（慢但可用）；缓存按路径+大小+修改时间，暂不自动清理，可在设置→数据清可重建缓存。
+- 拆分后书归属当前书架/整本所在书架；拆分成功回当前书架；重复 PDF 报告、导入记录、回收站、清缓存等在设置→数据。
+- **当前限制/冲突**：DEC-0014 写“拒绝 `.lnk`”，但 `src/host/imports.js` 实际会解析 `.lnk` 并复制目标本地 PDF（当前缺少专属导入安全测试）；单库导出/导入向导不能跟随自定义 `artifactDir/coverDir/indexPath`、不能完整恢复封面/全部笔记/来源/产物；换机请用整机迁移包并自留书籍 PDF 和原件。这些差异要写进用户告知，不能当已修复。
+
+### 备份、迁移、导出（三套通道）
+
+| 通道 | 包含 | 不包含 / 限制 |
+| --- | --- | --- |
+| 整机迁移包（最广） | 会话、笔记、`产物/` 的 md/html/pdf 与索引、通用会话问题/答案/附件、书库元数据/来源等（按白名单） | **不含教材 PDF**（分片/整本）；不含 API Key/凭据；迁移后通用会话附件落默认根，不还原旧机器自定义根；运行中任务/日志不在；不是全盘镜像 |
+| 单书库导出/导入向导 | 某书库的部分数据（annotations/questions/attachments 等）、可带产物 | **不完整**：不跟随自定义产物/封面/索引路径，不能完整恢复封面/笔记/来源/产物；当前 `.pdfdesk` 导出只排除 translation，仍会包含 cache；不要当唯一备份 |
+| PDF 包 | PDF 文件集合 | 数据/笔记/批注不会因此单独恢复；用于 PDF 搬迁/教材打包 |
+
+- 数据位置固定：书库数据在 `<库>/.pdfdesk/`，插件全局状态在 `~/.dsh/pdfdesk/`；写文件统一原子临时+rename；备份先校验 manifest/校验和再导入，避免半写。`backup.js` 白名单需随新数据域更新；当前调研提示旧 `.solutions.json` 未必在整机白名单，重要旧解答请保留原文件并检查测试/实现。
+- 关键文件：`src/host/libraries.js` `LibrariesStore`、`src/host/routes/{bootstrap,covers,imports,backup}.js`、`src/host/imports.js`、`src/host/book-ids.js`、`src/host/book-rename.js`、`src/host/domain/shelf-tree.js`、`src/host/stores/{shelves,state,links,pending,...}.js`、`src/client/features/shelf/**`、`features/settings/data-*.js`（以实际文件为准）。
+- 测试：`test/shelf-tree.test.mjs` 68、`stores.test.mjs` 139、`migration-backup.test.mjs` 55、`general-backup.test.mjs` 15、`book-ids.test.mjs`、`book-match.test.mjs` 10、`chapter-index.test.mjs` 18、`shelf-actions`, `shelf-tree` 等；数据迁移/备份改动跑 `docs/PREFLIGHT.md` 清单。
+
+## 2. 历史坑（详见事故卡）
+
+- 删除 `拓扑学白皮书` 误把同前缀 `拓扑学` 移回收站 → 精确/分隔符边界/唯一候选匹配（CB-16）。
+- 整机迁移把 `libraries.list()` 的 `{items,activeId}` 当数组导致整个书库数据漏包 → 表单形状与真实返回一致 + `migration-backup` 回归（CB-16）。
+- 整本与同名分片同 id 导致 `shortHash(undefined)` 崩 → `assignUniqueIds` 唯一 id（CB-15）。
+- 书 id 改动/迁移漏更新某 store/目录；新书 id 命名、旧数据兼容 → 先列身份/路径表（CB-15）。
+- 单库导出不完整、通用会话附件/文档漏迁移、备份白名单漏 sidecar → 改数据面先看 `PREFLIGHT.md`，不要按“目录存在”想当然。
+
+## 3. 如何安全修改
+
+1. 先确定改的是“书身份/目录/存储形状”还是“纯 UI 展示”；前者是高风险，必须先出计划并得到用户确认。
+2. 改目录/ID 的每一处引用列出：shelves/state/links/pending、annotations、questions、bookmarks、attachments、cache、exercises、translation、concepts、notebook、source、products、cover、blank、session title……能迁的列、明确不能迁的。
+3. 为旧数据加可读兼容/只读回退（旧 localStorage、旧 schema、旧 sidecar），不要静默清空或用新格式重写旧文件。
+4. 至少跑：存储/树/备份相关测试 + `arch-snapshot` + `check-routes`；涉及写盘用临时库端到端并核对文件字节/清单。

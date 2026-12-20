@@ -1,68 +1,65 @@
-# 功能实现路径（现有能力 · 正确效果 · 怎么复用）
+# 功能实现路径（全项目现有能力 · 正确效果 · 怎么复用）
 
 > 开工先读这一页；要代码级细节点每行最右的“实现细节”。
-> 先确认“这事已经有什么、该改哪条链、用户应看到什么效果”，再动手，避免重搭和返工。
+> 先确认“这事已经有什么、该改哪条链、用户应看到什么效果”，再动手，避免重搭和返工。**这是整个项目的手册，不是只记最近功能。**
 
 ## 改之前先花 5 分钟
 
-1. 在下面功能地图里找到你改的是哪一行；打开它的功能卡。
-2. 如果是改旧功能/迁移入口：先填 [功能对齐清单](workflows/feature-parity-checklist.md)，把旧动作、状态、写回、主题、打印/导出、退出恢复逐项列出来。
-3. 找**现有可复用实现**：先复用已有渲染器、路由、任务服务、桥消息；不要新建平行数据流或第三套 UI。
-4. 动手后按“验证三件套”：相关单测 + 真实浏览器/iframe 点击 + 重启 DSH 手测（或明确标未覆盖）。
+1. 在下面功能地图里找到你改的那一行；打开它的功能卡。
+2. 如果是改旧功能/迁移入口：先填 [功能对齐清单](workflows/feature-parity-checklist.md)，把旧动作、状态、写回、主题、打印/导出、退出恢复逐项列出来；想知道某方案是否已退役看 [项目演变](history/evolution.md)。
+3. 找**现有可复用实现**：先复用已有渲染器、路由、任务服务、桥消息、样式 token；不要新建平行数据流或第三套 UI。
+4. 动手后按“验证三件套”：相关单测 → 构建/守门 → 真浏览器/iframe + 重启 DSH 手测（或明确标未覆盖）。
 
-## 当前功能地图
+## 当前功能地图（全项目）
 
-| 功能 | 用户入口 / 应达到的效果 | 主实现路径（简版） | 实现细节 |
-| --- | --- | --- | --- |
-| 书库、书架、设置、主题、导入导出 | 侧栏书库/书架、章节页；跟宿主明暗主题 | DSH 插件客户端 `src/client/**`；设置/主题 token 在 `app/theme.js`、`features/settings/**`；宿主由 `client.js` 重建 | [阅读器与工作台](features/reading-workspace.md) |
-| PDF 阅读、标注、翻译、白纸 | 主栏/分栏 PDF；单页/连续、缩放、翻页；工具、框选翻译、白纸画布 | `features/reader/reader.js` 的 `ReaderView`；`features/reader/*`、`translation/*`、`blanks/*`、ink 等；数据/host 侧见 `docs/features.md` | [阅读器与工作台](features/reading-workspace.md) |
-| 笔记 / 笔记准备 / 答疑收入笔记 / 聊天 | 章节页只“打开/生成笔记”，不自动重建；准备页建前缀/OCR；聊天答疑不跑偏；生成过程可恢复 | `features/notes/**`、`features/chat/pane.js`；Host `note-task.js`、`routes/notes.js`；`note-html` 自包含页；数据在 notebook store | [笔记与聊天](features/notes-chat.md) |
-| 章节习题：总览 + 按节星图/单题页 | 章总览只导航；点星系进入按节题库（`习题一/二/三…`）；单题页有显示解答、问 AI、同逻辑/按逻辑/自动、打印/导出；明暗都正常 | 两条来源：①旧产物 `产物/…解答.md`+sidecars → `/pdfdesk/artifact-html`；②canonical `.pdfdesk/exercises/…/index.json` → `chapter-exercise-home.js` → 复用 `exercise-bank.js` + `exercise-bank-assets.js`；路由在 `routes/notes.js` / `routes/artifacts.js` | [章节习题](features/exercises.md) |
-| 生成解答（canonical / legacy） | 未解可生成；已解可重新生成；答案写回同一题页；旧解答不丢 | canonical 直写 `/chapter-exercises/answers`；legacy 走 `ExercisePicker` → 习题会话 → 写回；`features/chat/pane.js`、`notes.js`、`exercise-quiz.js` | [章节习题](features/exercises.md) |
-| 同逻辑 / 按逻辑 / 自动拆解 + 查看过程 + 重新生成 | 点后才请求；过程窗显示思考/回复；关闭/切 tab/离页任务继续；运行中可重开；完成后能重新生成并替换 | 题库脚本发 `scaffold-<mode>`（canonical 带 `section`，重生成带 `regenerate:true`）→ `address-bridge` → `reader.startScaffoldTask` → `/pdfdesk/exercise-scaffold-task` 隐藏会话 → `writeScaffoldTaskResult` 写 canonical index（±legacy `.scaffold.json`）→ 重载当前 iframe | [拆解任务](features/scaffold-task.md) |
-| 思维导图（新版：聚焦图谱/轨道图） | 笔记/旧浮层进入章总览；搜索、图层、切样式、编辑、问 AI、导出；**专注**变无顶栏沉浸视图可退出；**放大阅读**真正全屏；外层不叠 PDF 工具条 | provider `/math-figure/map?book&code&theme&style` → `AddonTabStage`（`split.js`）→ `packages/math-figure/src/mindmap/{service,html,html-client,html-studio-client}.js` + CSS；主题/样式经 `theme`/`style` 消息；专注/放大走 `toggleFocus` / `requestFullscreen` | [思维导图](features/mindmap.md) |
-| 笔记/思维导图旧“数学插图”浮层 | 旧逻辑图/交换图仍在；旧浮层“打开本章导图”只打开新版 tab，不触发生成 | `packages/math-figure/ui.html` 与 `client.js`；`illustration-service.js` 旧注册；新版独立走 `mindmap/service.js` | [思维导图](features/mindmap.md) |
-| 生成物导出 / 打印 | 习题打印白纸黑字、不打印控制条；导出 PDF/整章不依赖页面网络 | 习题 `BANK_SCRIPT` + `@media print`，`/pdfdesk/artifact-print` 用本机 Chromium；导图 `map-export` 自包含 HTML + `data-mm-export`；需保留对应按钮/协议 | [章节习题](features/exercises.md) · [思维导图](features/mindmap.md) |
+| 功能（用户入口 / 应达到的效果） | 主实现路径（简版） | 实现细节 |
+| --- | --- | --- |
+| **书库与书架**：多书库、主/自定义书架、封面/隐藏/回收站、整本与分片、去掉改名后书身份修复 | `src/host/libraries.js`、`stores/shelves.js`、`routes/bootstrap.js`、`features/shelf/**`；书 id 由目录/stem/hash 决定 | [书库、导入与备份](features/library-import-backup.md) |
+| **导入 / 拆分 / 备份迁移**：导入 PDF/包，按页/按 N 页/书签拆分，整机包/书库包/PDF 包，设置→数据 | `routes/imports.js`、`routes/backup.js`、`split-job.js`、`book-ids.js`、`book-rename.js`、`tools/book_intake.py`；三套包白名单不同 | 同上 |
+| **PDF 阅读**：单页/连续、缩放适应、页码/历史、索引抽屉/书签/本地搜索、选择文字、自动收起顶部、反色 | `features/reader/{view,page,paint-queue,index-drawer,text-select,panel,side}.js`、`chapter-data.js`、`routes/reader-search.js`、`app/chrome-autohide.js` | [PDF 阅读](features/pdf-reading.md) |
+| **标注 / 疑问 / 白纸**：笔/荧光笔/橡皮/文本/形状/复制层级撤销、疑问框、白纸无限画布/多张/导入导出 PNG | `features/ink/**`、`settings/ink-style.js`、`features/questions/**`、`features/blanks/**`、`routes/{annotations,questions,blanks}.js` | [标注与白纸](features/annotations-blanks.md) |
+| **翻译**：框选(块对齐)、覆盖(实验)、双语分栏；按页缓存/断点/共享指纹复用/Typst 重排 | `routes/translation.js`、`translate-job.js`、`translation-pages.js`、`tools/md2typst.py`/`md2overlay_typst.py`、`features/translation/**` | [翻译与 OCR](features/translation-ocr.md) |
+| **扫描书 OCR**：先确认/按成功页计费；质量门/缺页补认；结果内嵌 PDF 持久化、前缀可续用 | `src/host/ocr.js`、`ocr-vault.js`、`ocr-prefix.js`、`routes/ocr.js`、`chapter-text.js`、`features/ocr/**` | 同上 |
+| **章节聊天/答疑**：FLUX 界面、共享只读前缀、qa/exercise 两槽、阅读工具、引用/疑问草稿、官方语音、概念画像 | `features/chat/pane.js`、`prefix.js`、`card.js`、`voice-input.js`；Host `routes/chapter.js`、`base-session.js`、`chapter-sessions.js` | [聊天与会话](features/chat-sessions.md) |
+| **通用会话**：独立书架入口、原生 DSH chat、附件库、只读书库工具、问题 HTML/PDF 导出 | `features/general/**`、`GeneralPane`、`routes/general.js`、`general-store.js`、`general-document-html.js`、`cordis.patch.yml` preset 副本 | [通用会话](features/general-chat.md) |
+| **笔记**：先准备（共享前缀/OCR）→零令牌骨架→按节生成；首屏/按节/连读/搜索；草稿恢复/复盘/我的感悟 | `features/notes/**`、`note-task.js`、`routes/notes.js`（notebook/note-task/note-html）、`note-projection.js`、`note-reader.js` | [笔记](features/notes.md) |
+| **HTML 产物与打印**：普通 md→自包含 html（meta/版本/安全）、笔记保存页、题框/公式/callout、浏览器打印/Chromium 导出 | `src/host/html-render.js`、`note-html`、`routes/artifacts.js`（`HTML_RENDERER_VERSION=27`）、`features/workspace/html-view.js`、`routes` print | [HTML 产物](features/html-artifacts.md) |
+| **章节习题**：总览→按节星图/单题页，旧 legacy 产物与章级 canonical 两轨；解答、问 AI、同逻辑/按逻辑/自动、打印/导出 | `chapter-exercise-home.js`、`exercise-quiz.js`、`exercise-bank.js` + `exercise-bank-assets.js`、`routes/{notes,artifacts}.js`、`features/exercise/**`；canonical 索引/缓存与 legacy sidecar | [章节习题](features/exercises.md) / [拆解任务](features/scaffold-task.md) |
+| **数学配图（可选）**：figure_render、旧插图工作台（逻辑图/交换图/图库/插卡）、旧导图数据、`usedIn` 删除恢复 | `packages/math-figure/**`、`features/notes` figure 块投影、notebook/figures 路由、旧 `.pdfdesk/illustrations/` | [数学配图](features/math-figures.md) |
+| **思维导图（可选，新版）**：整章 bundle、Atlas/链/内图、搜索、图层、问 AI、编辑撤销、导出、C 聚焦/A 轨道、专注/全屏 | `packages/math-figure/src/mindmap/{service,html,html-client,html-studio-client}.js` + CSS；`AddonTabStage`/provider 注册；`.pdfdesk/mindmaps/.../bundle.json` | [思维导图](features/mindmap.md) |
+| **工作区外壳/主题**：单栏/分栏、页签、HTML/笔记/导图 iframe 舞台、主题 data-*、PDF rail 隐藏、隐藏式顶栏 | `features/workspace/{split,layout,tabs,addon-registry,address-bridge,html-view}.js`、`app/panes/reader.js`、`app/theme.js`、`shared/theme.js` | [阅读器与工作台](features/reading-workspace.md) |
+| **设置 / 环境 / 外接**：9 页签、18 快捷键、阅读工具包/Typst/TeX、模型选择、study-clock 番茄钟/热力图/感悟 | `features/settings/{tabs,prefs,dialog,...}.js`、`features/env/**`、`routes/environment.js`、`packages/study-clock/**` | [设置、外壳与环境](features/settings-environment.md) |
+| **架构 / 构建 / 测试 / 发布**：Host/浏览器双半、路由/登记表/存储图、client.js 构建、243 测试、发布边界 | `index.js`、`src/host/routes.js`、`src/client/entry.js` → `build:client`、`scripts/arch-snapshot.mjs`、`AGENTS.md`/`docs/ci.md` | [架构与构建](features/architecture-build.md) |
 
-## 最容易搞混的：章节习题有两条数据来源
+## 最容易搞混的数据链（改题库/笔记/导图前先分清）
 
 ```text
-旧产物（legacy）
-  产物/<书>/<章>/…解答.md + .addresses/.solutions/.scaffold/.catalog.json
-  → /pdfdesk/artifact-html?book&code&name&theme
-  → 同一套题库页面/脚本；pageStem 非空，写 .scaffold.json 等 sidecar
+习题 legacy：  产物/…解答.md + sidecars → /pdfdesk/artifact-html → renderExerciseBankHtml（pageStem 非空）
+习题 canonical：.pdfdesk/exercises/<book>/<code>/index.json → 章总览/按节 HTML → 同一题库脚本（section 非空、pageStem 空）
 
-章级 canonical
-  .pdfdesk/exercises/<书>/<章>/index.json（从章原文投影所有习题，合并 legacy）
-  → chapter.html 总览（星系链接）
-  → sections/section-NN.html 按节页（仍调用同一 renderExerciseBankHtml）
-  → /pdfdesk/chapter-exercises?book&code[&section][&theme]
-  → 同一套题库页面/脚本；pageStem 为空，但带 canonicalSectionId；回写 index.json
+笔记：source + notebook → /pdfdesk/note-html 现场投影（无磁盘 HTML 缓存）→ note-reader 壳（首屏/按节/连读）
+普通产物：md → /pdfdesk/artifact-html → 自包含 html + .html.meta.json（有 meta 才是生成物，用户手写 html 不覆盖）
+
+通用会话：原生 DSH chat + ~/.dsh/pdfdesk/general/{sessions,documents}.json + 附件根 → GeneralPane / 问题 HTML（不是章节 chat 槽）
+新导图：整章 source → bundle.json（dsh.mindmap/1）→ /math-figure/map → addon iframe
+旧插图：dsh.illustration/1（.pdfdesk/illustrations/）→ 逻辑图/交换图/旧图库（旧导图不迁新包）
 ```
 
-**规则：**改题库界面/动作必须两条都过；不要在章级页面对旧产物做“扁平化重写”；不要把 canonical 当旧产物去找 Markdown 文件名。细节看 [章节习题](features/exercises.md)。
+规则：**改题库界面/动作必须 legacy 与 canonical 两条都过**；不要拿 canonical 去旧 `产物/` 找 Markdown 文件名；通用会话不是章节 `general` 槽；新导图≠旧插图图库。细节分别看 [章节习题](features/exercises.md)、[笔记](features/notes.md)、[通用会话](features/general-chat.md)、[思维导图](features/mindmap.md)、[数学配图](features/math-figures.md)。
 
 ## 当前正确效果清单（修改前对照）
 
-- **点才有请求**：打开“同逻辑/按逻辑/自动”空面板只显示说明，点“请求…”或“重新生成”才发动作。
-- **过程可见**：点后能看到过程窗（模型思考/回复）；等待时按钮写「查看生成过程」；点它能重开同一任务，不是再开一份。
-- **退出不打断，重进能接上**：关闭过程窗/切标签/离开阅读页，Host 任务继续；回来能重开或等它完成；重新生成只替换当前 mode，旧内容在新结果到达前不消失。
-- **写回真实**：canonical 写 `index.json` 的 `answers/scaffolds`；legacy 同时写 sidecar；下一次打开/刷新能看到新内容。
-- **主题跟随**：自包含 iframe 页面根节点写对 `data-theme`；明暗都正常。**PDF 工具条只属于 PDF 舞台**，不能盖在 HTML/导图/白纸上。
-- **舞台控件有可见效果**：「放大阅读」在应用内真实全屏且可退出；「专注」顶栏消失、有可见退出钮；都响应 Esc。
-- **打印/导出不因外观改动失效**：按钮集合不变；打印仍白底黑字，控制按钮不打印。
+- **点才有请求**：打开面板/导图/图库只展示或选中；拆解、OCR、翻译、笔记生成、导图生成、复盘/模型调用都要用户点击。
+- **过程可见、退出不打断**：生成过程窗/状态能重开；关闭只隐藏；任务在 Host 后台；重进能接上；已完成与重新生成分清。
+- **写回真实**：canonical/legacy 各自写入正确位置并重新读取；备份/迁移不遗漏真实数据，旧数据只读兼容不被覆写。
+- **布局/主题**：自包含 iframe 根 `data-theme`；共享主题不写死；明暗/窄宽正常；**PDF 工具条只属于 PDF 舞台**，不能盖在 HTML/导图/白纸上。
+- **控件有可见效果**：放大阅读是应用内真实全屏、专注隐藏顶栏并有退出钮（Esc）；按钮命中、焦点、键盘、输入法/触摸/滚轮真实可用。
+- **付费链路不重复扣费**：OCR/翻译/模型只由用户发起；缓存命中先于调用；结果 durable、失败可续而不自动再付费；清理/备份保留付费内容。
+- **异步/身份安全**：loading/暂无不等同删除；无库可启动；书 id/章 code/页指纹/题地址/文档 key 各按契约；未知/错配诚实提示。
+- **打印/导出不因外观失效**：按钮集合不变；打印白底黑字/展开/隐藏正确；屏幕 HTML 与打印版 PDF/系统打印三条通道分清。
 
-## 找实现的位置
+## 找实现的位置 / 完成标准
 
-- 阅读器外壳与 iframe：`src/client/app/panes/reader.js`、`src/client/features/reader/reader.js`、`src/client/features/workspace/{split,layout,tabs,html-view,address-bridge,addon-registry}.js`，详见 [阅读器与工作台](features/reading-workspace.md)。
-- 习题：`src/host/{exercise-bank.js,exercise-bank-assets.js,exercise-quiz.js,chapter-exercise-home.js,chapter-exercise-service.js}`、`src/host/routes/notes.js` / `artifacts.js`、`src/client/features/exercise/**`，详见 [章节习题](features/exercises.md) 和 [拆解任务](features/scaffold-task.md)。
-- 导图：`packages/math-figure/src/mindmap/**`、`packages/math-figure/client.js`、`src/client/features/workspace/split.js`，详见 [思维导图](features/mindmap.md)。
-- 笔记/聊天：`src/client/features/notes/**`、`src/client/features/chat/**`、`src/host/note-*.js`、`src/host/stores/notebook.js`，详见 [笔记与聊天](features/notes-chat.md)。
-
-## 完成标准
-
-- [ ] 功能对齐表填过，旧动作没有消失；
-- [ ] 有真实浏览器/iframe 点击验证，不只有字符串断言；
-- [ ] 改生成 HTML/JS/CSS 时对应 renderer version 已升，client 已重建；
-- [ ] 事故卡/功能卡与 `docs/changes/next.md`、`docs/todo.md` 已更新；
-- [ ] 需要重启 DSH 才能看的项，已明确告诉用户，不冒充真机通过。
+- 各功能卡在 `features/`：先看“关键文件/函数”和“历史坑”，再 grep 源码；跨模块架构/存储表在 [架构与构建](features/architecture-build.md)。
+- 事故/回归模式：本目录同级 [常见 bug](common-bugs.md) → `cases/CB-01…CB-20`；旧版本归档是 `docs/changes/v*.md`，未发布当前批次是 `docs/changes/next.md`。
+- 完成前：功能对齐表填过；相关测试+构建/守门通过；真浏览器点击/iframe 验证或明确未覆盖；事故/功能卡与 `docs/changes/next.md`、`docs/todo.md` 更新；需重启 DSH 的项明确告诉用户。

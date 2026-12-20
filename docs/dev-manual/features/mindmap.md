@@ -1,6 +1,6 @@
 # 功能卡 · 思维导图（新版 HTML 与旧浮层）
 
-- **状态**：2026-12-20 H16 后；代码/夹具已验，待用户重启 DSH 真机手测。
+- **状态**：2026-12-20 H19 后（H16 接线已纠正）；代码/夹具已验，待用户重启 DSH 真机手测。
 - **先看入口**：[功能实现路径](../feature-paths.md) · 事故卡 [CB-05](../cases/CB-05-embedded-controls-and-host-chrome.md)
 
 ## 用户入口与当前效果
@@ -10,7 +10,7 @@
 - 顶栏：样式选择、搜索（Ctrl+F/Esc 清）、例题/习题图层（默认关，抽屉在左）、**专注**、**放大阅读**、问 AI 此节点、编辑、导出整章；导出为离线自包含只读 HTML 新窗口/下载（`data-mm-export` + `/math-figure/map-export`）。
 - **专注**（H16）：点 `.mm-topbar [data-mm-action="fullscreen"]` → `toggleFocus()` 给 `.mm-app` 加 `is-focus`、`data-mm-focus="1"` → CSS 隐藏 `.mm-topbar`，在 `.mm-app` 右上显示 `.mm-focus-exit`「退出专注」；stage 变高（studio 由 ResizeObserver fitBoard，legacy `fitView`/minimap 更新）；Esc 或点退出按钮 → `toggleFocus(false)` 恢复。**不走 requestFullscreen**。
 - **放大阅读**（H16）：`[data-mm-popout]` 仍指向 `/math-figure/map?...` 且有无 JS 回退；但 JS 正常时 `onCoreClick` 拦截 `preventDefault()`，调 `toggleReadingFullscreen()` → `document.documentElement.requestFullscreen()`（或 webkit 前缀）。`fullscreenchange` → `syncReadingFullscreen()`：切换 `.mm-app.is-reading-fullscreen`、`data-mm-reading-fullscreen="1|0"`、`data-mm-popout .mm-btn-label` 文字“放大阅读 ↔ 退出放大”、aria/title；再点或 Esc 退出。请求被拒/不支持 → `notify` toast，不静默。
-- 嵌入要求：`AddonTabStage` iframe 必须 `allowFullScreen:true` 且 `allow="focus-without-user-activation *; fullscreen *"`；sandbox 现有 allow-same-origin 等保留。没有允许时 iframe 内 requestFullscreen 直接 reject（“not granted”/Policy 拒绝）。
+- 嵌入要求：`AddonTabStage` iframe 必须 `allowFullScreen:true` 且 `allow="focus-without-user-activation *; fullscreen *"`；sandbox 现有 allow-same-origin 等保留。没有允许时 iframe 内 requestFullscreen 直接 reject（“not granted”/Policy 拒绝）。**H19 纠错**：H16 最初误把这两项加到 `ArtifactHtmlStage`（HTML 习题 iframe），真正的 `AddonTabStage` 没有；H19 已恢复到正确组件，ArtifactHtmlStage 仍只允许 focus。守门 `feature-parity-guards.test.mjs` 现在按 `function AddonTabStage(...)` 区域精确断言，`workspace-addon-tab.test.mjs` 渲染断言 `allowfullscreen`；不要只搜整个文件。
 - 舞台右侧不出现 PDF rail：见 [阅读器与工作台](reading-workspace.md) 的 data-*-stage 规则。
 
 ## 代码地图
@@ -36,3 +36,10 @@
 6. **状态/消息**：主题/样式改变只 postMessage 不 reload iframe；外部 URL（导出/加载）带 `theme`+`style=rail`（如 C 默认省略 style 或 focus）；`window.__MM__.getState()` 供测试读取 `style/theme/selected/fs`。
 7. **验证路径**：`node .dsh-scratch/mm-fixture.mjs` 重生成 `.dsh-scratch/integration-*.html` → `prove-controls.mjs`；它用 Chrome `withPage` 并先 `Page.bringToFront`（无焦点的 headless requestFullscreen 返回 “TypeError: not granted”，不是产品 bug）。需要检查内嵌 iframe 时用本地同源 HTTP + allowfullscreen（`prove-iframe-fullscreen.mjs`）。真实 DSH 需重启后手点。
 8. **导出/只读**：`renderMindmapPage(...,'export')` 不含 app-only 生成/编辑/问 AI；导出 HTML 不依赖 `/math-figure/*` 网络，仍保留缩放/搜索/图层/全屏/专注（H16 后专注隐藏顶栏且也有退出钮；打印隐藏）。`data-mm-export` 下载改名安全（H13 修复码点截断）。
+
+## 9. 补充：与旧插图/旧导图的边界与数据（全项目调研）
+
+- **四代分开**：`figure_render` 工具（会话内几何/交换/函数图）→ 旧插图工作台 `dsh.illustration/1`（逻辑图/交换图/旧 `kind:'mindmap'`，`.pdfdesk/illustrations/`）→ 新思维导图 `dsh.mindmap/1`（本章 bundle，`.pdfdesk/mindmaps/<book>/<code>/bundle.json`）。旧导图数据保留但不迁新包、不静默覆盖；新版按钮只打开 addon 标签并**不调用旧生成器**。详见 [数学配图](math-figures.md)。
+- **按需结构**：根 Atlas `m-atlas` + 多条 chain + 可递归 inner；入口节点不是自动生成，单击只选中；独立“生成/重试”按钮才请求；每图状态 `none/generating/done/failed` + `stale`/`orphan`，失败/过期不自动删、不自动重生成；重建只在编辑面板确认。图层 `examples`/`exercises` 默认关闭，各带编号、短标题、摘要、至多 8 个知识节点引用、节 id；Atlas 成功后若 source 变了或图层过期会提示重试，不自动烧模型。
+- **样式/布局**：真实路由默认 `style=focus`（C 聚焦图谱：左目录/中间一步邻域/右档案），切 A 轨道图是同一 doc 的六线布局，但不匹配 6 区/35 节点的 c17 图会回退旧画布+新主题；`pdfdesk:mindmap-style` 只是读法偏好，不写 bundle，设置→阅读与导图顶栏同步。主题/样式切换只 postMessage，不 reload iframe，保留选中/搜索/图层。
+- **并发/持久**：全部 bundle 写经 `withBundleLock`；读 `ok|missing|invalid` 不抛，坏 JSON 不覆盖；同目录临时+fsync+rename（Windows EPERM/EACCES/EBUSY 有限重试）。模型输出有 schema/长度限制，JSON 字符串转义/图层地址出错用 `mindmap-json-repair`/`mindmap-layer-repair`（历史 H13/G2 修补）；提示词版本 `mm-p2` 等，改动前看 `packages/math-figure/src/mindmap/` 与测试，不要改旧数据。真实模型实测只说明样章，不保证生成内容正确；未提交的 H 系列仍以 `docs/changes/next.md` 为准。

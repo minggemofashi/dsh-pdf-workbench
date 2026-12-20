@@ -51,15 +51,15 @@ const featureText = readFileSync(join(manual, 'feature-paths.md'), 'utf8')
 const caseFiles = markdown.filter(file => manualRel(file).startsWith('cases/'))
 const featureFiles = markdown.filter(file => manualRel(file).startsWith('features/'))
 ok('every case card is linked from the human common-bugs entry',
-  caseFiles.length >= 5 && caseFiles.every(file => commonText.includes(`cases/${manualRel(file).slice('cases/'.length)}`)),
+  caseFiles.length >= 18 && caseFiles.every(file => commonText.includes(`cases/${manualRel(file).slice('cases/'.length)}`)),
   caseFiles.map(manualRel))
 ok('every feature card is linked from the human feature-paths entry',
-  featureFiles.length >= 4 && featureFiles.every(file => featureText.includes(`features/${manualRel(file).slice('features/'.length)}`)),
+  featureFiles.length >= 12 && featureFiles.every(file => featureText.includes(`features/${manualRel(file).slice('features/'.length)}`)),
   featureFiles.map(manualRel))
-ok('the two human entries stay short enough to read (common <= 70 lines, feature paths <= 100, README <= 90)',
-  readFileSync(join(manual, 'common-bugs.md'), 'utf8').split(/\r?\n/u).length <= 70
-  && featureText.split(/\r?\n/u).length <= 100
-  && readFileSync(join(manual, 'README.md'), 'utf8').split(/\r?\n/u).length <= 90)
+ok('the two human entries stay short enough to read (common <= 130 lines, feature paths <= 160, README <= 110)',
+  readFileSync(join(manual, 'common-bugs.md'), 'utf8').split(/\r?\n/u).length <= 130
+  && featureText.split(/\r?\n/u).length <= 160
+  && readFileSync(join(manual, 'README.md'), 'utf8').split(/\r?\n/u).length <= 110)
 ok('every case card keeps symptom, root cause and regression sections',
   caseFiles.every(file => {
     const text = readFileSync(file, 'utf8')

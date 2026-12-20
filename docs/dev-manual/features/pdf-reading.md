@@ -1,0 +1,51 @@
+# 功能卡 · PDF 阅读与导航
+
+- **状态**：2026-12-20；基于 `v2.1.1` 与当前源码/调研；`docs/features.md` 部分内容基线 v2.0.0，以本卡/源码为准。
+- **先看入口**：[功能实现路径](../feature-paths.md)；事故卡 [CB-10](../cases/CB-10-pdf-render-page-state.md) / [CB-08](../cases/CB-08-input-races-and-scroll.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md)
+
+## 用户可见能力与正确效果
+
+- **单页 / 连续**：内置 pdf.js；连续纵向滚整章；页面按距离当前页优先绘制，冷页释放；顶部有单页/连续切换。模式是全局偏好 `pdfdesk:mode`（不按章分开）。
+- **适应宽度 / 缩放 / 页码 / 历史**：适应宽度、缩放、页码输入跳转；本次访问的阅读前进/后退；`Ctrl/Cmd+±`、F/方向键等可配快捷键（见 [设置](settings-environment.md)）。分栏时快捷键只作用于**当前聚焦的 PDF/译文 pane**，不能操作已卸载的单栏视图。
+- **位置真实持久**：
+  - 每章即时位置写 `pdfdesk:page:<book>:<code>`；Host `state.json`（`STATE_VERSION=4`）是去抖快照；分栏聚焦本章 PDF/译文翻页/滚动也要写统一 reader.page，卸载/切章/visibilitychange 兜底；生成 PDF/外章/未聚焦 pane 不得写本章键。
+  - 原章位置与拆章可共享：`<库>/.pdfdesk/bookmarks/<book>/_position.json` + `书签 _shared.json` 用页指纹（`页面渲染指纹:出现序号`）；拆分子章按 `拆分清单.json` 映射父章页；指纹不符不共享（`:unmapped:`）；墓碑防旧文件复活；服务时间戳新者胜；无指纹或失败降级为分章行为。
+- **索引抽屉 / 搜索**：工具条唯一 SVG 图标打开覆盖式左抽屉（不挤窄纸面）；含「目录 / 我的书签」+ 搜索框；目录单击只选中/折叠，双击或 Enter 才跳，跳后抽屉保持打开；书签可增/改名/删。`Ctrl/Cmd+F` 只对所属阅读根有焦点时打开本抽屉并聚焦搜索框。正文搜索只读当前章已有文字层：通过质量门的 OCR 优先，否则缓存原生文字层；不跨章、不自动 OCR、不调模型；查询 ≤120 字、正文命中 ≤50，只准确跳页，不在页内画命中框。
+- **选择文字（v2.1.1）**：独立于移动标注对象的「选择」工具；只用于**原章节 PDF**（不用于译文/产物/生成 PDF）。开启后当前页叠加 pdf.js 透明 TextLayer，支持鼠标拖选、键盘选区、`Ctrl+C`；有文字则浮出「复制原文 / 引用到聊天」，不生成持久高亮。扫描页无有效文字层时，只读调用 `POST /pdfdesk/chapter-ocr action:'page-text'` 取已有 durable OCR 页文本（不调模型/不计费）；尚未 OCR 明确提示。OCR 回退按页展示，不保证原版面坐标，可能含 Markdown/LaTeX 源码。
+- **引用到聊天**：PDF 选区只写**未发送**答疑草稿，附件含 `payload.excerpt`、物理页、book/code、`source:'pdf'`；不自动发送。
+- **反色与增强**：☾/☀ 三态 `auto → on → off → auto`（`pdfdesk:paper-mode`），只反转纸面/近灰像素、保留彩色插图；日间有轻量增强；按章增强级别持久化（见 [设置](settings-environment.md)）。
+- **自动收起顶部 chrome**：向下滚后标题/标签/工具条成组收起；回顶/向上滚/顶部热区/DSH 原生标题栏可召回，移开 600ms 缓冲；分栏按“每栏都离开顶部”收起、拖中缝不召回；开菜单强制展开；见 [设置](settings-environment.md) 与 `chrome-autohide.js`。
+- **拆分入口**：整本卡/导入向导开拆分面板（缩略图+范围/命名预览）；后台 job `/split`，取消只清本次新增；拆分结果归属原书架；详见 [书库与备份](library-import-backup.md)。
+
+## 关键实现路径
+
+| 领域 | 文件/函数（先看这些，不要另造） |
+| --- | --- |
+| 页面壳/布局 | `src/client/app/panes/reader.js` `ReaderPane`/`ReaderPaneBody`；`features/workspace/layout.js`、`split.js` `SplitWorkspace`/`SidePdfView`（名字保留，右栏旧预览已退役） |
+| 阅读状态/动作 | `features/reader/panel.js` `useReaderPanel`/`useSplitPaneShortcutScope`；`state.js` `setChapterPage`/`reportChapterPage`/`restoredReaderPage`；`view-prefs.js`；`shared/viewer-bus.js`；`workspace/split.js` `writeThroughPageOf`/`paneStartPage` |
+| PDF 渲染 | `features/reader/view.js` `PdfViewer`/`ContinuousView`/`PlaneBounds`；`page.js` `ReaderPage`/`createZoomGesture`/`applyPageZoom`（`ZOOM_SETTLE_MS=180`）；`paint-queue.js` `createPaintQueue` |
+| 索引/搜索/选字 | `features/reader/index-drawer.js` `IndexDrawer`/`groupIndexRows`/`currentSectionOf`；`chapter-data.js` `searchChapterText`/书签/共享位置；`host/routes/reader-search.js`；`features/reader/text-select.js` `PdfTextSelectLayer`/`copyText`；`chat/attachment-model.js` `quoteAttachmentOf` |
+| 分栏/自动收起 | `features/reader/side.js` `SidePdfView`/`paneShortcutIntent`；`app/chrome-autohide.js`；`features/workspace/split.js` |
+| 疑问/拆书/原始页 | `features/questions/**`、`routes/questions.js`、`stores/questions.js`；`features/split/**`、`host/split-job.js`/`split-plan.js`、`tools/split_pdf.py`/`book_intake.py` |
+
+## 状态/数据契约要点
+
+- **单一页码来源**：即时 localStorage 页与 Host `/state` 快照要一致；`setChapterPage`/`reportChapterPage`/`setChapterCount` 是原章页码写入入口；程序跳转（不回写）与用户上报分开；回填/重试定时器前有取消 token，用户输入一旦发生就撤掉跳转重试（H10）。
+- **渲染性能**：`paint-queue` 单飞队列按离当前页距离出队，每次只画一张，取消/异常不堵队列；连续缩放期间只 CSS transform，手势 settle 后一次重栅格化；慢渲染/白页不要通过“加一个固定延时”掩盖。
+- **文档 key 隔离**：原章墨迹/框共享；译文变体 `translated`；生成 PDF 用 `reader.name` 作 documentKey；译文/产物不写原章数据；详见 [标注与白纸](annotations-blanks.md)。
+- **拆分结果**：`拆分清单.json` 记录 input/parts(from/to/path)；后续书签/位置/OCR 页身份继承靠它，不能乱改字段/格式。
+
+## 历史坑与回归（多数已写成测试）
+
+- 连续快速滚动白页、旧页抢帧 → `paint-queue.test.mjs`（14 checks）。
+- 连续缩放每档白闪、当前页被推走/重试多次 → `zoom-gesture.test.mjs`；滚轮/触控板真实输入在 `.dsh-scratch`/H10 手测；H10 修复了切模式后立即滚轮被旧跳转定时器拉回。
+- 单栏已卸载但仍接方向键；分栏方向键无效 → `split-shortcuts.test.mjs`（22）。
+- 点原生会话导致分栏 PDF 退页/旧快照覆盖新页 → `split-page-memory.test.mjs`（21）、统一 reader.page 写穿，`visibilitychange` 兜底。
+- 切换页面/回填滚动时页码在 1–3 页间回弹、程序滚动被误报 → 单一页码写入 + 800ms 回声抑制（历史 `v0.73.0`；H10 真实输入接管 `takeOverContinuousScroll`）。
+- 译文/生成 PDF 第 13 页冒出原章「疑问 1」→ 疑问必须带文档 key 门控（`question-document-scope.test.mjs`）。
+- 搜索/选字/OCR 回退/引用选区详见 [CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md)（OCR 相关）。
+
+## 验证入口
+
+- 测试：`paint-queue`、`zoom-gesture`、`split-shortcuts`、`split-page-memory`、`reader-history-test`（仓库外历史）、`pdf-text-select`（18）、`chapter-text`/`reader-search` 相关、`question-document-scope`、`chrome-autohide`（94）、`paper-mode`（20）、`page-bookmarks`/`translation-pages`（共享书签/位置）等；实际数量/文件名以 `test/` 当前为准。
+- 真实交互用真实 wheel/touch/pointer/keyboard 与真实页面；无头测试程序设 `scrollTop` 不能替代真实滚动（CB-08）。真机重载后需用户手测：连续滚动后页码、分栏切回位置、选字/引用、自动收起、双栏页码。

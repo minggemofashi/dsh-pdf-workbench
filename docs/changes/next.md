@@ -6,7 +6,7 @@
 
 > **当前口径（2026-12-20 凌晨 H12，纠正 H11）**：用户澄清上一轮的“本章 vs 本节”是误判：真正原因是点旧浮层按钮没有跳到新版画面；**章总览 Atlas 本来就应该读整章材料，这是开始前定好的**。因此 H11 的“按当前节过滤/分节存储/本节文案”整条链已撤回，恢复 `本章思维导图` / 整章 source / 每章一个 bundle / 旧的 section 参数不识别（不再传）；保留 H11 的正确修复：旧浮层可见按钮“打开本章导图”只打开新版 HTML 不再调用旧 generate；新版已生成入口卡去掉易误触重建图标，编辑面板重建先确认；新增可见“放大阅读”；导出 sandbox 允许下载/弹窗；ask 并发上限、卸载dispose、校验错误封顶50、导出文件名UTF-16安全、pullView单飞不误报断线。H10 连续滚动修复和 A 准备页继续有效的。H11 下方按节条目是已撤回历史，不代表当前行为。
 
-> **当前口径（2026-12-20 H15–H18，最新）**：章节习题拆解恢复完整闭环——canonical 按节页与旧产物页都能真正启动后台拆解与写回；运行中「查看生成过程」重开同一任务；已生成同逻辑/按逻辑面板提供「重新生成」；关闭面板/切标签/离页不打断，重进可接上。思维导图「专注」隐藏顶栏并出现退出钮（Esc 可退）；「放大阅读」改为应用内真实全屏（iframe 允许 fullscreen），不再依赖被桌面拦截的 `target=_blank`；HTML/思维导图/白纸等非 PDF 舞台隐藏 PDF 右侧工具条。**开发手册树已重构到 `docs/dev-manual/`**：人读入口 `common-bugs.md`、`feature-paths.md`，导航/维护规则 `README.md`，超链细读卡在 `cases/`、`features/`、`workflows/`；AGENTS 与 programmer 角色卡列为开工先读。详见 T-20261220-H15/H16/H17/H18。
+> **当前口径（2026-12-20 H15–H20，最新）**：章节习题拆解恢复完整闭环——canonical 按节页与旧产物页都能真正启动后台拆解与写回；运行中「查看生成过程」重开同一任务；已生成同逻辑/按逻辑面板提供「重新生成」；关闭面板/切标签/离页不打断，重进可接上。思维导图「专注」隐藏顶栏并出现退出钮（Esc 可退）；「放大阅读」改为应用内真实全屏（**H19 已将 iframe 权限接到正确的 AddonTabStage**），不再依赖被桌面拦截的 `target=_blank`；HTML/思维导图/白纸等非 PDF 舞台隐藏 PDF 右侧工具条。**开发手册树在 `docs/dev-manual/`，已扩为整个项目文档**：人读入口 `common-bugs.md`、`feature-paths.md`，细读卡 20 张事故卡 + 15 张功能卡 + 项目演变/对齐清单，覆盖 v0.14→v2.1.1 与当前未发布批次；AGENTS 与 programmer 角色卡列为开工先读。详见 T-20261220-H15…H20。
 >
 > **当前口径（2026-12-20 H14）**：章节习题的按节星图/单题页已接通深色：生成按节 HTML 时把请求的 `theme` 写为 `<html data-theme>`，渲染器版本 6→7 自动重建缺主题标记的旧缓存。详见下方 T-20261220-H14。
 >
@@ -416,3 +416,27 @@
 - 验证：`node test/dev-manual.test.mjs` → exit 0（9 checks：目录/旧根文件已移走、18 个 md 内全部相对链接存在且在手册树内、9 张事故卡均从 common-bugs 链接、5 张功能卡均从 feature-paths 链接、两入口/README 行数上限、事故卡有现场/根因/防回归章节、AGENTS/role 指向、CB 编号连续唯一）；全量 `test/*.test.mjs` 243/243 exit 0（新增 1 个文档守门测试）；语法/构建/守门沿用 H15/H16 结果（本轮仅动 md 与测试，不改源码/client.js）。
 - 风险/未覆盖：`test/dev-manual.test.mjs` 能保证链接/结构/长度，不保证未来 programmer 真的先读；因此仍有 AGENTS/角色卡硬规则。手册内容会随新事故增长；下次修 bug 必须增改 `cases/` 和入口行，否则手册会陈旧。细读卡中提到的 `.dsh-scratch/*` 是临时验证脚本，不属于随仓库提交的手册内容；其结论已写入卡片与测试名。
 - CHANGELOG 草稿：无用户界面/功能变化；内部开发手册重构为 `docs/dev-manual/` 手册树（两份人读入口 + 超链细读卡），新开发前先读，修 bug 后必须补事故卡与防回归测试。
+
+## T-20261220-H19 · 纠错：思维导图 iframe 全屏权限接回 AddonTabStage
+
+- 发现方式：按用户“写整个项目手册”的要求复审历史记录时，发现 H16 的“AddonTabStage iframe 加了 allowFullScreen/fullscreen”与 HEAD 源码不符。H16 修改的是 `split.js` 中先出现的 `ArtifactHtmlStage`（HTML 习题 iframe），真正装 `/math-figure/map` 的 `AddonTabStage` 仍只有 `allow="focus-without-user-activation *"`，无 `allowFullScreen`；`git log -S'allowFullScreen: true' -- src/client/features/workspace/split.js` 仅命中 2bd685b 且 diff 只改 ArtifactHtmlStage。
+- 为何旧证据没抓到：`test/feature-parity-guards.test.mjs` 只在整个 `split.js` 文本里搜 `allowFullScreen`/fullscreen，没有限定哪个组件（假绿）；`prove-iframe-fullscreen.mjs` 用的是本地手工 iframe，自己写了正确属性，没读宿主 `AddonTabStage`；真实 DSH 未重载所以也没被手测拦住。H16 的“已加权限”记录因此不准确，现由 H19 修正。
+- 修复：`src/client/features/workspace/split.js`：`ArtifactHtmlStage` 恢复为只委派 focus、不授予 fullscreen；`AddonTabStage` 的 allow 改为 `'focus-without-user-activation *; fullscreen *'` 并加 `allowFullScreen: true`（sandbox 权限保持原有集不变）。无路由/事件/schema/存储/包字段变化。
+- 守门：`test/feature-parity-guards.test.mjs` 改按 `function AddonTabStage(` 到 `function SplitPane(` 切片断言真正导图 iframe 有 fullscreen/allowFullScreen，并断言 `ArtifactHtmlStage` 区域没有 allowFullScreen（最小权限）；`test/workspace-addon-tab.test.mjs` 渲染断言改为 `allow="focus-without-user-activation *; fullscreen *"` + `allowfullscreen=""`（108 checks）。
+- 验证：`npm.cmd run build:client` exit 0（`client.js` 3,226,071 B，SHA-256 `F092AF24296EBA7A81FE1AE7A8B42BE643984E9C15B975A82C3B535A9B0193BE`）；`npm.cmd run build:host-ui` exit 0；`feature-parity-guards` 8/8、`workspace-addon-tab` 108/108、`workspace-split` 361/361、`client-build` 16/16 均 exit 0；全量 `test/*.test.mjs` **243/243 exit 0**。既有 Chrome 夹具 `prove-controls`/`prove-iframe-fullscreen` 只证明导图页面逻辑与“有正确属性的 iframe”可全屏，**不证明真实 DSH 已加载**；真实 DSH 仍需用户重启后在导图上点「放大阅读」并退出确认。
+- 风险/未覆盖：当前承载本会话的 DSH 仍运行旧 Host/旧 client.js，未重启；`allowFullScreen` 在 Electron WebView/DSH 的实际行为需重载手测。其它 iframe 权限（focus）未变，sandbox 未放宽。
+- CHANGELOG 草稿：修复思维导图「放大阅读」可能仍被 iframe 权限拒绝的问题——全屏权限现在加在正确的导图舞台上，不再误加到 HTML 习题页。
+
+## T-20261220-H20 · 开发手册扩为整个项目文档（全量历史/全功能模块）
+
+- 用户要求：按先前的开发文档把手册写清楚、详细，**变为整个项目的文档而不是从现在开始**；两份人读入口保持短、超链的细读卡覆盖整个项目。
+- 调研来源：通读 `CHANGELOG.md`、`docs/changes/v1.5.2.md` 至 `v2.1.1.md` 全部归档、`next.md`、`docs/decisions.md`、`docs/features.md`、README、`docs/TESTING.md`/`TRANSLATION.md`/`PREFLIGHT.md` 等，以及当前源码/测试；六个只读调研底稿落在仓库外 `.dsh-scratch/manual-research/`（reader/chat-notes/platform/artifacts-exercises/mindmap-figures/architecture，不入库）。项目历史约 1003 个提交，发布基线 package 2.1.1；未发布的 H 系列单独列在 `history/evolution.md` §3。
+- 手册树（当前 `docs/dev-manual/` 共 **40 个 md**）：
+  - 人读入口 `common-bugs.md`（57 行：10 条开工红线 + CB-01…CB-20 速查，覆盖阅读/翻译/标注/白纸/笔记/聊天/通用会话/书库/备份/外壳/导图/构建发布，每条链到事故卡）与 `feature-paths.md`（65 行：5 分钟流程 + 全项目 16 行功能地图 + 数据链 + 正确效果/完成标准）。行数仍保持短篇（守门上限现为 130/160/110）。
+  - **20 张事故卡**：保留 CB-01…CB-09，新增 CB-10 PDF 渲染/页码、CB-11 标注/白纸隔离、CB-12 翻译缓存/排版、CB-13 OCR/前缀/计费、CB-14 笔记恢复/复盘/反思、CB-15 书身份/迁移、CB-16 备份导入缺口、CB-17 主题/DOM/自动隐藏、CB-18 聊天流式/通用会话状态、CB-19 数学配图/导图任务与 H16 权限接错、CB-20 构建/DSH 契约/发布漂移。
+  - **15 张功能卡**：`reading-workspace`、`pdf-reading`、`annotations-blanks`、`translation-ocr`、`library-import-backup`、`settings-environment`、`chat-sessions`、`general-chat`、`notes`、`html-artifacts`、`exercises`、`scaffold-task`、`math-figures`、`mindmap`、`architecture-build`。原 `notes-chat.md` 拆成 notes/chat-sessions/general-chat 后删除；`mindmap.md` 增补 H19 与旧/新导图四代边界；旧功能路径、契约、测试、已退役/未覆盖均注明。
+  - `history/evolution.md`：v0.14→v2.1.1 主线时间轴、已退役/被撤回路径（右栏旧预览、旧章节多槽、整章重生成/旧复习、tb 页、H11 按节导图、旧导图等）与未发布 H 批次；`README.md` 更新为整项目导航/评估/维护规则。
+- 修正的旧文档冲突：`docs/features.md` 基线仅 v2.0.0、`docs/TESTING.md` 仍是 4 页签、`docs/TRANSLATION.md` 头部“未实现”、`chat/pane.js`/`note-task.js`/`routes/ocr.js` 文件头旧口径——手册明确以当前源码/测试/最新 T 为准，不照抄；没有改这些历史文件（避免扩大范围）。新增已知缺口提示：备份白名单是否含旧 `.solutions.json`、单库导出仍含 cache/不跟随自定义路径、OCR `.lnk` 实现与 DEC 冲突、absorb/locate 静默任务 choice 未全统一等均写入对应卡，不假装已修。
+- 验证：`node test/dev-manual.test.mjs` → exit 0（9 checks：40 md 全相对链接可解析且不逃出手册树、20 事故卡都从 common-bugs 链接、15 功能卡都从 feature-paths 链接、入口长度上限、事故卡有现场/根因/防回归章节、AGENTS/role 引用、CB 编号连续唯一）；全量 `test/*.test.mjs` **243/243 exit 0**（含 H19 的 client 构建/iframe 权限测试与 dev-manual 守门）。纯文档/测试改动不改业务功能；H19 另改 `split.js`/`client.js`/两组测试（见上）。
+- 风险/未覆盖：细读卡里记录的是历史证据与当前源码核对结论，不替代用户实际重启后的 DSH GUI / 真实模型/OCR/打印/备份恢复手测；部分旧测试计数/文件是历史报告，手册已尽量标“以当前 test/ 为准”。文档守门能保链接/结构/长度，不能保证未来程序员先读（仍靠 AGENTS/角色卡硬规则）。
+- CHANGELOG 草稿：无用户界面/功能变化；内部开发手册扩为整个项目的手册树（全功能地图 + 历史事故/功能细读卡 + 演变/退役清单），并纠正全屏 iframe 权限接线。

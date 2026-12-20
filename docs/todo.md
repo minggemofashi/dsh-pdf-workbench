@@ -2375,3 +2375,15 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 评估与结构：科学前提是入口短、细节分层、测试与流程兜底；全部 18 个 md 在 `docs/dev-manual/`：`README.md`（目录/评估/维护规则）、`common-bugs.md`44 行（速查）、`feature-paths.md`68 行（功能地图/正确效果/复用路径）、`cases/`9 张事故卡、`features/`5 张功能卡、`workflows/feature-parity-checklist.md`。旧 `docs/COMMON-BUGS.md`、`docs/FEATURE-PATHS.md` 已删；`AGENTS.md`/`programmer.md` 指向新入口。
 - 验证：`node test/dev-manual.test.mjs` **9/9 PASS**（链接全可解析且不逃出手册树、9 事故卡/5 功能卡都被入口链接、行数上限、章节结构、AGENTS/role 引用、CB 编号连续）；全量 test **243/243 exit 0**（含新文档守门测试）。
 - 详见 `docs/changes/next.md` T-20261220-H18。
+
+## T-20261220-H19 · 思维导图 iframe 全屏权限纠错（待用户重启 DSH 手测）
+
+- 状态：**代码/测试/构建已修，待用户重启 DSH 手测**；本地提交，不升版、不 push。
+- 发现：全项目手册复审发现 H16 把 `allowFullScreen`/fullscreen 权限误加到 `ArtifactHtmlStage`（HTML 习题 iframe），真正导图的 `AddonTabStage` 没有；旧 `feature-parity-guards` 只搜整文件、iframe 夹具手写正确属性，假绿。
+- 修复：`split.js` 恢复到正确组件；`ArtifactHtmlStage` 只留 focus；`feature-parity-guards` 按组件区域精确断言；`workspace-addon-tab` 108 checks 渲染断言 allowfullscreen。`client.js` 新 SHA `F092AF24296EBA7A81FE1AE7A8B42BE643984E9C15B975A82C3B535A9B0193BE`（3,226,071 B）。
+- 验证：feature-parity-guards 8、workspace-addon-tab 108、workspace-split 361、client-build 16、build:client/build:host-ui 全 exit0；全量 243/243 exit0。详见 `docs/changes/next.md` T-20261220-H19。
+
+## T-20261220-H20 · 开发手册扩为整个项目文档（待用户阅读/验收）
+
+- 状态：**已落盘**；全项目 40 个 md 在 `docs/dev-manual/`（2 人读入口 + README + history/evolution + workflows + 20 事故卡 + 15 功能卡），覆盖 v0.14→v2.1.1 与未发布 H 批次；原 `notes-chat.md` 删除、`common-bugs/feature-paths/README` 全量重写。
+- 验证：`node test/dev-manual.test.mjs` 9/9 PASS（40 md 相对链接/事故卡与功能卡全部可达/行数上限/章节/编号）；全量 **243/243 exit 0**。详见 `docs/changes/next.md` T-20261220-H20。

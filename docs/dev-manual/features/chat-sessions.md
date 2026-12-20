@@ -1,0 +1,46 @@
+# 功能卡 · 章节聊天、答疑、会话与前缀
+
+- **状态**：2026-12-20；v2.1 FLUX 版式 + 官方语音；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-14](../cases/CB-14-note-generation-and-recovery.md)
+- **先看入口**：[功能实现路径](../feature-paths.md)
+
+## 1. 当前能力 / 正确用户效果
+
+- **章节聊天页签**（`ChatPane`）：分栏/主栏（整栏）打开聊天；顶部真实章号/章名；FLUX「锋利答疑台」浅色纸白蓝调/深色墨绿柔黄绿；页签/顶部保留了PDF/笔记/习题等切回。
+- **当前槽位只有 `qa` 与 `exercise`**（`shared/session-modes.js` 的 `CHAT_SLOTS`）；旧 `general/extract/guide` 标题解析兼容，但 `chatSlotOf` 归到 `qa`。不要再造旧 3/5 模式 UI。
+- 新建章节会话自动带：书名、章名、PDF、当前页、产物目录、本章附件、概念画像/契约。同章答疑与习题共享只读前缀但各自分支，历史和追问不互污染。模型有 `pdf_page`/`pdf_text`/`pdf_find`/`chapter_index` 等只读工具；页图/框选区可经阅读工具包作无损 WebP 交给视觉模型；扫描章无可用 OCR 时回退页图。
+- **FLUX 消息与状态**：用户右侧切角块、助手编号（F/0n）、真实产物/答案卡才蓝勾硬阴影；公式/Markdown 安全渲染；只显示真实 `N 轮 M 步`/tok/s/token/缓存命中/上下文用量；输入框含模型选择、官方语音麦克风、发送/取消。
+- **流式稳定**：发送、流式、最终回答是同一轮 keyed 行（`chatTurnRowPlan`/`turn:<...>`），不能因 pending→live→final 重挂导致闪动/跳高；思考折叠只在实际有思考内容时出现；长答按完整段落拆多个助手气泡。
+- **官方语音**（DSH 官方输入）：仅官方语音启用且就绪时显示麦克风；录音条显示实时波形/取消/停止识别；转写文字插入原草稿当前光标，不自动发送；识别期间用户继续编辑草稿不被覆盖（保留待插入并给「插入文字」确认；取消不插入）；插件不存第二套语音设置/默认系统输入设备。章节聊天与通用会话共用实现。
+- **疑问与引用**：PDF 疑问框“加入聊天”仅在**同章且已在显示答疑槽的聊天页打开**时加入未发送草稿（`QUESTION_INJECT_EVENT`）；不新建会话/不切槽/不自动发送；文本选区引用同理（`payload.excerpt`，见 [PDF 阅读](pdf-reading.md)）；右键“加入聊天”是另一条输入框气泡路径。答疑回答里的 `pdfdesk-card` 围栏字段公式按 `$…$` 渲染，旧裸变量显示层保守补齐不改存储。
+- **答疑收入笔记**：回答下有「收入笔记」才可整理（见 [笔记](notes.md)），先重读 notebook：已有目标卡直接 `add-block` 零模型；无卡先确认约 token 后启动隐藏 `absorb` 任务；模型没定位时可本地识别/有界确认后 `locate`，仍不行由用户选已有卡片直插；不把整段回答无差别倒进笔记；写后笔记页事件/缓存失效刷新。
+- **概念画像 / 懂了吗**：`concept_mark` 记概念（会了/看过但虚/没学过），✔/?/× 写账本，下一轮从实际水平开始；标错可撤销。有阅读工具包才可读正文/框选；`pdf_page` 等工具可见性按 Agent 授权（见 [通用会话](general-chat.md) 的授权教训）。
+
+## 2. 主要实现路径
+
+| 关注点 | 文件/函数（可复用，勿另起炉灶） |
+| --- | --- |
+| 聊天 UI / 消息 | `src/client/features/chat/pane.js`：`ChatPane`、`ChatMessageBody`、`ChatBubble`、`ChatPendingBubble`、`ChatAnswerCard`、`ChatIncome`、`chatTurnRowPlan`；`message.js`（安全 Markdown/KaTeX/文件卡）、`qa-lead.js`、`flux-style.js`（皮肤/chatStage 隐藏规则）、`status-bar.js`、`longform.js` |
+| 会话/模型/槽位 | `features/sessions/{record,state,create,host,index}.js`；`shared/session-modes.js`；`features/chat/{act-queue,draft-store,context,voice-input,questions-inbox,request},`；`shared/model-choice`（如需）；`features/chat/pane.js` 内模型选择/发送/重试 |
+| 共享前缀 / 分支 | `features/chat/prefix.js` `useChatPrefix`/`chatPrefixPhase/Action`（聊天页与准备页唯一 hook）；Host `routes/chapter.js` `POST /pdfdesk/base-session`、`GET /pdfdesk/chapter-prefix`；`base-session.js`/`chapter-sessions.js`（隐藏 Agent、brief、分支、清单）；`fresh:true` 才是另起 |
+| 卡片 / 答案 / 收入 | `features/chat/{card,solutions,act-queue}.js`；`src/host/answer-card.js`（解析/校验/生成待写卡，不直写）；`packages/math-figure` 无关；`routes/notes.js` notebook/answer-card；`note-task.js` `absorb` 是唯一模型补卡路径 |
+| 语音/草稿 | `features/chat/voice-input.js`（包装 DSH 官方语音）；`draft-store.js`（每章草稿） |
+
+## 3. 数据/契约要点
+
+- 会话归属：`features/sessions/record.js` 不可变 `SessionRecord`，身份 `sessionId|bookId|code|artifact`；来源优先级：显式 `links.json` → 待发送 `pending.json` → 标题 `[book cNN] mode` → 产物来源只补已有 Record 的产物，不抢归属。超长章节标题可能被宿主截断，历史会话不自动回填。
+- 前缀/分支不是聊天历史：隐藏 base/分支由 Host chapter-sessions 管理；答疑/习题共享只读前缀；OCR 追加内嵌 PDF 后经字节锚/大小校验可续用旧前缀（`prefix-append-renewal.test.mjs`）；找不回就明确要求重建，不能拿旧前缀冒充。
+- 当前数据键/路由很多，改形状先过 `arch-snapshot`/`check-routes`/用户确认；模型调用是用户动作触发，不在渲染/轮询中擅自发。
+- 旧模式 `general` 不再作为章节槽；通用会话是独立的原生 DSH chat + `general/*` 路由/数据（见 [通用会话](general-chat.md)）。
+
+## 4. 历史坑与防回归
+
+- `T-20261209-04/05/12` 等：“另起”却续用旧会话 / 焦点没到输入框 / 输入法选字时 Enter 直接发送 → 另起必须 `fresh:true` 并等 brief 成功，Esc 取消不丢草稿，输入法 composing 不发送（`branch-brief`, `chat-pane`, `chat-draft` 等）。
+- `T-20261218-33` 流式整行重挂闪动：稳定 turn key + `chatTurnRowPlan`；`test/chat-pane.test.mjs`。
+- 模型工具被 DSH 新版默认关闭/包路径漂移 → `T-20261218-01` `pdf_page/pdf_text/pdf_find/chapter_index` 阅读工具及 `general_*` 只读工具按 Agent include 注册；工具缺失先检查授权结构，不要直接假设模型不听话（`agent-tool-visibility.test.mjs`）。
+- 旧前缀与 OCR 追加不匹配 → v2.1.1 anchor 续用（`prefix-append-renewal.test.mjs` 251 checks）。
+- 章节 `general/extract/guide` 旧槽与通用会话混淆 → 只用 `CHAT_SLOTS` 的 `qa/exercise`；`features` 文档旧的“多模式”不要照搬。
+- 语音/草稿/输入框：不能自动发送/覆盖草稿/重复插入；用 `chat-voice` 等测试 + 用户手测（官方语音就绪依赖 DSH 设置，headless 难覆盖）。
+
+## 5. 测试与验证
+
+`chat-act-queue`, `chat-card`, `chat-draft`, `chat-guard`, `chat-last-session`, `chat-longform`, `chat-message`, `chat-pane`, `chat-prefix`, `chat-question-inject`, `chat-session-groups`, `chat-slots`, `chat-status-bar`, `chat-voice`, `branch-brief`, `session-record`, `session-modes`, `prefix-append-renewal`(251), `textbook-ask`, `agent-tool-visibility` 等。真实模型/真实语音/真实 DSH 重载不是单测能证明的，最终需手测。
