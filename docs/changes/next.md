@@ -80,3 +80,13 @@
 - 验证（定向，真实 CSS + 真实 `PdfViewer` + fake PDF document 的独立 Edge 夹具 `.dsh-scratch/fit-smooth/`）：连续模式/单页模式各跑一次外壳 `760→1040px`、`200ms` 宽度过渡；真实 `PdfViewer` 从 scale 1.17 到 1.64，canvas 宽 704→985；`onFitStart` 1 次、预览 9–18 帧/7–9 个中间宽度、最后 transform 清空且无错误（旧行为是 120ms 后一次跳变）；`node test/zoom-gesture.test.mjs` **66/66**；`client-build` **16/16**；`node --check client.js`/`index.js`、`.dsh-scratch/check-keys.mjs`、`check-deps.mjs`、`release-guard-test.mjs` 全 0；`build:client` / `build:host-ui` 成功。另截 1280/1600/1920×明暗 6 张夹具截图（`fit-*.png`）；未跑全量。
 - 风险/未覆盖：真实 DSH 侧边栏动画需用户重启后手测（独立夹具只能用 CSS transition 模拟宽度逐帧变化，且 fake PDF 只画占位）；预览复用 `applyPageZoom`，若用户在侧栏动画期间同时滚轮缩放，检测到已有 transform 会跳过本次预览只做静默重排；分栏 `SidePdfView` 自己的 auto-fit 宽度刷新这次未改（仍按原路径）；预览保持的是页码/顶页锚点，不保证页内精确 y 比例。
 - CHANGELOG 草稿：收起或展开 DSH 侧边栏时，PDF 现在会跟着阅读区宽度平滑缩放，不再等动画结束后突然跳动。
+
+## T-20261221-H45 · 正式重排不再先清空可见 canvas：文字在侧边栏动画尽头不再闪白
+
+- 用户可见：H44 让 PDF 页面跟着侧边栏平滑缩放，但用户仍看到文字闪烁。现在动画尽头那一次正式重排先在离屏 canvas 完成，再在同一任务里整帧替换旧画面；文字只在清晰度切换时更新，不再闪白/消失一帧。滚轮/按钮缩放 settle 走同一绘制函数，也一并受益。
+- 入口：`src/client/features/reader/page.js` 的 `paintPageCanvas`；单页 `PdfViewer`、连续 `ReaderPage`、缓存预热、通用 PDF 查看器都通过它绘制，无需改调用方。`client.js` 重建 3,166.5 KB；无 Host/HTML renderer 版本变化。
+- 原因：H44 的 `applyPageZoom` settle 把旧 canvas CSS 拉伸到目标尺寸并清 transform 后调用 `onRefit` → `scale` 变化 → `ReaderPage`/`PdfViewer` 的 paint effect；旧 `paintPageCanvas` 先把可见 `node.width/height` 改成新尺寸（浏览器立刻清空 canvas），再等 pdf.js 异步 `render.promise` 才画回，故重排后至少一帧（夹具里 60ms）是空白；连续模式可见多页还按 paint queue 顺序重绘，闪白更明显。
+- 修法：`paintPageCanvas` 新建同像素尺寸/CSS 尺寸的离屏 `<canvas>`，把其中的 2D context 交给 `page.render`；`render.promise` 成功后在一个任务里设置可见 canvas 的 width/height/style、reset transform、clearRect、drawImage(离屏)；返回 `{promise,cancel}` 保持现有调用契约（取消时 pdf.js 仍拒绝 promise，可见旧画面保留）。不再在渲染完成前改可见 canvas 尺寸/内容。不新增/修改 DOM 结构、按钮、状态、token。
+- 验证（定向）：扩展 `.dsh-scratch/fit-smooth` 夹具为异步 60ms render，并每 rAF 检查可见 canvas 的 alpha；连续/单页两种模式各 **47 个采样帧，blankFrames=0**，同时保留 H44 的预览（10 帧、8–9 个中间宽度）、scale 1.17→1.64、final transform 清空；新增 `test/paint-buffer.test.mjs` **4/4**（render 中可见 canvas 尺寸/像素不变、完成后整帧替换、取消时保留旧画面并转发 cancel）；`zoom-gesture` **66**、`client-build` **16**、`paint-density` **10**、`general-pdf` **11**、`node --check client.js` 全 0；`build:client`/`build:host-ui` 成功；6 张夹具截图重拍；未跑全量。
+- 风险/未覆盖：每次绘制多占一块临时 canvas 内存（仅渲染期间，完成后由 GC 回收；页面队列依旧可能同时持有若干渲染中的 buffer）；独立夹具验证的是 placeholder canvas，不是真实 pdf.js 字体渲染耗时；真实 DSH 侧边栏需用户重启后手测。分栏 `SidePdfView` 同一绘制函数也会获得无闪白好处。
+- CHANGELOG 草稿：修复收起/展开侧边栏时 PDF 文字闪一下的问题：新画面在后台画好后再整帧替换。

@@ -50,15 +50,42 @@ import { createPaintQueue } from './paint-queue.js'
     function paintPageCanvas(page, node, scale) {
       const viewport = page.getViewport({ scale })
       const dpr = paintDensity(scale, window.devicePixelRatio || 1, viewport.width, viewport.height)
-      node.width = Math.max(1, Math.floor(viewport.width * dpr))
-      node.height = Math.max(1, Math.floor(viewport.height * dpr))
-      node.style.width = `${Math.floor(viewport.width)}px`
-      node.style.height = `${Math.floor(viewport.height)}px`
-      return page.render({
-        canvasContext: node.getContext('2d'),
+      const width = Math.max(1, Math.floor(viewport.width * dpr))
+      const height = Math.max(1, Math.floor(viewport.height * dpr))
+      const cssWidth = `${Math.floor(viewport.width)}px`
+      const cssHeight = `${Math.floor(viewport.height)}px`
+      // Resizing a canvas clears it immediately, while pdf.js paints the new
+      // bitmap asynchronously. During a fit-width settle (and every wheel zoom)
+      // that left the visible canvas blank for one or more frames and made the
+      // text flash. Paint the replacement off-screen and swap it in atomically:
+      // the old (already CSS-stretched) bitmap stays on screen until the new
+      // raster is complete, then size and pixels change in the same task.
+      const buffer = document.createElement('canvas')
+      buffer.width = width
+      buffer.height = height
+      buffer.style.width = cssWidth
+      buffer.style.height = cssHeight
+      const render = page.render({
+        canvasContext: buffer.getContext('2d'),
         viewport,
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
       })
+      const promise = Promise.resolve(render.promise).then(() => {
+        node.width = width
+        node.height = height
+        node.style.width = cssWidth
+        node.style.height = cssHeight
+        const context = node.getContext('2d')
+        if (context !== null && context !== undefined) {
+          context.setTransform(1, 0, 0, 1, 0, 0)
+          context.clearRect(0, 0, width, height)
+          context.drawImage(buffer, 0, 0)
+        }
+      })
+      return {
+        promise,
+        cancel() { if (typeof render.cancel === 'function') render.cancel() },
+      }
     }
 
     /*

@@ -2580,3 +2580,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 根因：阅读区宽度在侧边栏 200ms 动画中逐帧变；`PdfViewer` 等 120ms 后一次 `onRefit` → 旧 raster 尺寸保持不变，结束后一次放大跳变；continuous `props.scale===null` 期间又取 1，重排瞬间会先闪 scale 1。
 - 修法：`view.js` 复用 `applyPageZoom` 做逐帧 CSS 预览，静默后 settle+一次 onRefit；新增 `baseWidth` 让 continuous 的 null 待重排 scale 立即用 fitScale。`reader.js` 在 `onFitStart` 抓顶页并 jumpingUntil。无 DOM/按钮/新 token。
 - 验证：`zoom-gesture`66、`client-build`16、`node --check client.js/index.js`、`check-keys`/`check-deps`/`release-guard` 全0；`build:client`3,165.6KB、`build:host-ui` 成功；独立 Edge fixture `.dsh-scratch/fit-smooth/verify.mjs [single]` 连续/单页各 PASS（真实 PdfViewer + 真 CSS；704→985px、scale1.17→1.64、9–18 预览帧/7–9 中间宽度、final transform 清空）；6 张 1280/1600/1920 明暗截图。未跑全量。
+
+## T-20261221-H45 · 正式重排离屏完成后整帧替换，消除文字闪白（待用户重启 DSH 手测）
+
+- 状态：**已改 + 独立异步渲染夹具连续/单页各 47 帧 `blankFrames=0`；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户：H44 后文字部分还是闪烁。根因是 `paintPageCanvas` 先改可见 canvas width/height 会立即清屏，pdf.js `render.promise` 异步完成前画面空白；连续模式还要排队。
+- 修法：`page.js paintPageCanvas` 改离屏 canvas 渲染，完成后同一任务内设置可见 canvas 尺寸+drawImage 替换；返回 `{promise,cancel}` 兼容单页/连续/通用 PDF 查看器/预热缓存；不改 UI 布局/状态/token。`client.js` 3,166.5KB。
+- 验证：`paint-buffer`4、`zoom-gesture`66、`client-build`16、`paint-density`10、`general-pdf`11、`node --check client.js`、`build:client`/`build:host-ui` 全0；`.dsh-scratch/fit-smooth` 60ms 异步 fake render，连续/单页均 47 帧 `blankFrames=0`、预览 PASS；6 张夹具截图重拍。未跑全量。

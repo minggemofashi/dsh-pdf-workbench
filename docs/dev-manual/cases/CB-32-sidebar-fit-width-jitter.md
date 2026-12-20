@@ -19,15 +19,18 @@
 - `view.js`：`const baseWidth = useRef({ doc: null, width: 0 })`，page 1 的 `getViewport({scale:1}).width` 缓存（以 doc 为键，切文档不复用旧值）；continuous 的 `scale` 为 null 时立即用 `fittedWidth > 0 ? fitScale(fittedWidth) : 1`，不再用 1；旧的 `getPage(1)` effect 仍回填 `onScale` 和页高。
 - `reader.js`：`fitResizePreview = useCallback(() => { captureZoomAnchor(); jumpingUntil.current = Date.now()+1100 })`，作为可选 `onFitStart` 传给 `PdfViewer`；预览期间页码上报被屏蔽，提交后现有 scale effect 用捕获的顶页 `scrollToPage(anchor)`。不改 DOM/按钮/locale/token。
 - `client.js` 重建（3,165.6KB）；无 Host/HTML renderer 版本变更。
+- **H45（文字闪白）**：正式重排触发 `ReaderPage`/`PdfViewer` 的 paint effect 时，旧 `paintPageCanvas` 先设可见 `node.width/node.height`（清空 canvas）再等异步 `page.render().promise`，空窗至少一帧；连续模式还按 paint queue 排队重画。改为在离屏 `canvas` 上以同样 dpr/CSS 尺寸渲染，`promise` 完成后的同一任务里设置可见 canvas 尺寸、reset transform、`drawImage(离屏)`；返回 `{promise,cancel}` 兼容单页、连续、预热缓存和通用 PDF 查看器。`client.js` 重建 3,166.5KB，无 Host/HTML renderer 版本变化。
 
 ## 防回归与验证
 
 - `test/zoom-gesture.test.mjs` **66/66**：新增 fit 预览捕获顶页/`onFitStart`、gesture→settle 120ms 一次重排、`baseWidth` 待重排不闪 scale 1 三条断言；旧 zoom 手势断言仍过。
 - 独立 Edge 夹具 `.dsh-scratch/fit-smooth/`：用真实 `theme.js` CSS + 真实 `PdfViewer` + fake PDF document，外壳 `760→1040px` 的 200ms CSS transition；连续/单页两种模式都在 `window.__fixtureState.scale` 1.17→1.64、canvas 宽 704→985、`onFitStart` 1 次、预览 9–18 帧/7–9 个中间宽度、结束后 box transform 清空、无错误；旧行为是 120ms 后一次突跳。`verify.mjs` 两种模式均 PASS。
 - `zoom-gesture` 66、`client-build`16、`node --check client.js`/`index.js`、`check-keys`/`check-deps`/`release-guard` 全 0；`build:client`/`build:host-ui` 成功；6 张 1280/1600/1920×明暗夹具截图（`fit-*.png`）；未跑全量。
+- H45：把夹具 fake render 改为异步 60ms，每 rAF 读取可见 canvas 的 alpha；连续/单页各 **47 个采样帧、blankFrames=0**，同时 H44 的宽度预览（10 帧、8–9 个中间宽度）、最终 scale 1.17→1.64、transform 清空仍通过。新增 `test/paint-buffer.test.mjs` **4/4**（确认 render 中可见 canvas 尺寸/像素不变、完成后整帧替换、取消后保留旧画面并转发 cancel）；`zoom-gesture`66、`client-build`16、`paint-density`10、`general-pdf`11、`node --check client.js`、`build:client`/`build:host-ui` 全 0；6 张截图重拍；未跑全量。
 
 ## 风险/未覆盖
 
 - 真实 DSH 侧边栏的动画实现/时长未自动测量；夹具只模拟宽度逐帧变化，fake PDF 只画占位线，不是实际 PDF raster。
 - 分栏 `SidePdfView` 自己的 auto-fit ResizeObserver 不在这里（它每次宽度变化仍直接 `setStageWidth` 重排）；这次只改主 `PdfViewer`。若分栏里也抖动，另开单元。
 - 预览保持「顶边所在页」的锚点（同既有 zoom），页内精确 y 不保证比例保持；真实窗口需重启 DSH 后手测收起/展开和连续/单页各一次。
+- 离屏 buffer 每次绘制临时多占一块 canvas 内存（只在渲染期间；完成后靠 GC 释放），paint queue 同时可能持有多个；独立夹具是 placeholder，不是实际 pdf.js 字体渲染耗时；实际 DSH 需重启手测。
