@@ -83,7 +83,7 @@ const HTML_META_FORMAT = 1
  * section id, so the Host can render that section's static print page. A page
  * rendered by 27 would still send only the reserved tab name and fail.
  */
-const HTML_RENDERER_VERSION = 32
+const HTML_RENDERER_VERSION = 33
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

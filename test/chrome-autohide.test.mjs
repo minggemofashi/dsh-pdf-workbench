@@ -279,7 +279,10 @@ ok('height-transition compensation runs per frame for direct stages and sandboxe
   && script.includes('INNER_SCROLL_ADJUST_TYPE') && script.includes('delta: shift')
   && script.includes('if (stabilizing) return')
   && script.includes('top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE')
-  && script.includes('stabilizeUntil = clock() + 380'))
+  && script.includes('stabilizeUntil = clock() + 380')
+  && script.includes('lastWheelAt = now') && script.includes('if (now - lastWheelAt > 300) return')
+  && script.includes("if (data.wheel !== true) return")
+  && htmlRender.includes('clock() - lastWheelAt <= 300') && htmlRender.includes('wheel: wheel === true'))
 ok('the reducer is pure and the hook is the only React/DOM boundary',
   script.indexOf('export function reduceChromeAutoHide') < script.indexOf('export function useChromeAutoHide')
   && !/window\.|document\.|HTMLElement|requestAnimationFrame/u.test(
@@ -362,7 +365,7 @@ ok('host documents with the fixed bridge also ship the independent inner-scroll 
   && htmlRender.includes('parentWindow === window')
   && !(/const INNER_SCROLL_SCRIPT = `([\s\S]*?)`\n/u.exec(htmlRender)?.[1] ?? '').includes('innerHTML'))
 ok('the HTML renderer cache version is bumped so existing produced pages upgrade to the new reporter',
-  artifactsRoute.includes('const HTML_RENDERER_VERSION = 32'))
+  artifactsRoute.includes('const HTML_RENDERER_VERSION = 33'))
 
 /* ------------------------------------------------- setting: divider + switch -- */
 

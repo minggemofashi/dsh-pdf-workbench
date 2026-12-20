@@ -1,6 +1,6 @@
 # CB-29 · OCR 缺页绕过习题页质量门；同页页眉/星号小节让习题归错组
 
-- **状态**：已修（H37，parser v10 / 章总览 renderer 10 / 旧产物 renderer 29）；真实 c06 已补 OCR 并重建源/索引/HTML（coverage 1、needsReview []、3 组 21 题）。**待用户重启 DSH 后打开章节习题手测**。
+- **状态**：已修（H37，parser v10 / 章总览 renderer 10 / 旧产物 renderer 29；H42 补 source store 持久化 `sectionId`）；真实 c06 已补 OCR 并重建源/索引/HTML（coverage 1、needsReview []、3 组 21 题）。**待用户重启 DSH 后打开章节习题手测**。
 - **关联功能卡**：[章节习题](../features/exercises.md) · [翻译与 OCR](../features/translation-ocr.md) · [CB-25 OCR 空页审计](CB-25-ocr-empty-page-ink-audit.md) · [CB-07 缓存版本](CB-07-cache-versions-and-reload.md)
 
 ## 现场
@@ -23,6 +23,7 @@
 ## 修复（H37）
 
 - `src/host/chapter-source.js`：`PARSER_VERSION 9→10`；行内 `$^{*}$`/裸星号深标题按编号识别并折叠回所属分节；`EXERCISE_ITEM` 支持前导星号；同页顶部与正文重复的同一行视为页眉噪声；`startExerciseBlock(state, number)` 按印刷题头号绑定命名分节；`exr` 记录新增可选 `sectionId`。
+- **H42 补漏（重启后习题一又丢失）**：用户重启后截图显示「02 GROUPS 21 EXERCISES」，实际磁盘 c06 source 的 21 条 exr 全部没有 `sectionId`。根因是 `src/host/stores/source.js` 的 `sanitizeTheorem` 固定复制 8 个字段，`writeSource`/`readSource` 都会把可选 `sectionId` 清掉；当次内存 index 正确只是没经过读盘。修法：`sanitizeTheorem` 在值是非空字符串时保留 `sectionId`（trim≤200，缺省不写），旧 source 无字段仍走 page/id-suffix 回退；真实 c06 重新落盘后 `exr withSection=21`，index 3 组（2/11/8），`chapter.html` 三个标签齐全。`chapter-source` **161/161** 新增往返断言。
 - `src/host/note-projection.js`：`sectionForTheorem` 优先采用 `exr.sectionId`；旧记录没有该字段时仍走原 page/id-suffix 规则，兼容旧 source。
 - `src/host/routes/notes.js` + `chapter-exercise-home.js/-assets.js`：`/chapter-exercises` 在 `prepared.code==='no-ocr'` 时不再展示旧索引，改渲染同一套主题的 OCR 缺口页，列出缺页并提供 `data-cx-reocr` 按钮，真实点击发 `pdfdesk:act action:'re-ocr'`；脚本也修了 0 个星系时提前 return 导致空态按钮无响应，以及 `pdfdesk:refresh-bank` 不刷新的问题。`CHAPTER_BANK_RENDERER_VERSION 9→10`。
 - `src/host/exercise-bank-assets.js` + `routes/artifacts.js`：旧题库页也处理 `pdfdesk:refresh-bank`；`HTML_RENDERER_VERSION 28→29`。

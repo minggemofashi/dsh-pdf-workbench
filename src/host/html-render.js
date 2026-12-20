@@ -746,29 +746,33 @@ const INNER_SCROLL_SCRIPT = `(function () {
     var top = root === null || root === undefined ? 0 : Number(root.scrollTop);
     return isFinite(top) && top > 0 ? Math.round(top * 100) / 100 : 0;
   }
-  function report(top, delta) {
+  function report(top, delta, wheel) {
     try {
       parentWindow.postMessage({
         source: SOURCE,
         top: top,
         atTop: top <= DISTANCE,
-        delta: delta
+        delta: delta,
+        wheel: wheel === true
       }, '*');
     } catch (error) {}
   }
   var lastTop = topNow();
   var queued = false;
+  var lastWheelAt = -1e9;
+  window.addEventListener('wheel', function () { lastWheelAt = clock(); }, { passive: true, capture: true });
+  window.addEventListener('touchmove', function () { lastWheelAt = clock(); }, { passive: true, capture: true });
   // Initial placement and the parent's saved-place restore are not reading
   // gestures. The baseline still lets the parent ignore an inactive top frame.
   var quietUntil = clock() + 420;
-  report(lastTop, 0);
+  report(lastTop, 0, false);
   function send() {
     queued = false;
     var top = topNow();
     var raw = Math.round((top - lastTop) * 100) / 100;
     if (raw === 0) return;
     lastTop = top;
-    report(top, clock() < quietUntil ? 0 : raw);
+    report(top, clock() < quietUntil ? 0 : raw, clock() - lastWheelAt <= 300);
   }
   function schedule() {
     if (queued) return;

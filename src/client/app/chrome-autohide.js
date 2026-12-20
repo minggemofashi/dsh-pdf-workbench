@@ -308,6 +308,12 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
         let stabilizeRaf = 0
         const stabilizeRegions = new Map()
         const stabilizeFrames = new Map()
+        // Only a recent wheel/touch scroll may fold the chrome. Scrollbar
+        // thumb drags and programmatic scrolls still scroll the region, but
+        // compensating them mid-drag would pull the thumb away from the
+        // pointer; they keep the current chrome state and the thumb follows
+        // the hand normally.
+        let lastWheelAt = -1e9
 
         const visibleRegions = () => {
           const regions = []
@@ -602,6 +608,7 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
           const previous = lastTop.has(region) ? lastTop.get(region) : top
           lastTop.set(region, top)
           const delta = top - previous
+          if (now - lastWheelAt > 300) return
           if (delta > 0 && !state.latched && top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE) {
             state = { ...state, downTravel: 0 }
             applyVisibility(now)
@@ -622,6 +629,7 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
         const onWheel = event => {
           if (!live) return
           const now = clock()
+          lastWheelAt = now
           const before = state
           if (event.deltaY < 0) {
             blankAway = false
@@ -679,6 +687,7 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
             active,
           })
           if (stabilizing) return
+          if (data.wheel !== true) return
           const regions = visibleRegions()
           syncRegions(now, regions)
           if (delta > 0 && !state.latched && top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE) {

@@ -2557,3 +2557,18 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 根因：真实 index/source 的 `thm-exr-5-s5.6.statement` 丢外层 `$$`；`wrapBareMathLines` 只修单行裸公式，没覆盖多行裸环境块。
 - 修法：`html-render.js` 索引扫描成对 `\begin{env}…\end{env}` 纯公式块并整块包 `$$`；不碰含 `$`/反引号/CJK/代码栅栏的块；renderer 版本 32/13 让旧缓存失效。
 - 验证：`html-render` 570/570（新增多行 cases 测试）；真实 c05 section-06 重建后 `katex-display`/`pdfdesk-math-block` 为真、无 raw `<p>\begin{cases}`；`artifact-html`128、`chapter-exercise-bank`33、`chrome-autohide`95；未跑全量。
+
+## T-20261221-H42 · source store 保留 exr.sectionId（c06 重启后恢复习题一；待用户重启 DSH 手测）
+
+- 状态：**已修，真实 c06 source/index/chapter 已重建；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户最新截图：重启后 c06 回到「02 GROUPS 21 EXERCISES」、只有习题二/三；检查磁盘 source parser10 的 21 条 exr 全部缺 `sectionId`，而当前 parser 能产出 21 条 sectionId。
+- 根因：`stores/source.js` `sanitizeTheorem` 仅保留固定字段，写入/读取时丢弃可选 `sectionId`；H37 当次内存 index 正确，重启后从落盘 source 重建就并回习题二。
+- 修法：`sanitizeTheorem` 保留可选 `sectionId`（trim≤200，缺省不写）；重跑 c06 重建脚本后磁盘 `exr withSection=21`、index `[习题一2,习题二11,习题三8]`、chapter.html 含三个标签。
+- 验证：`chapter-source` **161/161**（新增重启往返保持 sectionId 断言）；未跑全量。
+
+## T-20261221-H43 · 滚动条拖拽不触发自动收起（待用户重启 DSH 手测）
+
+- 状态：**已改 + 定向 Edge 真滚条拖动验证通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户：拖动滚动条时滑块不跟手、位置乱飘。根因 H40 的逐帧 `scrollTop` 补偿也在滚动条拖动时执行，和浏览器按指针设 scrollTop 相互抵消。
+- 修法：`chrome-autohide.js` 只在最近 300ms 有 wheel 时才把直接 stage scroll 当折叠意图；否则只更新 lastTop。`INNER_SCROLL_SCRIPT` 发 `wheel` 标记；`onInnerScroll` 非 wheel 只更新 innerFrames。版本 33/14。
+- 验证：`chrome-autohide`95、`html-render`570、`zoom-gesture`63、`client-build`16、`artifact-html`128、`chapter-exercise-bank`33、`chapter-source`161；Edge `.dsh-scratch/h38c-scrollbar-check.mjs` 真拖条 scrollTop 88→262→438→614→788→964 单调跟手且不收起；`h38b` 滚轮折叠 3/3。

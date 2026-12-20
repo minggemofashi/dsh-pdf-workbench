@@ -827,6 +827,12 @@ same('reading back keeps the PDF identity', back.pdf, { size: 10, mtimeMs: 20, p
 same('reading back keeps the quality block', back.quality.warnings, [])
 same('reading back keeps the parser generation', back.parserVersion, PARSER_VERSION)
 ok('reading back keeps a timestamp', typeof back.updatedAt === 'number' && back.updatedAt > 0, back.updatedAt)
+const hintedRecord = buildSourceRecord({ book: '习题源', code: 'c01', text: STARRED_SUBSECTION, provider: 'ocr' })
+await writeSource(library, '习题源', 'c01', hintedRecord)
+const hintedBack = await readSource(library, '习题源', 'c01')
+same('reading back keeps optional exercise section ids for restart grouping',
+  hintedBack.theorems.filter(theorem => theorem.kind === 'exr').map(theorem => theorem.sectionId),
+  hintedRecord.theorems.filter(theorem => theorem.kind === 'exr').map(theorem => theorem.sectionId))
 
 await writeFile(expectedFile, '{ this is not json', 'utf8')
 same('a damaged file reads as null', await readSource(library, '代数学基础', 'c02'), null)

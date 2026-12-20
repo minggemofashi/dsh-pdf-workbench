@@ -332,6 +332,11 @@ function sanitizeTheorem(value) {
   const kind = typeof value.kind === 'string' && KINDS.has(value.kind) ? value.kind : 'thm'
   const page = pageOf(value.page) || 1
   const pageEnd = pageOf(value.pageEnd)
+  // Parser v10 stores the owning section for an exercise block as an optional
+  // hint (it survives an OCR re-run even when a running header opens on the
+  // same page). Dropping it here made the reader rebuild 习题一 into 习题二
+  // after restart. Keep a bounded string; old records without it stay valid.
+  const sectionId = textOf(value.sectionId).trim().slice(0, 200)
   return {
     id,
     kind,
@@ -341,6 +346,7 @@ function sanitizeTheorem(value) {
     pageEnd: pageEnd >= page ? pageEnd : page,
     statement: textOf(value.statement),
     proofId: textOf(value.proofId),
+    ...(sectionId === '' ? {} : { sectionId }),
   }
 }
 

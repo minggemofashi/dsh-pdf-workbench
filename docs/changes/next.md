@@ -52,3 +52,21 @@
 - 验证（定向）：`node test/html-render.test.mjs` **570/570**（新增裸多行 cases 断言，单行/代码围栏旧断言仍过）；真实 c05 按节页重生成 `sections/section-06.html`（renderer 13）核对 `hasKatexDisplay=true, hasMathBlock=true, hasRawCasesParagraph=false`；`artifact-html` 128、`chapter-exercise-bank` 33、`chrome-autohide` 95 通过；`node --check html-render.js` 0；未跑全量。
 - 风险/未覆盖：含中文 `\text{…}` 的裸环境不会自动包（避免误吞正文）；真实 DSH 窗口需重启后打开 c05 习题六第 5 题确认；c05 缓存已预热。
 - CHANGELOG 草稿：修复部分习题中丢失公式定界符的多行方程组被显示成红色源码的问题。
+
+## T-20261221-H42 · 补修 source store 丢弃 exr.sectionId：重启后 c06 不再把习题一并回习题二
+
+- 用户可见：重启/重新打开 c06 章节习题后仍是 **3 组 21 题**：习题一 · 动力系统概念（2）、习题二 · Lyapunov稳定性（11）、习题三 · 平面动力系统（8）；不再出现「02 组 21 题但没有习题一」。
+- 原因（H37 遗漏）：H37 解析器给 `exr` 记录加了 `sectionId` 归属提示，但 `src/host/stores/source.js` 的 `sanitizeTheorem()` 只复制固定 8 个字段，`writeSource`/`readSource` 都经过它 → 落盘的 c06 source 丢了全部 `sectionId`。当次用内存 source 构建 index 看似 3 组，重启后 ensure 从磁盘读 source 重建 index → 6.1 的 2 题被并入习题二（13+8=21，2 组）。
+- 修法：`sanitizeTheorem()` 保留可选 `sectionId`（trim、最多 200 字符；缺省不写，旧 source 兼容）；真实 c06 source/index/chapter 已再次重建，磁盘 source 的 21 条 exr 全部带 sectionId，index 回到 3 组（2/11/8）。
+- 验证：`node test/chapter-source.test.mjs` **161/161**（新增 `reading back keeps optional exercise section ids for restart grouping`）；真实 c06 落盘 source `exr withSection=21`、index groups `[习题一 2, 习题二 11, 习题三 8]`、`chapter.html` 含三个标签；`node --check stores/source.js` 0。未跑全量。
+- 风险：需用户重启 DSH 加载 `source.js` 的新读盘清洗；在此之前当前进程仍会继续剥离 sectionId。没有数据 schema 新字段（只是让已有可选字段真正持久化）。
+- CHANGELOG 草稿：修复重启后部分章节的「习题一」被错误并入「习题二」的问题。
+
+## T-20261221-H43 · 滚动条拖拽不再触发自动收起（滚动条跟手）
+
+- 用户可见：拖 PDF 或习题页的滚动条滑块时，滑块严格跟手，不再被自动收起/补偿拽回去或乱飘；滚轮自动收起仍保留。拖动滚动条时顶部 chrome 保持不变（不展开也不收起），松手后下一次滚轮仍按原规则操作。
+- 原因：H40 的逐帧 `scrollTop` 补偿会在 wheel 之外也响应当前滚动。滚动条拖动期间每帧由浏览器按指针设置 scrollTop，我们同时减去 chrome 高度，下一次指针移动又被重置 → 滑块与指针位置不一致（用户反馈「滚动条不跟手」「鼠标选中不是一个位置，会乱飘」）。
+- 修法：`chrome-autohide.js` 记录 `lastWheelAt`（`onWheel` 更新时间）；直接 `.md-reader-stage` 的 `onScroll` 只在 `now-lastWheelAt<=300` 才参与减少/自动收起，否则只更新 `lastTop` 并返回。`INNER_SCROLL_SCRIPT` 监听 wheel/touchmove 并随报告发 `wheel:boolean`；`onInnerScroll` 对 `data.wheel!==true`（滚动条/程序滚动/恢复）只更新 innerFrames，状态不变。版本 `HTML_RENDERER_VERSION 32→33`、`CHAPTER_BANK_RENDERER_VERSION 13→14`。
+- 验证（定向）：`chrome-autohide` **95**、`html-render` **570**、`zoom-gesture` **63**、`client-build` **16**、`artifact-html` **128**、`chapter-exercise-bank` **33**、`chapter-source` **161** 全 0；真实 fixture 无头 Edge `.dsh-scratch/h38c-scrollbar-check.mjs`：在 PDF 滚动条上真 mousePressed + 6 段 mouseMoved，scrollTop **88→262→438→614→788→964** 单调跟手且 `data-chrome-collapsed=null`（不收起、不乱飘）；`h38b-autohide-verify` 滚轮折叠 **3/3** 仍过；未跑全量。
+- 风险/未覆盖：拖动到顶不会再通过 scroll 自动展开 chrome（回去请滚轮上滚/顶部热区/点顶栏，或下一次滚轮）；触摸 iframe 以 touchmove 视为滚动意图；旧缓存由版本 33/14 失效重建，需用户重启 DSH 手测。
+- CHANGELOG 草稿：拖动滚动条时滑块现在紧跟鼠标，不再因顶部工具栏自动收起而回弹或漂移。

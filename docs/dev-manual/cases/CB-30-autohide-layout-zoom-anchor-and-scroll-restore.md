@@ -25,11 +25,12 @@
 
 - `node test/chrome-autohide.test.mjs` **95**：折叠规则高度归零 + 逐帧补偿/iframe 消息/阈值/静默检查；`node test/zoom-gesture.test.mjs` **63**：单栏与分栏 zoom 都捕获顶页并滚回；`node test/html-render.test.mjs` **569**：恢复滚动在文档长高后重试到 6000；`node test/artifact-html.test.mjs` **128**、`chapter-exercise-bank` **33**；`client-build` 16；`node --check client.js`；`build:client` 成功。
 - H40 无头 Edge `.dsh-scratch/h38b-autohide-verify.mjs` **3/3 PASS**（真实 React hook + 重建 fixture bundle + 真 wheel）：双栏 chrome 高度→0 且 stage top≤44（无空白带）、已滚左栏 paper 在 240ms 折叠前后视口位置误差≤3px、700ms 后仍 collapsed 不反弹；截图 `.dsh-scratch/h38b-autohide-folded.png`。H38 的 `h38-interaction-check` 只验证了延迟恢复滚动，其“容器高度不变”断言已被 H40 取代。
+- **H43 再补（滚动条跟手）**：H40 的逐帧 `scrollTop` 补偿在滚动条拖动时与浏览器按指针写 `scrollTop` 冲突，滑块乱飘。`chrome-autohide.js` 增加 `lastWheelAt`：直接 stage scroll 仅当 `now-lastWheelAt<=300` 才走折叠状态机；`INNER_SCROLL_SCRIPT` 监听 wheel/touchmove 并发送 `wheel:boolean`，`onInnerScroll` 对非 wheel 只更新 innerFrames。拖滚动条无 wheel → 不改 chrome 状态、不补偿，滑块跟手。Edge `.dsh-scratch/h38c-scrollbar-check.mjs` 真拖条：scrollTop 88→262→438→614→788→964 单调增加、collapsed=null；`h38b` 滚轮折叠 3/3 仍过。`HTML_RENDERER_VERSION 33` / `CHAPTER_BANK_RENDERER_VERSION 14`。
 - H39 只跑定向：`zoom-gesture` 63、`client-build` 16、`node --check side.js`、`build:client`（3,158.3 KB）全 0；没有再次启动无头浏览器或全量。
 - 按用户要求不再为小 bug 跑全量；未重跑 246 文件全量，也未在真实 DSH 重启窗口里手测（需用户手测）。
 
 ## 风险/未覆盖
 
-- H40 恢复内容填满到顶的折叠外观；补偿依赖 `scrollTop` 可回退（顶部前 chrome 总高处不触发自动收起）以及 iframe 新版 `inner-scroll-by` 脚本（缓存版本已升，旧页首次打开重建）。真实 DSH 内 iframe 滚动补偿未自动点验。
+- H40 恢复内容填满到顶的折叠外观；补偿依赖 `scrollTop` 可回退（顶部前 chrome 总高处不触发自动收起）以及 iframe 新版 `inner-scroll-by`/`wheel` 脚本（缓存版本已升，旧页首次打开重建）。H43 后滚动条拖拽不再折叠/补偿（跟手），滚到顶也需用 wheel/热区/顶栏召回 chrome。真实 DSH 内 iframe 滚动补偿未自动点验。
 - 缩放锚点按“视口顶边所在页”保持页号；同一页内缩放前已滚到页中间的精确 y 位置仍会拉回该页顶部（与原 H10 行为一致）。若需保持页内精确位置，另开单元。
-- 习题恢复的重试只覆盖 240ms 内长高；超过 240ms 的慢资源完成应已有原内容高度（或用户已滚动接管）。`HTML_RENDERER_VERSION` 已升 31、`CHAPTER_BANK_RENDERER_VERSION` 12，下一次打开旧产物/按节页自动重建。
+- 习题恢复的重试只覆盖 240ms 内长高；超过 240ms 的慢资源完成应已有原内容高度（或用户已滚动接管）。`HTML_RENDERER_VERSION` 已升 33、`CHAPTER_BANK_RENDERER_VERSION` 14，下一次打开旧产物/按节页自动重建。
