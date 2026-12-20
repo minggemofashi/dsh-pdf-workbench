@@ -26,7 +26,9 @@
 - `test/zoom-gesture.test.mjs` **66/66**：新增 fit 预览捕获顶页/`onFitStart`、gesture→settle 120ms 一次重排、`baseWidth` 待重排不闪 scale 1 三条断言；旧 zoom 手势断言仍过。
 - 独立 Edge 夹具 `.dsh-scratch/fit-smooth/`：用真实 `theme.js` CSS + 真实 `PdfViewer` + fake PDF document，外壳 `760→1040px` 的 200ms CSS transition；连续/单页两种模式都在 `window.__fixtureState.scale` 1.17→1.64、canvas 宽 704→985、`onFitStart` 1 次、预览 9–18 帧/7–9 个中间宽度、结束后 box transform 清空、无错误；旧行为是 120ms 后一次突跳。`verify.mjs` 两种模式均 PASS。
 - `zoom-gesture` 66、`client-build`16、`node --check client.js`/`index.js`、`check-keys`/`check-deps`/`release-guard` 全 0；`build:client`/`build:host-ui` 成功；6 张 1280/1600/1920×明暗夹具截图（`fit-*.png`）；未跑全量。
+- **H46（边界/文字仍抖动）**：H44 的预览只固定“顶页页码”，没有保留页内纵向位置：在页面中部阅读时，transform 让视口顶边对应的内容滑动；settle 触发 `onRefit` 后 `reader.scale` 先是 null 再被 onScale 写成 numeric，`ReaderView` scale effect 跑两次，第二次 anchor 已清空会 `scrollToPage(reader.page)` 拉回页顶。现 `PdfViewer` 预览每帧在 `applyPageZoom` 后按当前 `.md-reader-page-wrap`/`.md-reader-single-page` 的 `getBoundingClientRect()` 重算 `scrollTop`，把 `stageRect.top+24` 固定的页内点保持不动；并传 `onFitStart({anchor:{page,fraction}})`。`reader.js` 保存 `fitResizeAnchor`，在 continuous 的 null 与 numeric 两段 scale 提交都用该 page/fraction 与 slot rect 恢复精确视口点（保留 80/240/600/1000 重试）；numeric 落定才清掉。无页内 anchor（页缝/顶部留白）时保留当前 scrollTop，不跳页顶。`client.js` 3,170.4KB；无 Host/HTML renderer 版本变化。
 - H45：把夹具 fake render 改为异步 60ms，每 rAF 读取可见 canvas 的 alpha；连续/单页各 **47 个采样帧、blankFrames=0**，同时 H44 的宽度预览（10 帧、8–9 个中间宽度）、最终 scale 1.17→1.64、transform 清空仍通过。新增 `test/paint-buffer.test.mjs` **4/4**（确认 render 中可见 canvas 尺寸/像素不变、完成后整帧替换、取消后保留旧画面并转发 cancel）；`zoom-gesture`66、`client-build`16、`paint-density`10、`general-pdf`11、`node --check client.js`、`build:client`/`build:host-ui` 全 0；6 张截图重拍；未跑全量。
+- H46：夹具增加 `FIT_SCROLL` 中途阅读场景（同样 fake render 60ms；锚点=初始视口顶边下 24px 处的页内 fraction）：continuous `FIT_SCROLL=1400` 各预览帧 anchorY **23.6–24.3px**、最终 **24.57px**，最大漂移 **0.57px**；single `FIT_SCROLL=300` 最终 23.6、最大漂移 **0.47px**；top=0 的两种模式仍 PASS、blankFrames=0、预览/scale/settle 都过。`zoom-gesture` 新增精确 fraction 与两段 scale 断言 → **68/68**；`client-build`16、`node --check client.js`、`build:client`/`build:host-ui` 全0；未跑全量。
 
 ## 风险/未覆盖
 
@@ -34,3 +36,4 @@
 - 分栏 `SidePdfView` 自己的 auto-fit ResizeObserver 不在这里（它每次宽度变化仍直接 `setStageWidth` 重排）；这次只改主 `PdfViewer`。若分栏里也抖动，另开单元。
 - 预览保持「顶边所在页」的锚点（同既有 zoom），页内精确 y 不保证比例保持；真实窗口需重启 DSH 后手测收起/展开和连续/单页各一次。
 - 离屏 buffer 每次绘制临时多占一块 canvas 内存（只在渲染期间；完成后靠 GC 释放），paint queue 同时可能持有多个；独立夹具是 placeholder，不是实际 pdf.js 字体渲染耗时；实际 DSH 需重启手测。
+- H46 的锚点参考线沿用页边上报的 `stageRect.top+24`（另加 24px）；若参考线正落在页缝/顶部留白则没有 fraction，只保留当前滚动位置不补偿；真实 DSH 侧边栏的 grid 过渡与浏览器 scroll anchoring 需重启后手测。

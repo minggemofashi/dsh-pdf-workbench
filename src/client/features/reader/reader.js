@@ -688,6 +688,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // briefly see a neighbour; pinning this captured page keeps the page
       // number (and reading anchor) unchanged across zoom in/out.
       const zoomAnchorPage = useRef(null)
+      // A fit-width resize carries the exact viewport point inside the top
+      // page. Unlike a wheel zoom's page anchor, that point must not jump to
+      // the page's top at settle (the text would slide and snap back).
+      const fitResizeAnchor = useRef(null)
       const captureZoomAnchor = useCallback(() => {
         const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
         if (stage === null || stage === undefined || stage.getAttribute('data-mode') !== 'continuous') return
@@ -737,7 +741,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // the first frame and hold page reports until the settled re-fit lands.
       // The scale effect below then scrolls back to this page, not to a
       // neighbour reported while the column was being re-sized.
-      const fitResizePreview = useCallback(() => {
+      const fitResizePreview = useCallback(payload => {
+        if (payload === null || payload === undefined) {
+          fitResizeAnchor.current = null
+          return
+        }
+        fitResizeAnchor.current = payload
         captureZoomAnchor()
         jumpingUntil.current = Date.now() + 1100
       }, [captureZoomAnchor])
@@ -2439,14 +2448,51 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       useEffect(() => {
         const changed = lastScale.current !== reader.scale
         lastScale.current = reader.scale
-        if (!changed || reader.mode !== 'continuous' || reader.phase !== 'ready') return
+        if (reader.mode !== 'continuous') {
+          fitResizeAnchor.current = null
+          return
+        }
+        if (!changed || reader.phase !== 'ready') return
+        const fitResize = fitResizeAnchor.current
+        // Fit-width retries are programmatic too. Without this guard the
+        // top-edge reporter may publish a neighbour while page heights settle.
+        jumpingUntil.current = Date.now() + 1100
+        if (fitResize !== null && fitResize !== undefined) {
+          // The preview fixed the point under the viewport's top edge. Put that
+          // same point back after React paints the new scale instead of using
+          // scrollToPage, which would pull the page's top edge to the viewport
+          // and move mid-page text by hundreds of pixels.
+          zoomAnchorPage.current = null
+          const fitAnchor = fitResize.anchor
+          if (fitAnchor === null || fitAnchor === undefined) return
+          clearScrollJumpTimers()
+          const jump = () => {
+            const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
+            const node = slotRefs.current.get(fitAnchor.page)
+            if (stage === null || stage === undefined || node === null || node === undefined) return
+            if (stage.getAttribute('data-mode') !== 'continuous') return
+            const box = node.querySelector('.md-reader-page-wrap') ?? node
+            const rect = box.getBoundingClientRect()
+            const stageRect = stage.getBoundingClientRect()
+            if (!(rect.height > 0)) return
+            stage.scrollTop = Math.max(0, stage.scrollTop + rect.top - stageRect.top + fitAnchor.fraction * rect.height - 24)
+          }
+          jump()
+          for (const delay of [80, 240, 600, 1000]) {
+            scrollJumpTimers.current.push(window.setTimeout(jump, delay))
+          }
+          // onRefit sets scale null (the continuous column already paints its
+          // fitted size from baseWidth); onScale then finalises the numeric
+          // value. Keep the same anchor across that second scale change too,
+          // otherwise it would fall through to scrollToPage and pull the page
+          // to its top one render later.
+          if (reader.scale !== null) fitResizeAnchor.current = null
+          return
+        }
         const anchorPage = zoomAnchorPage.current ?? reader.page
         zoomAnchorPage.current = null
-        // Zoom retries are programmatic too. Without this guard the top-edge
-        // reporter may publish a neighbour while page heights are settling.
-        jumpingUntil.current = Date.now() + 1100
         scrollToPage(anchorPage)
-      }, [reader.mode, reader.scale, reader.phase, scrollToPage])
+      }, [reader.mode, reader.scale, reader.phase, scrollToPage, clearScrollJumpTimers, props.stageRef])
       // Scroll mode: the page indicator follows the page the viewport's top
       // edge is in, not the page whose top happens to be nearest to it. With a
       // page taller than the viewport the old "nearest top" rule turned the

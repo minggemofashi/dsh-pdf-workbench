@@ -406,6 +406,14 @@ ok('continuous fit uses its known base width while a settled re-fit is pending, 
   view.includes('const baseWidth = useRef({ doc: null, width: 0 })')
   && view.includes('? (fittedWidth > 0 ? props.fitScale(fittedWidth) : 1)')
   && view.includes('baseWidth.current = { doc: props.doc, width: base.width }'))
+ok('a fit-width transition pins the exact point under the viewport edge while previewing',
+  view.includes('fraction: Math.max(0, Math.min(1, (line - rect.top) / rect.height))')
+  && view.includes('keepScrollAnchor(scrollAnchor)')
+  && view.includes('onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction } })'))
+ok('the fit-width settle restores that point across the null and numeric scale commits instead of page top',
+  reader.includes('fitResizeAnchor.current = payload')
+  && reader.includes('fitAnchor.fraction * rect.height - 24')
+  && reader.includes('if (reader.scale !== null) fitResizeAnchor.current = null'))
 
 const scrollToPage = reader.slice(reader.indexOf('const scrollToPage = useCallback'), reader.indexOf('// A jump scrolls the column'))
 ok('scrollToPage keeps its four settle retries',
@@ -413,7 +421,7 @@ ok('scrollToPage keeps its four settle retries',
 ok('scrollToPage still runs from the committed scale change',
   reader.includes('const anchorPage = zoomAnchorPage.current ?? reader.page')
   && reader.includes('jumpingUntil.current = Date.now() + 1100')
-  && reader.includes('scrollToPage(anchorPage)\n      }, [reader.mode, reader.scale, reader.phase, scrollToPage])'))
+  && reader.includes('scrollToPage(anchorPage)\n      }, [reader.mode, reader.scale, reader.phase, scrollToPage, clearScrollJumpTimers, props.stageRef])'))
 
 const zoomSection = pageSource.slice(pageSource.indexOf('const ZOOM_SETTLE_MS'), pageSource.indexOf('// Page heights at scale 1'))
 ok('the preview never calls the PDF painter',

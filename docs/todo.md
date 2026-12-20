@@ -2587,3 +2587,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 用户：H44 后文字部分还是闪烁。根因是 `paintPageCanvas` 先改可见 canvas width/height 会立即清屏，pdf.js `render.promise` 异步完成前画面空白；连续模式还要排队。
 - 修法：`page.js paintPageCanvas` 改离屏 canvas 渲染，完成后同一任务内设置可见 canvas 尺寸+drawImage 替换；返回 `{promise,cancel}` 兼容单页/连续/通用 PDF 查看器/预热缓存；不改 UI 布局/状态/token。`client.js` 3,166.5KB。
 - 验证：`paint-buffer`4、`zoom-gesture`66、`client-build`16、`paint-density`10、`general-pdf`11、`node --check client.js`、`build:client`/`build:host-ui` 全0；`.dsh-scratch/fit-smooth` 60ms 异步 fake render，连续/单页均 47 帧 `blankFrames=0`、预览 PASS；6 张夹具截图重拍。未跑全量。
+
+## T-20261221-H46 · 适应宽度动画保持页内精确锚点，重排两段 scale 不回弹（待用户重启 DSH 手测）
+
+- 状态：**已改 + 夹具 top/mid 连续/单页全 PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户：边界和文字仍抖动，不够平滑。根因是 H44 只看顶页页码，预览未补偿页内偏移；连续 `reader.scale` 重排经过 null→numeric 两段 effect，第二次清掉锚点并 `scrollToPage` 跳页顶。
+- 修法：`view.js` 捕获 `stageRect.top+24` 所在页+页内 fraction，传 `onFitStart({anchor})`；每次 gesture/settle 后按真实 box rect 写 scrollTop 固定该点，cancel/settle 还原；`reader.js` 用 `fitResizeAnchor` 保存 payload，continuous 两段 scale 都恢复精确 fraction、numeric 后清掉，复用 scrollJumpTimers；无页内锚点时不滚回页顶。`client.js` 3,170.4KB。
+- 验证：`.dsh-scratch/fit-smooth/verify.mjs`：continuous mid `FIT_SCROLL=1400` anchorDrift **0.57px**（最终 anchorY 24.57）、single mid `FIT_SCROLL=300` **0.47px**（最终 23.6）、top=0 两模式仍 PASS、blankFrames 0；`zoom-gesture` **68/68**、`client-build`16、`node --check client.js`、`build:client`/`build:host-ui` 全0；未跑全量。

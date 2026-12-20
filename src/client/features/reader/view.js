@@ -489,10 +489,47 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
         let preview = false
         let startAvailable = 0
         let lastAvailable = 0
+        let scrollAnchor = null
+        // The page under the viewport's top edge, plus where inside that page
+        // the edge falls. Keeping this exact point fixed while the page grows
+        // avoids the previous page-top-only anchor making the text slide and
+        // snap back when the reader was part-way down a page.
+        const captureScrollAnchor = () => {
+          if (props.mode !== 'continuous' && props.mode !== 'single') return null
+          const boxes = stage.querySelectorAll(props.mode === 'single' ? '.md-reader-single-page' : '.md-reader-page-wrap')
+          const stageRect = stage.getBoundingClientRect()
+          const line = stageRect.top + 24
+          for (const box of boxes) {
+            const rect = box.getBoundingClientRect()
+            if (!(rect.height > 0) || line < rect.top || line > rect.bottom) continue
+            let page = props.mode === 'single' ? Number(props.page) || 0 : 0
+            if (props.mode === 'continuous') {
+              const slot = box.closest('.md-reader-slot')
+              const label = slot === null ? null : slot.querySelector('.md-reader-page-no')
+              page = label === null ? 0 : Number.parseInt(label.textContent || '', 10) || 0
+            }
+            return {
+              box,
+              page,
+              fraction: Math.max(0, Math.min(1, (line - rect.top) / rect.height)),
+            }
+          }
+          return null
+        }
+        const keepScrollAnchor = anchor => {
+          if (anchor === null || anchor === undefined || anchor.box.isConnected !== true) return
+          const boxRect = anchor.box.getBoundingClientRect()
+          const stageRect = stage.getBoundingClientRect()
+          const wanted = stage.scrollTop + (boxRect.top - stageRect.top) + anchor.fraction * boxRect.height - 24
+          stage.scrollTop = Math.max(0, wanted)
+        }
         const cancelPreview = () => {
           if (!preview) return
           preview = false
           applyPageZoom(stage, { phase: 'cancel' })
+          keepScrollAnchor(scrollAnchor)
+          scrollAnchor = null
+          if (typeof onFitStart === 'function') onFitStart(null)
         }
         const finish = () => {
           timer = null
@@ -501,9 +538,14 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           const ratio = startAvailable > 0 ? lastAvailable / startAvailable : 1
           if (Math.abs(ratio - 1) < 0.001) {
             applyPageZoom(stage, { phase: 'cancel' })
+            keepScrollAnchor(scrollAnchor)
+            scrollAnchor = null
+            if (typeof onFitStart === 'function') onFitStart(null)
             return
           }
           applyPageZoom(stage, { phase: 'settle', preview: true, from: 1, to: ratio })
+          keepScrollAnchor(scrollAnchor)
+          scrollAnchor = null
           onRefit()
         }
         const observer = new ResizeObserver(() => {
@@ -533,8 +575,12 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
               startAvailable = before
               lastAvailable = available
               preview = true
-              if (typeof onFitStart === 'function') onFitStart()
+              scrollAnchor = captureScrollAnchor()
+              if (typeof onFitStart === 'function') {
+                onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction } })
+              }
               applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })
+              keepScrollAnchor(scrollAnchor)
             } else {
               timer = setTimeout(() => { timer = null; onRefit() }, 120)
               return
@@ -542,6 +588,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           } else {
             lastAvailable = available
             applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })
+            keepScrollAnchor(scrollAnchor)
           }
           timer = setTimeout(finish, 120)
         })
