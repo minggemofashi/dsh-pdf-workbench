@@ -2549,3 +2549,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 用户：H38 只做透明隐藏留出大块空白带、很难看，并把滚动条观感也带坏。撤销该外观方案，恢复高度 0 的 240ms 折叠和原滚动条；不再靠保留空占位。
 - 修法：`theme.js` 恢复原 collapsed 高度/padding/row-gap 折叠规则；`chrome-autohide.js` 在 hidden 切换时逐帧按 stage/iframe rect.top 差值补偿 `scrollTop`/发送 `pdfdesk:inner-scroll-by`，380ms 静默避免回馈；`INNER_SCROLL_SCRIPT` 处理 inner-scroll-by；顶部需 `scrollTop > chrome总高+4` 才允许隐藏，避免 clamp 振荡；`HTML_RENDERER_VERSION 30→31`、`CHAPTER_BANK_RENDERER_VERSION 11→12`。
 - 验证：`chrome-autohide`95、`html-render`569、`zoom-gesture`63、`artifact-html`128、`chapter-exercise-bank`33；真实 fixture 无头 Edge 3/3（折叠高度0/顶部无空带、左栏 paper 视口位置误差≤3px、不反弹）。未跑全量。
+
+## T-20261221-H41 · 裸多行 `\begin{cases}` 公式显示修复（待用户重启 DSH 手测）
+
+- 状态：**已修，真实 c05 按节页已预热；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 现场：c05 第五章 习题六第 5 题「含参数方程组的参数导数」的初值问题显示成红色原始 `\begin{cases} \dfrac… \end{cases}`。
+- 根因：真实 index/source 的 `thm-exr-5-s5.6.statement` 丢外层 `$$`；`wrapBareMathLines` 只修单行裸公式，没覆盖多行裸环境块。
+- 修法：`html-render.js` 索引扫描成对 `\begin{env}…\end{env}` 纯公式块并整块包 `$$`；不碰含 `$`/反引号/CJK/代码栅栏的块；renderer 版本 32/13 让旧缓存失效。
+- 验证：`html-render` 570/570（新增多行 cases 测试）；真实 c05 section-06 重建后 `katex-display`/`pdfdesk-math-block` 为真、无 raw `<p>\begin{cases}`；`artifact-html`128、`chapter-exercise-bank`33、`chrome-autohide`95；未跑全量。

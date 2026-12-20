@@ -42,3 +42,13 @@
 - 验证（定向）：`chrome-autohide` **95/95**、`html-render` **569**、`zoom-gesture` **63**、`artifact-html` **128**、`chapter-exercise-bank` **33** 全 0；无头 Edge 用真实 fixture bundle（重建 `.dsh-scratch/chrome-autohide/fixture.bundle.js`）**3/3 PASS**：真 wheel 下双栏 chrome 高度→0 且 stage 到顶（无空白带）、已滚动左栏 paper 的视口位置在 240ms 折叠前后误差≤3px、等待后不反弹；未跑全量。
 - 风险/未覆盖：真实 DSH 窗口待重启手测；仅浏览器夹具验证分栏 PDF 直接滚动，未自动点验 iframe 内滚动补偿（代码与桥单测已覆盖）；极短文档/近顶部 4px 内不自动收起以避免抖动（属有意行为）。
 - CHANGELOG 草稿：顶部工具栏恢复原来的平滑收起，PDF 和习题内容不再跟着跳；分栏缩放和滚动位置问题也已补修。
+
+## T-20261221-H41 · 修复裸多行 `\begin{cases}` 公式显示成红色源码
+
+- 用户可见：c05「习题六 · 第 5 题 含参数方程组的参数导数」初值问题不再显示原始红色 LaTeX，`\begin{cases}…\end{cases}` 整块渲染为一条正常公式；`\dfrac` 分行仍保持。
+- 入口：`src/host/html-render.js` `wrapBareMathLines`；缓存版本 `HTML_RENDERER_VERSION 31→32`、`CHAPTER_BANK_RENDERER_VERSION 12→13`。
+- 原因：真实 c05 `thm-exr-5-s5.6.statement` 由 OCR/复制保留了 `\begin{cases}…\end{cases}` 块但丢了外层 `$$`；旧 `wrapBareMathLines` 只按单行修复，第一行 `\begin{cases}` 与中间 `\dfrac…` 都被留作普通文本，markdown-it/KaTeX 不解析 → 页面红色 raw TeX。
+- 修法：`wrapBareMathLines` 改索引扫描；匹配缩进≤3、无 `$`/反引号/CJK 的裸 `\begin{env}` 开头，向后找到所有中间行也无 `$`/反引号/CJK/代码栅栏的 `\end{env}` 收尾，将整块原样夹在两条 `$$` 之间交给既有 Markdown→KaTeX 链；不碰单行裸公式、现有 `$`/`$$`、代码与含中文正文。
+- 验证（定向）：`node test/html-render.test.mjs` **570/570**（新增裸多行 cases 断言，单行/代码围栏旧断言仍过）；真实 c05 按节页重生成 `sections/section-06.html`（renderer 13）核对 `hasKatexDisplay=true, hasMathBlock=true, hasRawCasesParagraph=false`；`artifact-html` 128、`chapter-exercise-bank` 33、`chrome-autohide` 95 通过；`node --check html-render.js` 0；未跑全量。
+- 风险/未覆盖：含中文 `\text{…}` 的裸环境不会自动包（避免误吞正文）；真实 DSH 窗口需重启后打开 c05 习题六第 5 题确认；c05 缓存已预热。
+- CHANGELOG 草稿：修复部分习题中丢失公式定界符的多行方程组被显示成红色源码的问题。

@@ -51,6 +51,7 @@
 | CB-28 | 点「轨道图」后 c17 是左侧六线定稿、别的章却成旧画布盒子，按钮仍高亮「轨道图」 | `railLayoutMatches` 只认 c17 35 节点；其他 doc 失败后静默走 legacy；通用标签又把不同区同 gap 分组合并，全部叠到第一区顶部 | `railLayoutFor` 对非空 doc 自动打包列/动态高；curated c17 保留；分组键加 row.top；修 `.y` 坐标；见 H35 | [详情](cases/CB-28-rail-style-c17-only-fallback.md) |
 | CB-29 | c06 章节习题缺「习题6.1」、把「习题6.3」叫「习题四」还少一题；补页后又把6.1并进6.2 | OCR空页已被质量门标 flagged，但习题页回退旧索引且无提示；行内公式星号深标题/前导星号小题/同页重复页眉让习题块归属错 | 习题页与笔记共用 OCR 质量门并给缺页补识别入口与刷新；parser v10 按印刷题号绑定分节、兼容 `$^{*}$` 深标题、`*5.`、同页重复页眉；升 renderer 10/29；真实补页重建验证 | [详情](cases/CB-29-ocr-exercise-groups-and-stale-index.md) |
 | CB-30 | 拖 PDF 滚动条时顶部工具栏反复收展、PDF 位置变；缩放后页码变；切回习题不到原处、下滑被弹回；只透明不折叠又留大块空白带 | 自动收起把工具栏 `height:0/row-gap:0` 使 PDF/习题 iframe 变高变矮、滚动钳制被误读；缩放生效时 `scrollToPage(reader.page)` 用了被重排上报改过的页（分栏 `SidePdfView` 直接改页高更明显 37→31）；恢复滚动只套用一次高度尚未稳定就 clamp | 恢复高度折叠动画；`chrome-autohide.js` 折叠/展开逐帧补偿 stage 与 iframe 的 `scrollTop`/发 `inner-scroll-by`，过渡期屏蔽补偿 scroll 反馈，且需滚过 chrome 总高才隐藏；单栏手势与分栏 `zoomTo/Fit/autoFit/follow` 先抓顶页滚回；iframe restore-scroll 延迟重试；H38–H40 | [详情](cases/CB-30-autohide-layout-zoom-anchor-and-scroll-restore.md) |
+| CB-31 | 习题 5.6 第 5 题公式整块显示成红色原始 `\begin{cases}…\end{cases}`，没有排版出公式 | OCR/复制丢失多行公式的 `$$`，`wrapBareMathLines` 只修单行裸公式；多行裸环境原样进 Markdown | 渲染前将成对裸 `\begin{env}…\end{env}` 多行块整块包进 `$$`（仅无 `$`/反引号/CJK 的公式块）；升 `HTML_RENDERER_VERSION 32`/`CHAPTER_BANK_RENDERER_VERSION 13`，真实 c05 页重建验证；见 H41 | [详情](cases/CB-31-bare-multiline-latex-environment.md) |
 
 ## 每次改动的固定动作
 

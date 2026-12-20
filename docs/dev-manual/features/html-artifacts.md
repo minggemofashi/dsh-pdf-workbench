@@ -1,13 +1,13 @@
 # 功能卡 · HTML 产物、笔记页、题框、打印与导出
 
-- **状态**：2026-12-20；`HTML_RENDERER_VERSION=28`（H24 后）；相关事故 [CB-04](../cases/CB-04-dark-theme-missing.md) / [CB-07](../cases/CB-07-cache-versions-and-reload.md) / [CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-19](../cases/CB-19-math-figure-data-and-jobs.md) / [CB-22](../cases/CB-22-canonical-exercise-export-name.md)
+- **状态**：2026-12-21；`HTML_RENDERER_VERSION=32`（H41 后）；相关事故 [CB-04](../cases/CB-04-dark-theme-missing.md) / [CB-07](../cases/CB-07-cache-versions-and-reload.md) / [CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-19](../cases/CB-19-math-figure-data-and-jobs.md) / [CB-22](../cases/CB-22-canonical-exercise-export-name.md) / [CB-31](../cases/CB-31-bare-multiline-latex-environment.md)
 - **先看入口**：[功能实现路径](../feature-paths.md) · [笔记](notes.md) · [章节习题](exercises.md)
 
 ## 1. 普通 HTML 产物（`.md` 产物 → 自包含 HTML）
 
 - 章节「过往产物」按同 stem 合成一个产品（md/html/pdf 同一行，主点击优先真实 `.html`；没有真实 html 时懒合成 `<stem>.html` 描述符；排序 HTML > Markdown 源 > PDF > 其它）。用户自己手写的 html 没有 `.html.meta.json`，**永远不覆盖**；md 删除但孤立 HTML 仍在时继续原样提供。
 - `/pdfdesk/artifact-html` 返回完整自包含字节文档（不是 `/artifact` 的 512KB JSON 文本预览）：内联 CSS、实际用到的 KaTeX 字体/图片，CSP 禁网；markdown-it `html:false`，外链降为文字，只保留本文档 `#id` 自跳。含 md、既有 html、渲染结果任一 >16MiB 都拒绝，避免内存/写盘爆炸。
-- 缓存证明 `<stem>.html.meta.json` 与源/旧 html stat、renderer version 等有关；损坏/过旧 cache 下次打开重写；首次访问懒生成用临时+rename 原子写。源码/缓存改动必须 bump `HTML_RENDERER_VERSION`（`src/host/routes/artifacts.js`，当前 28）；相关测试 pin 版本（`artifact-html` 128、`chrome-autohide` 94 等）。
+- 缓存证明 `<stem>.html.meta.json` 与源/旧 html stat、renderer version 等有关；损坏/过旧 cache 下次打开重写；首次访问懒生成用临时+rename 原子写。源码/缓存改动必须 bump `HTML_RENDERER_VERSION`（`src/host/routes/artifacts.js`，当前 32）；相关测试 pin 版本（`artifact-html` 128、`chrome-autohide` 95 等）。
 - 普通文档的打印走浏览器 `window.print()`；旧题框/答案折叠在 `beforeprint` 自动展开、`afterprint` 恢复；普通 Markdown 不能走习题导出 PDF 路由（422 `not-exercises`）。产物菜单「转 PDF」/打印版 PDF 需环境与排版引擎（见 [设置](settings-environment.md)）。
 
 ## 2. 笔记 HTML（保存页，非普通产物）
@@ -25,7 +25,7 @@
 - 旧习题 `**题.**/**解.**`、`**题目**/**分析**/**解**` 也在普通渲染拆成题干卡+默认收起解答；有 `::: stmt/prf` 走 box 路径。题框标签/动作组让位、正文不套外框等由 `DOCUMENT_CSS`/box 规则定义；`html:false` 安全约束不可放开（不信任用户/模型生成的原始 HTML 脚本）。
 - 笔记里的「检验理解」是独立于章节习题索引的交互 quiz：全部选完才能提交，提交才显示答案/理由，作答写回 notebook 的 `check.quiz`，刷新/重启仍在（`question-quiz`/notebook 路由）；不是 `exercise-quiz.js` 的 canonical 题库。
 - 笔记投影出的习题组行是每组一行链接到统一章节习题/旧产物；有地址习题卡可带 `open-exercise/open-note/solve/scaffold-*` 动作；无 bridge 的打印页不渲染动作按钮；`exercise-note-cards.js` 在旧 `.html` 真正存在时幂等补链接卡，不调模型、不动已有顺序/内容/隐藏状态。
-- 公式：KaTeX 字体按需内联，`$…$` 行内/`$$…$$` 块；裸数学标题/目录/答疑卡旧字段的保守补齐只发生在显示层（不改 store）；裸 LaTeX 反斜杠 JSON 转义修复见 [CB-12](../cases/CB-12-translation-cache-and-layout.md)（翻译/OCR 源）。
+- 公式：KaTeX 字体按需内联，`$…$` 行内/`$$…$$` 块；裸数学标题/目录/答疑卡旧字段的保守补齐只发生在显示层（不改 store）；裸 LaTeX 反斜杠 JSON 转义修复见 [CB-12](../cases/CB-12-translation-cache-and-layout.md)（翻译/OCR 源）。`wrapBareMathLines` 同时把成对的多行裸 `\begin{env}…\end{env}` 纯公式块整块包进 `$$`（H41，[CB-31](../cases/CB-31-bare-multiline-latex-environment.md)）。
 
 ## 4. 打印、导出与缓存：别混通道
 
@@ -40,7 +40,8 @@
 ## 5. 历史坑与防回归
 
 - 主题：生成 HTML 的根 `<html>` 漏 `data-theme`，外层深色但文档白（[CB-04](../cases/CB-04-dark-theme-missing.md)）；`renderExerciseBankHtml`/`renderChapterExerciseHtml` 根属性；普通 HTML 用 `stampHtmlTheme`/withDocumentTheme。暗色规则只写 `html[data-theme]` 不命中就是根属性断。
-- 缓存：改渲染器/脚本不 bump renderer version，用户仍见旧按钮/旧主题（[CB-07](../cases/CB-07-cache-versions-and-reload.md)）；旧 Host 进程把新 HTML/meta 写回 v20 是历史事故（[CB-20](../cases/CB-20-release-build-contract-drift.md)）。旧产物/生成 HTML 的 `HTML_RENDERER_VERSION=28`、章节 `CHAPTER_BANK_RENDERER_VERSION=9`、`note-html` 无磁盘缓存——三套要分清。
+- 缓存：改渲染器/脚本不 bump renderer version，用户仍见旧按钮/旧主题（[CB-07](../cases/CB-07-cache-versions-and-reload.md)）；旧 Host 进程把新 HTML/meta 写回 v20 是历史事故（[CB-20](../cases/CB-20-release-build-contract-drift.md)）。旧产物/生成 HTML 的 `HTML_RENDERER_VERSION=32`、章节 `CHAPTER_BANK_RENDERER_VERSION=13`、`note-html` 无磁盘缓存——三套要分清。
+- 公式：OCR 丢失多行公式 `$$` 时，旧 `wrapBareMathLines` 只补单行，导致 `\begin{cases}…\end{cases}` 红色源码（[CB-31](../cases/CB-31-bare-multiline-latex-environment.md)）；H41 成对多行裸环境整块包裹，版本已升 32/13。
 - 打印：题干/文字点击被误绑 print；星图首页被打印；打印未展开折叠/答案/隐藏节；控制按钮出现在打印件；测试应查 `@media print` 规则+真实打印样式（`artifact-html.test`、`exercise-bank.test`、`chapter-exercise-bank.test`）。
 - `html:false`/CSP/用户手写 HTML 不可覆盖：安全边界；不为了“更丰富渲染”开 raw HTML/网络资源。
 - 旧题框/习题卡/迁移：可信字段缺失诚实占位（不编造星级/摘要）；旧题目信息只在可信迁移（[CB-09](../cases/CB-09-requirement-drift-and-data-migration.md)）；`docs/features.md` 的 HTML 行停在 v2.0.0，缓存版本 20 是旧值，不要读成当前。

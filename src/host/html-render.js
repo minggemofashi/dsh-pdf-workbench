@@ -6450,7 +6450,8 @@ function wrapBareMathLines(source) {
   const out = []
   let fence = null
   let inDisplay = false
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
     if (fence !== null) {
       out.push(line)
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line)
@@ -6475,6 +6476,35 @@ function wrapBareMathLines(source) {
       continue
     }
     const indent = line.length - line.trimStart().length
+    // A multi-line bare LaTeX environment (`\begin{cases} … \end{cases}`)
+    // can lose its delimiters in OCR/Markdown copies. Wrapping the whole
+    // block gives KaTeX one formula instead of a raw red text block. Only
+    // unindented, delimiter-free formula blocks are repaired; ordinary prose,
+    // code fences, existing math and CJK-containing text are left untouched.
+    const environment = /^\\begin\{([A-Za-z*]+)\}/u.exec(trimmed)
+    if (environment !== null && indent <= 3 && !trimmed.includes('$') && !trimmed.includes('`')
+      && !/[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(trimmed)) {
+      const endToken = `\\end{${environment[1]}}`
+      let end = -1
+      let valid = !trimmed.includes(endToken)
+      if (valid) {
+        for (let next = index + 1; next < lines.length; next += 1) {
+          const candidate = lines[next].trim()
+          if (/^ {0,3}(`{3,}|~{3,})/u.test(lines[next])) { valid = false; break }
+          if (candidate.includes('$') || candidate.includes('`')
+            || /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(candidate)) { valid = false; break }
+          if (candidate.endsWith(endToken)) { end = next; break }
+        }
+      }
+      if (valid && end > index) {
+        const pad = line.slice(0, indent)
+        out.push(pad + '$$')
+        for (let blockLine = index; blockLine <= end; blockLine += 1) out.push(lines[blockLine])
+        out.push(pad + '$$')
+        index = end
+        continue
+      }
+    }
     if (indent > 3 || trimmed === '' || trimmed.includes('$') || trimmed.includes('`')
       || !/\\[A-Za-z]+/u.test(trimmed)
       || /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(trimmed)

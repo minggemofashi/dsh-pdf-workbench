@@ -176,7 +176,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-  firstMeta.format === 1 && firstMeta.renderer === 31 && typeof firstMeta.generatedAt === 'number')
+  firstMeta.format === 1 && firstMeta.renderer === 32 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -281,7 +281,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-  upgradedMeta.renderer === 31 && upgradedMeta.generatedAt > 1,
+  upgradedMeta.renderer === 32 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 3
@@ -390,7 +390,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-  anchoredExerciseMeta.renderer === 31 && anchoredExerciseMeta.catalog !== null)
+  anchoredExerciseMeta.renderer === 32 && anchoredExerciseMeta.catalog !== null)
   const exportedExercise = await renderArtifactHtml(library, book, chapter, ['习题.md'], { print: 'all' })
   ok('the Host export renderer builds the static, script-free print page for an exercise bank',
     exportedExercise.ok === true && exportedExercise.kind === 'bank'

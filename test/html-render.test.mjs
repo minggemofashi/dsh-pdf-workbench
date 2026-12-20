@@ -459,6 +459,19 @@ try {
   ok('bare formula repair leaves code spans and fences literal',
     bareMathBody.includes('<code>' + bs + 'frac{a}{b}</code>')
     && bareMathBody.includes(bs + 'frac{raw}{code}'), bareMathBody.slice(-800))
+  const bareCasesBody = article(await renderMarkdownHtml([
+    '设 $x$ 是初值问题',
+    bs + 'begin{cases}',
+    bs + 'dfrac{dx}{dt} = x + y, & x(0) = 1 + ' + bs + 'mu, ' + bs + bs,
+    bs + 'dfrac{dy}{dt} = 2x + ' + bs + 'mu y^2, & y(0) = -2',
+    bs + 'end{cases}',
+    '的解.',
+  ].join('\n'), { title: '裸 cases 环境' }))
+  ok('bare multi-line cases environment becomes one KaTeX display block',
+    bareCasesBody.includes('class="katex-display"')
+    && bareCasesBody.includes('pdfdesk-math-block')
+    && !bareCasesBody.includes('<p>' + bs + 'begin{cases}')
+    && !bareCasesBody.includes(bs + 'dfrac{dx}{dt}'), bareCasesBody.slice(0, 1200))
 
   const html = await renderMarkdownHtml(source, { title: '基础 <测试>', assetDir: work })
   const body = article(html)
