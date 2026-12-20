@@ -48,9 +48,18 @@ ok('放大阅读 is handled in-page and requests real fullscreen instead of rely
   && htmlClient.includes('doc.exitFullscreen || doc.webkitExitFullscreen')
   && htmlClient.includes("doc.addEventListener('fullscreenchange', syncReadingFullscreen)")
   && htmlClient.includes("active ? '退出放大' : '放大阅读'"))
-ok('the add-on iframe explicitly delegates fullscreen to its same-origin trusted page',
-  split.includes("allow: 'focus-without-user-activation *; fullscreen *'")
-  && split.includes('allowFullScreen: true'))
+const addonStart = split.indexOf('function AddonTabStage(')
+const addonEnd = addonStart < 0 ? -1 : split.indexOf('function SplitPane(', addonStart)
+const addonStage = addonStart < 0 || addonEnd < 0 ? '' : split.slice(addonStart, addonEnd)
+const artifactStart = split.indexOf('function ArtifactHtmlStage(')
+const artifactEnd = artifactStart < 0 ? -1 : split.indexOf('function readAddonStageMessage(', artifactStart)
+const artifactStage = artifactStart < 0 || artifactEnd < 0 ? '' : split.slice(artifactStart, artifactEnd)
+ok('the add-on (mindmap) iframe itself delegates fullscreen, not the HTML-artifact frame',
+  addonStage.includes("allow: 'focus-without-user-activation *; fullscreen *'")
+  && addonStage.includes('allowFullScreen: true')
+  && artifactStage !== ''
+  && artifactStage.includes("allow: 'focus-without-user-activation *'")
+  && !artifactStage.includes('allowFullScreen'))
 
 /* ------------------- exercise scaffold full loop -- */
 ok('startScaffoldTask accepts canonical section targets without a legacy Markdown name',

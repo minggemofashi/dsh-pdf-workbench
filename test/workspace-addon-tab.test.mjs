@@ -449,10 +449,11 @@ const call = calls.length === 0 ? null : calls[0]
 ok('the stage embeds the provider’s URL for this chapter in a same-origin iframe',
   rendered.includes('<iframe') && rendered.includes('class="md-addon-frame"')
   && rendered.includes('src="/math-figure/map?book=book%201&amp;code=c%2001&amp;theme=light"'), rendered.slice(0, 500))
-ok('the addon iframe gets the one sandbox pair it needs (same-origin fetch + postMessage only)',
+ok('the addon iframe gets its sandbox set plus focus and fullscreen delegation only',
   rendered.includes('sandbox="allow-scripts allow-modals allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox"')
   && !rendered.includes('allow-top-navigation')
-  && rendered.includes('allow="focus-without-user-activation *"'), rendered.slice(rendered.indexOf('<iframe')))
+  && rendered.includes('allow="focus-without-user-activation *; fullscreen *"')
+  && rendered.includes('allowfullscreen=""'), rendered.slice(rendered.indexOf('<iframe')))
 ok('the addon iframe is titled with its provider label (and aria-labelled)',
   rendered.includes('title="思维导图"') && rendered.includes('aria-label="思维导图"'), rendered.slice(0, 400))
 ok('theme is passed to the provider for the first URL and comes from useThemeDark',

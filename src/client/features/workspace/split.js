@@ -974,8 +974,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           // chapter page's heading focus (a real click/keydown may still move
           // focus for accessibility) and log a policy violation. Delegate only
           // this one feature; no other permission is granted.
-          allow: 'focus-without-user-activation *; fullscreen *',
-          allowFullScreen: true,
+          allow: 'focus-without-user-activation *',
           style: { border: '0', width: '100%', height: '100%', background: 'var(--dsw-alias-bg-base)', display: 'block' },
         }),
         quotePick === null ? null : h(QuotePickButton, { onPick: pickQuote }))
@@ -1213,9 +1212,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           // still only reads what it posts, never its DOM, and only from this
           // frame's window. No top navigation / popups / pointer lock.
           sandbox: 'allow-scripts allow-modals allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox',
-          // Same single-feature delegation as the html tab: a real click may
-          // move focus inside the page; no other permission is granted.
-          allow: 'focus-without-user-activation *',
+          // Same focus delegation as the html tab, plus fullscreen for the
+          // mindmap's own 放大阅读 action (requestFullscreen on its document).
+          allow: 'focus-without-user-activation *; fullscreen *',
+          allowFullScreen: true,
           style: { border: '0', width: '100%', height: '100%', background: 'var(--pdf-bg, var(--dsw-alias-bg-base))', display: 'block' },
         }))
     }
