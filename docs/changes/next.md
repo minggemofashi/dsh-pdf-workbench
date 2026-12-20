@@ -6,7 +6,9 @@
 
 > **当前口径（2026-12-20 凌晨 H12，纠正 H11）**：用户澄清上一轮的“本章 vs 本节”是误判：真正原因是点旧浮层按钮没有跳到新版画面；**章总览 Atlas 本来就应该读整章材料，这是开始前定好的**。因此 H11 的“按当前节过滤/分节存储/本节文案”整条链已撤回，恢复 `本章思维导图` / 整章 source / 每章一个 bundle / 旧的 section 参数不识别（不再传）；保留 H11 的正确修复：旧浮层可见按钮“打开本章导图”只打开新版 HTML 不再调用旧 generate；新版已生成入口卡去掉易误触重建图标，编辑面板重建先确认；新增可见“放大阅读”；导出 sandbox 允许下载/弹窗；ask 并发上限、卸载dispose、校验错误封顶50、导出文件名UTF-16安全、pullView单飞不误报断线。H10 连续滚动修复和 A 准备页继续有效的。H11 下方按节条目是已撤回历史，不代表当前行为。
 
-> **当前口径（2026-12-20 H13，最新）**：思维导图新增两种可切换阅读样式——默认 **C 聚焦图谱**，可切 **A 轨道图**；浅色沿用 A 暖纸墨色，深色沿用 C 午夜色系，明暗跟 DSH 主题。设置 → 阅读 → 思维导图样式与导图顶栏“聚焦图谱 / 轨道图”双入口同步；顶栏、侧栏、图层抽屉、工作区分栏外壳统一同套 token。详见下方 T-20261220-H13。
+> **当前口径（2026-12-20 H14，最新）**：章节习题的按节星图/单题页已接通深色：生成按节 HTML 时把请求的 `theme` 写为 `<html data-theme>`，渲染器版本 6→7 自动重建缺主题标记的旧缓存。章总览、思维导图等其它界面不变；详见下方 T-20261220-H14。
+>
+> **当前口径（2026-12-20 H13）**：思维导图新增两种可切换阅读样式——默认 **C 聚焦图谱**，可切 **A 轨道图**；浅色沿用 A 暖纸墨色，深色沿用 C 午夜色系，明暗跟 DSH 主题。设置 → 阅读 → 思维导图样式与导图顶栏“聚焦图谱 / 轨道图”双入口同步；顶栏、侧栏、图层抽屉、工作区分栏外壳统一同套 token。详见下方 T-20261220-H13。
 
 > **已归档且撤回范围（H11）**：错误地将章总览改为按当前节；旧浮层重复生成/入口问题仍有效，但 section 范围、独立存储及相关文案均已由 H12 撤掉。
 
@@ -345,3 +347,13 @@
   3. 窄宽 1280 为保证不横溢会让 2560 画板缩到 0.5（正文约 10px）；1600 为 0.625；1920 下限 0.66 且垂直可滚。超窄/超矮 操作体验未做移动端专项。
   4. 分栏外壳的 `:has()` 需 Chromium 105+（当前 DSH Electron 满足）；其他无关页面不受影响。
 - CHANGELOG 草稿：思维导图焕新：新增“聚焦图谱 / 轨道图”两种阅读样式，默认聚焦图谱；设置 → 阅读可改默认样式，导图顶栏可随时切换且保留当前焦点、搜索和图层。浅色采用暖纸墨色、深色采用午夜配色，并随 DSH 自动切换；顶栏、编辑/问答侧栏、图层抽屉、分栏外壳统一新皮肤。内容不重写、不重新生成。
+
+## T-20261220-H14 · 章节习题按节星图/单题页适配深色模式
+
+- 用户可见：深色模式下从章节习题总览点进任一节的星图（例如 c17「习题三」）或继续进入单题页，页面改用既有深空荧光绿配色，不再在深色外壳中突然整屏变浅；浅色模式、总览、按钮、链接与数据均不变。
+- 入口：`src/host/chapter-exercise-home.js` 的 `renderChapterSectionHtml`（生成按节旧题库页）与 `src/host/exercise-bank.js` 的 `renderExerciseBankHtml`（旧题库文档渲染）；后者现在接受 `options.theme` 并在 `documentHtml` 后把 `data-theme="dark|light"` 写入 `<html>`，未传 theme 的旧产物路径保持原样，仍由 `/pdfdesk/artifact-html` 按每次响应加盖主题。`src/host/chapter-exercise-home.js` 的 `CHAPTER_BANK_RENDERER_VERSION` 6→7，令缓存 meta 失效并自动重建 chapter.html 与全部分节 HTML；不手改真实书库缓存。
+- 原因：用户截图中的「习题三」是按节星图，不是章总览。真实 c17 缓存的 `chapter.html` 已在 09:27:32 带 `data-theme="dark"`，但同批的 `sections/section-03.html` 只有 `<html lang="zh">`，所以 `exercise-bank-assets.js` 中已存在的 `html[data-theme="dark"]` 题库暗色规则从未命中。`renderChapterSectionHtml` 虽把 theme 传给 `renderExerciseBankHtml`，旧 bank 渲染器此前未应用该参数。
+- 契约：无新增或修改路由、事件名、存储键、schema、locale 或 package 字段；复用题库既有 `--bk-*` 深/浅色 token 与总览既有 theme 约定（浅色链接省略 theme，dark 保留 `theme=dark`）。未改 DOM、按钮集合、客户端状态或依赖。
+- 验证：`node test/chapter-exercise-bank.test.mjs` → exit 0（29 checks，含深浅按节 HTML 的 `data-theme` 与回到总览的 theme 链接）；`node test/chapter-exercise-route.test.mjs` → exit 0（36 checks，含 `?section=s-1&theme=dark` 返回带暗色标记的按节页面且缓存命中）；`node test/exercise-bank.test.mjs` → exit 0（59 checks）；`node test/artifact-html.test.mjs` → exit 0（123 checks）；全量 `test/*.test.mjs` → **241/241 文件 exit 0，0 失败**；修改的 host 文件与全部 host/routes/index/client `node --check` → exit 0；`scripts/arch-snapshot.mjs`（routes=149/endpoints=125/zh=en=1830/localStorage=54）、`scripts/check-routes.mjs`、`client-build`16、`client-modules`9、`check-keys`、`check-deps`、`release-guard-test` → 均 exit 0。真实 c17 索引经更新后渲染器 + 无头 Edge 实测 `.dsh-scratch/exercise-dark/prove-section-theme.mjs`：**28/28 PASS**，输出 `.dsh-scratch/exercise-dark/proof-report.json`；覆盖 1280×800 / 1600×900 / 1920×1080 × 明/暗，每档用真实鼠标点击「习题三」星系并校验 `<html data-theme>`、body/title/accent 计算色、`scrollWidth <= clientWidth`、11 道题与返回总览链接；暗色再走星球→悬赏单→开始调查进入单题页，确认题干标题/正文颜色仍为暗色且无异常、无外网请求。6 张主截图 + 1 张单题暗色截图在 `.dsh-scratch/exercise-dark/shots/`（`section-{1280,1600,1920}-{light,dark}.png`、`question-1600-dark.png`）。
+- 风险/未覆盖：未重启当前承载本会话的 DSH 桌面主进程，旧进程仍持有渲染器 6，需用户重启/重载 DSH 后再打开章节习题；下一次请求会按新版本自动重建相关缓存。浏览器证明使用当前源码渲染真实 c17 索引并直接以文件级页面校验，不是已重载 DSH 的嵌入式 iframe 截图；运行中的真实 DSH 最终观感需用户重载后确认。未调用模型、OCR 或写真实书库数据；打印规则已经对 `html[data-theme="dark"]` 显式覆白，未改打印逻辑。
+- CHANGELOG 草稿：修复章节习题点进各节星图或单题页后深色模式失效、整屏显示浅色的问题；现在暗色下会正确沿用题库的深空荧光绿配色，旧缓存自动更新，浅色与其它页面不受影响。

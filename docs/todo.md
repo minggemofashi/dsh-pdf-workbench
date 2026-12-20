@@ -2343,3 +2343,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 样式范围：导图真实顶栏、搜索、图层开关、专注/放大/问AI/编辑/导出、编辑/问答侧栏、图层抽屉、空态均走新 token；宿主 `.md-root:has(.md-addon-stage[data-reading-style])` 覆盖 `--pdf-*`，页签行/分栏条/分栏 tab/分隔线/iframe 背景随两套主题；离开导图恢复宿主原样。
 - 数据与边界：不改 `dsh.mindmap/1` doc/bundle；C 适用于任何有 doc 的图；A 的 c17 定稿六线布局只匹配 c17 Atlas（35 节点/6 区），其它章/链图/内图回退现有画布 + 新主题（不崩，但未自动生成 A 排版）。
 - 验证：全量 **241/241 test files exit 0**（含新 `mindmap-reading-style`27）；`arch-snapshot`（zh/en=1830, localStorage=54）、`check-routes`、`check-keys`/`check-deps`/`release-guard-test`、`client-build`/`client-modules`、`build:client`/`build:host-ui` 均 exit0；`client.js` 3,224,480 B SHA `28BE9F2B…07CC06`。真实 headless Chrome 集成夹具：C 浅/深各 35 态全部点选、A 浅/深 35 节点/37 路/37 标签、搜索（点/边/图层/分区）、打开空链图并返回、主题消息、样式消息、样式切换保选择均通过；1280/1600/1920 无横溢。详见 `docs/changes/next.md` T-20261220-H13。
+
+## T-20261220-H14 · 章节习题按节星图/单题页适配深色模式（待用户验收）
+
+- 状态：**待用户验收**；仅本地改动，未升版、未 push、未发布。需重启/重载 DSH 后手测（当前桌面主进程承载本会话，未安全重启）。
+- 根因与修法：按节星图由 `renderChapterSectionHtml` 交给 `renderExerciseBankHtml` 生成，theme 传入但旧 bank 渲染器未写到 `<html>`；真实 c17 的 `chapter.html` 已带 dark，`sections/section-03.html` 仍是 `<html lang="zh">`。现在 `renderExerciseBankHtml` 接受 theme 并补 `data-theme`；`CHAPTER_BANK_RENDERER_VERSION` 6→7 让缓存自动重建；未传 theme 的 artifact-html 旧路径保持原样。无新 token/路由/schema/依赖。
+- 验证：`chapter-exercise-bank` 29 checks、`chapter-exercise-route` 36 checks、`exercise-bank` 59、`artifact-html` 123 全 exit0；全量 **241/241 test files exit 0**；host/routes/index/client syntax、`arch-snapshot`、`check-routes`、`client-build`16、`client-modules`9、`check-keys`/`check-deps`/`release-guard-test` 全 exit0。真实 c17 索引无头 Edge：`exercise-dark/prove-section-theme.mjs` **28/28 PASS**，1280/1600/1920 × 明/暗真实点击进入「习题三」并校验计算色/无横溢，暗色继续进入单题页仍为暗色；6 张主截图 + 1 张单题深色截图在 `.dsh-scratch/exercise-dark/shots/`。详见 `docs/changes/next.md` T-20261220-H14。

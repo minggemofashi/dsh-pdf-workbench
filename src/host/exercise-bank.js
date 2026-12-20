@@ -388,12 +388,14 @@ function skySvg(layout, count, pageNumber) {
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   catalog?: { items?: Array<{ address: string, shortTitle?: string, stars?: number, tags?: string[], summary?: string }>, galaxy?: { seed?: string, layoutCount?: number } } | null,
- *   pageStem?: string, bookTitle?: string, chapterTitle?: string, groupLabel?: string
+ *   pageStem?: string, bookTitle?: string, chapterTitle?: string, groupLabel?: string,
+ *   theme?: 'dark' | 'light'
  * }} [options] - rendered fragments' shared options plus bank metadata.
  * @returns {Promise<string>} a complete self-contained HTML document.
  */
 export async function renderExerciseBankHtml(markdown, options = {}) {
   const assetDir = typeof options.assetDir === 'string' ? options.assetDir : ''
+  const theme = options.theme === 'dark' || options.theme === 'light' ? options.theme : ''
   const printAll = options.print === 'all'
   const backHref = typeof options.backHref === 'string' ? options.backHref.trim() : ''
   const canonicalSolve = options.canonicalSolve === true
@@ -708,7 +710,7 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
 .bank-atlas-back:hover, .bank-atlas-back:focus-visible { border-color: var(--bk-accent); color: var(--bk-accent); }
 @media print { .bank-atlas-back { display: none !important; } }
 `
-  return documentHtml(docTitle, body, mathCss, {
+  const html = documentHtml(docTitle, body, mathCss, {
     bridge: !printAll,
     extraCss: BANK_CSS + atlasCss,
     extraScript: printAll ? '' : BANK_SCRIPT,
@@ -719,6 +721,9 @@ export async function renderExerciseBankHtml(markdown, options = {}) {
       : 'data-bank-root data-view="home" data-galaxy-page="0" data-print="" data-print-tab="statement"',
     bodyClass: 'pdfdesk-bank-body',
   })
+  return theme === ''
+    ? html
+    : html.replace('<html lang="zh">', `<html lang="zh" data-theme="${theme}">`)
 }
 
 /**

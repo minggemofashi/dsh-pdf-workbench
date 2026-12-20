@@ -306,6 +306,12 @@ try {
     { theme: metaDark?.theme, renders: renders - beforeRenderCount })
   const darkAgain = await getHtml(harness, `?book=${BOOK}&code=${CODE}&theme=dark`)
   ok('the dark page is cached on its own theme key', darkAgain.text === dark.text && renders === beforeRenderCount + 1)
+  const darkSection = await getHtml(harness, `${sectionQuery}&theme=dark`)
+  ok('?theme=dark also stamps the cached section homepage, so clicking a galaxy stays dark',
+    darkSection.statusCode === 200 && darkSection.text.includes('<html lang="zh" data-theme="dark">')
+    && darkSection.text.includes('data-bank-root') && darkSection.text.includes('theme=dark&amp;reset=1')
+    && renders === beforeRenderCount + 1,
+    { status: darkSection.statusCode, start: darkSection.text.slice(0, 100), renders: renders - beforeRenderCount })
   const lightAgain = await getHtml(harness)
   ok('switching back to light rebuilds the light page and leaves it cached',
     lightAgain.text === first.text && renders === beforeRenderCount + 2

@@ -25,7 +25,7 @@ import { renderExerciseBankHtml } from './exercise-bank.js'
 import { CHAPTER_HOME_CSS, CHAPTER_HOME_SCRIPT } from './chapter-exercise-home-assets.js'
 
 /** Bump when the generated overview or its inline CSS/JS changes. */
-export const CHAPTER_BANK_RENDERER_VERSION = 6
+export const CHAPTER_BANK_RENDERER_VERSION = 7
 export const CHAPTER_EXERCISES_TITLE = '章节习题'
 const CHAPTER_HOME_PAGE_SIZE = 5
 const CHAPTER_HOME_POSITIONS = Object.freeze({

@@ -62,7 +62,7 @@ const htmlAgain = await renderChapterExerciseHtml({ ...index, generatedAt: '2099
 const htmlDark = await renderChapterExerciseHtml(index, { ...options, theme: 'dark' })
 
 ok('renderer version is bumped for the final architecture and the title is 章节习题',
-  CHAPTER_BANK_RENDERER_VERSION === 6 && CHAPTER_EXERCISES_TITLE === '章节习题')
+  CHAPTER_BANK_RENDERER_VERSION === 7 && CHAPTER_EXERCISES_TITLE === '章节习题')
 ok('the chapter page renders only the approved overview: 7 galaxy links across two pages (5 + 2), no retired inner views',
   (html.match(/class="cx-galaxy"/gu) ?? []).length === 7
   && (html.match(/data-cx-page="[01]"/gu) ?? []).length === 2
@@ -139,9 +139,15 @@ ok('every canonical group has a deterministic old-bank section page target', sec
   && sections[0].fileName === 'section-01.html' && sections[6].fileName === 'section-07.html'
   && sections[0].sectionId === 's-1' && sections[6].sectionId === 's-7')
 const section = await renderChapterSectionHtml(index, 's-1', options)
+const sectionDark = await renderChapterSectionHtml(index, 's-1', { ...options, theme: 'dark' })
 ok('the section page is the mature old exercise-bank homepage, not the retired tb-section view',
   section.includes('data-bank-root') && section.includes('class="bank-home"') && section.includes('class="bank-title"')
   && section.includes('>习题一</h1>') && !section.includes('class="tb-section"') && !section.includes('class="tb-question"'))
+ok('generated section pages stamp the requested light/dark data-theme so the existing bank dark rules activate',
+  section.includes('<html lang="zh" data-theme="light">')
+  && sectionDark.includes('<html lang="zh" data-theme="dark">')
+  && sectionDark.includes('href="?book=book1&amp;code=c01&amp;theme=dark&amp;reset=1"'),
+  { light: section.slice(0, 100), dark: sectionDark.slice(0, 100) })
 ok('old-bank planets match canonical questions; answers are shown on the right problem and pending remains honest',
   (section.match(/class="bank-planet"/gu) ?? []).length === 5
   && (section.match(/data-bank-planet="[^"]*" data-solved="true"/gu) ?? []).length === 2
@@ -175,10 +181,11 @@ ok('single-newline multi-part statements and answers are kept as separate prose 
   && /<p>SECOND_ANSWER_FIRST/u.test(section)
   && /<\/p>\s*<p>SECOND_ANSWER_SECOND/u.test(section),
   { a: /<\/p>\s*<p>a\) 第一小问/u.test(section), b: /<\/p>\s*<p>b\) 第二小问/u.test(section), ans1: /<p>SECOND_ANSWER_FIRST/u.test(section), ans2: /<\/p>\s*<p>SECOND_ANSWER_SECOND/u.test(section) })
-const plainOld = await renderExerciseBankHtml('## 第 1 题\n\n正文。\n', { ...options, headingAnchors: [{ headingIndex: 0, address: 'x' }] })
+const plainOld = await renderExerciseBankHtml('## 第 1 题\n\n正文。\n', { headingAnchors: [{ headingIndex: 0, address: 'x' }] })
 ok('generated section pages add a return link to 章节习题 with explicit reset while regular old products remain unchanged by default',
   section.includes('class="bank-atlas-back"') && section.includes('href="?book=book1&amp;code=c01&amp;reset=1"')
-  && section.includes('title="返回章节习题总览"') && plainOld !== '' && !plainOld.includes('class="bank-atlas-back"'),
+  && section.includes('title="返回章节习题总览"') && plainOld !== '' && plainOld.includes('<html lang="zh">')
+  && !plainOld.includes('class="bank-atlas-back"'),
   { generated: section.includes('class="bank-atlas-back"'), href: section.includes('href="?book=book1&amp;code=c01&amp;reset=1"'), plainLength: plainOld.length, plainHasBack: plainOld.includes('class="bank-atlas-back"') })
 ok('the old-bank section pages are deterministic and unknown section ids fail explicitly',
   section === await renderChapterSectionHtml(index, 's-1', options)
