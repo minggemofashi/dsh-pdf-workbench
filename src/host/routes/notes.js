@@ -1890,9 +1890,14 @@ export function createNoteRoutes(context) {
           /** @type {object[]} */
           const pageActions = []
           if (review.length > 0) {
+            const shown = review.slice(0, 6).join('、')
+            const more = review.length > 6 ? ' 等' : ''
+            const label = review.length === 1
+              ? `OCR 不完整，重新识别未识别的第 ${review[0]} 页`
+              : `OCR 不完整，重新识别未识别的 ${review.length} 页（第 ${shown}${more} 页）`
             pageActions.push({
               action: 're-ocr',
-              label: review.length === 1 ? `重新识别第 ${review[0]} 页` : `重新识别这 ${review.length} 页`,
+              label,
               pages: review,
               busy: ocrRunning,
             })

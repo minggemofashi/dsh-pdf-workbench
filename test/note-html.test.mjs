@@ -1019,7 +1019,7 @@ async function noteHtml(harness, input = {}) {
   ok('the explanation carries one re-ocr button naming the pages',
     scan.text.includes('data-pdfdesk-action="re-ocr"')
     && scan.text.includes('data-pdfdesk-pages="3"')
-    && scan.text.includes('重新识别第 3 页'), scan.text?.slice(0, 700))
+    && scan.text.includes('OCR 不完整，重新识别未识别的第 3 页'), scan.text?.slice(0, 700))
   ok('the blocked page carries the explicit allow override button',
     scan.text.includes('data-pdfdesk-action="allow-ocr"')
     && scan.text.includes('data-pdfdesk-text="仍然用当前 OCR 生成笔记"')
@@ -1037,7 +1037,7 @@ async function noteHtml(harness, input = {}) {
   ok('a note page rendered while OCR runs marks its re-ocr button busy and disabled',
     running.statusCode === 200
       && running.text.includes('data-pdfdesk-action="re-ocr"')
-      && running.text.includes('data-pdfdesk-pages="3" data-pdfdesk-text="重新识别第 3 页" disabled data-pdfdesk-busy="true" aria-busy="true">重新识别第 3 页</button>'),
+      && running.text.includes('data-pdfdesk-pages="3" data-pdfdesk-text="OCR 不完整，重新识别未识别的第 3 页" disabled data-pdfdesk-busy="true" aria-busy="true">OCR 不完整，重新识别未识别的第 3 页</button>'),
     running.text?.slice(-700))
   const settledHarness = makeHarness({ options: { ocr: { status: () => ({ state: 'error', error: 'x' }) } } })
   const settled = await noteHtml(settledHarness, { query: '?book=book1&code=c08' })
@@ -1045,7 +1045,7 @@ async function noteHtml(harness, input = {}) {
   ok('a settled OCR job leaves the re-ocr button enabled',
     settled.statusCode === 200
       && settledButton.includes('data-pdfdesk-pages="3"')
-      && settledButton.includes('data-pdfdesk-text="重新识别第 3 页"')
+      && settledButton.includes('data-pdfdesk-text="OCR 不完整，重新识别未识别的第 3 页"')
       && !settledButton.includes('data-pdfdesk-busy')
       && !settledButton.includes('disabled'), settledButton)
 
@@ -1084,6 +1084,7 @@ async function noteHtml(harness, input = {}) {
       && !existingNotesBlocked.text.includes('这一章还不能生成笔记')
       && existingNotesBlocked.text.includes('data-pdfdesk-action="re-ocr"')
       && existingNotesBlocked.text.includes('data-pdfdesk-pages="3"')
+      && existingNotesBlocked.text.includes('data-pdfdesk-text="OCR 不完整，重新识别未识别的第 3 页"')
       && !existingNotesBlocked.text.includes('data-pdfdesk-action="allow-ocr"'),
     {
       status: existingNotesBlocked.statusCode,

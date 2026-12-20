@@ -2473,3 +2473,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修：`html-render.js` `noteReaderOn` 时把 pageActions 放 `fragment.body` 之前 → 在 `.pdfdesk-reader-preamble`（CSS 只隐藏 h1/toc）里，正文首个 h2 上方；非 reader 页面顺序不变。
 - 验证：note-html **127/127**（新增 readerAt < reOcrAt < firstSectionAt）；html-render 568 checks ok；真数据 `/note-html` 集成 `{readerAt:360619,reOcrAt:373235,firstSectionAt:378843,inPreamble:true}`；全量首跑 244/245 仅 note-task EPERM 临时 rename，单跑 note-task **382/382**，全量复跑 **245/245 exit 0（79.3s）**；`node --check` 0。
 - 风险：需用户重启（一次）加载 H31；当前客户端缓存的「节选」新页仍旧 Host 渲染（按钮不在 preamble），重启后全刷新；未付费 OCR。
+
+## T-20261220-H32 · OCR 缺页按钮文案说清「为什么、补什么」
+
+- 状态：**代码+测试通过，待重启/重载加载 H31/H32 后手测**；本地提交。
+- 用户：只写“重新识别这 3 页”不知道识别什么，应说 OCR 不完整、重新识别未识别的页。
+- 修：`routes/notes.js` pageAction label；单页 `OCR 不完整，重新识别未识别的第 3 页`；多页 `OCR 不完整，重新识别未识别的 3 页（第 2、4、5 页）`（>6 页列前6+等）；行为/计费/字段不变。
+- 验证：`note-html` 127/127（更新旧标签断言+单页 data-text 文案）；真实 c02 `/note-html` 重渲染 200/1,317,248 长度、新 `reOcrLabel=true`、cover/定义卡等仍过；`node --check routes/notes.js` 0；全量首跑 244/245 仅 note-task 的 Windows 临时文件 rename EPERM 偶发，复跑 **245/245 exit 0（79.6s）**；未改 client。尚未重启后手点。
