@@ -732,6 +732,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         }
         gesture.step(factor, zoomShownScale.current)
       }, [captureZoomAnchor])
+      // A fit-width transition follows the native sidebar shrink/grow. Its
+      // transform preview changes slot heights, so capture the top page before
+      // the first frame and hold page reports until the settled re-fit lands.
+      // The scale effect below then scrolls back to this page, not to a
+      // neighbour reported while the column was being re-sized.
+      const fitResizePreview = useCallback(() => {
+        captureZoomAnchor()
+        jumpingUntil.current = Date.now() + 1100
+      }, [captureZoomAnchor])
       // Moving to another chapter or view abandons a gesture in flight: the
       // pages it was scaling are about to unmount, and its zoom must not land
       // on the document that replaces them.
@@ -3919,6 +3928,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   fitScale: props.fitScale,
                   fitMode: props.fitMode,
                   onRefit: props.onRefit,
+                  onFitStart: fitResizePreview,
                   stageRef: props.stageRef,
                   onScale: props.onScale,
                   showBlocks,

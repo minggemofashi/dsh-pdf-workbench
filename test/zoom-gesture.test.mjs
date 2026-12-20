@@ -392,6 +392,20 @@ ok('each new zoom gesture captures the actual top page before previewing, and fi
   gestureBlock.includes('if (!gesture.active()) {') && gestureBlock.includes('captureZoomAnchor()')
   && gestureBlock.includes('jumpingUntil.current = Date.now() + 1100')
   && reader.includes('onClick: () => { captureZoomAnchor(); props.onFit() }'))
+const fitPreview = reader.slice(reader.indexOf('const fitResizePreview = useCallback'), reader.indexOf('// Moving to another chapter'))
+ok('a fit-width resize captures the top page before its transform preview and holds page reports',
+  fitPreview.includes('captureZoomAnchor()') && fitPreview.includes('jumpingUntil.current = Date.now() + 1100')
+  && reader.includes('onFitStart: fitResizePreview,'))
+ok('fit-width transitions scale painted pages with the compositor and commit one real re-fit after the width settles',
+  view.includes("applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })")
+  && view.includes("applyPageZoom(stage, { phase: 'settle', preview: true, from: 1, to: ratio })")
+  && view.includes('timer = setTimeout(finish, 120)')
+  && view.includes('timer = setTimeout(() => { timer = null; onRefit() }, 120)')
+  && view.includes('if (Math.abs(ratio - 1) < 0.001)'))
+ok('continuous fit uses its known base width while a settled re-fit is pending, never a transient scale 1',
+  view.includes('const baseWidth = useRef({ doc: null, width: 0 })')
+  && view.includes('? (fittedWidth > 0 ? props.fitScale(fittedWidth) : 1)')
+  && view.includes('baseWidth.current = { doc: props.doc, width: base.width }'))
 
 const scrollToPage = reader.slice(reader.indexOf('const scrollToPage = useCallback'), reader.indexOf('// A jump scrolls the column'))
 ok('scrollToPage keeps its four settle retries',

@@ -70,3 +70,13 @@
 - 验证（定向）：`chrome-autohide` **95**、`html-render` **570**、`zoom-gesture` **63**、`client-build` **16**、`artifact-html` **128**、`chapter-exercise-bank` **33**、`chapter-source` **161** 全 0；真实 fixture 无头 Edge `.dsh-scratch/h38c-scrollbar-check.mjs`：在 PDF 滚动条上真 mousePressed + 6 段 mouseMoved，scrollTop **88→262→438→614→788→964** 单调跟手且 `data-chrome-collapsed=null`（不收起、不乱飘）；`h38b-autohide-verify` 滚轮折叠 **3/3** 仍过；未跑全量。
 - 风险/未覆盖：拖动到顶不会再通过 scroll 自动展开 chrome（回去请滚轮上滚/顶部热区/点顶栏，或下一次滚轮）；触摸 iframe 以 touchmove 视为滚动意图；旧缓存由版本 33/14 失效重建，需用户重启 DSH 手测。
 - CHANGELOG 草稿：拖动滚动条时滑块现在紧跟鼠标，不再因顶部工具栏自动收起而回弹或漂移。
+
+## T-20261221-H44 · DSH 原生侧边栏收起/展开时 PDF 适应宽度平滑过渡
+
+- 用户可见：收起或展开 DSH 原生侧边栏、拖动分栏缝导致 PDF 阅读区宽度连续变化时，页面跟着宽度逐帧平滑缩放，不再动画期间坚持旧尺寸、结束后突然放大一跳；连续模式也不会先闪回 scale 1。缩放/页码锚点/自动收起/滚动条逻辑不变。
+- 入口：`src/client/features/reader/view.js`（`PdfViewer` 的 fit-width `ResizeObserver`：复用 `applyPageZoom` 在宽度变化期间逐帧 `gesture` 预览；宽度静默 120ms 后 `settle` 并只调用一次 `onRefit`；新增 `baseWidth` 缓存让 continuous 在待重排时直接算 `fitScale`，不经过 `scale=1` 过渡）、`src/client/features/reader/reader.js`（`fitResizePreview` 在预览第一帧 `captureZoomAnchor()` 并设 `jumpingUntil`，`onFitStart` 传入 `PdfViewer`）；`client.js` 重建（3,165.6 KB）。不改 DOM/按钮/页面状态，无新 token。
+- 原因：原来只等 `ResizeObserver` 安静 120ms 后才 `onRefit`；原生侧边栏收起动画两三百毫秒内阅读区每帧变宽，PDF 一直保留旧 raster 尺寸，动画完才一次放大，视觉上就是「抖动」。此外 continuous 的 `props.scale===null` 原来取 1，重排瞬间会先按 scale 1 渲染再跳到适配值，放大跳变更明显。
+- 修法：`PdfViewer` 宽度变化时以首次可用宽度为基准，把当前已绘制页面用 `applyPageZoom` 的 `gesture` 预览逐帧 CSS transform 缩放（同时更新 slot 高度，不重栅格 PDF）；输入静默 120ms 后 `settle` 拉伸旧 canvas 到目标尺寸并 `onRefit` 提交一次真正重排。`onFitStart` 先抓当前顶页并屏蔽重排期页码误报；若检测到已有 wheel/pinch zoom 预览（页面有 transform）则让原手势独享，只保留静默重排。continuous 增加以 doc 为键的 `baseWidth` ref，待重排的 null scale 用当前宽度的 `fitScale`，避免 scale 1 闪帧且切换文档不复用旧值。宽度回到起点（ratio≈1）只 cancel 不重排。
+- 验证（定向，真实 CSS + 真实 `PdfViewer` + fake PDF document 的独立 Edge 夹具 `.dsh-scratch/fit-smooth/`）：连续模式/单页模式各跑一次外壳 `760→1040px`、`200ms` 宽度过渡；真实 `PdfViewer` 从 scale 1.17 到 1.64，canvas 宽 704→985；`onFitStart` 1 次、预览 9–18 帧/7–9 个中间宽度、最后 transform 清空且无错误（旧行为是 120ms 后一次跳变）；`node test/zoom-gesture.test.mjs` **66/66**；`client-build` **16/16**；`node --check client.js`/`index.js`、`.dsh-scratch/check-keys.mjs`、`check-deps.mjs`、`release-guard-test.mjs` 全 0；`build:client` / `build:host-ui` 成功。另截 1280/1600/1920×明暗 6 张夹具截图（`fit-*.png`）；未跑全量。
+- 风险/未覆盖：真实 DSH 侧边栏动画需用户重启后手测（独立夹具只能用 CSS transition 模拟宽度逐帧变化，且 fake PDF 只画占位）；预览复用 `applyPageZoom`，若用户在侧栏动画期间同时滚轮缩放，检测到已有 transform 会跳过本次预览只做静默重排；分栏 `SidePdfView` 自己的 auto-fit 宽度刷新这次未改（仍按原路径）；预览保持的是页码/顶页锚点，不保证页内精确 y 比例。
+- CHANGELOG 草稿：收起或展开 DSH 侧边栏时，PDF 现在会跟着阅读区宽度平滑缩放，不再等动画结束后突然跳动。

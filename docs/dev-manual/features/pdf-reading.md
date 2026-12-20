@@ -6,7 +6,7 @@
 ## 用户可见能力与正确效果
 
 - **单页 / 连续**：内置 pdf.js；连续纵向滚整章；页面按距离当前页优先绘制，冷页释放；顶部有单页/连续切换。模式是全局偏好 `pdfdesk:mode`（不按章分开）。
-- **适应宽度 / 缩放 / 页码 / 历史**：适应宽度、缩放、页码输入跳转；本次访问的阅读前进/后退；`Ctrl/Cmd+±`、F/方向键等可配快捷键（见 [设置](settings-environment.md)）。分栏时快捷键只作用于**当前聚焦的 PDF/译文 pane**，不能操作已卸载的单栏视图。连续模式缩放开始即记录视口顶边实际所在页，缩放提交/重试期间屏蔽重排误报并滚回该页，页码不因放大缩小而改变；分栏 `SidePdfView` 的 `zoomTo`/Fit/autoFit/follow 也先捕获顶页，`renderScale` 变化后滚回锚点（H39）。
+- **适应宽度 / 缩放 / 页码 / 历史**：适应宽度、缩放、页码输入跳转；本次访问的阅读前进/后退；`Ctrl/Cmd+±`、F/方向键等可配快捷键（见 [设置](settings-environment.md)）。分栏时快捷键只作用于**当前聚焦的 PDF/译文 pane**，不能操作已卸载的单栏视图。连续模式缩放开始即记录视口顶边实际所在页，缩放提交/重试期间屏蔽重排误报并滚回该页，页码不因放大缩小而改变；分栏 `SidePdfView` 的 `zoomTo`/Fit/autoFit/follow 也先捕获顶页，`renderScale` 变化后滚回锚点（H39）。H44：DSH 原生侧边栏收起/展开或拖分栏缝时，`PdfViewer` 在宽度连续变化期间复用 `applyPageZoom` 逐帧 CSS 预览，静默 120ms 后一次 settle+`onRefit`；continuous 的待重排 null scale 直接按已知 `baseWidth` 算 `fitScale`，不闪 scale 1；`onFitStart` 先抓顶页并 `jumpingUntil`。
 - **位置真实持久**：
   - 每章即时位置写 `pdfdesk:page:<book>:<code>`；Host `state.json`（`STATE_VERSION=4`）是去抖快照；分栏聚焦本章 PDF/译文翻页/滚动也要写统一 reader.page，卸载/切章/visibilitychange 兜底；生成 PDF/外章/未聚焦 pane 不得写本章键。
   - 原章位置与拆章可共享：`<库>/.pdfdesk/bookmarks/<book>/_position.json` + `书签 _shared.json` 用页指纹（`页面渲染指纹:出现序号`）；拆分子章按 `拆分清单.json` 映射父章页；指纹不符不共享（`:unmapped:`）；墓碑防旧文件复活；服务时间戳新者胜；无指纹或失败降级为分章行为。
@@ -40,6 +40,7 @@
 - 连续快速滚动白页、旧页抢帧 → `paint-queue.test.mjs`（14 checks）。
 - 连续缩放每档白闪、当前页被推走/重试多次 → `zoom-gesture.test.mjs`；滚轮/触控板真实输入在 `.dsh-scratch`/H10 手测；H10 修复了切模式后立即滚轮被旧跳转定时器拉回。
 - H38：自动收起改布局高度→拖滚动条/习题 iframe 底部反复收展与回弹；连续缩放用被重排改写的 `reader.page` 滚回→页码变；恢复滚动一次被后长高 clamp→切出回不到原位。修法见 [CB-30](../cases/CB-30-autohide-layout-zoom-anchor-and-scroll-restore.md)；`chrome-autohide`94、`zoom-gesture`62、`html-render`569、`client-build`16 + `.dsh-scratch/h38-interaction-check.mjs`2/2。
+- H44：DSH 原生侧边栏收起/展开时宽度连续变化，fit-width 等 120ms 后一次放大→旧尺寸停住再突然跳；continuous 的 `scale===null` 过渡传 1 会闪一帧过小页。现在用逐帧 CSS transform 预览 + 静默一次 settle，`baseWidth` 直接算出 fitScale；见 [CB-32](../cases/CB-32-sidebar-fit-width-jitter.md)。真机需重启后手测；`.dsh-scratch/fit-smooth` 的 Edge 夹具 2 种模式 PASS。
 - H25 分栏 `SidePdfView` 连续模式页码不更新：pane body 要等 `doc`+`baseWidth` 才挂载 `.md-reader-stage`，上报 effect 只依赖 `phase` 会在 stage=null 时退出并永不再订阅——依赖补 `doc/baseWidth`；真实分栏 pane 无头探针修前 1/22 不变、修后 1→2→3→4（[CB-23](../cases/CB-23-side-pane-continuous-scroll-stage.md)）。
 - 单栏已卸载但仍接方向键；分栏方向键无效 → `split-shortcuts.test.mjs`（22）。
 - 点原生会话导致分栏 PDF 退页/旧快照覆盖新页 → `split-page-memory.test.mjs`（21）、统一 reader.page 写穿，`visibilitychange` 兜底。

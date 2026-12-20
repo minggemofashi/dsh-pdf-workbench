@@ -11,7 +11,7 @@ import { KitButton } from '../../shared/kit.js'
 import { format, translate } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useLayoutEffect, useRef, useState } from '../../shared/react.js'
 import { PLANE_MARGINS_KEY } from '../../shared/storage-keys.js'
-import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas, registerZoomPage } from './page.js'
+import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanvas, registerZoomPage } from './page.js'
 
     /**
      * The shared plane's dashed edge with one "+" square per side. Used by the
@@ -403,7 +403,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas, registerZoo
      * so the caller owns the scroll container. Extra layers (the overlay
      * masks) arrive as children so their geometry is the page box, never the
      * stage: that is what keeps a mask on the right spot at any zoom.
-     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object, onRefit?: Function, fitMode?: boolean, pan?: { x: number, y: number } | null, panEnabled?: boolean, margins?: { left: number, right: number, top: number, bottom: number } | null, panNeeds?: { top?: number, bottom?: number } | null, onPan?: Function, scrollGrab?: boolean, onFollow?: Function, isSettling?: Function, onPageNode?: Function, overlay?: unknown, overlayFor?: Function, overlayPage?: number, stableHost?: boolean, onExpandPlane?: Function, captureLayer?: unknown }} props - the document, the position and the callbacks; `onRefit`/`fitMode` re-fit on a stage resize, `pan`/`panEnabled`/`panNeeds`/`onPan`/`scrollGrab` move the page or the column, `stableHost`/`onExpandPlane` keep the plane's edge, and `overlay`/`overlayFor`/`overlayPage` are the page's ink with `captureLayer` as the pointer layer.
+     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object, onRefit?: Function, onFitStart?: Function, fitMode?: boolean, pan?: { x: number, y: number } | null, panEnabled?: boolean, margins?: { left: number, right: number, top: number, bottom: number } | null, panNeeds?: { top?: number, bottom?: number } | null, onPan?: Function, scrollGrab?: boolean, onFollow?: Function, isSettling?: Function, onPageNode?: Function, overlay?: unknown, overlayFor?: Function, overlayPage?: number, stableHost?: boolean, onExpandPlane?: Function, captureLayer?: unknown }} props - the document, the position and the callbacks; `onRefit`/`fitMode` re-fit on a stage resize, `onFitStart` marks the start of a fit-width transition, `pan`/`panEnabled`/`panNeeds`/`onPan`/`scrollGrab` move the page or the column, `stableHost`/`onExpandPlane` keep the plane's edge, and `overlay`/`overlayFor`/`overlayPage` are the page's ink with `captureLayer` as the pointer layer.
      * @returns {import('react').ReactElement} the view.
      */
     function PdfViewer(props) {
@@ -424,6 +424,10 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas, registerZoo
       // one. It sizes the blank plane margins above the first page and below
       // the last, where the reader may write.
       const [pageHeight, setPageHeight] = useState(0)
+      // Page one's intrinsic width, keyed by document. While a settled re-fit is
+      // pending, the continuous column can resolve its null "fit" scale from
+      // this instead of flashing at scale 1 for one render.
+      const baseWidth = useRef({ doc: null, width: 0 })
       // The parent keeps the same ref for keyboard scrolling and fit width, so
       // the viewer hands its stage to that ref instead of hiding it.
       const attachStage = node => {
@@ -461,37 +465,93 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas, registerZoo
       }, [])
 
       // "Fit the width" is a choice, not a number: when the stage itself gets
-      // narrower — the blank sheet takes half the reader, the right rail opens,
-      // the window is resized — the page must be measured again or it keeps the
-      // width it was painted at and runs off the paper. Manual zoom is a stored
-      // number and is deliberately left alone, so only the fit reading asks the
-      // reader to re-fit.
+      // narrower — the DSH sidebar closes, the blank sheet takes half the
+      // reader, the right rail opens, the window is resized — the page must be
+      // measured again or it keeps the width it was painted at and runs off the
+      // paper. Manual zoom is a stored number and is deliberately left alone, so
+      // only the fit reading asks the reader to re-fit.
+      //
+      // The width often changes over several frames (the native sidebar
+      // animation or the split grip). Waiting alone made the page sit at its
+      // old size for the whole animation and then snap to the new size. Scale
+      // the already-painted pages with transforms during that gesture (the
+      // same compositor-only path as the wheel zoom), then commit one real
+      // re-fit after the width has been quiet for 120ms. No PDF raster runs per
+      // frame, and the existing zoom-anchor guard keeps the top page stable.
       useEffect(() => {
         const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
         const onRefit = props.onRefit
+        const onFitStart = props.onFitStart
         if (stage === null || stage === undefined || typeof ResizeObserver !== 'function') return undefined
         if (typeof onRefit !== 'function') return undefined
         let last = stage.clientWidth
         let timer = null
+        let preview = false
+        let startAvailable = 0
+        let lastAvailable = 0
+        const cancelPreview = () => {
+          if (!preview) return
+          preview = false
+          applyPageZoom(stage, { phase: 'cancel' })
+        }
+        const finish = () => {
+          timer = null
+          if (!preview) return
+          preview = false
+          const ratio = startAvailable > 0 ? lastAvailable / startAvailable : 1
+          if (Math.abs(ratio - 1) < 0.001) {
+            applyPageZoom(stage, { phase: 'cancel' })
+            return
+          }
+          applyPageZoom(stage, { phase: 'settle', preview: true, from: 1, to: ratio })
+          onRefit()
+        }
         const observer = new ResizeObserver(() => {
           const width = stage.clientWidth
           if (width === last) return
+          const previousWidth = last
           last = width
           if (props.fitMode !== true) return
-          // The grip drag changes the width every frame; one re-fit after it
-          // settles is enough (each fit is a full pdf.js render).
           if (timer !== null) clearTimeout(timer)
-          timer = setTimeout(() => {
-            timer = null
-            onRefit()
-          }, 120)
+          timer = null
+          const available = width - 48
+          if (!(available > 48)) {
+            cancelPreview()
+            return
+          }
+          if (!preview) {
+            const before = previousWidth - 48
+            if (!(before > 0)) return
+            // A wheel/pinch zoom preview already owns the page snapshots; leave
+            // that gesture alone and only keep the ordinary settled re-fit.
+            let zooming = false
+            const boxes = stage.querySelectorAll('.md-reader-page-wrap')
+            for (const box of boxes) {
+              if (box.style.transform !== '') { zooming = true; break }
+            }
+            if (!zooming) {
+              startAvailable = before
+              lastAvailable = available
+              preview = true
+              if (typeof onFitStart === 'function') onFitStart()
+              applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })
+            } else {
+              timer = setTimeout(() => { timer = null; onRefit() }, 120)
+              return
+            }
+          } else {
+            lastAvailable = available
+            applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })
+          }
+          timer = setTimeout(finish, 120)
         })
         observer.observe(stage)
         return () => {
           observer.disconnect()
           if (timer !== null) clearTimeout(timer)
+          cancelPreview()
         }
-      }, [props.stageRef, props.onRefit, props.fitMode])
+      }, [props.stageRef, props.onRefit, props.onFitStart, props.fitMode])
 
       // A cached page at the current zoom: its own width resolves "fit" the same
       // way the paint would, so no getPage round trip is needed to show it.
@@ -633,6 +693,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas, registerZoo
         void props.doc.getPage(1).then(page => {
           if (cancelled) return
           const base = page.getViewport({ scale: 1 })
+          baseWidth.current = { doc: props.doc, width: base.width }
           const used = props.fitScale(base.width)
           props.onScale(used)
           setPageHeight(Math.round(base.height * used))
@@ -750,12 +811,15 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas, registerZoo
       // Neighbouring PDF pages stay preloaded for a seamless page turn, but
       // they are not drawn: single mode must read as one page. Off-page notes
       // still paint on this page's annotation plane.
+      const fittedWidth = baseWidth.current.doc === props.doc ? baseWidth.current.width : 0
       const content = props.mode === 'continuous'
         ? h(ContinuousView, {
           doc: props.doc,
           page: props.page,
           count: props.count,
-          scale: props.scale === null ? 1 : props.scale,
+          scale: props.scale === null
+            ? (fittedWidth > 0 ? props.fitScale(fittedWidth) : 1)
+            : props.scale,
           rootRef: props.rootRef === null || props.rootRef === undefined ? stage : props.rootRef,
           showBlocks: props.showBlocks,
           bookId: props.bookId,

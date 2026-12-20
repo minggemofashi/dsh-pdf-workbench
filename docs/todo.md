@@ -2572,3 +2572,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 用户：拖动滚动条时滑块不跟手、位置乱飘。根因 H40 的逐帧 `scrollTop` 补偿也在滚动条拖动时执行，和浏览器按指针设 scrollTop 相互抵消。
 - 修法：`chrome-autohide.js` 只在最近 300ms 有 wheel 时才把直接 stage scroll 当折叠意图；否则只更新 lastTop。`INNER_SCROLL_SCRIPT` 发 `wheel` 标记；`onInnerScroll` 非 wheel 只更新 innerFrames。版本 33/14。
 - 验证：`chrome-autohide`95、`html-render`570、`zoom-gesture`63、`client-build`16、`artifact-html`128、`chapter-exercise-bank`33、`chapter-source`161；Edge `.dsh-scratch/h38c-scrollbar-check.mjs` 真拖条 scrollTop 88→262→438→614→788→964 单调跟手且不收起；`h38b` 滚轮折叠 3/3。
+
+## T-20261221-H44 · DSH 原生侧边栏收起/展开时 PDF 适应宽度平滑过渡（待用户重启 DSH 手测）
+
+- 状态：**已改 + 独立真实 `PdfViewer` 夹具连续/单页各 PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户：收起 DSH 原生侧边栏时 PDF 页有「抖动」。
+- 根因：阅读区宽度在侧边栏 200ms 动画中逐帧变；`PdfViewer` 等 120ms 后一次 `onRefit` → 旧 raster 尺寸保持不变，结束后一次放大跳变；continuous `props.scale===null` 期间又取 1，重排瞬间会先闪 scale 1。
+- 修法：`view.js` 复用 `applyPageZoom` 做逐帧 CSS 预览，静默后 settle+一次 onRefit；新增 `baseWidth` 让 continuous 的 null 待重排 scale 立即用 fitScale。`reader.js` 在 `onFitStart` 抓顶页并 jumpingUntil。无 DOM/按钮/新 token。
+- 验证：`zoom-gesture`66、`client-build`16、`node --check client.js/index.js`、`check-keys`/`check-deps`/`release-guard` 全0；`build:client`3,165.6KB、`build:host-ui` 成功；独立 Edge fixture `.dsh-scratch/fit-smooth/verify.mjs [single]` 连续/单页各 PASS（真实 PdfViewer + 真 CSS；704→985px、scale1.17→1.64、9–18 预览帧/7–9 中间宽度、final transform 清空）；6 张 1280/1600/1920 明暗截图。未跑全量。
