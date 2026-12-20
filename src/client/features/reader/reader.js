@@ -683,6 +683,27 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       zoomCommit.current = props.onZoomBy
       const zoomStageRef = useRef(props.stageRef)
       zoomStageRef.current = props.stageRef
+      // The page under the viewport's top edge when a zoom gesture starts.
+      // Scale changes resize every page, so the debounced page reporter can
+      // briefly see a neighbour; pinning this captured page keeps the page
+      // number (and reading anchor) unchanged across zoom in/out.
+      const zoomAnchorPage = useRef(null)
+      const captureZoomAnchor = useCallback(() => {
+        const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
+        if (stage === null || stage === undefined || stage.getAttribute('data-mode') !== 'continuous') return
+        const edge = stage.getBoundingClientRect().top + 24
+        const entries = [...slotRefs.current.entries()].sort((left, right) => left[0] - right[0])
+        let best = null
+        let first = null
+        for (const [page, node] of entries) {
+          if (node === null || node === undefined) continue
+          if (first === null) first = page
+          if (node.getBoundingClientRect().top <= edge) best = best === null ? page : Math.max(best, page)
+          else break
+        }
+        const chosen = best === null ? first : best
+        if (chosen !== null) zoomAnchorPage.current = chosen
+      }, [props.stageRef])
       const zoomGestureRef = useRef(null)
       if (zoomGestureRef.current === null) {
         zoomGestureRef.current = createZoomGesture({
@@ -705,8 +726,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         if (typeof zoomCommit.current !== 'function') return
         const gesture = zoomGestureRef.current
         if (gesture === null) return
+        if (!gesture.active()) {
+          captureZoomAnchor()
+          jumpingUntil.current = Date.now() + 1100
+        }
         gesture.step(factor, zoomShownScale.current)
-      }, [])
+      }, [captureZoomAnchor])
       // Moving to another chapter or view abandons a gesture in flight: the
       // pages it was scaling are about to unmount, and its zoom must not land
       // on the document that replaces them.
@@ -2406,7 +2431,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         const changed = lastScale.current !== reader.scale
         lastScale.current = reader.scale
         if (!changed || reader.mode !== 'continuous' || reader.phase !== 'ready') return
-        scrollToPage(reader.page)
+        const anchorPage = zoomAnchorPage.current ?? reader.page
+        zoomAnchorPage.current = null
+        // Zoom retries are programmatic too. Without this guard the top-edge
+        // reporter may publish a neighbour while page heights are settling.
+        jumpingUntil.current = Date.now() + 1100
+        scrollToPage(anchorPage)
       }, [reader.mode, reader.scale, reader.phase, scrollToPage])
       // Scroll mode: the page indicator follows the page the viewport's top
       // edge is in, not the page whose top happens to be nearest to it. With a
@@ -3494,7 +3524,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-reader-fit', disabled: !ready,
               title: format('readerFit'),
-              onClick: props.onFit,
+              onClick: () => { captureZoomAnchor(); props.onFit() },
             }, format('readerFit')),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,

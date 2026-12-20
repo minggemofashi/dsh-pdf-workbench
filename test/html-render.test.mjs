@@ -3807,6 +3807,13 @@ try {
     ok('a negative restore puts the page at its top', scrolling.scrollTop === 0, scrolling.scrollTop)
     scrollHarness.message({ type: 'pdfdesk:restore-scroll', top: '900' })
     ok('a restore without a number is ignored', scrolling.scrollTop === 0, scrolling.scrollTop)
+    scrolling.scrollHeight = 5000
+    scrollHarness.message({ type: 'pdfdesk:restore-scroll', top: 6000 })
+    scrolling.scrollHeight = 9000
+    scrollHarness.flush()
+    ok('a restore retries after the page grows, so a temporarily clamped exercise reaches its saved place',
+      scrolling.scrollTop === 6000, scrolling.scrollTop)
+    scrolling.scrollTop = 0
     scrollHarness.message({ type: 'pdfdesk:focus-address', address: 'thm-exr-1' })
     scrollHarness.message({ type: 'pdfdesk:scroll', top: 10 })
     ok('neither a focus message nor a page-shaped one moves the page',

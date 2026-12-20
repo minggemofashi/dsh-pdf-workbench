@@ -355,7 +355,7 @@ ok('host documents with the fixed bridge also ship the independent inner-scroll 
   && htmlRender.includes('parentWindow === window')
   && !(/const INNER_SCROLL_SCRIPT = `([\s\S]*?)`\n/u.exec(htmlRender)?.[1] ?? '').includes('innerHTML'))
 ok('the HTML renderer cache version is bumped so existing produced pages upgrade to the new reporter',
-  artifactsRoute.includes('const HTML_RENDERER_VERSION = 29'))
+  artifactsRoute.includes('const HTML_RENDERER_VERSION = 30'))
 
 /* ------------------------------------------------- setting: divider + switch -- */
 
@@ -439,18 +439,17 @@ ok('the normal state animates height, padding, opacity, transform and border col
   && /border-bottom-color 180ms ease/u.test(autoCss)
   && /border-bottom-width 180ms ease/u.test(autoCss)
   && !/\.md-root :is\([^}]+overflow/u.test(autoCss.slice(0, autoCss.indexOf('.md-root[data-chrome-collapsed]'))))
-ok('collapsed rows measure zero height and drop padding, overflow, border color and pointer events',
-  /height: 0 !important;/u.test(autoCss) && /min-height: 0 !important;/u.test(autoCss)
-  && /padding-top: 0 !important;[^}]*padding-bottom: 0 !important;/u.test(autoCss)
-  && /overflow: hidden !important;/u.test(autoCss)
-  && /border-bottom-color: transparent !important;/u.test(autoCss)
-  && /border-bottom-width: 0 !important;/u.test(autoCss)
-  && /opacity: 0;[^}]*transform: translateY\(-4px\);[^}]*pointer-events: none;/u.test(autoCss)
+ok('collapsed rows fade/slide without changing height, padding or borders, so the PDF does not resize',
+  /opacity: 0;[^}]*transform: translateY\(-4px\);[^}]*pointer-events: none;/u.test(autoCss)
+  && !/height: 0 !important;/u.test(autoCss) && !/min-height: 0 !important;/u.test(autoCss)
+  && !/padding-top: 0 !important;/u.test(autoCss) && !/padding-bottom: 0 !important;/u.test(autoCss)
+  && !/overflow: hidden !important;/u.test(autoCss)
+  && !/border-bottom-color: transparent !important;/u.test(autoCss)
+  && !/border-bottom-width: 0 !important;/u.test(autoCss)
   && !/display:\s*none/u.test(autoCss))
-ok('the whiteboard column gap folds with its rail so the canvas reaches the top',
-  autoCss.includes('.md-root .md-blank-body {') && /row-gap 240ms cubic-bezier/u.test(autoCss)
-  && autoCss.includes('.md-root[data-chrome-collapsed="true"] .md-blank-body { row-gap: 0 !important; }')
-  && autoCss.includes('.md-root .md-blank-body { transition: none !important; }'))
+ok('the whiteboard column gap also stays put so its canvas is not resized',
+  !autoCss.includes('.md-root[data-chrome-collapsed="true"] .md-blank-body { row-gap: 0 !important; }')
+  && !autoCss.includes('row-gap 240ms cubic-bezier'))
 ok('the top-centre hint is a pseudo-element with a token-derived color',
   autoCss.includes('.md-root[data-chrome-collapsed="true"]::after')
   && /content: "";[^}]*position: absolute;[^}]*top: 0;[^}]*left: 50%;/u.test(autoCss)

@@ -1,6 +1,6 @@
 # 功能卡 · 章节习题（总览、按节、单题、写回、打印）
 
-- **状态**：2026-12-20 H37 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析在此文档统一描述。
+- **状态**：2026-12-20 H38 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试在此文档统一描述。
 - **先看入口**：[功能实现路径](../feature-paths.md)；详细拆解链看 [拆解任务](scaffold-task.md)。
 
 ## 两条数据来源（最重要）
@@ -37,13 +37,13 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 
 | 层 | 位置与职责 |
 | --- | --- |
-| 章总览/按节生成 | `src/host/chapter-exercise-home.js`：`renderChapterExerciseHtml`（只渲染星系总览/计数，不含题干答案；`ocrBlocked:{pages,coverage,review}` 时只渲染缺口说明 + `data-cx-reocr` 补识别按钮，不显示部分旧组）、`renderChapterSectionHtml`（生成一节旧题库 HTML，传 `theme`、`canonicalSolve:true`、`canonicalSectionId`、`scaffolds`、`backHref`；`print:'all'` 时同源生成静态打印页），`CHAPTER_BANK_RENDERER_VERSION` 当前 **10** |
+| 章总览/按节生成 | `src/host/chapter-exercise-home.js`：`renderChapterExerciseHtml`（只渲染星系总览/计数，不含题干答案；`ocrBlocked:{pages,coverage,review}` 时只渲染缺口说明 + `data-cx-reocr` 补识别按钮，不显示部分旧组）、`renderChapterSectionHtml`（生成一节旧题库 HTML，传 `theme`、`canonicalSolve:true`、`canonicalSectionId`、`scaffolds`、`backHref`；`print:'all'` 时同源生成静态打印页），`CHAPTER_BANK_RENDERER_VERSION` 当前 **11** |
 | 总览专属资产 | `src/host/chapter-exercise-assets.js`（`--tb-*`、`.cx-*` 星图，含暗色）、`chapter-exercise-home-assets.js`（分页/恢复视图/`data-cx-reocr` 补识别/`refresh-bank` 重载小脚本；0 个星系时仍绑定空态按钮）；章总览用 `--tb-*`，旧题库用 `--bk-*` |
 | 旧题库渲染 | `src/host/exercise-bank.js` `renderExerciseBankHtml(markdown, options)`：Star-map home + 单题页；`options.theme`（H14 起）写 `<html lang="zh" data-theme="…">`；`scaffolds` 从 index/sidecar 传入；canonical HTML 数据在 `bank-data` JSON |
 | 旧题库脚本/样式 | `src/host/exercise-bank-assets.js` `BANK_CSS`、`BANK_SCRIPT`：星图/悬赏单/单题 tab/显示解答/打印/导出/问 AI/拆解请求与重生成（H15） |
 | 数据结构/合并 | `src/host/exercise-quiz.js`：`buildChapterQuizIndex`、`chapterQuizHash`、`writeChapterQuiz`、`readChapterQuiz`；`scaffoldEntryOf` 保留 canonical origin/updatedAt；merge：answers canonical 优先，scaffolds 按 mode canonical previous 优先于 legacy，非 canonical previous 只补缺；`QUIZ_INDEX_VERSION=1` 未变 |
 | canonical 服务 | `src/host/chapter-exercise-service.js`：按 `indexHash + renderer + theme + titles` 缓存 `chapter.html` / `sections/*.html`；meta `bank.meta.json`；原子写+锁+hash校验；`CHAPTER_BANK_RENDERER_VERSION` 升后自动重建 |
-| 路由 | `routes/notes.js`：`/chapter-exercises`（OCR `no-ocr` 时不展示旧索引，返回同一主题的缺口页与补识别入口）、`/chapter-exercises/index`、`/chapter-exercises/answers`（canonical 答案写回并重建 light 缓存）、`/exercise-scaffold-task`（拆解任务）；`routes/artifacts.js`：`/artifact-html`（旧产物页，按 theme 响应盖章）、`/artifact-pdf`（导出 PDF）；`HTML_RENDERER_VERSION` 当前 **29** |
+| 路由 | `routes/notes.js`：`/chapter-exercises`（OCR `no-ocr` 时不展示旧索引，返回同一主题的缺口页与补识别入口）、`/chapter-exercises/index`、`/chapter-exercises/answers`（canonical 答案写回并重建 light 缓存）、`/exercise-scaffold-task`（拆解任务）；`routes/artifacts.js`：`/artifact-html`（旧产物页，按 theme 响应盖章）、`/artifact-pdf`（导出 PDF）；`HTML_RENDERER_VERSION` 当前 **30** |
 | 客户端 | `src/client/app/panes/reader.js`（`startScaffoldTask`、`dispatchHtmlAction`、`isTextbookSolveAct`、`loadArtifacts`、`markArtifactWritten`；re-ocr/allow-ocr 后广播 `CHAPTER_EXERCISES_CHANGED_EVENT`）；`features/workspace/split.js` `ArtifactHtmlStage`/`refresh-bank` 监听；`features/workspace/html-view.js` view/scroll memory；`features/workspace/address-bridge.js` 读 act；`features/exercise/{scaffold-panel.js, exercise-picker.js}` |
 | 主题 | `exercise-bank-assets.js` 暗色 `html[data-theme="dark"]` + `--bk-*` / `--tb-*`；`renderExerciseBankHtml`/`renderChapterExerciseHtml` 写入根属性；总览与按节页缓存独立 theme 维度 |
 
@@ -65,7 +65,7 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
 
 ## 缓存/版本与主题（常踩）
 
-- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 29 / 10（2026-12-20 H37）。
+- 改 `exercise-bank.js` 的 markup/脚本、`exercise-bank-assets.js` 的 CSS/JS、`chapter-exercise-home-assets.js` 或 `html-render.js` 的桥 → 必须升 `HTML_RENDERER_VERSION`（`routes/artifacts.js`）和/或 `CHAPTER_BANK_RENDERER_VERSION`（`chapter-exercise-home.js`）。当前 30 / 11（2026-12-20 H38）。
 - 主题根属性：`renderChapterExerciseHtml` 与 `renderExerciseBankHtml` 都会写 `<html lang="zh" data-theme="dark|light">`；旧产物页 `/artifact-html` 由 `stampHtmlTheme` 按每次响应 `?theme=` 覆盖（所以同一缓存可服务明暗）。
 - canonical 按节缓存目录 `<库>/.pdfdesk/exercises/<书>/<章>/{index.json,chapter.html,bank.meta.json,sections/section-NN.html}`；不要手改/手删。真实库旧 `.md/.html` 产物不可因 canonical 任务被删除或重写。
 - 服务端会保留旧产物 path；canonical 选择器来自当前章 source 的 `exerciseGroupsOf`；旧 `catalog.json` 的标题/星级的可信迁移规则见 [CB-09](../cases/CB-09-requirement-drift-and-data-migration.md)。

@@ -386,12 +386,18 @@ const gestureBlock = reader.slice(reader.indexOf('const zoomStep = useCallback')
 ok('the gesture path never scrolls the column or writes storage',
   !gestureBlock.includes('scrollToPage') && !gestureBlock.includes('writeBookScale') && !gestureBlock.includes('localStorage'),
   gestureBlock)
+ok('each new zoom gesture captures the actual top page before previewing, and fit does too',
+  gestureBlock.includes('if (!gesture.active()) {') && gestureBlock.includes('captureZoomAnchor()')
+  && gestureBlock.includes('jumpingUntil.current = Date.now() + 1100')
+  && reader.includes('onClick: () => { captureZoomAnchor(); props.onFit() }'))
 
 const scrollToPage = reader.slice(reader.indexOf('const scrollToPage = useCallback'), reader.indexOf('// A jump scrolls the column'))
 ok('scrollToPage keeps its four settle retries',
   scrollToPage.includes('for (const delay of [80, 240, 600, 1000])'), scrollToPage.length)
 ok('scrollToPage still runs from the committed scale change',
-  reader.includes('scrollToPage(reader.page)\n      }, [reader.mode, reader.scale, reader.phase, scrollToPage])'))
+  reader.includes('const anchorPage = zoomAnchorPage.current ?? reader.page')
+  && reader.includes('jumpingUntil.current = Date.now() + 1100')
+  && reader.includes('scrollToPage(anchorPage)\n      }, [reader.mode, reader.scale, reader.phase, scrollToPage])'))
 
 const zoomSection = pageSource.slice(pageSource.indexOf('const ZOOM_SETTLE_MS'), pageSource.indexOf('// Page heights at scale 1'))
 ok('the preview never calls the PDF painter',

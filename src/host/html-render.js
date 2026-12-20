@@ -595,6 +595,7 @@ const BRIDGE_SCRIPT = `(function () {
     if (!isAddress(address)) return;
     var node = document.getElementById('addr-' + address);
     if (node === null || typeof node.scrollIntoView !== 'function') return;
+    restoreGeneration += 1;
     node.scrollIntoView({ block: 'start' });
   });
   // The reader's place in this page. The document is sandboxed without
@@ -619,6 +620,7 @@ const BRIDGE_SCRIPT = `(function () {
   }
   var sentScrollTop = -1;
   var scrollQueued = false;
+  var restoreGeneration = 0;
   function sendScroll() {
     scrollQueued = false;
     var top = scrollTopNow();
@@ -633,17 +635,37 @@ const BRIDGE_SCRIPT = `(function () {
     else sendScroll();
   }
   function restoreScroll(top) {
-    var root = scrollRoot();
-    if (root === null) return;
-    var value = scrollNumber(top);
-    var limit = scrollNumber(root.scrollHeight) - scrollNumber(root.clientHeight);
-    if (limit < 0) limit = 0;
-    if (value > limit) value = limit;
-    root.scrollTop = value;
-    // A restore is not a reader scroll: the next real scroll still reports, so
-    // a page that clamped the number does not remember the clamped one only.
-    sentScrollTop = -1;
+    var requested = scrollNumber(top);
+    restoreGeneration += 1;
+    var mine = restoreGeneration;
+    function apply() {
+      if (mine !== restoreGeneration) return;
+      var root = scrollRoot();
+      if (root === null) return;
+      var value = requested;
+      var limit = scrollNumber(root.scrollHeight) - scrollNumber(root.clientHeight);
+      if (limit < 0) limit = 0;
+      if (value > limit) value = limit;
+      root.scrollTop = value;
+      // A restore is not a reader scroll: the next real scroll still reports, so
+      // a page that clamped the number does not remember the clamped one only.
+      sentScrollTop = -1;
+    }
+    apply();
+    // KaTeX, fonts and the restored question can grow the document after the
+    // first read. Retrying the same target keeps a long exercise at the saved
+    // place instead of leaving it prematurely clamped near the old height.
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(apply);
+    if (typeof window.setTimeout === 'function') {
+      window.setTimeout(apply, 80);
+      window.setTimeout(apply, 240);
+    }
   }
+  function cancelRestore() { restoreGeneration += 1; }
+  window.addEventListener('wheel', cancelRestore, { passive: true });
+  window.addEventListener('touchstart', cancelRestore, { passive: true });
+  window.addEventListener('pointerdown', cancelRestore, { passive: true });
+  window.addEventListener('keydown', cancelRestore);
   window.addEventListener('scroll', reportScroll);
   window.addEventListener('message', function (event) {
     var data = event.data;

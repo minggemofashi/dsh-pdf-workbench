@@ -2526,3 +2526,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 真实数据：用户授权补 8 个 flagged 页，`done 8/8 cny=0.012`，OCR coverage 1 / needsReview []；第 4 页 1593 字。重建 source（parser10）/index = 3 组 21 题（2/11/8，习题三含 *5）/chapter.html；旧产物 2 题答案+2 meta 保留。
 - 验证：`chapter-source`160、`note-projection`343、`chapter-exercise-ocr-gate`4、`chapter-exercise-bank`33、`chapter-exercise-route`43、`artifact-html`128、`exercise-quiz`101、`ocr`72、`client-build`16、`arch-snapshot`/`check-routes` 全 0；无头 Edge `.dsh-scratch/c06-exercise-check.mjs` **14/14**；全量首跑 245/246，唯一失败为新增事故卡章节标题格式，已补标题并单跑 `dev-manual` 通过（不重跑全量）。截图 `.dsh-scratch/c06-exercise-shots/`；备份 `.dsh-scratch/c06-reocr-backup-20261220-234448/`。
 - 风险：待重启真实 DSH 手测；`exr.sectionId` 为向后兼容可选字段；c06 的 `statement-truncated` 来自非习题例 6.13，未动。
+
+## T-20261220-H38 · 自动收起稳定布局 + 缩放保页 + 习题恢复滚动（待用户重启 DSH 手测）
+
+- 状态：**已修；定向单测 + 无头 Edge 夹具通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 现场：拖 PDF 滚动条→顶部工具栏反复收展且 PDF 位置改变；放大/缩小→PDF 页码变；切出再回习题→没完全回上次位置；习题视图因自动收起无法下滑、被弹回。
+- 根因：自动收起把顶部 chrome `height:0`/去 padding/去 row-gap，PDF/iframe 高度随收展变化，底部 clamp 被误读成上滑；连续缩放预览改 slot 高度让 `reader.page` 被邻页上报污染，scale effect 再滚错页；`restore-scroll` 只一次套用，KaTeX/题目恢复后高度增长不再追目标。
+- 修法：collapsed 只视觉隐藏（保留布局盒）；zoom 开始/Fit 捕获视口顶页，开始与提交后 `jumpingUntil` 静默重排，scale effect 滚回 anchor；bridge restoreScroll 立即+rAF+80/240ms 重试并带 generation，用户输入/focus 取消；`HTML_RENDERER_VERSION 30`、`CHAPTER_BANK_RENDERER_VERSION 11`。
+- 验证：`chrome-autohide`94、`zoom-gesture`62、`html-render`569、`client-build`16、`node --check client.js` 全 0；`build:client` 3156.8 KB；`build:host-ui` 成功；`.dsh-scratch/h38-interaction-check.mjs` **2/2**（真实 CSS 收展舞台 top/height/scrollTop 不变；真实 bridge 延迟长高后滚到目标 1300）。按用户要求未重跑全量。详见 `docs/changes/next.md` H38 / `CB-30`。
+- 风险：自动收起保留顶部占位；缩放只保当前顶页（页内精确 y 回到页顶既有行为）；恢复重试仅 240ms；真实 DSH 重启手测待完成。
