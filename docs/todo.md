@@ -2602,3 +2602,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 根因：`chapterCached` 否定缓存 TTL 60s；agent/created 发生在客户端 POST pending 前，缓存 null；`/pdfdesk/pending` 路由只 put，忘了 forgetChapter+refresh（H34 只修了 note-task 自建 pending 路径）。
 - 修法：`routes/sessions.js` 在 `/pending` put 成功后和 `/pending/remove` remove 后调用 `refreshChapterTools`：forgetChapter → await toolVisibilityChanged，再响应；无新契约；纯 Host。
 - 验证：新增 `session-pending-tools` **5/5**（负缓存→POST pending→put/forget/refresh 顺序→refresh 看到 chapter；remove；无回调仍可）；`branch-brief`92、`tools`16、`arch-snapshot`、`check-routes`、`shelf-tree`68、`node --check sessions.js` 全 0；未跑全量。
+
+## T-20261221-H48 · 补页首锚点空洞 + 清翻页 landing 定时器（上下闪动；待用户重启 DSH 手测）
+
+- 状态：**已改 + 夹具页首 drift=0、mid PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户：PDF 区还是上下闪动。H46 锚点只在 stageTop+24 落进纸内才建；正常页首该线在页号带（夹具 scrollTop936/pageTop996 → 纸顶视口 y=60）→ anchor null → 预览把页首推 14.43px。另有旧翻页 landing timers 80/240/600/1000ms 没在 fit 预览开始时清除，可能在过渡中把页滚回顶部。
+- 修法：`view.js` capture 页上方取下一张页 fraction0，reference=当前纸顶视口 y；页缝下方取上一页 fraction1 reference=纸底 y；payload 带 reference，keepScrollAnchor/ReaderView 恢复改减 reference（不再固定24）。`fitResizePreview` 非空时先清 scrollJumpTimers。`client.js` 3,171.4KB。
+- 验证：夹具默认页首 scrollTop936 anchor `{page1,fraction0,reference60}` drift **0**（原14.43），continuous mid 0.57px、single mid0.48px，blankFrames0；`zoom-gesture`68、`client-build`16、`build:client`/`build:host-ui`、`node --check` 通过；未跑全量。

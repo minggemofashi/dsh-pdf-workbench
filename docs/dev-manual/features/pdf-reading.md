@@ -31,6 +31,7 @@
 ## 状态/数据契约要点
 
 - **适应宽度动画锚点（H46）**：DSH 原生侧边栏收起/展开或拖分栏缝时，`PdfViewer` 捕获 `stageRect.top+24` 所在的 `.md-reader-page-wrap`/`.md-reader-single-page` 和页内 `fraction`，每次 `applyPageZoom` 后按当前 box rect 补偿 `scrollTop` 固定这点；`onFitStart({anchor:{page,fraction}})` 交给 ReaderView。continuous 的 `reader.scale` 重排从旧值→null→numeric 两段 effect 都保存/使用这个精确锚点（不复用 `scrollToPage` 页顶），numeric 落定后清掉；无页内 anchor（页缝/顶部留白）时保留当前 scrollTop。`zoom-gesture` 68 断言；夹具 mid-page drift <1px；真实 DSH 需重启手测。
+- **适应宽度动画锚点（H46/H48）**：DSH 原生侧边栏收起/展开或拖分栏缝时，`PdfViewer` 捕获视口顶边下 24px 线所在页与页内 `fraction`；H48：若这条线在页上方的页号/间距带，改锚最近下一张可见页的页顶（fraction=0，`reference=当前纸顶视口y`），若在页下方则锚上一张页底（fraction=1）。锚点连同 `reference` 传给 ReaderView，每帧和 settle 都按 `fraction*boxHeight + box.top - reference` 补偿 scrollTop。continuous 的 `scale` 旧→null→numeric 两段 effect 都用同一个精确锚点且 numeric 落定才清；`fitResizePreview` 开始时先清空旧翻页 landing timers，防中途 scrollToPage。`zoom-gesture` 68；夹具页首 drift 0、页中 <1px；真实 DSH 需重启手测。
 - **单一页码来源**：即时 localStorage 页与 Host `/state` 快照要一致；`setChapterPage`/`reportChapterPage`/`setChapterCount` 是原章页码写入入口；程序跳转（不回写）与用户上报分开；回填/重试定时器前有取消 token，用户输入一旦发生就撤掉跳转重试（H10）。
 - **渲染性能**：`paint-queue` 单飞队列按离当前页距离出队，每次只画一张，取消/异常不堵队列；连续缩放期间只 CSS transform，手势 settle 后一次重栅格化；慢渲染/白页不要通过“加一个固定延时”掩盖。
 - **文档 key 隔离**：原章墨迹/框共享；译文变体 `translated`；生成 PDF 用 `reader.name` 作 documentKey；译文/产物不写原章数据；详见 [标注与白纸](annotations-blanks.md)。

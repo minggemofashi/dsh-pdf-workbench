@@ -37,3 +37,4 @@
 - 预览保持「顶边所在页」的锚点（同既有 zoom），页内精确 y 不保证比例保持；真实窗口需重启 DSH 后手测收起/展开和连续/单页各一次。
 - 离屏 buffer 每次绘制临时多占一块 canvas 内存（只在渲染期间；完成后靠 GC 释放），paint queue 同时可能持有多个；独立夹具是 placeholder，不是实际 pdf.js 字体渲染耗时；实际 DSH 需重启手测。
 - H46 的锚点参考线沿用页边上报的 `stageRect.top+24`（另加 24px）；若参考线正落在页缝/顶部留白则没有 fraction，只保留当前滚动位置不补偿；真实 DSH 侧边栏的 grid 过渡与浏览器 scroll anchoring 需重启后手测。
+- **H48（页首上下闪）**：H46 只在 `stageTop+24` 线落进纸内时建锚；正常页首视图中该线在纸张上方的页号带（夹具 scrollTop936/pageTop996 → 纸顶视口 y60），捕获返回 null，预览不补偿 scrollTop，页首内容被推 14.43px。改法：若线在页上方，取最近下一张可见页 `fraction=0` 并把 `reference=box.top-stageRect.top`（当前纸顶视口 y）记进 payload；若线在页下方，取上一张页底 `fraction=1`、`reference=box.bottom-stageRect.top`；`keepScrollAnchor` 与 ReaderView 恢复公式改用 `-reference`，不再固定 `-24`。另外 `fitResizePreview` 非空时先清空 `scrollJumpTimers.current`：之前刚翻页留下的 80/240/600/1000ms landing timers 会在收起侧栏途中跳回页顶，与预览补偿互拉。夹具页首 drift **0**（原14.43），continuous mid 0.57、single mid 0.48；`zoom-gesture`68。`client.js` 3,171.4KB。

@@ -499,20 +499,41 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           const boxes = stage.querySelectorAll(props.mode === 'single' ? '.md-reader-single-page' : '.md-reader-page-wrap')
           const stageRect = stage.getBoundingClientRect()
           const line = stageRect.top + 24
+          const pageOf = box => {
+            if (props.mode === 'single') return Number(props.page) || 0
+            const slot = box.closest('.md-reader-slot')
+            const label = slot === null ? null : slot.querySelector('.md-reader-page-no')
+            return label === null ? 0 : Number.parseInt(label.textContent || '', 10) || 0
+          }
+          let below = null
+          let above = null
           for (const box of boxes) {
             const rect = box.getBoundingClientRect()
-            if (!(rect.height > 0) || line < rect.top || line > rect.bottom) continue
-            let page = props.mode === 'single' ? Number(props.page) || 0 : 0
-            if (props.mode === 'continuous') {
-              const slot = box.closest('.md-reader-slot')
-              const label = slot === null ? null : slot.querySelector('.md-reader-page-no')
-              page = label === null ? 0 : Number.parseInt(label.textContent || '', 10) || 0
+            if (!(rect.height > 0)) continue
+            if (line >= rect.top && line <= rect.bottom) {
+              return {
+                box,
+                page: pageOf(box),
+                fraction: Math.max(0, Math.min(1, (line - rect.top) / rect.height)),
+                reference: line - stageRect.top,
+              }
             }
-            return {
-              box,
-              page,
-              fraction: Math.max(0, Math.min(1, (line - rect.top) / rect.height)),
+            if (rect.top > line) {
+              if (below === null || rect.top < below.rect.top) below = { box, rect }
+            } else if (above === null || rect.bottom > above.rect.bottom) {
+              above = { box, rect }
             }
+          }
+          // At the top of a page the viewport's top-edge line usually sits in
+          // the page-number band above the paper. Anchor to that page's top
+          // (or bottom when the line falls in the gap below it) at its current
+          // viewport y, rather than returning no anchor and letting the page
+          // slide vertically during the transform preview.
+          if (below !== null && below.rect.top < stageRect.bottom) {
+            return { box: below.box, page: pageOf(below.box), fraction: 0, reference: below.rect.top - stageRect.top }
+          }
+          if (above !== null) {
+            return { box: above.box, page: pageOf(above.box), fraction: 1, reference: above.rect.bottom - stageRect.top }
           }
           return null
         }
@@ -520,7 +541,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           if (anchor === null || anchor === undefined || anchor.box.isConnected !== true) return
           const boxRect = anchor.box.getBoundingClientRect()
           const stageRect = stage.getBoundingClientRect()
-          const wanted = stage.scrollTop + (boxRect.top - stageRect.top) + anchor.fraction * boxRect.height - 24
+          const wanted = stage.scrollTop + (boxRect.top - stageRect.top) + anchor.fraction * boxRect.height - anchor.reference
           stage.scrollTop = Math.max(0, wanted)
         }
         const cancelPreview = () => {
@@ -577,7 +598,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
               preview = true
               scrollAnchor = captureScrollAnchor()
               if (typeof onFitStart === 'function') {
-                onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction } })
+                onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction, reference: scrollAnchor.reference } })
               }
               applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })
               keepScrollAnchor(scrollAnchor)

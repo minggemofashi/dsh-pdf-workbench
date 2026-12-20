@@ -395,6 +395,7 @@ ok('each new zoom gesture captures the actual top page before previewing, and fi
 const fitPreview = reader.slice(reader.indexOf('const fitResizePreview = useCallback'), reader.indexOf('// Moving to another chapter'))
 ok('a fit-width resize captures the top page before its transform preview and holds page reports',
   fitPreview.includes('captureZoomAnchor()') && fitPreview.includes('jumpingUntil.current = Date.now() + 1100')
+  && fitPreview.includes('for (const timer of scrollJumpTimers.current) window.clearTimeout(timer)')
   && reader.includes('onFitStart: fitResizePreview,'))
 ok('fit-width transitions scale painted pages with the compositor and commit one real re-fit after the width settles',
   view.includes("applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })")
@@ -408,11 +409,12 @@ ok('continuous fit uses its known base width while a settled re-fit is pending, 
   && view.includes('baseWidth.current = { doc: props.doc, width: base.width }'))
 ok('a fit-width transition pins the exact point under the viewport edge while previewing',
   view.includes('fraction: Math.max(0, Math.min(1, (line - rect.top) / rect.height))')
+  && view.includes("reference: below.rect.top - stageRect.top")
   && view.includes('keepScrollAnchor(scrollAnchor)')
-  && view.includes('onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction } })'))
+  && view.includes('onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction, reference: scrollAnchor.reference } })'))
 ok('the fit-width settle restores that point across the null and numeric scale commits instead of page top',
   reader.includes('fitResizeAnchor.current = payload')
-  && reader.includes('fitAnchor.fraction * rect.height - 24')
+  && reader.includes('fitAnchor.fraction * rect.height - fitAnchor.reference')
   && reader.includes('if (reader.scale !== null) fitResizeAnchor.current = null'))
 
 const scrollToPage = reader.slice(reader.indexOf('const scrollToPage = useCallback'), reader.indexOf('// A jump scrolls the column'))

@@ -110,3 +110,12 @@
 - 验证（定向）：新增 `test/session-pending-tools.test.mjs` **5/5**：复现 agent/created 先缓存 null → POST pending → 事件顺序 `put,forget,refresh` → refresh 回调立刻解析到 `{book,code}`；remove 同样清缓存并刷新；无回调的 host 仍成功。`branch-brief` **92**、`tools` **16**、`scripts/arch-snapshot.mjs`（routes=149 等）、`scripts/check-routes.mjs`、`test/shelf-tree.test.mjs` **68**、`node --check src/host/routes/sessions.js` 全 0；未跑全量。
 - 风险/未覆盖：需重启 DSH 让新 Host 路由生效；旧进程及已经产生的 5.9M usage 不会回滚；若 `/pending` 请求本身失败并走 rename 兜底，`chapterCached` 的否定缓存仍可能等 60s，本次未改（正常路径已在响应前修好）；`cua_run_code` 仍在分支工具表里（DSH 子作用域限制，CB-27 记录），但首步 pdf 工具齐全后不应再触发探索。
 - CHANGELOG 草稿：修复习题/章节会话开头约一分钟看不到 PDF 工具、模型反复用通用工具翻源码导致几十步和大额缓存 token 消耗的问题。
+
+## T-20261221-H48 · 平了顶部页眉带里的锚点空洞 + 清掉遗留翻页定时器（上下闪动再补）
+
+- 用户可见：页面翻到页首、页号/留白带在视口顶部时收起/展开 DSH 原生侧边栏，PDF 区也不再上下滑一下；普通页中段保持不动。新一次缩放预览开始时，上一批翻页落点重试不再同时发射。
+- 根因（H46 的两个漏口）：① H46 `captureScrollAnchor` 只在 `stageRect.top+24` 这条线正好落进某张纸时才建锚；正常页首视图里这条线在纸张上方的页号/页间距带（夹具 before: stage scrollTop 936、page top 996、视口里 page top 在 60px），于是返回 null → 不补偿 scrollTop → 预览把页首内容上推 14.43px，settle 后仍差 14px。② `ReaderView` 页跳的 80/240/600/1000ms scroll timers 不在 fit 预览开始时清除；若刚翻页就收侧栏，某个 landing timer 会中途跳回页顶，与 fit 补偿互拉，形成上下闪动。
+- 修法：`view.js` 的 `captureScrollAnchor` 扩展：线在页内照旧取 `fraction=(line-top)/height`；线在页上方时选最近的下一张可见页，`fraction=0`，锚点参考 `reference=box.top-stage.top`（保留它当前的视口 y，而不是强拉到 24px）；线在页缝下方时取上一张页 `fraction=1` + `reference=box.bottom-stage.top`；`onFitStart({anchor:{page,fraction,reference}})` 带 reference。`keepScrollAnchor` 和 `reader.js` 的 fit 恢复都把固定 `-24` 改为 `-reference`，因此页首页面顶部保持原 y。`fitResizePreview` 非空 payload 时先清空 `scrollJumpTimers.current` 再抓顶页，防旧翻页 landing timers 混战；取消/两段 scale 的现有逻辑不变。`client.js` 重建 3,171.4 KB；无 Host/HTML renderer 版本变化。
+- 验证（定向，真实 `PdfViewer`+真实 theme CSS+fake doc 夹具）：默认页首视图（scrollTop 936、pageTop 996 → page top 视口 y=60）现 `fitAnchor={page:1,fraction:0,reference:60}`，**anchorDrift=0px（H46 前为 14.43px）**；continuous 中段 `FIT_SCROLL=1400` anchorDrift 0.57px、single `FIT_SCROLL=300` 0.48px；top/mid 各模式 blankFrames=0、预览帧/scale/settle/transform 清空全 PASS。`zoom-gesture` **68/68**、`client-build` **16/16**、`build:client` / `build:host-ui` 成功；`node --check` 通过；未跑全量。
+- 风险/未覆盖：真实 DSH 的 grid 过渡仍只能由用户重启后手测；参考线落在页缝/页号带时用最近页顶或页底作锚（不会再无锚）；工具栏自身若因宽度跨断点换行改变 stage.top，PDF 区仍会随阅读区正常下移/上移（不在本补偿范围）；分栏 `SidePdfView` 仍不在此路径。
+- CHANGELOG 草稿：修复在页首阅读时收起/展开侧边栏仍会上下跳一下的问题，并清掉会与这次过渡冲突的旧翻页重试。

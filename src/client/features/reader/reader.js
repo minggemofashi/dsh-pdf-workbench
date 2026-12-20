@@ -746,6 +746,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           fitResizeAnchor.current = null
           return
         }
+        // A page-turn landing batch can still be in flight (80/240/600/1000ms).
+        // Letting one of those landing timers jump to the page top mid-transition
+        // would fight the fit anchor and show up as a vertical flash.
+        for (const timer of scrollJumpTimers.current) window.clearTimeout(timer)
+        scrollJumpTimers.current = []
         fitResizeAnchor.current = payload
         captureZoomAnchor()
         jumpingUntil.current = Date.now() + 1100
@@ -2475,7 +2480,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             const rect = box.getBoundingClientRect()
             const stageRect = stage.getBoundingClientRect()
             if (!(rect.height > 0)) return
-            stage.scrollTop = Math.max(0, stage.scrollTop + rect.top - stageRect.top + fitAnchor.fraction * rect.height - 24)
+            stage.scrollTop = Math.max(0, stage.scrollTop + rect.top - stageRect.top + fitAnchor.fraction * rect.height - fitAnchor.reference)
           }
           jump()
           for (const delay of [80, 240, 600, 1000]) {
