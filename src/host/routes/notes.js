@@ -26,6 +26,7 @@ import { createExerciseQuizService } from '../exercise-quiz-service.js'
 import { CANONICAL_ANSWER_ORIGIN, CANONICAL_SCAFFOLD_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
 import { textbookExerciseLink } from '../exercise-textbook-link.js'
 import { createChapterExerciseService } from '../chapter-exercise-service.js'
+import { renderChapterExerciseHtml } from '../chapter-exercise-home.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, deleteReflection, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, removeBlock, restoreBlock, restoreCard, saveReflection, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
@@ -2430,7 +2431,58 @@ export function createNoteRoutes(context) {
         }
         const theme = (url.searchParams.get('theme') ?? '') === 'dark' ? 'dark' : 'light'
         try {
-          const { library, index } = await ensureChapterQuizFor(match)
+          const library = await activeLibrary()
+          // The canonical exercise index is derived from the chapter source.
+          // When OCR is flagged incomplete, the stored index may have been
+          // built before that verdict (or before the current parser). Do not
+          // present it as the whole chapter: show the same OCR gate the note
+          // page uses and let the reader repair the named pages in place.
+          const prepared = await readNotePreviewSource({
+            library,
+            book: match.book.id,
+            code: match.chapter.code,
+            chapterPdf,
+            vault: options !== null && options !== undefined ? (options.ocrVault ?? null) : null,
+          }).catch(() => null)
+          if (prepared !== null && prepared !== undefined && prepared.ok !== true && prepared.code === 'no-ocr') {
+            let pdfSource = ''
+            if (typeof chapterPdf === 'function') {
+              try {
+                pdfSource = (await chapterPdf(library, match.book.id, match.chapter.code)) ?? ''
+              } catch {
+                pdfSource = ''
+              }
+            }
+            const report = await ocrGateReport(
+              library.libraryDir,
+              match.book.id,
+              match.chapter.code,
+              options?.ocrVault ?? null,
+              pdfSource,
+            )
+            if (report !== null) {
+              const ocrService = options !== null && options !== undefined
+                && options.ocr !== null && typeof options.ocr === 'object'
+                ? options.ocr
+                : null
+              const ocrJob = ocrService !== null && typeof ocrService.status === 'function'
+                ? ocrService.status(match.book.id, match.chapter.code)
+                : null
+              const noticeHtml = await renderChapterExerciseHtml({ groups: [], questions: [] }, {
+                book: match.book.id,
+                code: match.chapter.code,
+                bookTitle: typeof match.book.title === 'string' ? match.book.title : '',
+                chapterTitle: typeof match.chapter.title === 'string' ? match.chapter.title : '',
+                theme,
+                assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
+                ocrBlocked: report,
+                ocrBusy: ocrJob !== null && ocrJob !== undefined && ocrJob.state === 'running',
+              })
+              sendChapterExercisesHtml(response, Buffer.from(noticeHtml, 'utf8'))
+              return
+            }
+          }
+          const { index } = await ensureChapterQuizFor(match)
           if (index === null) {
             fail(response, 500, 'chapter-exercises-failed', '章节习题索引不可用')
             return

@@ -2516,3 +2516,13 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 实测（无头 Edge 1600×1000，去掉 --hide-scrollbars 的 scratch harness 副本，30 题，展开第 2 题）：idle 无条；滚动时 html/toc 类均出现；scrollbarWidth thin，clientW 1600→1590=10px；scrollH 3522；截图 `.dsh-scratch/h35-rail/general-scrollbar-idle.png` / `-scrolling.png`。light 实测；深色未截图。
 - 验证：general-document-html.test 25（+1）、node --check；全量 **245/245 exit 0，107.1s**。
 - 风险：:has 需现有 Chromium（DSH 满足）；深色/1280 未截；不改习题共享样式。
+
+## T-20261220-H37 · c06 习题缺失/错号：OCR 缺页门控 + 补识别 + parser v10（待用户重启 DSH 手测）
+
+- 状态：**已修并重建真实 c06 源/索引/HTML，定向测试与无头 Edge 已通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 现场：c06 章节习题只有「习题二」「习题四 *6.3.3」18 题，缺 PDF 第 217 页的「习题6.1」；补 OCR 后还暴露同页页眉把 6.1 并进 6.2、第 2 题吸收 §6.2 正文。
+- 根因：OCR 第 4 页为空且已标 needsReview=8 页，但 `/chapter-exercises` 仍回退旧 stored source/index 且无提示；`#### $^{*}$6.3.3` 未剥行内星号 → phantom `s-p36-1` → 习题四；`EXERCISE_ITEM` 不认 `*5.`；同页顶部运行页眉 `§6.2` 先开分节，题号/分节归属错。
+- 修法：parser v10（同页重复页眉噪声、行内星号深标题折叠、前导星号小题、`startExerciseBlock(number)` 绑定命名分节、exr 可选 `sectionId`）；`sectionForTheorem` 优先 sectionId；习题页 `no-ocr` 返回缺口页和 `data-cx-reocr`（同主题、补识别/自动刷新）；re-ocr 完成广播已有 `CHAPTER_EXERCISES_CHANGED_EVENT`；renderer 10/29。详见 `docs/changes/next.md` H37 与 `CB-29`。
+- 真实数据：用户授权补 8 个 flagged 页，`done 8/8 cny=0.012`，OCR coverage 1 / needsReview []；第 4 页 1593 字。重建 source（parser10）/index = 3 组 21 题（2/11/8，习题三含 *5）/chapter.html；旧产物 2 题答案+2 meta 保留。
+- 验证：`chapter-source`160、`note-projection`343、`chapter-exercise-ocr-gate`4、`chapter-exercise-bank`33、`chapter-exercise-route`43、`artifact-html`128、`exercise-quiz`101、`ocr`72、`client-build`16、`arch-snapshot`/`check-routes` 全 0；无头 Edge `.dsh-scratch/c06-exercise-check.mjs` **14/14**；全量首跑 245/246，唯一失败为新增事故卡章节标题格式，已补标题并单跑 `dev-manual` 通过（不重跑全量）。截图 `.dsh-scratch/c06-exercise-shots/`；备份 `.dsh-scratch/c06-reocr-backup-20261220-234448/`。
+- 风险：待重启真实 DSH 手测；`exr.sectionId` 为向后兼容可选字段；c06 的 `statement-truncated` 来自非习题例 6.13，未动。

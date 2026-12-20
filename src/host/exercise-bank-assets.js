@@ -1437,6 +1437,7 @@ export const BANK_SCRIPT = String.raw`(function () {
   window.addEventListener('message', function (event) {
     var message = event.data;
     if (message === null || typeof message !== 'object') return;
+    if (message.type === 'pdfdesk:refresh-bank') { window.location.reload(); return; }
     if (message.type === 'pdfdesk:restore-bank-view') { applyRemoteView(message.view, false); return; }
     if (message.type === 'pdfdesk:focus-address' && typeof message.address === 'string') focusAddress(message.address);
     if (message.type === 'pdfdesk:artifact-export-pdf-result') finishExport(message);

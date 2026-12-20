@@ -49,6 +49,7 @@
 | CB-26 | 补 OCR 成功后点「生成本节」报 `need-prefix`「本章还没有共享前缀」，像前缀消失了 | 共享前缀没被删；OCR 追加包后 `sessions.json` 的 PDF mtime 比实际早 132ms，stale 检查只认精确 mtime 或旧前缀 size===anchor，导致 post-append size 被拒 | stale 检查在 verified OCR anchor 通过时接受 `known.size===pdf.size`（mtime 漂移）；修真实 manifest mtime，旧 base 复用不重建 | [详情](cases/CB-26-shared-prefix-stale-after-ocr-append.md) |
 | CB-27 | 补卡任务第一步只有 `cua_run_code` 没有 `pdf_text`，模型 96 次用 cua 找 Python 并弹出 danger-full-access 授权 | `chapterCached` 负缓存 60s；agent/created 在 pending 绑定前缓存 null，之后工具刷新仍命中 null，pdf 工具第 38 步才出现；CUA 的 cua_run_code 在子作用域注册，restrict allow 未滤掉 | `forgetChapter(sessionId)` 在 `pending.put` 后清缓存再 refresh；prompt 禁止代码工具/缺工具应停；按钮改名（发现并填充本节卡片/补齐漏卡），撤下整理/重建主 UI | [详情](cases/CB-27-note-task-tools-hidden-and-stray-cua.md) |
 | CB-28 | 点「轨道图」后 c17 是左侧六线定稿、别的章却成旧画布盒子，按钮仍高亮「轨道图」 | `railLayoutMatches` 只认 c17 35 节点；其他 doc 失败后静默走 legacy；通用标签又把不同区同 gap 分组合并，全部叠到第一区顶部 | `railLayoutFor` 对非空 doc 自动打包列/动态高；curated c17 保留；分组键加 row.top；修 `.y` 坐标；见 H35 | [详情](cases/CB-28-rail-style-c17-only-fallback.md) |
+| CB-29 | c06 章节习题缺「习题6.1」、把「习题6.3」叫「习题四」还少一题；补页后又把6.1并进6.2 | OCR空页已被质量门标 flagged，但习题页回退旧索引且无提示；行内公式星号深标题/前导星号小题/同页重复页眉让习题块归属错 | 习题页与笔记共用 OCR 质量门并给缺页补识别入口与刷新；parser v10 按印刷题号绑定分节、兼容 `$^{*}$` 深标题、`*5.`、同页重复页眉；升 renderer 10/29；真实补页重建验证 | [详情](cases/CB-29-ocr-exercise-groups-and-stale-index.md) |
 
 ## 每次改动的固定动作
 

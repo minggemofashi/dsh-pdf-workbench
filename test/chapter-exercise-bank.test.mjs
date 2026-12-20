@@ -62,7 +62,7 @@ const htmlAgain = await renderChapterExerciseHtml({ ...index, generatedAt: '2099
 const htmlDark = await renderChapterExerciseHtml(index, { ...options, theme: 'dark' })
 
 ok('renderer version is bumped for the final architecture and the title is 章节习题',
-  CHAPTER_BANK_RENDERER_VERSION === 9 && CHAPTER_EXERCISES_TITLE === '章节习题')
+  CHAPTER_BANK_RENDERER_VERSION === 10 && CHAPTER_EXERCISES_TITLE === '章节习题')
 ok('the chapter page renders only the approved overview: 7 galaxy links across two pages (5 + 2), no retired inner views',
   (html.match(/class="cx-galaxy"/gu) ?? []).length === 7
   && (html.match(/data-cx-page="[01]"/gu) ?? []).length === 2

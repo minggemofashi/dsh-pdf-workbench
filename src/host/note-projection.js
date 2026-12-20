@@ -3368,6 +3368,16 @@ function sectionForPage(page, sections) {
 export function sectionForTheorem(theorem, sections) {
   const page = pageOf(theorem.page)
   if (page === 0) return null
+  // The parser records the section whose exercise heading opened an `exr`
+  // block. Unlike a page or an id suffix this stays exact when a block ends
+  // and the next section starts on the same page (`习题6.1` then `§6.2` on
+  // 袁荣 c06 p4). Records written before this optional hint still use the
+  // page/suffix fallbacks below.
+  const exerciseSectionId = trimOf(theorem.sectionId)
+  if (exerciseSectionId !== '') {
+    const owned = sections.find(section => trimOf(section.id) === exerciseSectionId)
+    if (owned !== undefined) return owned
+  }
   const idHint = /-s([0-9][0-9.]*)(?:-|$)/u.exec(textOf(theorem.id))
   if (idHint !== null) {
     for (const section of sections) {

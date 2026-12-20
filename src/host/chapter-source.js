@@ -43,7 +43,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 9
+export const PARSER_VERSION = 10
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -88,6 +88,13 @@ const SECTION_SIGN = /^§\s*(\d+(?:\.\d+)*)\s*[.．]?\s*(.*)$/u
  * a starred *list item* (`*3. 证明推论 5.2.`) is content, not a heading.
  */
 const STARRED_SECTION = /^\s*[*＊⋆]\s*(?=§)/u
+
+/**
+ * A selectable-reading mark in front of a numbered heading. OCR keeps the
+ * printed star either bare (`*6.3.3`) or as inline maths (`$^{*}$6.3.3`).
+ * It is decoration on the same heading, never part of its number.
+ */
+const NUMBERED_READING_MARK = /^\s*(?:\$\s*\^\s*\{\s*[*＊⋆]\s*\}\s*\$|[*＊⋆])\s*/u
 
 /**
  * `## 2.1 环的零因子和单位`: a numbered section, as a heading — or, since
@@ -163,8 +170,8 @@ const CN_STEP = /^第\s*[一二三四五六七八九十百零〇\d]{1,3}\s*步\s
 /** `Step 1: Then …`. */
 const EN_STEP = /^step\s+\d{1,3}\s*[:：.、]?\s*(.*)$/iu
 
-/** A numbered item inside an exercise block: `1. 验证公式`, `11*. 设 …`. */
-const EXERCISE_ITEM = /^(\d{1,2})\s*([*]?)\s*[.、)）](?!\d)\s*(\S.*)$/u
+/** A numbered item inside an exercise block: `1. 验证公式`, `11*. 设 …`, `*5. 证明 …`. */
+const EXERCISE_ITEM = /^([*]?)\s*(\d{1,2})\s*([*]?)\s*[.、)）](?!\d)\s*(\S.*)$/u
 
 /**
  * A numbered run-in definition heading, the shape 卓里奇's Chinese translation
@@ -316,11 +323,19 @@ function buildLines(pages, marked) {
   const lines = []
   for (const page of pages) {
     let seen = 0
-    for (const line of page.lines) {
+    for (let lineIndex = 0; lineIndex < page.lines.length; lineIndex += 1) {
+      const line = page.lines[lineIndex]
       const text = line.trim()
       const top = text !== '' && seen < 4
       if (text !== '') seen += 1
-      const noise = marked && top && isNoiseLine(text, repeated)
+      // A page-top running header is sometimes repeated verbatim as the real
+      // section heading further down the same page (袁荣 c06 p4: top `§6.2`,
+      // then 习题 6.1, then the real `§6.2`). The top copy is furniture; taking
+      // it as the heading opens the section before the previous exercise block
+      // ends. Only the exact repeated text is dropped, never another heading.
+      const repeatsBelow = top && text !== ''
+        && page.lines.slice(lineIndex + 1).some(later => later.trim() === text)
+      const noise = marked && top && (isNoiseLine(text, repeated) || repeatsBelow)
       lines.push({ text, page: page.n, noise })
     }
   }
@@ -545,6 +560,8 @@ function createState(labelLoss) {
     conceptDefinition: null,
     proof: null,
     exerciseMode: false,
+    /** The section whose printed exercise block is currently open. */
+    exerciseSection: null,
     titleTaken: false,
     unattachedProofs: 0,
   }
@@ -680,6 +697,7 @@ function startSection(state, number, title, page) {
   closeProof(state)
   closeTheorem(state)
   state.exerciseMode = false
+  state.exerciseSection = null
   state.lastTheorem = null
   const cleanNumber = String(number).replace(/[.．]+$/u, '')
   const cleanTitled = stripPageTail(title)
@@ -816,6 +834,7 @@ function startTheorem(state, label, page, keepExercise = false) {
     statement: '',
     proofId: '',
   }
+  if (keepExercise && state.exerciseSection !== null) theorem.sectionId = state.exerciseSection.id
   state.theorems.push(theorem)
   state.openTheorem = theorem
   state.lastTheorem = theorem
@@ -892,13 +911,20 @@ function addStep(state, text, page) {
 
 /**
  * Start an exercise block (`习题二`); its numbered items become `exr` items.
+ * When the heading prints the section number (`习题 6.1`), that section owns
+ * the printed block even if a running header for the next section already
+ * opened on the same page (袁荣 c06 p4).
  * @param {object} state - the parse state.
+ * @param {string} [number] - the printed block/section number, when present.
  * @returns {void}
  */
-function startExerciseBlock(state) {
+function startExerciseBlock(state, number = '') {
   closeProof(state)
   closeTheorem(state)
   state.exerciseMode = true
+  const printed = cleanSectionNumber(number)
+  const named = printed === '' ? null : state.sections.find(section => cleanSectionNumber(section.number) === printed) ?? null
+  state.exerciseSection = named ?? state.section
   state.lastTheorem = null
 }
 
@@ -960,7 +986,7 @@ function parseLine(state, raw, page) {
     startSection(state, section[1], cleanTitle(section[2]), page)
     return
   }
-  const numbered = NUMBERED_SECTION.exec(heading === null ? stripDecoration(text) : text)
+  const numbered = NUMBERED_SECTION.exec(stripDecoration(text).replace(NUMBERED_READING_MARK, ''))
   if (numbered !== null && matchLabel(text) === null
     && (heading !== null || isBareSection(state, numbered[1], numbered[2]))) {
     // Same running-header rule for a bare `5.2 Title` line.
@@ -998,7 +1024,7 @@ function parseLine(state, raw, page) {
   const label = matchLabel(labelText)
   if (label !== null) {
     if (label.label === '习题' && label.body === '') {
-      startExerciseBlock(state)
+      startExerciseBlock(state, label.number)
       return
     }
     // A numbered item repeated inside the same section is a back-reference
@@ -1045,7 +1071,7 @@ function parseLine(state, raw, page) {
   if (state.exerciseMode) {
     const item = EXERCISE_ITEM.exec(text)
     if (item !== null) {
-      startTheorem(state, { kind: 'exr', number: `${item[1]}${item[2]}`, body: item[3].trim() }, page, true)
+      startTheorem(state, { kind: 'exr', number: `${item[2]}${item[3]}`, body: item[4].trim() }, page, true)
       return
     }
     appendStatement(state, text, page)

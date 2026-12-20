@@ -23,7 +23,7 @@ import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterS
 import { BRIDGE_ACT_PANE_ACTIONS, addQuoteToChat, askQuoteFromAct, bridgeFrameOfSource, exerciseTabOf, isBridgeExtensionAct, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
 import { readReflectionMessage } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
-import { EXTENSION_ACTION_EVENT, HTML_ACTION_EVENT } from '../../shared/events.js'
+import { CHAPTER_EXERCISES_CHANGED_EVENT, EXTENSION_ACTION_EVENT, HTML_ACTION_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
@@ -972,6 +972,12 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           const refresh = () => {
             forgetNoteHtml(bookId, code)
             setNotePageRevision(value => value + 1)
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function'
+              && typeof CustomEvent === 'function') {
+              window.dispatchEvent(new CustomEvent(CHAPTER_EXERCISES_CHANGED_EVENT, {
+                detail: { bookId, code },
+              }))
+            }
           }
           void request('POST', 'chapter-ocr', { action: 'accept', book: bookId, code }).then(() => {
             refresh()
@@ -1007,6 +1013,12 @@ import { TEXTBOOK_EXERCISES_TAB } from '../../shared/textbook.js'
           const refresh = () => {
             forgetNoteHtml(bookId, code)
             setNotePageRevision(value => value + 1)
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function'
+              && typeof CustomEvent === 'function') {
+              window.dispatchEvent(new CustomEvent(CHAPTER_EXERCISES_CHANGED_EVENT, {
+                detail: { bookId, code },
+              }))
+            }
           }
           /**
            * Poll until the patch settles. A page or two is seconds, but one OCR

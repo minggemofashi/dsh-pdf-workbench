@@ -41,6 +41,7 @@ import {
   writeSource,
 } from '../src/host/stores/source.js'
 import { STORES } from '../src/host/stores/registry.js'
+import { exerciseGroupsOf } from '../src/host/exercise-page.js'
 
 let checks = 0
 let failures = 0
@@ -414,7 +415,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [9, 9])
+  [enOcr.parserVersion, PARSER_VERSION], [10, 10])
 
 /* --------------------------- parser v4: one printed section, one entry -- */
 // The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed
@@ -481,6 +482,55 @@ ok('parser v5: a starred sign with no marked heading still opens a section',
   parseChapterSource({ text: '## 第 1 页\n\n*§1.2 选读节\n\n定理 1.2 甲.\n', provider: 'ocr' })
     .sections.map(section => [section.number, section.title].join('|'))
     .join(',') === '1.2|选读节')
+
+/* ---------- parser v10: starred sub-headings and leading-star items -------- */
+// 袁荣常微分方程 c06 printed `#### $^{*}$6.3.3 一个例子——摆方程` inside §6.3.
+// The inline-maths star hid the deeper number, so it opened a phantom
+// unnumbered section (s-p36-1) and every item of 习题 6.3 inherited the next
+// section ordinal: 习题四. Its first item may also carry a leading `*` (`*5.`),
+// which used to be dropped from the run.
+const STARRED_SUBSECTION = [
+  '## 第 1 页', '',
+  '## 6.2 Lyapunov稳定性', '',
+  '### 习题 6.2', '',
+  '1. 第二组第一题.', '2. 第二组第二题.', '3. 第二组第三题.', '4. 第二组第四题.', '5. 第二组第五题.', '',
+  '## 第 2 页', '',
+  '## 6.3 平面动力系统', '',
+  '#### $^{*}$6.3.3 一个例子——摆方程', '',
+  '正文.', '',
+  '### 习题 6.3', '',
+  '1. 第三组第一题.', '2. 第三组第二题.', '3. 第三组第三题.', '4. 第三组第四题.',
+  '*5. 第三组星号题.', '6. 第三组第六题.', '7. 第三组第七题.', '8. 第三组第八题.',
+].join('\n')
+const starredSubsection = parseChapterSource({ text: STARRED_SUBSECTION, provider: 'ocr' })
+same('parser v10: a starred deeper heading stays inside its numbered section',
+  starredSubsection.sections.map(section => section.number), ['6.2', '6.3'])
+same('parser v10: the starred exercise run keeps its section label and all eight items',
+  exerciseGroupsOf(starredSubsection).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
+  [['习题二', 's-6.2', ['1', '2', '3', '4', '5']], ['习题三', 's-6.3', ['1', '2', '3', '4', '5', '6', '7', '8']]])
+same('parser v10: the leading-star item is an addressable theorem in §6.3',
+  starredSubsection.theorems.find(theorem => theorem.number === '5' && theorem.statement.includes('星号题'))?.id,
+  'thm-exr-5-s6.3')
+
+// c06 page 4 carries the §6.2 running header at the top, then the tail of
+// §6.1 with 习题 6.1, then the real §6.2 heading. The header must not make
+// those two problems look like the next section's exercise run.
+const RUNNING_EXERCISES = [
+  '## 第 1 页', '', '## 6.1 动力系统概念', '', '正文.', '',
+  '## 第 2 页', '', '§6.2 Lyapunov稳定性', '', '217', '', '习题6.1', '',
+  '1. 第一题.', '2. 第二题.', '',
+  '§6.2 Lyapunov稳定性', '', '6.2.1 稳定性定义', '', '正文.', '',
+  '## 第 3 页', '', '### 习题 6.2', '', '1. 第三页第一题.', '2. 第三页第二题.', '',
+].join('\n')
+const runningExercises = parseChapterSource({ text: RUNNING_EXERCISES, provider: 'ocr' })
+same('parser v10: a printed exercise number keeps its own section when the next running header opens the page',
+  exerciseGroupsOf(runningExercises).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
+  [['习题一', 's-6.1', ['1', '2']], ['习题二', 's-6.2', ['1', '2']]])
+same('parser v10: exercise blocks carry the owning section id for later projections',
+  runningExercises.theorems.filter(theorem => theorem.kind === 'exr').map(theorem => theorem.sectionId),
+  ['s-6.1', 's-6.1', 's-6.2', 's-6.2'])
+same('parser v10: the resumed section heading closes the previous exercise item text',
+  runningExercises.theorems.find(theorem => theorem.id === 'thm-exr-2')?.statement, '第二题.')
 
 /* ---------- parser v7: numbered run-in concept definitions (c17 §1) -------- */
 // 卓里奇《数学分析》第二卷 c17 §1 (p1) prints its definition as a numbered

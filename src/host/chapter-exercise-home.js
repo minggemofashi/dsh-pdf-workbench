@@ -29,7 +29,7 @@ import { CHAPTER_HOME_CSS, CHAPTER_HOME_SCRIPT } from './chapter-exercise-home-a
  * 9 (2026-12-20): the section page's export message carries its canonical
  * section id, so a cached section page is rendered again with the new script.
  */
-export const CHAPTER_BANK_RENDERER_VERSION = 9
+export const CHAPTER_BANK_RENDERER_VERSION = 10
 export const CHAPTER_EXERCISES_TITLE = '章节习题'
 const CHAPTER_HOME_PAGE_SIZE = 5
 const CHAPTER_HOME_POSITIONS = Object.freeze({
@@ -292,6 +292,11 @@ export async function renderChapterExerciseHtml(index, options = {}) {
   const chapterTitle = trimOf(opts.chapterTitle)
   const assetDir = typeof opts.assetDir === 'string' ? opts.assetDir : ''
   const inlineFonts = opts.inlineFonts !== false
+  const ocrBlocked = isRecord(opts.ocrBlocked) ? opts.ocrBlocked : null
+  const ocrReview = ocrBlocked !== null && Array.isArray(ocrBlocked.review)
+    ? [...new Set(ocrBlocked.review.map(page => Number(page)).filter(page => Number.isInteger(page) && page > 0))].sort((left, right) => left - right)
+    : []
+  const ocrCoverage = ocrBlocked !== null && Number.isFinite(Number(ocrBlocked.coverage)) ? Number(ocrBlocked.coverage) : 0
   const { groups, questions } = chapterHomeModel(record)
   for (const group of groups) {
     if (group.title === '') { group.titleHtml = escapeHtml(group.label); continue }
@@ -331,7 +336,7 @@ export async function renderChapterExerciseHtml(index, options = {}) {
     }).join('')
     return `<div class="cx-page" data-cx-page="${pageIndex}"${pageIndex === 0 ? '' : ' hidden'}>${nodes}</div>`
   }).join('')
-  const homeStats = '<div class="cx-stats" aria-label="本章习题统计">'
+  const homeStats = ocrBlocked !== null ? '' : '<div class="cx-stats" aria-label="本章习题统计">'
     + `<span class="cx-stat"><strong>${pad2(groups.length)}</strong><span>GROUPS</span></span>`
     + `<span class="cx-stat"><strong>${pad2(questions.length)}</strong><span>EXERCISES</span></span>`
     + `<span class="cx-stat"><strong>${pad2(homePages.length)}</strong><span>PAGES</span></span></div>`
@@ -343,21 +348,36 @@ export async function renderChapterExerciseHtml(index, options = {}) {
     : ''
   const homeKickerTail = chapterTitle === '' ? CHAPTER_EXERCISES_TITLE : `${CHAPTER_EXERCISES_TITLE} · ${chapterTitleHtml}`
   const homeEdge = `${code === '' ? '' : `${code.toUpperCase()} / `}${chapterTitle}`
+  const ocrPageList = ocrReview.length === 0 ? '' : `（第 ${ocrReview.join('、')} 页）`
+  const ocrCoverageText = ocrCoverage > 0 ? `，当前覆盖率 ${Math.round(ocrCoverage * 100)}%` : ''
+  const ocrNoticeHtml = ocrBlocked === null
+    ? ''
+    : `<div class="cx-empty-state cx-ocr-state"><div class="tb-empty"><p class="tb-empty-title">OCR 不完整，本章习题尚未完整读取</p>`
+      + (ocrReview.length > 0
+        ? `<p>OCR 有 ${ocrReview.length} 页返回空文本${escapeHtml(ocrPageList)}${escapeHtml(ocrCoverageText)}，其中可能包含缺失的习题。</p><p>补识别这些页后，本页会自动重建并补齐习题。</p>`
+          + `<div class="cx-empty-actions"><button type="button" class="cx-open-note-prep" data-cx-reocr data-pages="${escapeAttr(ocrReview.join(','))}"${opts.ocrBusy === true ? ' disabled data-cx-reocr-busy="true" aria-busy="true"' : ''}>重新识别未识别的 ${ocrReview.length} 页${escapeHtml(ocrPageList)}</button></div>`
+        : `<p>当前 OCR 质量未达到可用标准${escapeHtml(ocrCoverageText)}，本章习题还不能可靠提取。请先在笔记页补识别后再打开。</p>`)
+      + '</div></div>'
+  const homeFooterHtml = ocrBlocked !== null
+    ? '<footer class="cx-home-foot"><div class="cx-foot-note"><b>STUDY SHEET</b> · OCR 待补全</div><div class="cx-foot-end"><span class="cx-foot-hint">补齐未识别页后本页自动重建</span></div></footer>'
+    : '<footer class="cx-home-foot"><div class="cx-foot-note"><b>STUDY SHEET</b> · ' + pad2(groups.length) + ' 个分节 · ' + pad2(questions.length) + ' 道习题</div><div class="cx-foot-end"><span class="cx-foot-hint">点击星系进入分节星图 · 点 <b>⊛</b> 直达 <i aria-hidden="true">→</i></span>' + pagerHtml + '</div></footer>'
   const homeHtml = '<section class="cx-home" data-textbook-view="home" aria-label="章节习题星系图">'
     + '<header class="cx-top"><div class="cx-crumb"><b>' + escapeHtml(bookTitle) + '</b><i aria-hidden="true">/</i><span>' + escapeHtml(chapterTitle) + '</span></div>'
     + '<div class="cx-edition"><span class="cx-edition-accent">INTERACTIVE</span><span class="cx-edition-sep">·</span><span>CHAPTER EXERCISES / <span data-cx-edition-page>01</span></span></div></header>'
-    + `<div class="cx-counter" aria-hidden="true"><strong data-cx-page-count>${pad2(firstHomePage.length)}</strong><span>GALAXIES<em>THIS PAGE</em></span></div>`
+    + (ocrBlocked !== null ? '' : `<div class="cx-counter" aria-hidden="true"><strong data-cx-page-count>${pad2(firstHomePage.length)}</strong><span>GALAXIES<em>THIS PAGE</em></span></div>`)
     + '<div class="cx-intro">'
     + `<div class="cx-kicker"><span class="cx-kicker-rule" aria-hidden="true"></span><span>CHAPTER EXERCISES</span><span class="cx-kicker-sep">/</span><span>${homeKickerTail}</span></div>`
     + homeShortcutsHtml
     + `<h1 class="cx-title" data-textbook-home-focus tabindex="-1">${escapeHtml(CHAPTER_EXERCISES_TITLE)}</h1>`
     + `<p class="cx-sub">${chapterTitleHtml}</p>` + homeStats + '</div>'
     + '<div class="cx-sky-glow" aria-hidden="true"></div>'
-    + (groups.length === 0 ? '' : chapterHomeSkySvg() + homePagesHtml)
-    + (groups.length === 0
+    + (groups.length === 0 || ocrBlocked !== null ? '' : chapterHomeSkySvg() + homePagesHtml)
+    + (ocrBlocked !== null
+      ? ocrNoticeHtml
+      : groups.length === 0
       ? '<div class="cx-empty-state"><div class="tb-empty"><p class="tb-empty-title">本章暂无习题</p><p class="cx-empty-flow">一般流程：打开 PDF → 聊天 → 建立前缀与 OCR → 生成笔记 → 提取原文为卡片。</p><p>当前这份章节源里还没有可提取的卡片；完成上述流程后重新打开本页即可。</p><div class="cx-empty-actions"><button type="button" class="cx-open-note-prep" data-cx-open-note-prep>准备笔记：建立前缀与 OCR</button></div></div></div>'
       : `<div class="cx-field-foot"><span data-cx-field-label>ORBITAL FIELD / 01</span><span data-cx-field-count>${pad2(firstHomePage.length)} GALAXIES · ONE SYSTEM EACH</span></div>`)
-    + '<footer class="cx-home-foot"><div class="cx-foot-note"><b>STUDY SHEET</b> · ' + pad2(groups.length) + ' 个分节 · ' + pad2(questions.length) + ' 道习题</div><div class="cx-foot-end"><span class="cx-foot-hint">点击星系进入分节星图 · 点 <b>⊛</b> 直达 <i aria-hidden="true">→</i></span>' + pagerHtml + '</div></footer>'
+    + homeFooterHtml
     + (homeEdge === '' ? '' : `<span class="cx-edge-label" aria-hidden="true">${escapeHtml(homeEdge)}</span>`)
     + '</section>'
   const title = trimOf(opts.title) || [bookTitle, chapterTitle, CHAPTER_EXERCISES_TITLE].filter(part => part !== '').join(' · ') || CHAPTER_EXERCISES_TITLE
