@@ -76,6 +76,61 @@ def page_fingerprint(page):
     return hashlib.sha256(pixmap.samples).hexdigest()
 
 
+# A low-resolution look for visible ink when OCR claims a scanned page has no
+# text. The body band skips running headers/footers, and 1% dark pixels keeps
+# truly blank pages (some carry only a page number) out of the warning.
+INK_DPI = 40
+INK_DARK_LEVEL = 180
+INK_MIN_DARK_RATIO = 0.01
+INK_BODY_TOP = 0.12
+INK_BODY_BOTTOM = 0.88
+
+
+def page_ink_ratio(page):
+    """Share of dark pixels in the page body at low DPI (sampled every 2 px)."""
+    pixmap = page.get_pixmap(dpi=INK_DPI, colorspace=fitz.csGRAY, alpha=False)
+    width, height, samples = pixmap.width, pixmap.height, pixmap.samples
+    if width <= 0 or height <= 0 or not samples:
+        return 0.0
+    top = int(height * INK_BODY_TOP)
+    bottom = max(top + 1, int(height * INK_BODY_BOTTOM))
+    dark = 0
+    total = 0
+    for y in range(top, bottom, 2):
+        offset = y * width
+        for x in range(0, width, 2):
+            total += 1
+            if samples[offset + x] < INK_DARK_LEVEL:
+                dark += 1
+    return dark / total if total else 0.0
+
+
+def ink_pages(path, pages):
+    """Report which requested pages have enough dark pixels to hold real content."""
+    document = open_pdf(path)
+    try:
+        if document.needs_pass:
+            failure("encrypted", "这个 PDF 受密码保护，无法检查 OCR 空白页")
+        result = []
+        for number in pages:
+            if number < 1 or number > document.page_count:
+                continue
+            ratio = page_ink_ratio(document[number - 1])
+            result.append({
+                "n": number,
+                "dark": round(ratio, 6),
+                "ink": ratio >= INK_MIN_DARK_RATIO,
+            })
+        return {
+            "ok": True,
+            "dpi": INK_DPI,
+            "minDarkRatio": INK_MIN_DARK_RATIO,
+            "pages": result,
+        }
+    finally:
+        document.close()
+
+
 def valid_fingerprint(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
@@ -688,6 +743,17 @@ def main():
                 emit({"ok": True, "pages": [page_fingerprint(page) for page in document]})
             finally:
                 document.close()
+            return
+        if command == "ink" and len(sys.argv) >= 4:
+            numbers = []
+            for part in sys.argv[3].split(","):
+                try:
+                    number = int(part)
+                except (TypeError, ValueError):
+                    failure("bad-pages", "要检查的页码必须是整数")
+                if number > 0 and number not in numbers:
+                    numbers.append(number)
+            emit(ink_pages(sys.argv[2], numbers))
             return
         if command == "write" and len(sys.argv) >= 4:
             emit(write_package(sys.argv[2], sys.argv[3], sys.argv[4:]))

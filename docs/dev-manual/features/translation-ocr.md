@@ -1,6 +1,6 @@
 # 功能卡 · 翻译与扫描书 OCR
 
-- **状态**：2026-12-20；翻译三种视图里覆盖翻译仍为**实验**；OCR 按成功页计费且需用户确认。相关事故：[CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md)
+- **状态**：2026-12-20 H27 后；翻译三种视图里覆盖翻译仍为**实验**；OCR 按成功页计费且需用户确认。相关事故：[CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-25](../cases/CB-25-ocr-empty-page-ink-audit.md)
 - **先看入口**：[功能实现路径](../feature-paths.md)
 
 ## 用户可见能力与正确效果
@@ -16,10 +16,11 @@
 ### 扫描书 OCR（v1.8.0；v2.1.1 重大变更）
 
 - 按章、默认不自动做：首次建立前缀/生成笔记前提示页数与费用（按成功页从 DeepSeek 账号扣）；用户确认才跑。可用文字层正常时跳过 OCR；扫描章无可用 OCR 才提示或页图回退，客户端不猜。
+- **空文本但有内容页（H27）**：OCR 偶尔对真实有文字的页返回 `text:''` + `finish:'stop'`；这种页不触发旧的 `needsReview`，coverage 仍可 ≥80%（c02 32/35=91.4%）→ 静默丢内容（c02 丢「习题一」）。`ocr.js auditOcrEmptyPages` 对 chars=0 且未 flagged 的页用 `pdf_ocr_embed.py ink` 量页身墨迹（40dpi，暗像素<180 占页身采样 ≥1%），有墨迹就并入 `quality.needsReview`（不改 coverage/text/cost/schema，不重新计费）；在 `createOcrService.start`、`loadOcrDurable`、`readOcrCandidate` 直读分支都审；缓存回写 enriched `needsReview`，内嵌包不重写（清缓存后可从 vault 再审计）；工具失败/无 bridge 时退回旧行为。纯白/仅页眉页码的页 <1% 不误报。整页图/极少墨迹的阈值是启发式（见 CB-25）。
 - 路由 `/pdfdesk/chapter-ocr` actions：`start/status/cancel/info/accept/page-text`；返回页数、完成/失败/缺页、质量门（质量门可手动“仍然用当前 OCR 生成笔记”放行）；质量未通过页/缺页可只重识别问题页；整本 OCR 不在这层全自动；整章约页数上限按当前实现。
 - **持久化与防重复计费（v2.1.1）**：OCR 识别成功把结果作为 `pdfdesk-ocr.json` **内嵌追加到源 PDF**，带原字节前缀长度/哈希锚；`loadOcrDurable` 先读可清缓存并校验内嵌/旧缓存，旧缓存可免费迁入；只有成功替换 PDF 后才按新 stat 写 sidecar。写 PDF 失败保留结果并报 `embed-failed`（下次命中缓存不二次计费）。不要只把识别结果留在可清缓存里，否则清缓存/备份漏掉＝重复付费。内嵌追加增大 PDF 且无 GC；加密/签名/只读 PDF 拒绝写；外部非追加重存令锚失效安全拒绝；替换/重存后旧前缀/OCR 要重新验证。
 - 部分页已识别时只上传缺失页，不全章重传；合并结果重算覆盖率/复核页并清临时字段，不完整缓存不得标 done。图片 JPEG 重压/水印/重排会使页指纹漏配；跨库/外部副本不保证命中。
-- 关键文件：`src/host/ocr.js`、`ocr-vault.js`、`ocr-prefix.js`、`routes/ocr.js`、`chapter-text.js`；`routes/translation.js`：`translate-chapter/status/cancel/rebuild-overlay/realign-overlay/rebuild-translated/translated-info/clear-translation-cache`；`translate-job.js` `startChapterJob`/`fontClassOf`；`translate-blocks.js` `parseJson`/`promptFor`；`translation-pages.js`；`tools/{translation-headings.py,md2typst.py,md2overlay_typst.py,realign_overlay.py,block_merge.py}`；`host/derived.js`；客户端 `features/translation/{facts,...}.js`、`reader/reader.js` `setTranslationMode/runTranslate/maskUp`、`reader/overlay.js` `OverlayTextLayer`/`overlayTextPageOk`、`reader/overlay-state.js`。
+- 关键文件：`src/host/ocr.js`、`ocr-vault.js`（`pageInk`）、`ocr-prefix.js`、`routes/ocr.js`、`chapter-text.js`、`note-task.js`（`readOcrCandidate` 审计）、`tools/pdf_ocr_embed.py`（`ink` 子命令）；`routes/translation.js`：`translate-chapter/status/cancel/rebuild-overlay/realign-overlay/rebuild-translated/translated-info/clear-translation-cache`；`translate-job.js` `startChapterJob`/`fontClassOf`；`translate-blocks.js` `parseJson`/`promptFor`；`translation-pages.js`；`tools/{translation-headings.py,md2typst.py,md2overlay_typst.py,realign_overlay.py,block_merge.py}`；`host/derived.js`；客户端 `features/translation/{facts,...}.js`、`reader/reader.js` `setTranslationMode/runTranslate/maskUp`、`reader/overlay.js` `OverlayTextLayer`/`overlayTextPageOk`、`reader/overlay-state.js`。
 - 缓存/数据：`<库>/.pdfdesk/translation/<book>/<code>/page-NNN.md`、`.blocks.json`、`.layout.json`、`translation-target.json` 是付费/可重建文本与定位，**清缓存/清不重要缓存必须保留**；共享移植缓存 `<库>/.pdfdesk/translation/.pages/<fingerprint>/<target>/<64位key>.json`（format1，含 fingerprint,target,model,promptVersion,ocrHash,sourceHash,key,markdown,blocks,savedAt）。页指纹+语言+模型+prompt+OCR hash+源块 hash 匹配才复用；本地块 id/几何可重绑，任一身份变或坏缓存=miss，不跨页误配。Host 任务缓存与状态：`translation-target.json` 等；`_translated.pdf/_overlay.pdf` 在对应 PDF 目录 `_产出/`（旧同级产物则原位更新）；`overlayReflowPages` / `pdfdesk:reflow:<book>:<code>` 标示哪页退化。
 - 清理注意：不能“清不重要缓存”时删掉整个 translation；`pruneTranslationRoot` 只保留逐页译文/关系文件，删任务记录/缩略图需明确；付费内容保留。
 - 模型选择：翻译用「设置 → AI 模型」的独立选择（follow/pinned）；改模型后身份 hash 变，旧缓存不混用；模型需支持图片（除非走 OCR 文本路径且符合实现）。

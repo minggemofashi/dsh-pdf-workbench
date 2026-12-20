@@ -80,7 +80,7 @@ import {
 } from './note-cards.js'
 import { readNoteLog, writeNoteLog } from './note-log.js'
 import { effectiveSectionsOf, projectNoteMarkdown } from './note-projection.js'
-import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from './ocr.js'
+import { auditOcrEmptyPages, loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from './ocr.js'
 import { maskIncompletePages } from './reading-units.js'
 import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
@@ -735,6 +735,10 @@ async function readOcrCandidate(libraryDir, book, code, vault = null, source = '
   }
   if (!isRecord(sidecar)) return null
   if (typeof markdown !== 'string' || markdown.trim() === '') return null
+  // Cached OCR is read directly here for speed; audit its zero-text pages once
+  // so a recogniser that returned empty on a real content page cannot slip
+  // past the note/exercise quality gate as a "clean" result.
+  sidecar = await auditOcrEmptyPages(vault, source, sidecar)
   const quality = isRecord(sidecar.quality) ? sidecar.quality : {}
   const coverage = Number(quality.coverage)
   const needsReview = Array.isArray(quality.needsReview)

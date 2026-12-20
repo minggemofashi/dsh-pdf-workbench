@@ -453,6 +453,76 @@ export async function loadOcr(libraryDir, book, code, pdf) {
 }
 
 /**
+ * Derived in-memory cache for the visual check of empty OCR pages. The value
+ * is the sorted page list whose PDF page has ink, keyed by the source path,
+ * sidecar generation and the empty page identities; a re-recognition changes
+ * both `generatedAt` and the page fingerprints, so it is measured again.
+ * @type {Map<string, number[]>}
+ */
+const ocrInkAuditCache = new Map()
+
+/**
+ * Flag pages whose OCR text is empty even though the PDF page still has
+ * visible content. A silent empty response can otherwise pass the coverage
+ * gate (91% coverage with three lost pages is still ≥ 80%) and the missing
+ * section never reaches the chapter source, notes or exercise index. This
+ * only adds page numbers to `quality.needsReview`; it never changes text,
+ * coverage, billing or the stored package. Genuinely blank pages stay below
+ * the ink threshold so they are not re-recognised forever.
+ * @param {{ pageInk?: Function } | null | undefined} vault - OCR vault bridge.
+ * @param {string} source - chapter PDF path.
+ * @param {object} sidecar - OCR sidecar.
+ * @returns {Promise<object>} the original sidecar, or a copy with empty inked pages flagged.
+ */
+export async function auditOcrEmptyPages(vault, source, sidecar) {
+  const bridge = vault !== null && vault !== undefined ? vault : null
+  if (bridge === null || typeof bridge.pageInk !== 'function') return sidecar
+  if (typeof source !== 'string' || source === '' || sidecar === null || typeof sidecar !== 'object') return sidecar
+  const pages = Array.isArray(sidecar.pages) ? sidecar.pages : []
+  const quality = sidecar.quality !== null && typeof sidecar.quality === 'object' ? sidecar.quality : {}
+  const review = new Set((Array.isArray(quality.needsReview) ? quality.needsReview : [])
+    .map(Number).filter(number => Number.isFinite(number)))
+  const candidates = []
+  for (const page of pages) {
+    if (page === null || typeof page !== 'object') continue
+    const n = Number(page.n)
+    if (!Number.isInteger(n) || n < 1) continue
+    if (typeof page.text === 'string' && page.text.trim() !== '') continue
+    if (Number(page.chars) > 0) continue
+    if (review.has(n)) continue
+    candidates.push(n)
+  }
+  if (candidates.length === 0) return sidecar
+  const marks = pages
+    .filter(page => page !== null && typeof page === 'object' && candidates.includes(Number(page.n)))
+    .map(page => `${Number(page.n)}:${String(page.fingerprint ?? '')}`)
+    .join(',')
+  const key = `${source}\u0000${String(sidecar.generatedAt ?? '')}\u0000${marks}`
+  let inked = ocrInkAuditCache.get(key)
+  if (inked === undefined) {
+    let found
+    try {
+      found = await bridge.pageInk(source, candidates)
+    } catch {
+      // A measurement failure must not break OCR reads or licensing gates.
+      return sidecar
+    }
+    inked = [...new Set((Array.isArray(found) ? found : [])
+      .map(Number).filter(number => candidates.includes(number)))].sort((left, right) => left - right)
+    if (ocrInkAuditCache.size >= 256) ocrInkAuditCache.clear()
+    ocrInkAuditCache.set(key, inked)
+  }
+  if (inked.length === 0) return sidecar
+  return {
+    ...sidecar,
+    quality: {
+      ...quality,
+      needsReview: [...new Set([...review, ...inked])].sort((left, right) => left - right),
+    },
+  }
+}
+
+/**
  * Copy one verified embedded package into the disposable sidecar cache.
  * The package's anchor already proved it belongs to this exact source PDF.
  * @param {{ readVerified: Function }} vault - OCR package bridge.
@@ -562,21 +632,34 @@ export async function verifiedOcrAnchor(vault, source, pdf) {
  * @returns {Promise<{ existing: { sidecar: object, markdown: string } | null, warning: string }>} the result and any non-fatal embed warning.
  */
 export async function loadOcrDurable(vault, libraryDir, book, code, source, pdf) {
-  const cached = await loadOcr(libraryDir, book, code, pdf)
   const bridge = vault !== null && vault !== undefined ? vault : null
+  /**
+   * Audit one already-read sidecar and persist only the enriched cache copy, so
+   * the next raw quality reader sees the same page flags without spawning the
+   * tool again. The embedded package itself is not rewritten here.
+   */
+  async function audited(existing) {
+    if (existing === null) return null
+    const sidecar = await auditOcrEmptyPages(bridge, source, existing.sidecar)
+    if (sidecar === existing.sidecar) return existing
+    await writeOcr(ocrPaths(libraryDir, book, code), sidecar, existing.markdown).catch(() => {})
+    return { ...existing, sidecar }
+  }
+  const cached = await loadOcr(libraryDir, book, code, pdf)
   if (cached !== null) {
-    if (bridge === null || cached.sidecar.embedded?.format === 1) return { existing: cached, warning: '' }
+    const auditedCache = await audited(cached)
+    if (bridge === null || auditedCache.sidecar.embedded?.format === 1) return { existing: auditedCache, warning: '' }
     try {
-      const updated = await embedOcrCopy(bridge, libraryDir, book, code, source, cached.sidecar, cached.markdown)
-      return { existing: { sidecar: updated, markdown: cached.markdown }, warning: '' }
+      const updated = await embedOcrCopy(bridge, libraryDir, book, code, source, auditedCache.sidecar, auditedCache.markdown)
+      return { existing: { sidecar: updated, markdown: auditedCache.markdown }, warning: '' }
     } catch (error) {
-      return { existing: cached, warning: String(error && error.message ? error.message : error) }
+      return { existing: auditedCache, warning: String(error && error.message ? error.message : error) }
     }
   }
   if (bridge === null) return { existing: null, warning: '' }
   try {
     const hydrated = await hydrateOcrFromVault(bridge, libraryDir, book, code, source, pdf)
-    return { existing: hydrated, warning: '' }
+    return { existing: await audited(hydrated), warning: '' }
   } catch (error) {
     return { existing: null, warning: String(error && error.message ? error.message : error) }
   }
@@ -1305,7 +1388,7 @@ export function createOcrService(deps) {
         // A patch keeps every page it did not re-recognise exactly as it was and
         // swaps in the ones it did; a full run rebuilds the sidecar from the
         // whole answer, exactly as before.
-        const sidecar = base !== null
+        let sidecar = base !== null
           ? mergeOcrPages(
             base.sidecar,
             fresh,
@@ -1317,6 +1400,11 @@ export function createOcrService(deps) {
             input.pdf,
             { mode, expectedPages: input.pages, elapsedMs: Date.now() - startedAt, requests: bodies.length },
           )
+        // The recogniser can answer a page with an empty string and a normal
+        // `finish: 'stop'` (2026-12-20). Measure those pages locally before
+        // persisting: real content with no OCR text becomes needsReview so the
+        // note page offers a patch instead of silently missing whole sections.
+        sidecar = await auditOcrEmptyPages(vault, input.source, sidecar)
         // A recognition that comes back with no page at all is a failure, not an
         // empty chapter: keep the old text layer and say so.
         if (sidecar.pages.length === 0) throw new OcrError('empty-result', 'OCR 没有返回任何页面')
@@ -1350,6 +1438,11 @@ export function createOcrService(deps) {
         if (base !== null) {
           const stillIncomplete = new Set(fresh.filter(page => page.finish !== 'stop').map(page => page.n))
           for (const n of missingOcrPages(finalSidecar, input.pages)) stillIncomplete.add(n)
+          const freshNumbers = new Set(fresh.map(page => page.n))
+          for (const n of Array.isArray(finalSidecar.quality?.needsReview) ? finalSidecar.quality.needsReview : []) {
+            const number = Number(n)
+            if (freshNumbers.has(number)) stillIncomplete.add(number)
+          }
           const unresolved = [...stillIncomplete].sort((left, right) => left - right)
           if (unresolved.length > 0) {
             job.cny = finalSidecar.cost.cny

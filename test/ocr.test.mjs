@@ -11,11 +11,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 
 import {
+  auditOcrEmptyPages,
   createOcrService,
   formatOcrMarkdown,
   loadOcr,
+  loadOcrDurable,
   ocrPaths,
   parseOcrPage,
   requestOcr,
@@ -667,6 +670,113 @@ ok('the limit still caps the result', limited.length === 1, limited)
       && stuckSidecar.sidecar.quality.needsReview.join(',') === '3'
       && stuckSidecar.sidecar.cost.pages === 2,
     stuckSidecar?.sidecar.quality)
+}
+
+/* ----------------------------------------- empty OCR pages with visible ink -- */
+
+const auditSidecar = toOcrSidecar({
+  id: 'ocr-audit', page_count: 3,
+  pages: [
+    { index: 0, text: '第一页正文', finish_reason: 'stop' },
+    { index: 1, text: '', finish_reason: 'stop' },
+    { index: 2, text: '', finish_reason: 'stop' },
+  ],
+}, { size: 100, mtimeMs: 700, pages: 3 }, { mode: 'text_recognition', expectedPages: 3, elapsedMs: 10 })
+let inkCalls = 0
+let inkSeen = []
+const inkVault = {
+  pageInk: async (_source, pages) => {
+    inkCalls += 1
+    inkSeen = pages.slice()
+    return [2]
+  },
+}
+const audited = await auditOcrEmptyPages(inkVault, 'audit-source-1.pdf', auditSidecar)
+ok('an empty OCR page with visible ink is added to needsReview without changing coverage or text',
+  audited !== auditSidecar && audited.quality.needsReview.join(',') === '2'
+    && audited.quality.coverage === auditSidecar.quality.coverage
+    && audited.pages[1].text === '' && auditSidecar.quality.needsReview.length === 0
+    && inkCalls === 1 && inkSeen.join(',') === '2,3',
+  { review: audited.quality.needsReview, calls: inkCalls, seen: inkSeen })
+const auditedAgain = await auditOcrEmptyPages(inkVault, 'audit-source-1.pdf', auditSidecar)
+ok('the visual audit result is cached for the same sidecar snapshot',
+  inkCalls === 1 && auditedAgain.quality.needsReview.join(',') === '2', { calls: inkCalls })
+
+const flaggedBefore = {
+  ...auditSidecar,
+  generatedAt: 1700000000001,
+  quality: { ...auditSidecar.quality, needsReview: [3] },
+}
+let flaggedCalls = 0
+let flaggedSeen = []
+const auditedPartial = await auditOcrEmptyPages({
+  pageInk: async (_source, pages) => {
+    flaggedCalls += 1
+    flaggedSeen = pages.slice()
+    return [2]
+  },
+}, 'audit-source-2.pdf', flaggedBefore)
+ok('already flagged pages are not re-measured and new inked empty pages merge into the sorted review list',
+  flaggedCalls === 1 && flaggedSeen.join(',') === '2'
+    && auditedPartial.quality.needsReview.join(',') === '2,3', { seen: flaggedSeen, quality: auditedPartial.quality })
+
+const noBridge = await auditOcrEmptyPages({}, 'audit-source-3.pdf', auditSidecar)
+ok('a vault without the ink bridge leaves the sidecar untouched', noBridge === auditSidecar)
+const brokenBridge = await auditOcrEmptyPages({
+  pageInk: async () => { throw new Error('python missing') },
+}, 'audit-source-4.pdf', auditSidecar)
+ok('a failed ink measurement leaves the sidecar untouched instead of breaking OCR reads',
+  brokenBridge === auditSidecar)
+let textOnlyCalls = 0
+const textOnly = toOcrSidecar({
+  id: 'ocr-text-only', page_count: 1,
+  pages: [{ index: 0, text: '全文', finish_reason: 'stop' }],
+}, { size: 100, mtimeMs: 701, pages: 1 }, { mode: 'text_recognition', expectedPages: 1, elapsedMs: 5 })
+await auditOcrEmptyPages({ pageInk: async () => { textOnlyCalls += 1; return [] } }, 'audit-source-5.pdf', textOnly)
+ok('a sidecar with no empty pages never spawns the visual check', textOnlyCalls === 0)
+
+const durablePaths = ocrPaths(libraryDir, 'audit-book', 'c01')
+const durableSidecar = {
+  ...auditSidecar,
+  pdf: { size: 100, mtimeMs: 700, pages: 3 },
+  embedded: { format: 1, anchor: { bytes: 1, sha256: 'a'.repeat(64) } },
+}
+await writeOcr(durablePaths, durableSidecar, formatOcrMarkdown(durableSidecar))
+const durableAudit = await loadOcrDurable({
+  pageInk: async (_source, pages) => pages.includes(2) ? [2] : [],
+}, libraryDir, 'audit-book', 'c01', 'audit-source-6.pdf', { size: 100, mtimeMs: 700, pages: 3 })
+const durablePersisted = await loadOcr(libraryDir, 'audit-book', 'c01', { size: 100, mtimeMs: 700, pages: 3 })
+ok('loadOcrDurable flags empty inked pages and persists the enriched cache for raw quality readers',
+  durableAudit.existing !== null && durableAudit.existing.sidecar.quality.needsReview.join(',') === '2'
+    && durablePersisted !== null && durablePersisted.sidecar.quality.needsReview.join(',') === '2',
+  { audited: durableAudit.existing?.sidecar.quality, persisted: durablePersisted?.sidecar.quality })
+
+/* ------------------------------------- real PyMuPDF ink check (skipped without Python) -- */
+
+let python = null
+for (const [command, args] of [['python', []], ['python3', []], ['py', ['-3']]]) {
+  const probe = spawnSync(command, [...args, '-c', 'import fitz'], { encoding: 'utf8' })
+  if (probe.status === 0) { python = [command, args]; break }
+}
+if (python === null) {
+  console.log('SKIP  real PyMuPDF page ink check (no Python with fitz)')
+} else {
+  const inkPdf = join(libraryDir, 'ink-smoke.pdf')
+  const make = spawnSync(python[0], [...python[1], '-c', [
+    'import fitz, sys',
+    'd = fitz.open()',
+    'd.new_page()',
+    'p = d.new_page()',
+    'for i in range(20): p.insert_text((72, 72 + i * 20), "Visible ink line %d on this page" % i, fontsize=14)',
+    'd.save(sys.argv[1])',
+  ].join('\n'), inkPdf], { encoding: 'utf8' })
+  const inkRun = make.status === 0 ? spawnSync(python[0], [...python[1], join(process.cwd(), 'tools', 'pdf_ocr_embed.py'), 'ink', inkPdf, '1,2'], { encoding: 'utf8' }) : make
+  let inkOut = null
+  try { inkOut = JSON.parse(inkRun.stdout) } catch { inkOut = null }
+  ok('the real PyMuPDF ink check separates a blank page from a page with visible text',
+    inkRun.status === 0 && inkOut !== null && inkOut.ok === true
+      && inkOut.pages.length === 2 && inkOut.pages[0].ink === false && inkOut.pages[1].ink === true,
+    { status: inkRun.status, stdout: String(inkRun.stdout).slice(0, 200), stderr: String(inkRun.stderr).slice(0, 200) })
 }
 
 await rm(libraryDir, { recursive: true, force: true })

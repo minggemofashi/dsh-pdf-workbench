@@ -2431,3 +2431,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`general/state.js` 新增 `generalChatViews` Map + `readGeneralChatView`/`rememberGeneralChatView`（六字段归一化、按 sessionId、不落盘）；`GeneralChat` 六个 state 从记忆初始化、任一变化写回、session/reload 重置 effect 也读记忆、不存在的文档 id 自动清回聊天；`openGeneralChat` 无搜索目标恢复记忆，搜索目标（正文/附件/HTML）仍定向覆盖并保留 PDF 页签/已关闭列表；返回列表/关闭不清记忆。
 - 验证：`node test/general-chat.test.mjs` **89 checks** exit 0（新增 11 条）；无头 Edge `.dsh-scratch/general-ui/verify.mjs` 新增 `window.__setGeneralMounted` 卸载/重挂：**H26 两条 PASS**（问题 HTML 同一文档页签+同 iframe/标题；切聊天后重挂仍在聊天且文档页签保留）；旧夹具另有 3 条既有失败（旧遥测/旧问题管理 selector，非本次路径）。`client.js` 重建 3,231,656 B SHA-256 `A1E27558…0EFA31`；`build:host-ui` 通过。详见 `docs/changes/next.md` T-20261220-H26 与 `CB-24`。
 - 风险：未重启 DSH 真机手测；记忆只在当前页面 renderer 内存，整页刷新/应用重启后不保留；未发送草稿/滚动位置/展开菜单也不在本次范围。
+
+## T-20261220-H27 · OCR 空文本但有可见内容的页纳入缺页复核（待用户重启 DSH 手测）
+
+- 状态：**源码/定向测试/全量/真实 c02 sidecar 审计已验，待用户重启 DSH 手测并点「重新识别这 3 页」**；本地提交、未升版/未 push。
+- 根因：c02 的 OCR 对真实有内容的第 2/4/5 页返回 `text:''`+`finish:'stop'`（chars=0），coverage 32/35=91.4% ≥80%、needsReview=[] → 质量门静默通过；source 无 s-2.1 exr，7 组只剩习题二…八，笔记页共用同 source/index 也缺习题一。
+- 修法：`tools/pdf_ocr_embed.py ink <pdf> <pages>` 低分辨率页身墨迹阈值（40dpi，暗像素≥1%）；`ocr-vault.js pageInk` → `ocr.js auditOcrEmptyPages` 把 chars=0 且未 flagged 的有墨迹页并入 `quality.needsReview`（不改 coverage/text/cost/schema、不调 OCR API、不改 PDF）；`createOcrService.start` / `loadOcrDurable` / `readOcrCandidate` 直读分支都审；缓存回写 enriched flags；补丁后仍空页纳入 still-incomplete。真实 c02 cache 已从 `[]`→`[2,4,5]`（仍 missing=[]、coverage 0.9142857），源 PDF/文字未改，未付费。
+- 验证：`ocr.test.mjs` **72/72**（+8）；ocr-vault 33、ocr-vault-index 11、ocr-route 31、ocr-prefix 38、note-task 382、note-html 125、chapter-source-route 47、ocr-translation-source 13 exit0；全量 **245/245 exit 0（80.5s）**；真 CLI c02 `ink 2,4,5` 三页 ink=true，合成空白页 false/20行文字页 true；真实 `loadOcrDurable` 写回 needsReview [2,4,5] 后 RAW `loadOcr` 也读到。详见 `docs/changes/next.md` T-20261220-H27 与 `CB-25`。未改 client.js。
+- 风险/未覆盖：未重启真机点「重新识别这 3 页」；未真实调用付费 OCR；阈值（页身暗像素≥1%）会漏极少量字迹/纯图页或误报含图页；旧 sidecar 仅走 vault/source 的读取才会懒审计，`existingChapterSource` citation 直读不主动量墨迹；习题一文字要用户点击补识别后才重建回来（3 页约 ¥0.0045）。

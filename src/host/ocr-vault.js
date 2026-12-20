@@ -294,6 +294,32 @@ export function createOcrVault(options) {
   }
 
   /**
+   * Which of `pages` have visible ink but came back with empty OCR text.
+   * This is a low-resolution visual check done by PyMuPDF: it never reads or
+   * writes the OCR package, it only measures the page image. A failure is the
+   * caller's to ignore (the normal gate still applies).
+   * @param {string} source - chapter PDF path.
+   * @param {number[]} pages - 1-based page numbers to measure.
+   * @returns {Promise<number[]>} the page numbers that have visible content.
+   */
+  async function pageInk(source, pages) {
+    const wanted = Array.isArray(pages)
+      ? [...new Set(pages.map(Number).filter(number => Number.isInteger(number) && number > 0))]
+      : []
+    if (wanted.length === 0) return []
+    const result = await command(['ink', source, wanted.join(',')])
+    if (result.ok !== true) {
+      const error = result.error ?? {}
+      throw new OcrVaultError(String(error.code ?? 'ink-failed'), String(error.message ?? '无法检查 OCR 空白页'))
+    }
+    if (!Array.isArray(result.pages)) throw new OcrVaultError('invalid', '页面墨迹工具返回了无效结果')
+    return result.pages
+      .filter(entry => entry !== null && typeof entry === 'object' && entry.ink === true)
+      .map(entry => Number(entry.n))
+      .filter(number => wanted.includes(number))
+  }
+
+  /**
    * Find already-recognised pages by rendered-content fingerprint. The target
    * and fingerprint-less old peers go through the cached `fingerprints()` path,
    * so a book is not re-rendered on every OCR start. Matching still reads only
@@ -347,5 +373,5 @@ export function createOcrVault(options) {
     return { targetPages: targetFps.length, matches }
   }
 
-  return { read, readVerified, embed, match, fingerprints }
+  return { read, readVerified, embed, match, fingerprints, pageInk }
 }

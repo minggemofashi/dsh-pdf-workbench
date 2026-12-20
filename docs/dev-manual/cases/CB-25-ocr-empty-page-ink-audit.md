@@ -1,0 +1,27 @@
+# CB-25 · OCR 把有内容的页返回为空，质量门仍静默通过
+
+- **状态**：已修（H27）；真实 c02 sidecar 审计通过（[2,4,5]）；**待用户重启/重载 DSH 后手点「重新识别这 3 页」并重测**。
+- **关联功能卡**：[翻译与 OCR](../features/translation-ocr.md) · [章节习题](../features/exercises.md) · [CB-13 OCR 计费](CB-13-ocr-prefix-and-billing.md) · [CB-08 真实输入](CB-08-input-races-and-scroll.md)
+
+## 现场
+
+- `代数学基础` 第二章 c02 的「章节习题」总览显示 7 组、54 题，从「01 习题二」开始；原书第 5 页（书页 50）的「习题一」7 题没出现。笔记页的习题行也没有习题一。`state.json` 的章节是 c02，`index.json` 的 groups 是 s-2.2…s-2.8。
+- 旧 `产物/` 里的「习题一 解答.md」不参与 canonical；不是前端过滤了「习题一」。
+
+## 根因
+
+1. 真实 PDF 第 2、4、5 页有清晰文字（第 5 页就是习题一 7 题），但 `ocr.json` 对这三页存的是 `chars=0, text:''`、`finish:'stop'`；`ocr.md` 写成「本页无文本」。
+2. 质量门只看 `coverage >= 0.8` 与 `finish !== 'stop'` 页：32/35 页有字 → coverage 91.4%；needsReview=[] → `ocrQualityUsable` 为 true。笔记页不显示重新识别，`source c02.json` 无 s-2.1 的 exr；`exerciseGroupsOf` 只得 7 组，笔记共用同一 source/index，所以「两边都没有」。
+3. 这是“空文本 + stop”这一类响应没有进入待复核的缺口，不是 OCR 计费/写盘失败。
+
+## 修复（H27）
+
+- `tools/pdf_ocr_embed.py` 增加 `ink <pdf> <pages>`：40dpi 灰度页身（去上下各 12%）暗像素比例 ≥1% 记为 `ink:true`；纯白/仅页码的页判 false。用真实 c02 验证 2/4/5 三页均 true。
+- `src/host/ocr-vault.js` 暴露 `pageInk(source,pages)`；`src/host/ocr.js` `auditOcrEmptyPages(vault,source,sidecar)` 只对 `chars=0` 且未 flagged 的页量墨迹，`ink:true` 的页号并入 `quality.needsReview`；不改 coverage/text/cost/schema，不重新计费 OCR。`createOcrService.start` 在写盘/内嵌前审计；`loadOcrDurable` 缓存/内嵌读回时审计并把 enriched `needsReview` 写回可重建缓存；`note-task.js readOcrCandidate` 直读缓存分支也调用，所以笔记质量门、`ocrGateReport`、translation 等同步看到；补丁后空页仍被标 → `still-incomplete` 明示。
+- 真实 c02 已跑 `loadOcrDurable` + 真 PyMuPDF：cache `needsReview` 从 `[]` 变 `[2,4,5]`，coverage 留 0.9142857，missingOcrPages=[]；源 PDF/文字未改，未调用 OCR API。重启/刷新后笔记页会给出缺页说明 + 「重新识别这 3 页」或「仍然用当前 OCR 生成笔记」。习题一内容要用户点补识别成功并重建 source/index 后才回来（约 ¥0.0045，未付）。
+
+## 防回归（已跑证据）
+
+- `test/ocr.test.mjs` **72/72**：新增 8 条覆盖 ink→needsReview、缓存、已 flagged 不重复测量、无 bridge/失败不改 sidecar、无空页不测、`loadOcrDurable` 标记并持久化；真实 PyMuPDF smoke 在沙箱因 `spawnSync` EPERM 被 SKIP，另用真 CLI 实测 c02 `ink 2,4,5` 全 true、合成空白页 false / 20 行文字页 true。
+- 相关定向 ocr-vault 33 / ocr-vault-index 11 / ocr-route 31 / ocr-prefix 38 / note-task 382 / note-html 125 / chapter-source-route 47 / ocr-translation-source 13 exit 0；全量 **245/245 exit 0（80.5s）**。
+- 未覆盖：未重启真实 DSH 点「重新识别这 3 页」；未真实调用 OCR（付费）；阈值对极少墨迹/整页图可能偏严；`existingChapterSource` citation 直读路径不主动量墨迹；旧 sidecar 只有经 loadOcrDurable/readOcrCandidate 的 vault 路径才懒审计，其它 raw 直读要等缓存回写。

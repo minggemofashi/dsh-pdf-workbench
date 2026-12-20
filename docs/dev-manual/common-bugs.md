@@ -17,7 +17,7 @@
 9. **异步“暂缺”不是“已删除”。** `[]`/null/loading 不等于不存在；UI 与后台读到的数据类型/返回形状要对；书/章/题/页身份不能拿文件名/本地页码凑；旧数据只读兼容、不静默覆盖。
 10. **写进手册才算记住。** 新 bug → 本页一行 + 一张事故卡 + 一个回归测试；新功能 → 一张功能卡；改完在手册里留“真实测了什么/没测什么”。
 
-## 常见 bug 速查（CB-01…CB-24）
+## 常见 bug 速查（CB-01…CB-25）
 
 | 编号 | 用户会看到的症状 | 真正原因（一句话） | 以后必须怎么防 | 详情 |
 | --- | --- | --- | --- | --- |
@@ -45,6 +45,7 @@
 | CB-22 | canonical「章节习题」按节页点「导出 PDF」提示导出失败 | 保留 tab 名 `__textbook-exercises__` 被当产物文件名；Host 只认 `.md/.markdown/.html`，400 `bad-name` | 导出消息/请求带 canonical 节身份；Host 读 `index.json` 生成静态打印页；两套 renderer 同步升版 | [详情](cases/CB-22-canonical-exercise-export-name.md) |
 | CB-23 | 分栏 PDF 面板连续滚动到第 4 页，页码仍显示 1 / 22 | `SidePdfView` 的滚动上报 effect 只依赖 `phase`；stage 要等 `doc`+`baseWidth` 才挂载，首次 ready 拿到 null 退出后不再订阅 | 滚动上报监听要在滚动容器真正挂载后重跑（`doc/baseWidth` 就绪依赖）；用真实分栏 pane + 真实滚轮验证，别只测主阅读器 | [详情](cases/CB-23-side-pane-continuous-scroll-stage.md) |
 | CB-24 | 通用会话停在问题 HTML 文档/附件 PDF/附件库时，点原生 DSH 左侧会话再回 PDF 阅读被重置回聊天首页 | `GeneralChat` 的文档/PDF 页签/附件面板是组件局部 state；主槽位切到原生 conversation 时整棵卸载，回来 `useState` 归零 | 页面级按 sessionId 内存记住「最后停留界面」（文档+题锚点+PDF 页签+附件面板）；无目标重开恢复、搜索定向覆盖；用卸载/重挂夹具验证 | [详情](cases/CB-24-general-chat-view-lost-on-sidebar-switch.md) |
+| CB-25 | 章节习题/笔记里「习题一」没加载：OCR 对真实有内容的页返回空文本 `finish:'stop'`，覆盖率 91% 仍当质量合格 | 质量门 `coverage≥0.8 && needsReview空`；`finish !== 'stop'` 的待复核列表不含空文本页，0 页内容被静默丢掉 | 空文本且未 flagged 的页用低分辨率页墨迹检查（页身暗像素 ≥1%）；有墨迹→并入 needsReview；写入/读取/补丁都审、缓存回写；纯白/页眉页不误报 | [详情](cases/CB-25-ocr-empty-page-ink-audit.md) |
 
 ## 每次改动的固定动作
 

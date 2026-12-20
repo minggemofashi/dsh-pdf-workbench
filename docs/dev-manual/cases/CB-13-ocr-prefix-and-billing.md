@@ -14,13 +14,14 @@
 1. **OCR 持久化在可清缓存**：识别结果只在按 size+mtime 失效、备份也不包的缓存 sidecar（T-20261218-13/14 相关）；v2.1.1 成功识别后把结果封装为源 PDF 内嵌 `pdfdesk-ocr.json`，含原字节前缀长度/哈希锚；`loadOcrDurable` 先读 durable 再校验；缓存→验证内嵌→旧缓存免费迁入；只有成功替换 PDF 后才按新 stat 写 sidecar；写 PDF 失败保留结果并报 `embed-failed`，下次命中缓存不再计费。`test/ocr-vault.test.mjs`（格式/锚拒绝/删缓存读回/篡改拒绝/首跑一次/写失败不二次扣费）、`ocr-vault-index`。
 2. **部分命中仍整章上传**（T-20261218-20 / `231adfb`）：旧 `matchedOcrSidecar` 只有全/不在、部分命中返 null，且合并带临时 `layer`；修：匹配返回局部结果+`needsReview` 缺失页，`missingOcrPages` 只补缺失分批，`mergeOcrPages` 重算覆盖率/复核页并清 `embedded/layer`，不完整缓存不得报 done；失败重启只补缺页。`ocr-route`、`ocr`。
 3. **状态吞错/卡死**（T-20261214-125 等）：`status` 不能只看 sidecar 存在就当完成；失败/取消/缺页是不同态；重识别后仍截断的页自动改发该页图片，始终过不了由用户显式 `accept` 才可生成。质量门 `coverage≥0.8` 且 `needsReview` 空（以当前常量为准）；手册/测试里标出这是质量阈值不是事实正确保证。
+   - **H27 补漏**：识别器对真实有内容的页返回空文本 + `finish:'stop'` 时，旧 needsReview 不进（coverage 91% 仍过门），静默丢整节（c02 习题一）。`auditOcrEmptyPages` 用 `pdf_ocr_embed.py ink`（页身暗像素 ≥1%）把这类页并入 needsReview；`createOcrService.start` / `loadOcrDurable` / `readOcrCandidate` 都审，缓存写回 enriched flags；不改 coverage/text/cost/schema，不重新 OCR 收费；工具失败无 bridge 退回旧行为。真实 c02 已标 [2,4,5]，笔记页可显示「重新识别这 3 页」。见 [CB-25](CB-25-ocr-empty-page-ink-audit.md)。
 4. **页身份/共享**：整本/分章按 `拆分清单.json` 双向同步；外部拆分/丢清单用页面内容指纹（72dpi 灰度渲染哈希）认同一页；局部命中只识别缺页；跨书库不自动匹配；JPEG 重压/水印/重排会漏配。不改/重写用户源 PDF 之外的文件，不静默覆盖已有内嵌包。
 5. **前缀追加**：OCR 追加到 PDF 后旧前缀不等于新字节；需校验字节锚/大小后再续用，否则重建并明示。`prefix-append-renewal.test.mjs`（251 checks）覆盖过期/锚不符不续用。不要拿旧前缀配新 PDF 造成模型答错。
 6. **费用/范围**：OCR 按章、默认不自动，首次需用户确认并说明页数/费用；上限 260 页/整章、整本 100 页、单批 10 页、请求超时 200 秒（以当前常量/界面为准）；原生文字层可用时跳过；只有用户发起才调用模型/扣费；结果通过 `pdf_text`/`pdf_find`/选字回退/笔记生成共用同一份文本，客户端不自己猜扫描/质量。
 
 ## 防回归 / 测试
 
-`ocr.test.mjs`、`ocr-route.test.mjs`、`ocr-vault.test.mjs`、`ocr-vault-index.test.mjs`、`ocr-prefix.test.mjs`、`ocr-translation-source.test.mjs`、`prefix-append-renewal.test.mjs`、`note-task`/笔记准备相关。测试用 fake transport/临时库；真实付费 OCR、真实加密/签名 PDF、真实替换内嵌后的读回仍需手测并标费用。**未覆盖**：非追加重存/外部编辑会失锚安全拒绝、PDF 不断追加无 GC、加密/只读拒绝、旧缓存迁移失败处理；`routes/ocr.js` 文件头旧注释“不写 PDF”已过时。
+`ocr.test.mjs`（72，含 H27 空文本页墨迹审计）、`ocr-route.test.mjs`、`ocr-vault.test.mjs`、`ocr-vault-index.test.mjs`、`ocr-prefix.test.mjs`、`ocr-translation-source.test.mjs`、`prefix-append-renewal.test.mjs`、`note-task`/笔记准备相关。测试用 fake transport/临时库；真实付费 OCR、真实加密/签名 PDF、真实替换内嵌后的读回仍需手测并标费用。**未覆盖**：非追加重存/外部编辑会失锚安全拒绝、PDF 不断追加无 GC、加密/只读拒绝、旧缓存迁移失败处理；`routes/ocr.js` 文件头旧注释“不写 PDF”已过时；H27 的 ink 阈值是启发式，整页图可能被要求复核。
 
 ## 规则
 
