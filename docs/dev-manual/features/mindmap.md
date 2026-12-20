@@ -1,0 +1,38 @@
+# 功能卡 · 思维导图（新版 HTML 与旧浮层）
+
+- **状态**：2026-12-20 H16 后；代码/夹具已验，待用户重启 DSH 真机手测。
+- **先看入口**：[功能实现路径](../feature-paths.md) · 事故卡 [CB-05](../cases/CB-05-embedded-controls-and-host-chrome.md)
+
+## 用户入口与当前效果
+
+- 笔记页「本章思维导图」/旧“数学插图”浮层「打开本章导图」→ 打开工作区 addon tab `math-figure:mindmap`。**只打开，不触发生成**；没有 bundle 时页面显示入口卡，点「生成本章导图」才调模型（后台任务，离开/切标签不打断）。
+- 新页面是确定性 HTML/SVG + JS，默认 C「聚焦图谱」，可切 A「轨道图」；主题跟随 DSH 明/暗；样式默认 `focus`，设置→阅读→思维导图样式可改并持久化 `pdfdesk:mindmap-style`，顶栏按钮同步。
+- 顶栏：样式选择、搜索（Ctrl+F/Esc 清）、例题/习题图层（默认关，抽屉在左）、**专注**、**放大阅读**、问 AI 此节点、编辑、导出整章；导出为离线自包含只读 HTML 新窗口/下载（`data-mm-export` + `/math-figure/map-export`）。
+- **专注**（H16）：点 `.mm-topbar [data-mm-action="fullscreen"]` → `toggleFocus()` 给 `.mm-app` 加 `is-focus`、`data-mm-focus="1"` → CSS 隐藏 `.mm-topbar`，在 `.mm-app` 右上显示 `.mm-focus-exit`「退出专注」；stage 变高（studio 由 ResizeObserver fitBoard，legacy `fitView`/minimap 更新）；Esc 或点退出按钮 → `toggleFocus(false)` 恢复。**不走 requestFullscreen**。
+- **放大阅读**（H16）：`[data-mm-popout]` 仍指向 `/math-figure/map?...` 且有无 JS 回退；但 JS 正常时 `onCoreClick` 拦截 `preventDefault()`，调 `toggleReadingFullscreen()` → `document.documentElement.requestFullscreen()`（或 webkit 前缀）。`fullscreenchange` → `syncReadingFullscreen()`：切换 `.mm-app.is-reading-fullscreen`、`data-mm-reading-fullscreen="1|0"`、`data-mm-popout .mm-btn-label` 文字“放大阅读 ↔ 退出放大”、aria/title；再点或 Esc 退出。请求被拒/不支持 → `notify` toast，不静默。
+- 嵌入要求：`AddonTabStage` iframe 必须 `allowFullScreen:true` 且 `allow="focus-without-user-activation *; fullscreen *"`；sandbox 现有 allow-same-origin 等保留。没有允许时 iframe 内 requestFullscreen 直接 reject（“not granted”/Policy 拒绝）。
+- 舞台右侧不出现 PDF rail：见 [阅读器与工作台](reading-workspace.md) 的 data-*-stage 规则。
+
+## 代码地图
+
+| 层 | 文件/函数 |
+| --- | --- |
+| 外部入口/旧浮层 | `packages/math-figure/ui.html`（旧 `#btnMindmap` 文案“打开本章导图”，点后只发 `notifyParentOpenMindmapTab`，不调旧 generate；旧小图标只发 open-mindmap-tab）、`packages/math-figure/src/illustration-service.js`（旧注册/旧逻辑图数据）、`packages/math-figure/client.js`（provider + `openMindmapTab`） |
+| 新版 provider | `packages/math-figure/client.js`：`MINDMAP_TAB_PROVIDER`（`name:'math-figure:mindmap'`、`messageType:'pdfdesk-ext:mindmap'`、`styleAware:true`、`urlOf` → `/math-figure/map?book&code&theme&[style=rail]`） |
+| 宿主 tab | `src/client/features/workspace/addon-registry.js`（provider 注册表）；`split.js` `AddonTabStage`（iframe src/消息/主题/样式同步/fullscreen 权限）；`reader.js`（按布局把 stage 传给 `ReaderView`）；`useThemeDark`/`useMindmapStyle` |
+| 服务/路由 | `packages/math-figure/src/mindmap/service.js`：`/math-figure/map`（app 全页，缺 bundle 时入口卡）、`/map-view`、`/map-state`、`/map-export`、`/map-generate`（后台 job new/revise/retry/rebuild，锁/并发≤3/activeAsks 计入）、`/map-save`（标题/摘要/JSON 编辑）、`/map-undo`、`/map-delete`、`/map-layer`（例题+习题层生成/重试）、`/map-ask`（只读节点问答）；`index.js` 注册/卸载 dispose |
+| 数据/存储 | `schema.js`（`dsh.mindmap/1` doc/bundle 校验/搜索索引）、`project.js`（从 source 投影素材）、`store.js`/service 使用 `<库>/.pdfdesk/mindmaps/<book>/<code>/bundle.json`；旧章级/新版本状态字段见 `docs/changes/next.md` H13 |
+| 渲染 | `html.js` `renderMindmapPage(view,{mode:'app'|'export'})`（完整页面、顶栏/侧栏/面板/浮层退出钮/print CSS）、`html-style.js` 基础 CSS + `mindmap-studio.css`/`mindmap-studio-chrome.css`（C/A 两读法 + 暖纸/午夜 token）、`html-studio-client.js`（C 聚焦/A 轨道 DOM/SVG 和 ResizeObserver fitBoard）、`html-client.js`（核心交互与 app-only 代码，导出时 strip） |
+| 核心交互 | `html-client.js`：拖拽平移/滚轮缩放 10–800%/fit/100%/键盘快捷键/F 适合/0 100%/方向键平移；`onDocClick` 搜索/图层/侧栏；`onCoreClick` 顶栏 `data-mm-action`、侧栏/layer/搜索命中、**popout 拦截**；`toggleFocus`、`onKeyDown Esc`、`syncReadingFullscreen`、`fullscreenchange` 监听；`showPanel/closePanel`；`renderCurrentCanvas`（有 studio 时调用 studio.render，否则 legacy fragments/空态/入口卡）；样式 `setMindmapStyle` 更新 data-mm-style + studio；app-only polling/edit/ask/generate/export link。`initCore` 在 `window.__MM_STUDIO__` 可用且风格 focus/rail 时可渲染时启用；否则回退旧画布/空态但仍套新主题 token。 |
+| 重要测试 | `test/mindmap-html.test.mjs` 181、`mindmap-core.test.mjs` 383、`mindmap-service.test.mjs`、`mindmap-f-actions.test.mjs` 60、`mindmap-reading-style.test.mjs` 27、`workspace-addon-tab.test.mjs` 108、`workspace-split.test.mjs` 361、`feature-parity-guards.test.mjs` 8、`theme-scope.test.mjs` 17；Chrome 夹具 `.dsh-scratch/mindmap-parity/prove-controls.mjs`（17 checks）与 `prove-iframe-fullscreen.mjs`；H13 旧集成 `.dsh-scratch/mm-integration-check.mjs`（只验独立页面和内容，不覆盖专注/放大/宿主 rail） |
+
+## 改导图时的注意点
+
+1. **先分清新旧**：旧“数学插图”浮层（`ui.html`、illustration-service、旧 `/math-figure/generate`）与新版 `/math-figure/map*` + `bundle.json` 是两套存储/入口；旧浮层主按钮只打开新 tab，不要复活旧生成。旧草稿/旧图库数据不要删。
+2. **顶栏点击用委托**：`html-client.js` 在 `onCoreClick` 里处理 `button[data-mm-action]`；新按钮要么加 case 要么独立 handler；`data-mm-popout` 现在是 `<a>` 但被拦截为全屏，测试应断言 `document.fullscreenElement` 而不是新 tab。
+3. **不要靠宿主弹窗**：DSH 桌面主窗 `setWindowOpenHandler` 把 http(s) 交给系统浏览器并 `deny` 新窗。同源页面在 iframe 里应走 Fullscreen API 或宿主消息（如需要面板级放大，需另外设计）；`target=_blank` 只能无 JS 兜底。
+4. **专注与放大不是同一件事**：专注隐藏顶栏（去界面、仍当前布局/iframe 100%）；放大是真 Fullscreen（整个显示器）。别再把 `is-focus` 只做 `position:fixed`——iframe 里没有视觉效果；别把 requestFullscreen 挂在没有 allowfullscreen 的 iframe 上。
+5. **两套读法 + legacy 回退**：改 CSS 选择器用 `html[data-mm-style][data-theme]` 前缀，检查 studio CSS 与 `mindmap-studio-chrome.css` 的层叠；新 DOM/样式同时看 C 聚焦、A 轨道、legacy 回退、export 模式。`mm-topbar` 隐藏规则只在 `.is-focus` 下；打印隐藏 `.mm-focus-exit`。
+6. **状态/消息**：主题/样式改变只 postMessage 不 reload iframe；外部 URL（导出/加载）带 `theme`+`style=rail`（如 C 默认省略 style 或 focus）；`window.__MM__.getState()` 供测试读取 `style/theme/selected/fs`。
+7. **验证路径**：`node .dsh-scratch/mm-fixture.mjs` 重生成 `.dsh-scratch/integration-*.html` → `prove-controls.mjs`；它用 Chrome `withPage` 并先 `Page.bringToFront`（无焦点的 headless requestFullscreen 返回 “TypeError: not granted”，不是产品 bug）。需要检查内嵌 iframe 时用本地同源 HTTP + allowfullscreen（`prove-iframe-fullscreen.mjs`）。真实 DSH 需重启后手点。
+8. **导出/只读**：`renderMindmapPage(...,'export')` 不含 app-only 生成/编辑/问 AI；导出 HTML 不依赖 `/math-figure/*` 网络，仍保留缩放/搜索/图层/全屏/专注（H16 后专注隐藏顶栏且也有退出钮；打印隐藏）。`data-mm-export` 下载改名安全（H13 修复码点截断）。

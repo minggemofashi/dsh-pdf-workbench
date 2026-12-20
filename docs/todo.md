@@ -2367,4 +2367,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261220-H17 · 开发注意手册与功能实现路径手册（并入本轮）
 
-- 状态：**已落盘**。新增 `docs/COMMON-BUGS.md`、`docs/FEATURE-PATHS.md`；`AGENTS.md` §1 与 `docs/roles/programmer.md` 列为开工先读；新增 `test/feature-parity-guards.test.mjs`（8 checks）。详见 `docs/changes/next.md` T-20261220-H17。
+- 状态：**已落盘并已由 H18 重构**。初版在 `docs/` 根目录，H18 已迁到 `docs/dev-manual/`（`common-bugs.md`、`feature-paths.md`、`README.md` + `cases/`9 张 + `features/`5 张 + `workflows/`1 张）；`AGENTS.md` §1 与 `docs/roles/programmer.md` 列为开工先读；新增 `test/feature-parity-guards.test.mjs`（8 checks）、`test/dev-manual.test.mjs`（9 checks）。详见 `docs/changes/next.md` T-20261220-H17/H18。
+
+## T-20261220-H18 · 开发手册树重构为 `docs/dev-manual/`（人读入口 + 超链细读卡，待用户确认）
+
+- 状态：**待用户确认**（文档/测试已落盘并本地提交，未升版、未 push）。需求来自用户 2026-12-20 消息：两份自己可读的手册、超链引用 AI 可读细读说明、全部 md 在一个文件夹、先评估科学性。
+- 评估与结构：科学前提是入口短、细节分层、测试与流程兜底；全部 18 个 md 在 `docs/dev-manual/`：`README.md`（目录/评估/维护规则）、`common-bugs.md`44 行（速查）、`feature-paths.md`68 行（功能地图/正确效果/复用路径）、`cases/`9 张事故卡、`features/`5 张功能卡、`workflows/feature-parity-checklist.md`。旧 `docs/COMMON-BUGS.md`、`docs/FEATURE-PATHS.md` 已删；`AGENTS.md`/`programmer.md` 指向新入口。
+- 验证：`node test/dev-manual.test.mjs` **9/9 PASS**（链接全可解析且不逃出手册树、9 事故卡/5 功能卡都被入口链接、行数上限、章节结构、AGENTS/role 引用、CB 编号连续）；全量 test **243/243 exit 0**（含新文档守门测试）。
+- 详见 `docs/changes/next.md` T-20261220-H18。

@@ -6,7 +6,7 @@
 
 > **当前口径（2026-12-20 凌晨 H12，纠正 H11）**：用户澄清上一轮的“本章 vs 本节”是误判：真正原因是点旧浮层按钮没有跳到新版画面；**章总览 Atlas 本来就应该读整章材料，这是开始前定好的**。因此 H11 的“按当前节过滤/分节存储/本节文案”整条链已撤回，恢复 `本章思维导图` / 整章 source / 每章一个 bundle / 旧的 section 参数不识别（不再传）；保留 H11 的正确修复：旧浮层可见按钮“打开本章导图”只打开新版 HTML 不再调用旧 generate；新版已生成入口卡去掉易误触重建图标，编辑面板重建先确认；新增可见“放大阅读”；导出 sandbox 允许下载/弹窗；ask 并发上限、卸载dispose、校验错误封顶50、导出文件名UTF-16安全、pullView单飞不误报断线。H10 连续滚动修复和 A 准备页继续有效的。H11 下方按节条目是已撤回历史，不代表当前行为。
 
-> **当前口径（2026-12-20 H15–H17，最新）**：章节习题拆解恢复完整闭环——canonical 按节页与旧产物页都能真正启动后台拆解与写回；运行中「查看生成过程」重开同一任务；已生成同逻辑/按逻辑面板提供「重新生成」；关闭面板/切标签/离页不打断，重进可接上。思维导图「专注」隐藏顶栏并出现退出钮（Esc 可退）；「放大阅读」改为应用内真实全屏（iframe 允许 fullscreen），不再依赖被桌面拦截的 `target=_blank`；HTML/思维导图/白纸等非 PDF 舞台隐藏 PDF 右侧工具条。新开发前先读 `docs/COMMON-BUGS.md` 与 `docs/FEATURE-PATHS.md`（已写入 AGENTS 与 programmer 角色卡）。详见 T-20261220-H15/H16/H17。
+> **当前口径（2026-12-20 H15–H18，最新）**：章节习题拆解恢复完整闭环——canonical 按节页与旧产物页都能真正启动后台拆解与写回；运行中「查看生成过程」重开同一任务；已生成同逻辑/按逻辑面板提供「重新生成」；关闭面板/切标签/离页不打断，重进可接上。思维导图「专注」隐藏顶栏并出现退出钮（Esc 可退）；「放大阅读」改为应用内真实全屏（iframe 允许 fullscreen），不再依赖被桌面拦截的 `target=_blank`；HTML/思维导图/白纸等非 PDF 舞台隐藏 PDF 右侧工具条。**开发手册树已重构到 `docs/dev-manual/`**：人读入口 `common-bugs.md`、`feature-paths.md`，导航/维护规则 `README.md`，超链细读卡在 `cases/`、`features/`、`workflows/`；AGENTS 与 programmer 角色卡列为开工先读。详见 T-20261220-H15/H16/H17/H18。
 >
 > **当前口径（2026-12-20 H14）**：章节习题的按节星图/单题页已接通深色：生成按节 HTML 时把请求的 `theme` 写为 `<html data-theme>`，渲染器版本 6→7 自动重建缺主题标记的旧缓存。详见下方 T-20261220-H14。
 >
@@ -396,7 +396,23 @@
 ## T-20261220-H17 · 开发注意手册（常见 bug / 功能实现路径）与开工前必读
 
 - 用户要求：读以前修的 bug，整理两份长期手册——记录 bug 与解决手段；记录当前功能、应实现的效果、可复用的实现路径，以后开发优先看这两份。
-- 新增：`docs/COMMON-BUGS.md`（十条硬规则、13 类历史事故现场/根因/防回归检查、固定开发顺序、最低验证命令与已知边界）；`docs/FEATURE-PATHS.md`（全局结构、阅读器/iframe/标签、习题两条数据来源与动作矩阵、拆解任务完整链、新版思维导图入口/交互/全屏、常改入口速查、功能对齐模板）。`AGENTS.md` §1 与 `docs/roles/programmer.md` 增加“开工先读两手册”。新增 `test/feature-parity-guards.test.mjs`（8 checks）盯住非 PDF 舞台 rail、专注/放大阅读、canonical scaffold/regenerate 接线。
+- 初版（已由 H18 重构）：两份手册最初直接落在 `docs/COMMON-BUGS.md`、`docs/FEATURE-PATHS.md`，内容太长、未分出用户入口/AI 细读卡、不在专用文件夹；H18 已迁到 `docs/dev-manual/` 并删除根目录副本。`AGENTS.md` §1 与 `docs/roles/programmer.md` 增加“开工先读两手册”。新增 `test/feature-parity-guards.test.mjs`（8 checks）盯住非 PDF 舞台 rail、专注/放大阅读、canonical scaffold/regenerate 接线。
 - 验证：`node test/feature-parity-guards.test.mjs` → exit 0（8 checks）；文档/代码引用文件均存在；全量 242/242 exit 0。
 - 风险：手册需随每次新事故更新；本轮已把 H15/H16 的根因类型写进第 2 节，后续 programmer 若只读旧交接不读两手册仍可能重犯，因此 AGENTS 与角色卡已列为必读。
 - CHANGELOG 草稿：无用户界面变化；内部新增长期开发注意手册与功能路径手册，要求以后改界面前先做旧功能对齐，避免重搭、漏接线和旧 bug 回归。
+
+## T-20261220-H18 · 开发手册树重构：`docs/dev-manual/` 人读入口 + 超链细读卡
+
+- 用户要求：两份入口必须**用户自己可读**；细节通过超链引用，细读卡可以只给 AI；全部 Markdown 收在一个文件夹内，背后是一棵逐渐生长的手册树；先评估是否科学、是否有助于开发，不要只留自己也不看的开发记录。
+- 评估结论：方向科学。采用“渐进披露 + 按症状检索 + 与测试绑定 + 强制维护”的结构：两份短入口只留人话和索引，长代码/证据/测试放细读卡；文档不能代替测试/重启手测，所以仍配 `AGENTS.md`/programmer 角色卡开工必读与 `test/dev-manual.test.mjs` 结构守门。
+- 结构（全部在 `docs/dev-manual/`，共 18 个 md）：
+  - `README.md`：读法、目录树、为什么这样组织/局限、三条硬维护规则。
+  - `common-bugs.md`（44 行）：8 条开工红线 + 9 类常见 bug 速查（症状/根因/防回归/详情超链）+ 固定动作。
+  - `feature-paths.md`（68 行）：5 分钟用法 + 当前功能地图（书库/阅读、笔记/聊天、章节习题、拆解、思维导图、旧浮层、打印/导出）+ 两条习题数据来源 + 正确效果清单 + 完成标准。
+  - `cases/CB-01…CB-09-*.md`：9 张 AI 细读事故卡，每张有现场、根因、修复/规则、防回归、未覆盖/证据，并从 `common-bugs.md` 链接。
+  - `features/reading-workspace.md`、`features/exercises.md`、`features/scaffold-task.md`、`features/mindmap.md`、`features/notes-chat.md`：5 张 AI 细读功能卡（代码入口/数据流/当前效果/动作矩阵/测试/坑），从 `feature-paths.md` 链接。
+  - `workflows/feature-parity-checklist.md`：改旧功能前必填的对齐表模板与快速判断。
+  - 原 `docs/COMMON-BUGS.md`、`docs/FEATURE-PATHS.md` 已删除；`AGENTS.md` §1 与 `docs/roles/programmer.md` 改为指向 `docs/dev-manual/common-bugs.md`、`feature-paths.md`、`README.md`，workflow 第 8 步要求“修 bug 长事故卡、改功能更功能卡”。`docs/changes/next.md`/`docs/todo.md` 等开发记录降为证据库，不再当主手册。
+- 验证：`node test/dev-manual.test.mjs` → exit 0（9 checks：目录/旧根文件已移走、18 个 md 内全部相对链接存在且在手册树内、9 张事故卡均从 common-bugs 链接、5 张功能卡均从 feature-paths 链接、两入口/README 行数上限、事故卡有现场/根因/防回归章节、AGENTS/role 指向、CB 编号连续唯一）；全量 `test/*.test.mjs` 243/243 exit 0（新增 1 个文档守门测试）；语法/构建/守门沿用 H15/H16 结果（本轮仅动 md 与测试，不改源码/client.js）。
+- 风险/未覆盖：`test/dev-manual.test.mjs` 能保证链接/结构/长度，不保证未来 programmer 真的先读；因此仍有 AGENTS/角色卡硬规则。手册内容会随新事故增长；下次修 bug 必须增改 `cases/` 和入口行，否则手册会陈旧。细读卡中提到的 `.dsh-scratch/*` 是临时验证脚本，不属于随仓库提交的手册内容；其结论已写入卡片与测试名。
+- CHANGELOG 草稿：无用户界面/功能变化；内部开发手册重构为 `docs/dev-manual/` 手册树（两份人读入口 + 超链细读卡），新开发前先读，修 bug 后必须补事故卡与防回归测试。
