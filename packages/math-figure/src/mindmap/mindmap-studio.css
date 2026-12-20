@@ -548,10 +548,36 @@ html[data-mm-style="focus"][data-theme="light"] .mm-studio-focus .focus-hub.is-s
 .mm-studio-rail .lane.is-search-hit{box-shadow:inset 0 0 0 2px var(--zc);border-radius:10px}
 .mm-studio-rail .lane.is-selected{box-shadow:inset 0 0 0 2px var(--zc);border-radius:10px}
 
+/* focus C: collapsible concept directory; the freed width stays inside the same board */
+.mm-studio-board .dir-toggle{
+  appearance:none;flex:none;display:inline-flex;align-items:center;justify-content:center;
+  width:40px;height:40px;padding:0;border:1px solid var(--line);border-radius:8px;
+  background:var(--surface);color:var(--muted);font:inherit;font-size:24px;line-height:1;cursor:pointer;
+}
+.mm-studio-board .dir-toggle:hover{background:var(--surface-2);color:var(--text)}
+.mm-studio-board .dir-toggle:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.mm-studio-board .directory .pane-head{align-items:center}
+.dir-rail-title{display:none}
+.mm-studio-board.is-dir-collapsed .workspace{grid-template-columns:64px 1968px 528px}
+.mm-studio-board.is-dir-collapsed .directory{padding:28px 0 24px;display:flex;flex-direction:column;align-items:center}
+.mm-studio-board.is-dir-collapsed .directory .pane-title,
+.mm-studio-board.is-dir-collapsed .directory .pane-hint,
+.mm-studio-board.is-dir-collapsed .directory .dir-tree,
+.mm-studio-board.is-dir-collapsed .directory .dir-foot{display:none}
+.mm-studio-board.is-dir-collapsed .pane-head{width:100%;justify-content:center;align-items:center;margin-bottom:0}
+.mm-studio-board.is-dir-collapsed .dir-toggle{width:48px;height:48px;font-size:28px}
+.mm-studio-board.is-dir-collapsed .dir-rail-title{margin-top:20px;display:block;writing-mode:vertical-rl;white-space:nowrap;color:var(--muted);font-size:15px;line-height:1.3;letter-spacing:.32em}
+.mm-studio-board.is-dir-collapsed .focus-col.incoming{left:calc(50% - 664px)}
+.mm-studio-board.is-dir-collapsed .focus-hub{left:calc(50% - 284px)}
+.mm-studio-board.is-dir-collapsed .focus-col.outgoing{left:calc(50% + 216px)}
+html[data-theme="light"] .mm-studio-board .dir-toggle{background:#FFFDF8;border-color:rgba(21,38,45,.16);color:#5F7175}
+html[data-theme="light"] .mm-studio-board .dir-toggle:hover{background:#FFFCF4;color:#15262D}
+html[data-theme="light"] .mm-studio-board .dir-toggle:focus-visible{outline-color:#9A5A05}
+html[data-theme="light"] .mm-studio-board .dir-rail-title{color:#6C7F81}
+
 @media (max-width:980px){
   html[data-mm-style] .mm-topbar{padding:9px 12px;gap:8px 10px}
   html[data-mm-style] .mm-title{font-size:16.5px}
   html[data-mm-style] .mm-side{right:8px;top:8px;bottom:8px;width:min(408px,calc(100% - 16px))}
   html[data-mm-style] .mm-layer-rail{left:10px;top:10px;bottom:10px;width:min(358px,calc(100% - 20px))}
 }
-

@@ -26,7 +26,7 @@
 | **HTML 产物与打印**：普通 md→自包含 html（meta/版本/安全）、笔记保存页、题框/公式/callout、浏览器打印/Chromium 导出 | `src/host/html-render.js`、`note-html`、`routes/artifacts.js`（`HTML_RENDERER_VERSION=27`）、`features/workspace/html-view.js`、`routes` print | [HTML 产物](features/html-artifacts.md) |
 | **章节习题**：总览→按节星图/单题页，旧 legacy 产物与章级 canonical 两轨；解答、问 AI、同逻辑/按逻辑/自动、打印/导出 | `chapter-exercise-home.js`、`exercise-quiz.js`、`exercise-bank.js` + `exercise-bank-assets.js`、`routes/{notes,artifacts}.js`、`features/exercise/**`；canonical 索引/缓存与 legacy sidecar | [章节习题](features/exercises.md) / [拆解任务](features/scaffold-task.md) |
 | **数学配图（可选）**：figure_render、旧插图工作台（逻辑图/交换图/图库/插卡）、旧导图数据、`usedIn` 删除恢复 | `packages/math-figure/**`、`features/notes` figure 块投影、notebook/figures 路由、旧 `.pdfdesk/illustrations/` | [数学配图](features/math-figures.md) |
-| **思维导图（可选，新版）**：整章 bundle、Atlas/链/内图、搜索、图层、问 AI、编辑撤销、导出、C 聚焦/A 轨道、专注/全屏 | `packages/math-figure/src/mindmap/{service,html,html-client,html-studio-client}.js` + CSS；`AddonTabStage`/provider 注册；`.pdfdesk/mindmaps/.../bundle.json` | [思维导图](features/mindmap.md) |
+| **思维导图（可选，新版）**：整章 bundle、Atlas/链/内图、搜索、图层、问 AI、编辑撤销、导出、C 聚焦/A 轨道、专注/全屏；**聚焦图谱左目录可收起；滚轮上下/Shift 左右/Ctrl 指针锚局部缩放，+/-/0/F 生效** | `packages/math-figure/src/mindmap/{service,html,html-client,html-studio-client}.js` + CSS；`AddonTabStage`/provider 注册；`.pdfdesk/mindmaps/.../bundle.json` | [思维导图](features/mindmap.md) |
 | **工作区外壳/主题**：单栏/分栏、页签、HTML/笔记/导图 iframe 舞台、主题 data-*、PDF rail 隐藏、隐藏式顶栏 | `features/workspace/{split,layout,tabs,addon-registry,address-bridge,html-view}.js`、`app/panes/reader.js`、`app/theme.js`、`shared/theme.js` | [阅读器与工作台](features/reading-workspace.md) |
 | **设置 / 环境 / 外接**：9 页签、18 快捷键、阅读工具包/Typst/TeX、模型选择、study-clock 番茄钟/热力图/感悟 | `features/settings/{tabs,prefs,dialog,...}.js`、`features/env/**`、`routes/environment.js`、`packages/study-clock/**` | [设置、外壳与环境](features/settings-environment.md) |
 | **架构 / 构建 / 测试 / 发布**：Host/浏览器双半、路由/登记表/存储图、client.js 构建、243 测试、发布边界 | `index.js`、`src/host/routes.js`、`src/client/entry.js` → `build:client`、`scripts/arch-snapshot.mjs`、`AGENTS.md`/`docs/ci.md` | [架构与构建](features/architecture-build.md) |
@@ -53,7 +53,7 @@
 - **过程可见、退出不打断**：生成过程窗/状态能重开；关闭只隐藏；任务在 Host 后台；重进能接上；已完成与重新生成分清。
 - **写回真实**：canonical/legacy 各自写入正确位置并重新读取；备份/迁移不遗漏真实数据，旧数据只读兼容不被覆写。
 - **布局/主题**：自包含 iframe 根 `data-theme`；共享主题不写死；明暗/窄宽正常；**PDF 工具条只属于 PDF 舞台**，不能盖在 HTML/导图/白纸上。
-- **控件有可见效果**：放大阅读是应用内真实全屏、专注隐藏顶栏并有退出钮（Esc）；按钮命中、焦点、键盘、输入法/触摸/滚轮真实可用。
+- **控件有可见效果**：放大阅读是应用内真实全屏、专注隐藏顶栏并有退出钮（Esc）；导图聚焦图谱目录可收起/展开且按钮可命中；滚轮上下、Shift+滚轮左右、Ctrl+滚轮以指针为锚缩放，`+/-/0/F` 与方向键在新 studio 画布生效。
 - **付费链路不重复扣费**：OCR/翻译/模型只由用户发起；缓存命中先于调用；结果 durable、失败可续而不自动再付费；清理/备份保留付费内容。
 - **异步/身份安全**：loading/暂无不等同删除；无库可启动；书 id/章 code/页指纹/题地址/文档 key 各按契约；未知/错配诚实提示。
 - **打印/导出不因外观失效**：按钮集合不变；打印白底黑字/展开/隐藏正确；屏幕 HTML 与打印版 PDF/系统打印三条通道分清。
@@ -61,5 +61,5 @@
 ## 找实现的位置 / 完成标准
 
 - 各功能卡在 `features/`：先看“关键文件/函数”和“历史坑”，再 grep 源码；跨模块架构/存储表在 [架构与构建](features/architecture-build.md)。
-- 事故/回归模式：本目录同级 [常见 bug](common-bugs.md) → `cases/CB-01…CB-20`；旧版本归档是 `docs/changes/v*.md`，未发布当前批次是 `docs/changes/next.md`。
+- 事故/回归模式：本目录同级 [常见 bug](common-bugs.md) → `cases/CB-01…CB-21`；旧版本归档是 `docs/changes/v*.md`，未发布当前批次是 `docs/changes/next.md`。
 - 完成前：功能对齐表填过；相关测试+构建/守门通过；真浏览器点击/iframe 验证或明确未覆盖；事故/功能卡与 `docs/changes/next.md`、`docs/todo.md` 更新；需重启 DSH 的项明确告诉用户。

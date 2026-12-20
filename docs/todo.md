@@ -2387,3 +2387,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 - 状态：**已落盘**；全项目 40 个 md 在 `docs/dev-manual/`（2 人读入口 + README + history/evolution + workflows + 20 事故卡 + 15 功能卡），覆盖 v0.14→v2.1.1 与未发布 H 批次；原 `notes-chat.md` 删除、`common-bugs/feature-paths/README` 全量重写。
 - 验证：`node test/dev-manual.test.mjs` 9/9 PASS（40 md 相对链接/事故卡与功能卡全部可达/行数上限/章节/编号）；全量 **243/243 exit 0**。详见 `docs/changes/next.md` T-20261220-H20。
+
+## T-20261220-H21 · 思维导图聚焦目录可收起 + 画布滚轮平移/指针锚缩放（待用户重启 DSH 手测）
+
+- 状态：**源码/静态守门/真实 Chrome 夹具已验，待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 修法：studio 接管视图状态（scale/fitMode/scroll，同图重渲染保视角；`fitBoard(true)` 重置）；滚轮上下、Shift 左右、Ctrl/Meta 指针锚局部缩放（0.1–8 clamp，deltaMode 换算）；`+/-/0/F/方向键` 生效；核心 `studioViewOn()` 委派并在 legacy fallback 统一映射。聚焦目录新增真实 toggle 按钮/aria，折叠为 64px 竖条、中央 1968px + 三列重居中并重画边线；明暗 token 适配。
+- 验证：`test/mindmap-pan-zoom.test.mjs` 18/18；9 个 mindmap 测试 exit0；全量 **244/244 exit 0**；真实 Chrome `prove-panzoom.mjs` 32/32（真实 mouseWheel+修饰键、键盘、真实按钮、1280/1600/1920×明暗、缩放后点选邻接概念）；legacy rail fallback `prove-panzoom-fallback.mjs` 5/5。详见 `docs/changes/next.md` T-20261220-H21。
+- 风险：未重启 DSH 真机手测；折叠状态只在当前页面会话内保留，刷新默认展开；没有新增可见 zoombar。

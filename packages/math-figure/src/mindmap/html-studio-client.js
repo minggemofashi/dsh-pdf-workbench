@@ -102,6 +102,11 @@
   var paper = null
   var resizeObserver = null
   var currentScale = 1
+  var fitScale = 1
+  var fitMode = true
+  var directoryCollapsed = false
+  var MIN_ZOOM = 0.1
+  var MAX_ZOOM = 8
   var focusByMap = Object.create(null)
   var lastRailMapId = ''
 
@@ -287,7 +292,8 @@
       + '<div class="legend"><h3>关系色带图例</h3><div class="legend-grid">' + legendHtml(kindM) + '</div></div>'
       + overviewHtml(d, info, n, palette)
     var directory = focusDirectoryHtml(d, info, focusId, parts, palette)
-    return '<aside class="directory" aria-label="全章概念目录"><div class="pane-head"><div class="pane-title">概念目录<small>' + info.zones.length + ' 个分区 · 全部 ' + d.nodes.length + ' 个概念</small></div><div class="pane-hint">点一下，切换焦点</div></div>'
+    return '<aside class="directory" id="mm-concept-directory" aria-label="全章概念目录"><div class="pane-head"><div class="pane-title">概念目录<small>' + info.zones.length + ' 个分区 · 全部 ' + d.nodes.length + ' 个概念</small></div><div class="pane-hint">点一下，切换焦点</div><button type="button" class="dir-toggle" data-mm-dir-toggle aria-controls="mm-concept-directory" aria-expanded="' + (directoryCollapsed ? 'false' : 'true') + '" aria-label="' + (directoryCollapsed ? '展开概念目录' : '收起概念目录') + '" title="' + (directoryCollapsed ? '展开概念目录' : '收起概念目录') + '"><span class="dir-toggle-glyph" aria-hidden="true">' + (directoryCollapsed ? '›' : '‹') + '</span></button></div>'
+      + '<div class="dir-rail-title" aria-hidden="true">概念目录</div>'
       + '<div class="dir-tree">' + directory + '</div>'
       + '<div class="dir-foot"><span class="k">↗</span><span>带此标记的概念可进入子图；每行编号与中央、右栏一致。</span></div></aside>'
       + center + '<aside class="inspector" aria-label="当前节点档案" style="' + cssVarsForZone(p) + '"><div class="inspector-scroll">' + inspector + '</div>'
@@ -344,9 +350,10 @@
     var inner = style === 'focus' ? '<div class="workspace">' + focusShellHtml(d, info, parts) + '</div>' : railShellHtml(d, info, parts, map)
     if (!inner) return false
     var oldShell = root.querySelector('.mm-studio-shell')
-    var keepScroll = oldShell && root.getAttribute('data-mm-studio-map') === mapId && root.getAttribute('data-mm-studio-style') === style
-    var savedTop = keepScroll ? oldShell.scrollTop : 0, savedLeft = keepScroll ? oldShell.scrollLeft : 0
-    var cls = 'mm-studio-board ' + (style === 'focus' ? 'app mm-studio-focus' : 'poster mm-studio-rail')
+    var sameView = !!(oldShell && root.getAttribute('data-mm-studio-map') === mapId && root.getAttribute('data-mm-studio-style') === style)
+    var savedTop = sameView ? oldShell.scrollTop : 0, savedLeft = sameView ? oldShell.scrollLeft : 0
+    var savedScale = currentScale, savedFitMode = fitMode
+    var cls = 'mm-studio-board ' + (style === 'focus' ? 'app mm-studio-focus' : 'poster mm-studio-rail') + (directoryCollapsed ? ' is-dir-collapsed' : '')
     root.innerHTML = '<div class="mm-studio-shell" data-mm-studio-shell><div class="mm-studio-paper" data-mm-studio-paper><div class="' + cls + '" data-mm-studio-board data-theme="' + th + '">' + inner + '</div></div></div>'
     shell = root.querySelector('.mm-studio-shell')
     paper = root.querySelector('.mm-studio-paper')
@@ -354,27 +361,150 @@
     if (parts.layerRail) root.appendChild(parts.layerRail)
     root.setAttribute('data-mm-studio-style', style)
     root.setAttribute('data-mm-studio-map', mapId)
-    if (keepScroll) { shell.scrollTop = savedTop; shell.scrollLeft = savedLeft }
-    currentScale = 1
+    fitMode = sameView ? savedFitMode : true
+    if (fitMode) fitBoard()
+    else applyViewScale(clampViewScale(savedScale))
+    if (sameView) { shell.scrollTop = savedTop; shell.scrollLeft = savedLeft }
+    else { shell.scrollTop = 0; shell.scrollLeft = 0 }
+    syncDirToggle()
     if (style === 'focus') drawFocusEdges()
     else drawRailRoutes()
-    fitBoard()
     return true
   }
 
-  function fitBoard() {
-    if (!shell || !board || !paper) return
+  function fittedScale() {
     var aw = root.clientWidth || 1, ah = root.clientHeight || 1
     var style = dataNow().style
     var h = style === 'rail' ? RAIL_H : FOCUS_H
     var fitW = aw / BOARD_W, fitH = ah / h
     var scale = Math.min(fitW, Math.max(MIN_SCALE, fitH))
     if (!isFinite(scale) || scale <= 0) scale = fitW
-    scale = Math.min(1, scale)
+    return Math.min(1, scale)
+  }
+  function clampViewScale(k) { return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k)) }
+  function syncZoomLabel() {
+    var pct = Math.round(currentScale * 100)
+    var label = qs('[data-mm-zoom-label]', appEl)
+    if (label) label.textContent = pct + '%'
+    appEl.setAttribute('data-mm-zoom', String(pct))
+  }
+  function applyViewScale(scale) {
+    if (!board || !paper) return
     currentScale = scale
     board.style.transform = 'scale(' + scale + ')'
+    var h = dataNow().style === 'rail' ? RAIL_H : FOCUS_H
     paper.style.width = Math.round(BOARD_W * scale) + 'px'
     paper.style.height = Math.round(h * scale) + 'px'
+    syncZoomLabel()
+  }
+  function fitBoard(reset) {
+    if (!shell || !board || !paper) return
+    fitScale = fittedScale()
+    if (reset === true) {
+      fitMode = true
+      applyViewScale(fitScale)
+      shell.scrollTop = 0
+      shell.scrollLeft = 0
+      return
+    }
+    if (!fitMode) return
+    applyViewScale(fitScale)
+  }
+  function zoomAt(nextK, clientX, clientY) {
+    if (!shell || !paper || !board) return
+    nextK = clampViewScale(nextK)
+    if (!isFinite(nextK)) return
+    var sr = shell.getBoundingClientRect()
+    var x = Number(clientX), y = Number(clientY)
+    if (!isFinite(x) || x < sr.left || x > sr.right) x = sr.left + shell.clientWidth / 2
+    if (!isFinite(y) || y < sr.top || y > sr.bottom) y = sr.top + shell.clientHeight / 2
+    var old = currentScale || 1
+    var pr = paper.getBoundingClientRect()
+    var wx = (x - pr.left) / old
+    var wy = (y - pr.top) / old
+    fitMode = false
+    applyViewScale(nextK)
+    var pr2 = paper.getBoundingClientRect()
+    var contentLeft = (pr2.left - sr.left) + shell.scrollLeft
+    var contentTop = (pr2.top - sr.top) + shell.scrollTop
+    var maxLeft = Math.max(0, shell.scrollWidth - shell.clientWidth)
+    var maxTop = Math.max(0, shell.scrollHeight - shell.clientHeight)
+    shell.scrollLeft = Math.max(0, Math.min(maxLeft, contentLeft + wx * nextK - (x - sr.left)))
+    shell.scrollTop = Math.max(0, Math.min(maxTop, contentTop + wy * nextK - (y - sr.top)))
+  }
+  function zoomBy(factor) {
+    if (!shell) return
+    var r = shell.getBoundingClientRect()
+    zoomAt(currentScale * factor, r.left + shell.clientWidth / 2, r.top + shell.clientHeight / 2)
+  }
+  function resetZoom100() {
+    if (!shell) return
+    var r = shell.getBoundingClientRect()
+    zoomAt(1, r.left + shell.clientWidth / 2, r.top + shell.clientHeight / 2)
+  }
+  function panBy(dx, dy) {
+    if (!shell) return
+    fitMode = false
+    shell.scrollLeft += dx
+    shell.scrollTop += dy
+  }
+  function wheelPx(value, mode) {
+    var n = Number(value) || 0
+    if (mode === 1) return n * 16
+    if (mode === 2) return n * 400
+    return n
+  }
+  function onWheel(e) {
+    if (!shell) return false
+    var t = e.target
+    if (t && typeof t.closest === 'function' && t.closest('.mm-side, .mm-layer-rail, .mm-minimap, .mm-zoombar, .mm-topbar')) return false
+    var dx = wheelPx(e.deltaX, e.deltaMode), dy = wheelPx(e.deltaY, e.deltaMode)
+    if (e.ctrlKey || e.metaKey) {
+      if (dy === 0) return false
+      var sr = shell.getBoundingClientRect()
+      var x = Number(e.clientX), y = Number(e.clientY)
+      if (!isFinite(x) || x < sr.left || x > sr.right) x = sr.left + shell.clientWidth / 2
+      if (!isFinite(y) || y < sr.top || y > sr.bottom) y = sr.top + shell.clientHeight / 2
+      zoomAt(currentScale * Math.exp(-dy * 0.0022), x, y)
+      return true
+    }
+    if (dx === 0 && dy === 0) return false
+    if (e.shiftKey) {
+      var horizontal = Math.abs(dx) > Math.abs(dy) ? dx : dy
+      panBy(horizontal, 0)
+      return true
+    }
+    panBy(dx, dy)
+    return true
+  }
+  function syncDirToggle() {
+    if (!board) return
+    var btn = board.querySelector('[data-mm-dir-toggle]')
+    if (!btn) return
+    var label = directoryCollapsed ? '展开概念目录' : '收起概念目录'
+    btn.setAttribute('aria-expanded', directoryCollapsed ? 'false' : 'true')
+    btn.setAttribute('aria-label', label)
+    btn.title = label
+    var glyph = btn.querySelector('.dir-toggle-glyph')
+    if (glyph) glyph.textContent = directoryCollapsed ? '›' : '‹'
+  }
+  function toggleDirectory() {
+    if (!board || dataNow().style !== 'focus') return false
+    directoryCollapsed = !directoryCollapsed
+    board.classList.toggle('is-dir-collapsed', directoryCollapsed)
+    syncDirToggle()
+    redrawGeometry()
+    return true
+  }
+  function getViewState() {
+    return {
+      zoom: currentScale,
+      fitMode: fitMode,
+      fitScale: fitScale,
+      scrollLeft: shell ? shell.scrollLeft : 0,
+      scrollTop: shell ? shell.scrollTop : 0,
+      directoryCollapsed: directoryCollapsed,
+    }
   }
   function boardLocal(el) {
     var br = board.getBoundingClientRect(), r = el.getBoundingClientRect(), s = br.width / BOARD_W || 1
@@ -527,6 +657,12 @@
   function onRootClick(e) {
     var t = e.target
     if (!t || typeof t.closest !== 'function') return
+    var dirBtn = t.closest('[data-mm-dir-toggle]')
+    if (dirBtn) {
+      e.preventDefault(); e.stopPropagation()
+      toggleDirectory()
+      return
+    }
     var openBtn = t.closest('[data-studio-open-map]')
     if (openBtn) {
       e.preventDefault(); e.stopPropagation()
@@ -605,7 +741,7 @@
     if (typeof ResizeObserver === 'function') { resizeObserver = new ResizeObserver(scheduleFit); resizeObserver.observe(root) }
     if (doc.fonts && doc.fonts.ready && typeof doc.fonts.ready.then === 'function') doc.fonts.ready.then(function () { if (board) { redrawGeometry(); fitBoard() } })
     window.addEventListener('resize', scheduleFit)
-    return { active: function () { return true }, canRender: canRender, render: render, onStyleChange: onStyleChange, targetElements: targetElements, prepareSelection: prepareSelection, afterSelection: afterSelection, fitBoard: fitBoard, refreshCurrent: refreshCurrent }
+    return { active: function () { return true }, canRender: canRender, render: render, onStyleChange: onStyleChange, targetElements: targetElements, prepareSelection: prepareSelection, afterSelection: afterSelection, fitBoard: fitBoard, refreshCurrent: refreshCurrent, onWheel: onWheel, zoomAt: zoomAt, zoomBy: zoomBy, resetZoom100: resetZoom100, panBy: panBy, toggleDirectory: toggleDirectory, getViewState: getViewState }
   }
   window.__MM_STUDIO__ = { create: create }
 })()

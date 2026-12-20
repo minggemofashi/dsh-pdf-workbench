@@ -20,15 +20,15 @@
 ```text
 docs/dev-manual/
 ├─ README.md                         ← 本页：读法、维护规则
-├─ common-bugs.md                    ← 人读入口：20 类常见 bug（短）
+├─ common-bugs.md                    ← 人读入口：21 类常见 bug（短）
 ├─ feature-paths.md                  ← 人读入口：全项目功能地图（短）
 ├─ workflows/
 │  └─ feature-parity-checklist.md    ← 改旧功能前的对齐表模板
 ├─ history/
 │  └─ evolution.md                   ← 版本主线 + 已退役/已撤回路径
-├─ cases/                            ← AI 细读：20 张历史事故卡
+├─ cases/                            ← AI 细读：21 张历史事故卡
 │  ├─ CB-01…CB-09                    重建/习题/深色/嵌入/测试/缓存/输入/需求
-│  └─ CB-10…CB-20                    PDF、标注白板、翻译、OCR、笔记、书身份/备份、外壳、聊天、导图、发布
+│  └─ CB-10…CB-21                    PDF、标注白板、翻译、OCR、笔记、书身份/备份、外壳、聊天、导图、发布、studio 画布交互
 └─ features/                         ← AI 细读：15 张功能卡（当前能力/路径/契约/测试）
    ├─ reading-workspace.md           阅读器外壳、舞台、iframe、主题
    ├─ pdf-reading.md                 PDF 模式/渲染/位置/索引/选字
@@ -53,7 +53,7 @@ docs/dev-manual/
 
 - **分层**：两份入口保持短、用用户能懂的话；详细代码指针、测试、风险放到链接后面的卡里，按需查看，避免上下文被长文淹没。
 - **按问题检索，不按时间堆积**：事故卡按“症状/根因/修复/防回归”组织，比按日期堆的开发记录更容易在下次返工前查到；功能卡按“应达到效果/复用路径/契约/未覆盖”组织。
-- **整个项目、历史为证**：功能地图覆盖全模块，20 张事故卡来自 v0.14→v2.1.1 的归档事故 + 本轮审计发现（包括 H16 的 iframe 权限接错位置），不是“从现在才开始记”。
+- **整个项目、历史为证**：功能地图覆盖全模块，21 张事故卡来自 v0.14→v2.1.1 的归档事故 + 本轮审计/手测发现（包括 H16 的 iframe 权限接错位置、H21 studio 跳过滚轮缩放），不是“从现在才开始记”。
 - **和测试绑定**：每条常见 bug 都尽量指向一个可执行的回归测试或真实浏览器验证；文字手册只是索引，真正兜底的是测试和真实点击。
 - **可生长**：新 bug 长出事故卡，新功能长出功能卡；入口只加一行链接，树可以变大而入口不烂。
 
@@ -74,7 +74,7 @@ docs/dev-manual/
 ## 当前基线与来源
 
 - 日期：2026-12-20。
-- 发布基线：package `2.1.1`；本仓库 `main` 上 H19/H20 为未发布的本地批次（以 `git log -1` 与 `docs/changes/next.md` 顶部为准）。
+- 发布基线：package `2.1.1`；本仓库 `main` 上 H19–H21 为未发布的本地批次（以 `git log -1` 与 `docs/changes/next.md` 顶部为准）。
 - 手册扩写依据：`CHANGELOG.md`、`docs/changes/v*.md`、`docs/changes/next.md`、`docs/decisions.md`、`docs/features.md`、README、当前源码与测试；由六个只读调研底稿汇总，不替代源码。
 - 主入口：[常见 bug](common-bugs.md) · [功能实现路径](feature-paths.md) · [项目演变](history/evolution.md) · [对齐清单](workflows/feature-parity-checklist.md)。
 - 文档守门：`test/dev-manual.test.mjs` 检查链接、结构、入口长度、全部事故/功能卡从入口可达、CB 编号唯一；改动手册后跑它。

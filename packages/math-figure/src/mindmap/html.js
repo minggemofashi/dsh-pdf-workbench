@@ -1113,7 +1113,7 @@ export function renderMindmapPage(view, opts = {}) {
     `<div class="mm-app" id="mm-app" data-mm-mode="${norm.mode}" data-mm-map-id="${esc(norm.initialMapId)}" data-mm-map-kind="${esc(currentKind)}" data-mm-zoom="100">`,
     renderTopbar(norm, norm.mode),
     '<div class="mm-body">',
-    `<main class="mm-stage" data-mm-viewport tabindex="0" aria-label="思维导图画布：拖拽平移，滚轮缩放，方向键平移">`,
+    `<main class="mm-stage" data-mm-viewport tabindex="0" aria-label="思维导图画布：滚轮上下移动，Shift+滚轮左右移动，Ctrl+滚轮缩放，方向键平移">`,
     `<div class="mm-canvas-root" data-mm-canvas-root>${fragments[norm.initialMapId]}</div>`,
     renderZoombar(),
     '<div class="mm-minimap" data-mm-minimap role="img" aria-label="小地图：点击或拖动移动视图" title="小地图：点击或拖动移动视图" hidden></div>',

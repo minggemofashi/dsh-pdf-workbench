@@ -1,6 +1,6 @@
 # 功能卡 · 思维导图（新版 HTML 与旧浮层）
 
-- **状态**：2026-12-20 H19 后（H16 接线已纠正）；代码/夹具已验，待用户重启 DSH 真机手测。
+- **状态**：2026-12-20 H21 后；代码/夹具已验，待用户重启 DSH 真机手测。
 - **先看入口**：[功能实现路径](../feature-paths.md) · 事故卡 [CB-05](../cases/CB-05-embedded-controls-and-host-chrome.md)
 
 ## 用户入口与当前效果
@@ -37,7 +37,16 @@
 7. **验证路径**：`node .dsh-scratch/mm-fixture.mjs` 重生成 `.dsh-scratch/integration-*.html` → `prove-controls.mjs`；它用 Chrome `withPage` 并先 `Page.bringToFront`（无焦点的 headless requestFullscreen 返回 “TypeError: not granted”，不是产品 bug）。需要检查内嵌 iframe 时用本地同源 HTTP + allowfullscreen（`prove-iframe-fullscreen.mjs`）。真实 DSH 需重启后手点。
 8. **导出/只读**：`renderMindmapPage(...,'export')` 不含 app-only 生成/编辑/问 AI；导出 HTML 不依赖 `/math-figure/*` 网络，仍保留缩放/搜索/图层/全屏/专注（H16 后专注隐藏顶栏且也有退出钮；打印隐藏）。`data-mm-export` 下载改名安全（H13 修复码点截断）。
 
-## 9. 补充：与旧插图/旧导图的边界与数据（全项目调研）
+## 9. H21：聚焦目录可收起 + studio 画布平移/缩放
+
+- **目录**：C 聚焦图谱的目录 header 有真实 `<button data-mm-dir-toggle aria-controls="mm-concept-directory" aria-expanded>`。点后 board 加 `.is-dir-collapsed`：`.directory` 变成 64px 竖条（保留按钮 + 竖排「概念目录」），`grid-template-columns:64px 1968px 528px`，中央 `.focus-col.incoming/focus-hub/focus-col.outgoing` 用 `calc(50% - 664px / -284px / +216px)` 重新居中；`.dir-tree/.dir-foot/.pane-title/.pane-hint` 隐藏；`redrawGeometry()` 重画边线。再点展开；状态存在 studio 闭包，主题/选节点/切换 C↔A 不丢。轨道图 A 没有目录按钮。
+- **滚轮/触控板**（studio 与 legacy 回退统一）：普通滚轮 → `shell.scrollTop += deltaY`（含触控板 deltaX）；**Shift+滚轮** → `shell.scrollLeft += 主delta`（不缩放、不改垂直）；**Ctrl/Meta+滚轮** → `currentScale * Math.exp(-dy*0.0022)`，clamp **0.1–8**，用指针下的 board 坐标做锚（改 paper 尺寸后补偿 scrollLeft/Top），实现局部放大而非整板居中缩放。deltaMode 1→×16、2→×400；指针在 `.mm-side/.mm-layer-rail/.mm-minimap/.mm-zoombar` 上不抢滚轮。
+- **键盘/按钮**：`+/-/0/F` 与方向键在 studio 生效（`+/-` 以画布中心缩放；F 回到 fit 并把 scroll 归零；0=board scale 1.0；方向键按 64px 平移方向与旧语义一致）；legacy `zoom-in/zoom-out/zoom-fit/zoom-reset` handler 仍保留，但新主题 CSS 继续隐藏 `.mm-zoombar`（没有新增可见工具条）。
+- **视图状态**：`currentScale/fitScale/fitMode` 存在 studio；`fitBoard()` 自动模式只跟窗口 resize，手动缩放后不重置；`fitBoard(true)` 是 F/适合窗口显式重置；同 map 同 style 的 render（节点选择/数据刷新）保存并恢复手动 scale 与 scroll；换 map/style 重置 fit；`getState()` 返回真实 studio zoom/fitMode/scroll/directoryCollapsed。
+- **核心委派与回退**：`html-client.js` 增加 `studioViewOn()`（`studio.active() && studio.canRender()`）；`fitView/zoomAt/zoomBy/panBy/onWheel/onKeyDown` 在 studio 渲染时走 studio API，旧画布（含 rail 不支持布局的 fallback）仍走原 tx/ty/k 世界变换；`toggleFocus`/全屏变化走 `reflowAfterChromeChange()`，手动缩放不被重排；选节点后 `afterSelection` 只对新焦点做目录滚入，不重置 zoom。
+- **验证**：Node `test/mindmap-pan-zoom.test.mjs` 18/18；真实 Chrome `.dsh-scratch/mindmap-parity/prove-panzoom.mjs` 32/32（真 CDP mouseWheel + 修饰键、真实目录按钮点击/可命中、明暗×1280/1600/1920 无溢出、缩放后点邻接概念视角保留）；34 节点非六线 rail fallback `prove-panzoom-fallback.mjs` 5/5。9 个 `mindmap-*.test.mjs` 与全量 244/244 均 exit 0。详见 [CB-21](../cases/CB-21-mindmap-studio-canvas-controls.md)。仍未重启 DSH 真机手测。
+
+## 10. 补充：与旧插图/旧导图的边界与数据（全项目调研）
 
 - **四代分开**：`figure_render` 工具（会话内几何/交换/函数图）→ 旧插图工作台 `dsh.illustration/1`（逻辑图/交换图/旧 `kind:'mindmap'`，`.pdfdesk/illustrations/`）→ 新思维导图 `dsh.mindmap/1`（本章 bundle，`.pdfdesk/mindmaps/<book>/<code>/bundle.json`）。旧导图数据保留但不迁新包、不静默覆盖；新版按钮只打开 addon 标签并**不调用旧生成器**。详见 [数学配图](math-figures.md)。
 - **按需结构**：根 Atlas `m-atlas` + 多条 chain + 可递归 inner；入口节点不是自动生成，单击只选中；独立“生成/重试”按钮才请求；每图状态 `none/generating/done/failed` + `stale`/`orphan`，失败/过期不自动删、不自动重生成；重建只在编辑面板确认。图层 `examples`/`exercises` 默认关闭，各带编号、短标题、摘要、至多 8 个知识节点引用、节 id；Atlas 成功后若 source 变了或图层过期会提示重试，不自动烧模型。

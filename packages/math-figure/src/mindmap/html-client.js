@@ -84,6 +84,7 @@
   function stage() { return qs('[data-mm-viewport]', appEl) }
   function canvas() { return qs('.mm-canvas', rootEl() || appEl) }
   function world() { return qs('[data-mm-world]', rootEl() || appEl) }
+  function studioViewOn() { return !!(studio && studio.active() && (!studio.canRender || studio.canRender())) }
   function currentMap() { return data.maps && typeof data.maps === 'object' ? (data.maps[S.mapId] || null) : null }
   function currentDoc() { var m = currentMap(); return m && m.doc && typeof m.doc === 'object' ? m.doc : null }
   function findNode(nodeId) {
@@ -140,6 +141,7 @@
     else S.ty = Math.min(maxY, Math.max(minY, S.ty))
   }
   function fitView() {
+    if (studioViewOn()) { studio.fitBoard(true); return }
     var st = stage()
     if (!st) return
     var sz = mapSize()
@@ -160,6 +162,13 @@
     applyTransform()
   }
   function zoomAt(nextK, ax, ay) {
+    var st = stage()
+    if (!st) return
+    if (studioViewOn()) {
+      var sr = st.getBoundingClientRect()
+      studio.zoomAt(nextK, sr.left + ax, sr.top + ay)
+      return
+    }
     nextK = clampZoom(nextK)
     var wx = (ax - S.tx) / S.k
     var wy = (ay - S.ty) / S.k
@@ -171,6 +180,7 @@
     applyTransform()
   }
   function zoomBy(factor) {
+    if (studioViewOn()) { studio.zoomBy(factor); return }
     var st = stage()
     if (!st) return
     zoomAt(S.k * factor, st.clientWidth / 2, st.clientHeight / 2)
@@ -181,11 +191,17 @@
     zoomAt(1, st.clientWidth / 2, st.clientHeight / 2)
   }
   function panBy(dx, dy) {
+    if (studioViewOn()) { studio.panBy(-dx, -dy); return }
     S.tx += dx
     S.ty += dy
     S.fitMode = false
     clampPan()
     applyTransform()
+  }
+  function reflowAfterChromeChange() {
+    if (studioViewOn()) { studio.fitBoard(); return }
+    if (S.fitMode) fitView()
+    else { clampPan(); applyTransform() }
   }
   function centerWorldPoint(wx, wy) {
     var st = stage()
@@ -839,8 +855,7 @@
       var lbl = btn.querySelector('.mm-btn-label')
       if (lbl) lbl.textContent = next ? '退出专注' : '专注'
     }
-    if (S.fitMode) fitView()
-    else { clampPan(); applyTransform() }
+    reflowAfterChromeChange()
     buildMinimap()
   }
   /* 「放大阅读」 is an in-app full-screen reading action. The old target=_blank
@@ -861,7 +876,7 @@
       link.setAttribute('aria-label', active ? '退出全屏放大阅读' : '全屏放大阅读导图')
       link.title = active ? '退出全屏放大阅读（Esc）' : '全屏放大阅读导图（Esc 退出）'
     }
-    if (S.fitMode) fitView()
+    reflowAfterChromeChange()
   }
   function toggleReadingFullscreen() {
     if (readingFullscreenActive()) {
@@ -1038,24 +1053,44 @@
     if (action === 'search-next') { stepResult(1); return }
     if (action === 'search-clear') { clearSearch(); return }
   }
+  function wheelDeltaPx(value, mode) {
+    var n = Number(value) || 0
+    if (mode === 1) return n * 16
+    if (mode === 2) return n * 400
+    return n
+  }
   function onWheel(e) {
-    if (studio && studio.active()) return
     var t = e.target
-    if (t && typeof t.closest === 'function' && t.closest('.mm-layer-rail, .mm-minimap, .mm-zoombar')) return
-    if (e.preventDefault) e.preventDefault()
+    if (t && typeof t.closest === 'function' && t.closest('.mm-layer-rail, .mm-minimap, .mm-zoombar, .mm-side, .mm-topbar')) return
+    if (studioViewOn()) {
+      if (studio.onWheel(e) && e.preventDefault) e.preventDefault()
+      return
+    }
     var st = stage()
     if (!st) return
-    var r = st.getBoundingClientRect()
-    var ax = e.clientX - r.left
-    var ay = e.clientY - r.top
-    var dy = Number(e.deltaY) || 0
-    if (e.deltaMode === 1) dy *= 16
-    else if (e.deltaMode === 2) dy *= 400
-    if (dy === 0) return
-    zoomAt(S.k * Math.exp(-dy * 0.0022), ax, ay)
+    var dx = wheelDeltaPx(e.deltaX, e.deltaMode)
+    var dy = wheelDeltaPx(e.deltaY, e.deltaMode)
+    if (e.ctrlKey || e.metaKey) {
+      if (e.preventDefault) e.preventDefault()
+      if (dy === 0) return
+      var r = st.getBoundingClientRect()
+      var ax = e.clientX - r.left
+      var ay = e.clientY - r.top
+      if (!isFinite(ax) || !isFinite(ay)) { ax = st.clientWidth / 2; ay = st.clientHeight / 2 }
+      zoomAt(S.k * Math.exp(-dy * 0.0022), ax, ay)
+      return
+    }
+    if (dx === 0 && dy === 0) return
+    if (e.preventDefault) e.preventDefault()
+    if (e.shiftKey) {
+      var horizontal = Math.abs(dx) > Math.abs(dy) ? dx : dy
+      panBy(-horizontal, 0)
+    } else {
+      panBy(-dx, -dy)
+    }
   }
   function onPointerDown(e) {
-    if (studio && studio.active()) return
+    if (studioViewOn()) return
     if (e.button !== 0) return
     var t = e.target
     if (!t || typeof t.closest !== 'function') return
@@ -1116,7 +1151,6 @@
     }
     if (typing || inPanel) return
     if (e.ctrlKey || e.metaKey || e.altKey) return
-    if (studio && studio.active()) return
     if (key === '+' || key === '=') { e.preventDefault(); zoomBy(1.25); return }
     if (key === '-' || key === '_') { e.preventDefault(); zoomBy(0.8); return }
     if (key === '0') { e.preventDefault(); resetZoom100(); return }
@@ -1140,7 +1174,7 @@
     }
   }
   function onResize() {
-    if (studio && studio.active()) return
+    if (studioViewOn()) return
     if (S.fitMode) fitView()
     else { clampPan(); applyTransform() }
   }
@@ -1212,13 +1246,15 @@
     bindMinimap()
   }
   function getState() {
+    var sv = studioViewOn() && typeof studio.getViewState === 'function' ? studio.getViewState() : null
     return {
       mode: data.mode,
       mapId: S.mapId,
-      zoom: S.k,
-      tx: S.tx,
-      ty: S.ty,
-      fitMode: S.fitMode,
+      zoom: sv ? sv.zoom : S.k,
+      tx: sv ? sv.scrollLeft : S.tx,
+      ty: sv ? sv.scrollTop : S.ty,
+      fitMode: sv ? sv.fitMode : S.fitMode,
+      directoryCollapsed: sv ? !!sv.directoryCollapsed : false,
       selected: S.selected ? { kind: S.selected.kind, id: S.selected.id, mapId: S.selected.mapId } : null,
       layers: { examples: !!S.layers.examples, exercises: !!S.layers.exercises },
       panel: S.panel,
