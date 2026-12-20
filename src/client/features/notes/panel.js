@@ -641,7 +641,6 @@ import { NoteProcessDialog } from './process.js'
       const code = typeof props.code === 'string' ? props.code : ''
       const live = props.live === true
       const canRebuild = props.canRebuild === true && !live
-      const hasCards = props.hasCards !== false
       const canFillEmpty = props.fillEmptyReady === true
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
@@ -660,24 +659,10 @@ import { NoteProcessDialog } from './process.js'
             setError(errorText(reason))
           })
       }
-      const rebuild = () => {
-        if (busy !== '' || !canRebuild) return
-        setError('')
-        if (typeof props.onRebuild === 'function') props.onRebuild()
-      }
-
-      // The three actions are circles: the row sits at the foot of a panel whose
+      // The two remaining actions are circles: the row sits at the foot of a panel whose
       // body already carries the words, so the name goes to the tooltip and the
       // screen reader instead of taking a third line of the footer.
       const nodes = [
-        h(NoteIconButton, {
-          key: 'organize',
-          icon: 'organize',
-          className: 'md-note-organize',
-          label: format('noteOrganize'),
-          disabled: busy !== '' || live,
-          onClick: () => run('organize'),
-        }),
         typeof props.onFillEmpty === 'function'
           ? h(NoteIconButton, {
             key: 'fillEmpty',
@@ -690,16 +675,6 @@ import { NoteProcessDialog } from './process.js'
               setError('')
               props.onFillEmpty()
             },
-          })
-          : null,
-        hasCards
-          ? h(NoteIconButton, {
-            key: 'rebuild',
-            icon: 'rebuild',
-            className: 'md-note-rebuild',
-            label: format('noteRebuild'),
-            disabled: busy !== '' || !canRebuild,
-            onClick: rebuild,
           })
           : null,
         h(NoteIconButton, {

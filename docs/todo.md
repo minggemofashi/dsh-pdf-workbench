@@ -2489,3 +2489,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修：`chapter-sessions.js chapterSessionsStale` 有 verified OCR anchor 时接受 known.size===pdf.size（mtime 漂移）；仍拒绝无锚/坏锚/未增长/size 不符/坏 manifest。数据仅修 c02 sessions.json pdf.mtimeMs=1797759661356，base/branches/scanText 保留；plainStale true→false；ensureBaseSession 真数据 `{created:false, sessionId:6b66…, mapLength:762}`。
 - 验证：prefix-append-renewal **27/27**（+2：drift+anchor fresh、无锚 stale）；node --check 0；补 OCR 成功：coverage1/35页/needsReview[]，source 9节/134条/61 exr，index 8组61题（习题一7题回来），成本 cost pages3 ¥0.0045。
 - 未做/风险：未点生成（会调模型）；旧 scanText 仍写2/4/5页无文本（旧图），更新要重通读；anchor 后同 size 外改无法识别（既有局限）。
+
+## T-20261220-H34 · 笔记任务工具可见性修复；改清「发现并填充本节卡片」/「补齐漏卡」；撤下整理/重建
+
+- 状态：**已修+测试+重建 client，待重启 DSH 手测新 UI/首轮工具表**；本地提交。
+- 现场：17:53–17:58 fill-empty 任务 101 步 / 96 cua_run_code / 5 note_cards_put / 1 approval asked（用户取消），约 799 万 usage；notebook 仍 22 卡（无卡片写入）；定义发现写 source +16 defs（134→150 theorems）；用户批评成本失控/授权/功能语义。
+- 根因：chapterCached 负结果 60s；agent/created 先于 pending.put 缓存 null；pending 后 refreshAll 仍 null→pdf_text 第 38 步才出现，首步只有 cua/edit/note_cards/read/write。cua_run_code 由 DSH CUA 子作用域注册，restrict 没滤掉。不是用户操作错。
+- 修：page-tool forgetChapter + index sessionServices + note-task pending 后调 forgetChapter 再 toolVisibilityChanged；prompt 禁 cua/终端/文件/联网并缺工具即停；section 按钮改名「发现并填充本节卡片」，fillEmpty 文案「补齐漏卡（全章扫描）」，note-reader 菜单+过程提示同步；撤下 organize/rebuild 的 UI 入口（后端兼容保留）；build client/host-ui。
+- 测试：branch-brief 92（新增负缓存清）；note-task 382、note-html 127、note-reader ok、note-cover ok、note-view 111、note-live-tab 137、note-task-client 257、html-render 568、workspace-split ok、routes-notes 152、client-build ok；client.js 3,230,845 B（SHA-256 `859F5D7D…5576727`）；全量 **245/245 exit 0，96.2s**。
+- 风险：未重启手点；cua_run_code 仍可能在 tools（需 DSH 侧支持）；整理/重建底层 API 仍在；16 definitions kept; no rerun model.

@@ -278,20 +278,18 @@ clearNoteTasks()
 const savedHtml = stageMarkup()
 // 2026-12-13: the footer's three notebook actions are circles now, so their name
 // lives in `aria-label`; the disable rule is still read off the button's tag.
-const rebuildTag = html => [...html.matchAll(/<button[^>]*>/gu)]
-  .map(match => match[0])
-  .find(tag => tag.includes(`aria-label="${zh.noteRebuild}"`)) ?? ''
 ok('with no task the stage shows the saved page', savedHtml.includes('正在读取笔记…'), savedHtml.slice(0, 400))
 ok('the saved stage has no live status line', !savedHtml.includes('data-note-task'), savedHtml.slice(0, 300))
 ok('the saved stage keeps both views',
   savedHtml.includes('>全部</button>') && savedHtml.includes('>节选</button>'), savedHtml.slice(0, 500))
-ok('the stage footer is always on screen and holds the three notebook actions',
-  savedHtml.includes('md-note-stage-footer') && savedHtml.includes(zh.noteOrganize)
-  && savedHtml.includes(zh.noteRebuild) && savedHtml.includes(zh.insightsDelete), savedHtml.slice(-500))
+ok('the stage footer is always on screen and holds only the remaining notebook actions',
+  savedHtml.includes('md-note-stage-footer') && savedHtml.includes(zh.noteFillEmpty)
+  && savedHtml.includes(zh.insightsDelete)
+  && !savedHtml.includes(zh.noteOrganize) && !savedHtml.includes(zh.noteRebuild), savedHtml.slice(-500))
 ok('the old log toggle and generate button left the footer',
   !savedHtml.includes('查看日志') && !savedHtml.includes('生成本章笔记'), savedHtml.slice(-500))
-ok('the saved page can start a fresh generation through 重建',
-  rebuildTag(savedHtml) !== '' && !rebuildTag(savedHtml).includes('disabled'), savedHtml.slice(-500))
+ok('the saved page no longer shows the retired rebuild action',
+  !savedHtml.includes(zh.noteRebuild), savedHtml.slice(-500))
 ok('print waits for the official page',
   /<button[^>]*disabled=""[^>]*>打印<\/button>/u.test(savedHtml), savedHtml.slice(0, 900))
 ok('the footer stays outside the scrolling body',
@@ -323,9 +321,9 @@ ok('the pending stage shows the progress zone instead of a blank middle',
 ok('the progress zone states the phase in one big line',
   pendingHtml.includes('font-size:20px') && pendingHtml.includes(zh.noteStarting), pendingHtml.slice(0, 1000))
 ok('the pending stage footer is still fixed',
-  pendingHtml.includes('md-note-stage-footer') && pendingHtml.includes(zh.noteOrganize))
-ok('重建 waits for the current job to settle',
-  rebuildTag(pendingHtml) !== '' && rebuildTag(pendingHtml).includes('disabled'), pendingHtml.slice(-500))
+  pendingHtml.includes('md-note-stage-footer') && pendingHtml.includes(zh.insightsDelete))
+ok('the pending stage no longer shows the retired rebuild action',
+  !pendingHtml.includes(zh.noteRebuild) && !pendingHtml.includes(zh.noteOrganize), pendingHtml.slice(-500))
 releaseStart()
 await gated
 clearNoteTaskFlights()
@@ -339,8 +337,8 @@ ok('a failed start keeps the saved page readable',
   failedHtml.includes('正在读取笔记…') && failedHtml.includes(zh.noteErrorNeedPrefix), failedHtml.slice(0, 800))
 ok('a failed start offers a retry on the tab',
   failedHtml.includes('md-note-stage-retry') && failedHtml.includes('>重试</button>'), failedHtml.slice(0, 900))
-ok('a failed start allows a fresh generation from the footer',
-  !/<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(failedHtml), failedHtml.slice(-500))
+ok('a failed start does not resurrect the retired footer actions',
+  !failedHtml.includes(zh.noteRebuild) && !failedHtml.includes(zh.noteOrganize), failedHtml.slice(-500))
 ok('a failed start never renders the live status line',
   !failedHtml.includes('data-note-task="failed"') && !failedHtml.includes('data-note-task="starting"'),
   failedHtml.slice(0, 300))

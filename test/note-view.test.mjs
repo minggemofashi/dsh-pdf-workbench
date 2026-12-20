@@ -283,29 +283,27 @@ ok('a stored task switches the stage to the live generation',
   noteStageMode({ taskId: 't1' }) === 'task' && noteStageStatus({ taskId: '' }, null) === 'starting')
 ok('a failed start falls back to the saved page',
   noteStageMode({ taskId: '', error: { key: 'noteErrorNoOcr' } }) === 'saved')
-// 2026-12-13: the notebook actions are 30px circles; 2026-12-16 adds the
-// additive 「填入全文的空卡片」 circle between 整理 and 重建. Its enablement is
-// proved asynchronously from source+notebook, so an SSR first paint stays
-// disabled until a client effect has proved there is a gap.
+// 2026-12-13: the notebook actions are 30px circles; 2026-12-20 keeps only the
+// add-gaps circle and delete. Its enablement is proved asynchronously from
+// source+notebook, so an SSR first paint stays disabled until the effect proves
+// there is a gap.
 const stageButtons = [...stageHtml.matchAll(/<button[^>]*>/gu)].map(match => match[0])
-const notebookButtons = stageButtons.filter(tag => tag.includes('md-note-organize')
-  || tag.includes('md-note-fill-empty') || tag.includes('md-note-rebuild') || tag.includes('md-note-delete'))
-const rebuildButton = notebookButtons.find(tag => tag.includes(`aria-label="${zh.noteRebuild}"`)) ?? ''
+const notebookButtons = stageButtons.filter(tag => tag.includes('md-note-fill-empty') || tag.includes('md-note-delete'))
 const fillEmptyButton = notebookButtons.find(tag => tag.includes('md-note-fill-empty')) ?? ''
-ok('the stage footer offers the four notebook actions as circles',
+ok('the stage footer offers only the two remaining notebook actions as circles',
   stageHtml.includes('md-note-stage-footer')
-  && notebookButtons.length === 4
+  && notebookButtons.length === 2
   && notebookButtons.every(tag => tag.includes('class="md-icon-btn ')
     && tag.includes('width:30px')
     && tag.includes('height:30px')
     && tag.includes('border-radius:50%')
     && tag.includes('color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 6%, transparent)'))
-  && notebookButtons.some(tag => tag.includes(`aria-label="${zh.noteOrganize}"`))
   && notebookButtons.some(tag => tag.includes(`aria-label="${zh.noteFillEmpty}"`))
-  && notebookButtons.some(tag => tag.includes(zh.insightsDelete)),
+  && notebookButtons.some(tag => tag.includes(zh.insightsDelete))
+  && !stageHtml.includes('md-note-organize') && !stageHtml.includes('md-note-rebuild'),
   stageHtml.slice(-500))
-ok('the four icons are inline SVG strokes reading currentColor, not images',
-  (stageHtml.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"/gu) ?? []).length === 4
+ok('the two icons are inline SVG strokes reading currentColor, not images',
+  (stageHtml.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"/gu) ?? []).length === 2
   && !stageHtml.includes('<img'), stageHtml.slice(-500))
 ok('the SSR fill-empty button waits disabled until gaps are proved', fillEmptyButton.includes('disabled=""'), fillEmptyButton)
 ok('the old log toggle and generate button left the stage footer',
@@ -315,8 +313,8 @@ ok('the stage footer sits outside the scrolling body',
   && stageHtml.indexOf('md-note-stage-body') < stageHtml.indexOf('md-note-stage-footer')
   && !stageHtml.slice(stageHtml.indexOf('md-note-stage-body'), stageHtml.indexOf('md-note-stage-footer'))
     .includes('查看日志'), stageHtml.slice(-700))
-ok('the saved stage offers 重建, the same generation path',
-  rebuildButton !== '' && !rebuildButton.includes('disabled'), stageHtml.slice(-500))
+ok('the saved stage no longer shows the retired organize/rebuild actions',
+  !stageHtml.includes(zh.noteOrganize) && !stageHtml.includes(zh.noteRebuild), stageHtml.slice(-500))
 const fillFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>', fill: true }))
 ok('a filling frame takes the height its stage leaves',
   fillFrameHtml.includes('height:auto') && fillFrameHtml.includes('flex:1 1 auto')
@@ -424,7 +422,7 @@ ok('the panel adds no hardcoded colour', !/#[0-9a-f]{3,8}\b/iu.test(viewText))
 // 2026-12-13: the footer's circles are a shared primitive in `panel.js` — one
 // class, 30px, a 6% wash that doubles to 12% on hover (the one state a
 // stylesheet would hold, done with the button's own inline style), and the
-// three notebook verbs untouched.
+// two remaining notebook verbs untouched.
 const panelText = readFileSync(new URL('../src/client/features/notes/panel.js', import.meta.url), 'utf8')
 ok('the notebook circles are .md-icon-btn with a 6% wash and a 12% hover',
   panelText.includes("className: `md-icon-btn${extra}`")
@@ -432,12 +430,12 @@ ok('the notebook circles are .md-icon-btn with a 6% wash and a 12% hover',
   && panelText.includes('12%, transparent')
   && /width: '30px'/u.test(panelText) && /height: '30px'/u.test(panelText)
   && /borderRadius: '50%'/u.test(panelText))
-ok('the three circles keep their actions: organize / rebuild / reset-guide',
-  panelText.includes("onClick: () => run('organize')")
-  && panelText.includes('onClick: rebuild')
-  && panelText.includes("onClick: () => run('reset-guide')")
-  && panelText.includes("label: format('noteOrganize')")
-  && panelText.includes("label: format('noteRebuild')"), panelText.slice(panelText.indexOf('function NoteNotebookActions')))
+ok('the two circles keep their actions: fill-empty / reset-guide and drop organize/rebuild',
+  panelText.includes("onClick: () => run('reset-guide')")
+  && !panelText.includes("onClick: () => run('organize')")
+  && !panelText.includes('onClick: rebuild')
+  && !panelText.includes("label: format('noteOrganize')")
+  && !panelText.includes("label: format('noteRebuild')"), panelText.slice(panelText.indexOf('function NoteNotebookActions')))
 ok('the panel is a reader-pane absolute layer, not a new modal',
   viewText.includes("position: 'absolute'") && viewText.includes("role: 'dialog'"))
 

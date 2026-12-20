@@ -857,6 +857,10 @@ export async function apply(ctx, rawConfig) {
       // Note generation changes `noteTaskAcceptsCards` in memory; let the
       // per-Agent tool registry follow that transition before the next step.
       toolVisibilityChanged: refreshToolVisibility,
+      // A note task writes its temporary chapter binding after agent/created
+      // has already asked the chapter locator. Drop that cached negative answer
+      // before the registry refreshes pdf_text / pdf_page.
+      forgetChapter: sessionId => chapters.forgetChapter(sessionId),
     }),
     pending,
     general,

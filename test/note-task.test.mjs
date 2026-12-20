@@ -3782,7 +3782,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     { coverage: task.coverage, cards: log.cards })
   ok('fill-empty reports the kept and target counts and never creates an only list',
     log.only === undefined && task.process.notes.some(note => note.text.includes('保留 1 张已有卡片'))
-    && task.process.notes.some(note => note.text.includes('本次只填 1 个空卡片'))
+    && task.process.notes.some(note => note.text.includes('本次需补齐 1 张漏卡'))
     && task.process.total === 2, { only: log.only, notes: task.process.notes, total: task.process.total })
   const explicitOnly = noteTaskPrompt({
     source: PROSE_PARSED.source,
@@ -3976,7 +3976,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     task.state === 'done' && task.coverage?.expected === 7 && task.coverage?.written === 7
     && task.coverage?.missing?.length === 0
     && task.process.notes.some(note => note.text.includes('保留 4 张已有卡片'))
-    && task.process.notes.some(note => note.text.includes('本次只填 3 个空卡片'))
+    && task.process.notes.some(note => note.text.includes('本次需补齐 3 张漏卡'))
     && log.only === undefined,
     { coverage: task.coverage, notes: task.process.notes })
 }

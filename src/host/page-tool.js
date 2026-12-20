@@ -174,6 +174,19 @@ export function createChapterLocator(deps) {
   }
 
   /**
+   * Drop the cached negative (or positive) answer for a session after the
+   * pending intent changes. A note task is registered after `agent/created`
+   * has already asked about it; without this the 60 s negative TTL hides
+   * pdf_text et al from the first model step while the prompt tells it to
+   * call them.
+   * @param {string} sessionId - a session whose pending binding just changed.
+   * @returns {void}
+   */
+  function forgetChapter(sessionId) {
+    if (typeof sessionId === 'string' && sessionId !== '') chapterCache.delete(sessionId)
+  }
+
+  /**
    * The chapter's PDF file, in the active library.
    * @param {{ book: string, code: string }} chapter - the resolved chapter.
    * @returns {Promise<{ ok: true, library: object, book: object, chapter: object, path: string } | { ok: false, message: string }>} the file or why there is none.
@@ -189,7 +202,7 @@ export function createChapterLocator(deps) {
     return { ok: true, library, book: match.book, chapter: match.chapter, path: source.path }
   }
 
-  return { catalogFor, chapterOf, chapterCached, chapterFile }
+  return { catalogFor, chapterOf, chapterCached, chapterFile, forgetChapter }
 }
 
 /**

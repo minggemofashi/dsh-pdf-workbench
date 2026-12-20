@@ -149,8 +149,10 @@ const notebook = { format: 1, version: 1, book: 'book', code: 'c01', updatedAt: 
     && html.includes('aria-label="笔记操作" title="笔记操作" hidden>⋯</button>')
     && html.includes('data-reader-host-menu')
     && html.indexOf('data-reader-host-menu') > html.lastIndexOf('</section>')
-    && html.includes('data-reader-menu-action="organize"')
+    && html.includes('data-reader-menu-action="fill-empty"')
     && html.includes('data-reader-menu-action="delete"')
+    && !html.includes('data-reader-menu-action="organize"')
+    && !html.includes('data-reader-menu-action="rebuild"')
     && html.includes('data-reader-view="full"'))
   ok('the cover trigger uses the cover palette and the menu is hidden by default',
     NOTE_READER_THEME_CSS.includes('.pdfdesk-ww-top .pdfdesk-ww-menu-toggle { display: inline-flex;')

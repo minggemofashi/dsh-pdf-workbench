@@ -647,6 +647,26 @@ const ctx = () => ({
   ok('a pending record binds the base to its chapter', chapter !== null && chapter.book === 'book' && chapter.code === 'c01', chapter)
   const unrelated = await locator.chapterCached('session-other')
   ok('a session without a pending/title has no chapter', unrelated === null, unrelated)
+
+  // The note-task path: agent/created asks before the pending record exists and
+  // leaves a 60 s negative answer. Writing the binding must invalidate it so the
+  // very next tool-visibility refresh exposes pdf_text to step 1 (the missing
+  // tools made a real fill-empty task call cua_run_code 96 times).
+  let bound = null
+  const late = createChapterLocator({
+    libraries: { active: async () => ({ id: 'library', libraryDir: 'library' }) },
+    pending: { get: async id => (id === 'session-late' ? bound : null) },
+    titleOf: async () => '',
+  })
+  const beforeBinding = await late.chapterCached('session-late')
+  bound = { bookId: 'book', code: 'c01' }
+  const stillCached = await late.chapterCached('session-late')
+  ok('a negative chapter lookup stays cached until it is explicitly forgotten',
+    beforeBinding === null && stillCached === null, stillCached)
+  late.forgetChapter('session-late')
+  const afterBinding = await late.chapterCached('session-late')
+  ok('forgetting the negative chapter cache exposes the pending chapter immediately',
+    afterBinding !== null && afterBinding.book === 'book' && afterBinding.code === 'c01', afterBinding)
 }
 
 // 9. A chapter branch trims the deployment's tool catalog to the chapter tools.

@@ -150,10 +150,8 @@ function noteHostMenuHtml() {
   </div>
   <div class="pdfdesk-host-menu-group">
     <span class="pdfdesk-host-menu-label">笔记管理</span>
-    <button type="button" data-tip="整理现有卡片：卡内按类型归类、去掉重复内容，不调用模型" data-reader-menu-action="organize">整理本章笔记</button>
-    <button type="button" data-tip="为还没有正文的卡片补写内容，不生成习题" data-reader-menu-action="fill-empty" disabled>补齐空卡</button>
+    <button type="button" data-tip="全章扫描：发现段落里的非显式定义，补写漏掉的卡片；不重写已有卡片，不生成习题" data-reader-menu-action="fill-empty" disabled>补齐漏卡</button>
     <button type="button" data-tip="只补本轮生成时遗漏的条目" data-reader-menu-action="fill-coverage" hidden>补齐缺的</button>
-    <button type="button" data-tip="重写本章已有卡片的内容，不新增未生成的条目" data-reader-menu-action="rebuild" hidden>重建</button>
     <button type="button" data-tip="删除本章全部导读笔记卡片（答疑、习题等保留），不可撤销" class="is-danger" data-reader-menu-action="delete">删除笔记</button>
   </div>
   <div class="pdfdesk-host-menu-group" data-host-menu-run hidden>
@@ -426,7 +424,7 @@ html[data-theme="dark"] .pdfdesk-find-current { background: #dce9a0 !important; 
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section > h2[id] { scroll-margin-top: 86px; }
 .pdfdesk-has-reader .pdfdesk-reading-section > h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 4px 0 22px; padding: 0 0 16px; border-bottom: 1.5px solid var(--note-heading); color: var(--note-heading); font-size: clamp(26px, 2.55vw, 36px); font-weight: 750; line-height: 1.25; letter-spacing: -.03em; }
 .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; height: 32px; margin-left: auto; padding: 0 11px; border: 1px solid color-mix(in srgb, var(--note-link) 34%, transparent); border-radius: 8px; background: transparent; color: var(--note-link); font: inherit; font-size: 12px; font-weight: 650; letter-spacing: .01em; line-height: 1; white-space: nowrap; opacity: 1; vertical-align: middle; }
-.pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act::after { content: "生成本节"; }
+.pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act::after { content: "发现并填充本节卡片"; }
 .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act > svg { width: 14px; height: 14px; }
 .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act:hover { background: color-mix(in srgb, var(--note-link) 10%, transparent); color: var(--note-link); opacity: 1; }
 .pdfdesk-has-reader .pdfdesk-reading-section > h2 > .pdfdesk-sec-act:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
@@ -600,7 +598,7 @@ const NOTE_READER_SCRIPT = `(function () {
     'restore-block': '恢复显示这一块',
     'answer-again': '重新生成这张卡的回答',
     'exercise-solve': '选择题目让 AI 生成解答',
-    'generate-section': '生成或重新生成本节内容',
+      'generate-section': '发现并填充本节卡片（扫描本节定义并补写缺卡）',
     'hide-example-group': '隐藏这一组例子（全部条目），可在“全部”视图恢复',
     'restore-example-group': '恢复显示这一组例子',
     'ext-math-figure-open': '在插图面板中打开这张插图',

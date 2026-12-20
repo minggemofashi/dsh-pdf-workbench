@@ -3821,7 +3821,7 @@ function sectionActionButton(section) {
   return `<button type="button" class="pdfdesk-sec-act"`
     + ` data-pdfdesk-action="generate-section" data-pdfdesk-address="${escapeAttr(section.address)}"`
     + ` data-pdfdesk-text="${escapeAttr(section.label)}"`
-    + ` title="生成本节" aria-label="生成本节">${actIconHtml('spark')}</button>`
+    + ` title="发现并填充本节卡片" aria-label="发现并填充本节卡片">${actIconHtml('spark')}</button>`
 }
 
 /**

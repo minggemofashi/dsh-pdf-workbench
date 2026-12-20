@@ -86,7 +86,9 @@ const model = {
     && menuHtml.includes('data-reader-menu-action="gallery" hidden>本章图库')
     && menuHtml.includes('data-reader-menu-action="process" hidden disabled>生成过程')
     && menuHtml.includes('data-reader-menu-action="print">打印')
-    && ['organize', 'fill-empty', 'fill-coverage', 'rebuild', 'delete'].every(action => menuHtml.includes(`data-reader-menu-action="${action}"`))
+    && ['fill-empty', 'fill-coverage', 'delete'].every(action => menuHtml.includes(`data-reader-menu-action="${action}"`))
+    && !menuHtml.includes('data-reader-menu-action="organize"')
+    && !menuHtml.includes('data-reader-menu-action="rebuild"')
     && menuHtml.includes('data-host-menu-view') && menuHtml.includes('data-host-warnings')
     && menuHtml.includes('data-host-usage') && menuHtml.includes('data-host-error'))
   const polishedModel = decorateNoteReader(body, { ...model, view: 'polished' })
@@ -283,14 +285,13 @@ const model = {
     && menuTip('gallery') === '打开本章插图图库，集中查看插图'
     && menuTip('process') === '查看本次生成的阶段、思考与工具记录'
     && menuTip('print') === '打印当前笔记（按节也会展开全部小节）'
-    && menuTip('organize') === '整理现有卡片：卡内按类型归类、去掉重复内容，不调用模型'
-    && menuTip('fill-empty') === '为还没有正文的卡片补写内容，不生成习题'
+    && menuTip('fill-empty') === '全章扫描：发现段落里的非显式定义，补写漏掉的卡片；不重写已有卡片，不生成习题'
     && menuTip('fill-coverage') === '只补本轮生成时遗漏的条目'
-    && menuTip('rebuild') === '重写本章已有卡片的内容，不新增未生成的条目'
     && menuTip('delete') === '删除本章全部导读笔记卡片（答疑、习题等保留），不可撤销'
     && tagTip(menuHtml, /<button[^>]*data-reader-menu-close[^>]*>/u) === '关闭笔记操作菜单')
-  ok('the meaning of 整理/删除 stays with the real guide-only, no-model notebook verbs',
-    menuTip('organize').includes('不调用模型') && menuTip('delete').includes('不可撤销')
+  ok('the retired organize/rebuild entries are gone while delete keeps its real meaning',
+    !menuHtml.includes('data-reader-menu-action="organize"')
+    && !menuHtml.includes('data-reader-menu-action="rebuild"') && menuTip('delete').includes('不可撤销')
     && menuTip('delete').includes('答疑、习题等保留'))
 
   ok('the reading bar controls carry their own explanations, and the ⋯ trigger names all four menu jobs',
@@ -349,7 +350,7 @@ const model = {
     && result.script.includes("'restore-block': '恢复显示这一块'")
     && result.script.includes("'answer-again': '重新生成这张卡的回答'")
     && result.script.includes("'exercise-solve': '选择题目让 AI 生成解答'")
-    && result.script.includes("'generate-section': '生成或重新生成本节内容'")
+    && result.script.includes("'generate-section': '发现并填充本节卡片（扫描本节定义并补写缺卡）'")
     && result.script.includes("'toggle-example-group'")
     && result.script.includes("'展开这一组全部例子' : '收起这一组全部例子'")
     && result.script.includes("'ext-math-figure-open': '在插图面板中打开这张插图'")

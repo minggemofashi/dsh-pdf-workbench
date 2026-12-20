@@ -878,13 +878,14 @@ ok('the task panel fixes its head and footer around a scrolling body',
   && panelText.includes('md-note-task-footer')
   && panelText.includes("flex: '0 0 auto'")
   && panelText.includes("borderTop: '1px solid var(--pdf-hairline"), true)
-ok('the footer holds the three notebook actions', (() => {
+ok('the footer holds only the remaining fill-empty and delete actions', (() => {
   const footer = panelText.indexOf('md-note-task-footer')
   const actions = panelText.indexOf('h(NoteNotebookActions,')
   return footer >= 0 && actions > footer
-    && panelText.includes("format('noteOrganize')")
-    && panelText.includes("format('noteRebuild')")
+    && panelText.includes("format('noteFillEmpty')")
     && panelText.includes("format('insightsDelete')")
+    && !panelText.includes("format('noteOrganize')")
+    && !panelText.includes("format('noteRebuild')")
 })(), true)
 ok('the log toggle and its capped window are gone', (() => {
   const footer = panelText.indexOf('md-note-task-footer')
@@ -1030,7 +1031,7 @@ const themedFrameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, {
 ok('a dark shell stamps the preview page',
   /data-theme=&quot;dark&quot;/u.test(themedFrameHtml), themedFrameHtml.slice(0, 400))
 
-// The footer is a rendering fact, not only a source shape: the three notebook
+// The footer is a rendering fact, not only a source shape: the remaining notebook
 // actions are outside the scrolling body and after it.
 const panelHtml = renderToStaticMarkup(createElement(NoteTaskPanel, {
   bookId: 'b', code: 'c', zone: true, onClose: () => {},
@@ -1038,32 +1039,35 @@ const panelHtml = renderToStaticMarkup(createElement(NoteTaskPanel, {
 ok('an open task panel renders its actions outside the scrolling body',
   panelHtml.includes('md-note-task-footer')
   && panelHtml.includes('md-note-task-body')
-  && panelHtml.includes(zh.noteOrganize)
-  && panelHtml.includes(zh.noteRebuild)
+  && panelHtml.includes(zh.noteFillEmpty)
   && panelHtml.includes(zh.insightsDelete)
+  && !panelHtml.includes(zh.noteOrganize)
+  && !panelHtml.includes(zh.noteRebuild)
   && !panelHtml.includes('查看日志')
   && panelHtml.indexOf('md-note-task-body') < panelHtml.indexOf('md-note-task-footer')
-  && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes(zh.noteOrganize),
+  && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes(zh.noteFillEmpty),
   panelHtml.slice(-600))
 
-// 2026-12-13: 「重建」 only exists when there is something to rebuild. On a
-// chapter with no card the stage hides it (its press re-read the page and did
-// nothing); the floating panel, whose 重建 posts a real run, keeps it.
+// 2026-12-20: the owner removed organize/rebuild from the notebook footer —
+// they were opaque and duplicate of section generation. Both cases now render
+// the same two remaining actions.
 {
   const unwritten = renderToStaticMarkup(createElement(NoteNotebookActions, {
     bookId: 'b', code: 'c', canRebuild: true, hasCards: false, onRebuild: () => {},
   }))
-  ok('an unwritten chapter offers no 重建 circle',
-    !unwritten.includes('md-note-rebuild') && unwritten.includes('md-note-organize')
+  ok('an unwritten chapter no longer offers organize or rebuild circles',
+    !unwritten.includes('md-note-rebuild') && !unwritten.includes('md-note-organize')
     && unwritten.includes('md-note-delete'), unwritten)
   const written = renderToStaticMarkup(createElement(NoteNotebookActions, {
     bookId: 'b', code: 'c', canRebuild: true, onRebuild: () => {},
   }))
-  ok('a chapter that never read its notebook keeps 重建', written.includes('md-note-rebuild'), written)
+  ok('a written chapter no longer offers organize or rebuild circles',
+    !written.includes('md-note-rebuild') && !written.includes('md-note-organize'), written)
   const unreadable = renderToStaticMarkup(createElement(NoteNotebookActions, {
     bookId: 'b', code: 'c', canRebuild: true, hasCards: true, onRebuild: () => {},
   }))
-  ok('a known-written chapter keeps 重建 too', unreadable.includes('md-note-rebuild'), unreadable)
+  ok('a known-written chapter keeps the same simplified footer',
+    !unreadable.includes('md-note-rebuild') && !unreadable.includes('md-note-organize'), unreadable)
 }
 {
   const readyFill = renderToStaticMarkup(createElement(NoteNotebookActions, {
@@ -1071,11 +1075,10 @@ ok('an open task panel renders its actions outside the scrolling body',
     onFillEmpty: () => {}, onRebuild: () => {},
   }))
   const fillButton = (readyFill.match(/<button[^>]*md-note-fill-empty[^>]*>/u) ?? [''])[0]
-  ok('the notebook footer has one SVG fill-empty icon between organize and rebuild',
+  ok('the notebook footer has one SVG fill-empty icon without the retired neighbors',
     readyFill.includes('md-note-fill-empty') && readyFill.includes(`title="${zh.noteFillEmpty}"`)
     && readyFill.includes(`aria-label="${zh.noteFillEmpty}"`) && readyFill.includes('<svg')
-    && readyFill.indexOf('md-note-organize') < readyFill.indexOf('md-note-fill-empty')
-    && readyFill.indexOf('md-note-fill-empty') < readyFill.indexOf('md-note-rebuild'),
+    && !readyFill.includes('md-note-organize') && !readyFill.includes('md-note-rebuild'),
     readyFill)
   ok('a fill-ready chapter leaves the fill-empty button pressable', fillButton !== '' && !fillButton.includes('disabled'), fillButton)
   const blockedFill = renderToStaticMarkup(createElement(NoteNotebookActions, {

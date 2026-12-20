@@ -1019,6 +1019,7 @@ export function noteTaskPrompt(input) {
     // 提示里逐个点名——它们的地址和正文都不该再占模型的注意力。
     '你在为一章数学书生成笔记卡片。使用 note_cards_put 工具分批提交：每次 1–8 张，参数形状是 {"cards":[{"address":"...","blocks":[...]}]}。不要等最后再输出整批 JSONL，也不要在最终正文重复已提交的卡片，不要写文件或 Markdown 围栏。',
     'Host 会立即校验并保留通过的部分，然后告诉你还剩哪些地址。被退回的只修那一张；已收下的不要重交。把所有要写的卡片提交完，再用一两句话说明结束。',
+    '只使用 note_cards_put 提交卡片；需要原文时只使用本会话已注入的原文，或已提供的 pdf_text / pdf_page。不要调用 cua_run_code、终端、文件写入、联网或子代理工具；如果需要的读取工具不在你的工具列表里，立即停止并说明缺少哪个工具，不要自行寻找替代工具。',
     'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会被退回）。',
     '地址必须逐字复制；proof/step 地址本身已包含 thm-/lem-/cor- 段（例：`proof-thm-thm-2.3.2`），不要删掉任何一段；不确定就少写。',
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
@@ -2900,7 +2901,7 @@ async function runTask(task) {
         noteProcessEvent(task, '本章没有需要填写的空卡片')
         return
       }
-      noteProcessEvent(task, `本次只填 ${remaining.length} 个空卡片`)
+      noteProcessEvent(task, `本次需补齐 ${remaining.length} 张漏卡`)
     }
     throwIfCancelled(task)
     beginNoteStage(task, 'prepare')
@@ -2970,6 +2971,11 @@ async function runTask(task) {
           mode: 'guide',
         })
         boundPending = true
+        // `agent/created` may already have evaluated the PDF tools while this
+        // pending intent did not exist. Drop that cached "no chapter" answer
+        // before asking the tool registry to refresh, otherwise pdf_text /
+        // pdf_page stay hidden for the whole 60 s negative TTL.
+        if (typeof services.forgetChapter === 'function') services.forgetChapter(sessionId)
       } catch {
         // A text chapter carries its whole content in the system section; a scan
         // without the intent will fail at its first tool call, which the model

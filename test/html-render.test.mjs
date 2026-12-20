@@ -4363,12 +4363,12 @@ async function findExerciseSamples() {
     (await renderMarkdownHtml(NOTE_MD)).includes('<article class="pdfdesk-doc">'))
 
   const sectionButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-sec-act"[^>]*>/gu)].map(match => match[0])
-  ok('one 生成本节 button rides each section heading',
+  ok('one 发现并填充本节卡片 button rides each section heading',
     JSON.stringify(sectionButtons.map(tag => /data-pdfdesk-address="([^"]+)"/u.exec(tag)?.[1])) === '["s-1","s-2"]',
     sectionButtons)
   ok('the section button names the action, the section text and its label',
     sectionButtons.every(tag => tag.includes('data-pdfdesk-action="generate-section"'))
-    && noteBody.includes('data-pdfdesk-text="§1 集合" title="生成本节" aria-label="生成本节"'), sectionButtons)
+    && noteBody.includes('data-pdfdesk-text="§1 集合" title="发现并填充本节卡片" aria-label="发现并填充本节卡片"'), sectionButtons)
   ok('the section button is the 15px stroke icon of the bridge',
     (noteBody.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"/gu) ?? []).length === 2
     && (noteBody.match(/class="pdfdesk-sec-act"/gu) ?? []).length === 2
