@@ -444,7 +444,7 @@ import { createPaintQueue } from './paint-queue.js'
           // The page above the reader's viewport stays at its old bitmap: it is
           // (almost) off screen, and growing its slot would shift everything
           // below it — the page being read included — while the finger moves.
-          if (anchorTop !== undefined && snapshot.top < anchorTop - 0.5) continue
+          if (event.allPages !== true && anchorTop !== undefined && snapshot.top < anchorTop - 0.5) continue
           entry.box.style.transformOrigin = '50% 0'
           entry.box.style.transform = `scale(${ratio})`
           // A page measured before its height is cached has no inline

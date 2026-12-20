@@ -2609,3 +2609,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 用户：PDF 区还是上下闪动。H46 锚点只在 stageTop+24 落进纸内才建；正常页首该线在页号带（夹具 scrollTop936/pageTop996 → 纸顶视口 y=60）→ anchor null → 预览把页首推 14.43px。另有旧翻页 landing timers 80/240/600/1000ms 没在 fit 预览开始时清除，可能在过渡中把页滚回顶部。
 - 修法：`view.js` capture 页上方取下一张页 fraction0，reference=当前纸顶视口 y；页缝下方取上一页 fraction1 reference=纸底 y；payload 带 reference，keepScrollAnchor/ReaderView 恢复改减 reference（不再固定24）。`fitResizePreview` 非空时先清 scrollJumpTimers。`client.js` 3,171.4KB。
 - 验证：夹具默认页首 scrollTop936 anchor `{page1,fraction0,reference60}` drift **0**（原14.43），continuous mid 0.57px、single mid0.48px，blankFrames0；`zoom-gesture`68、`client-build`16、`build:client`/`build:host-ui`、`node --check` 通过；未跑全量。
+
+## T-20261221-H49 · fit 预览统一缩放已挂载页+幽灵槽（真实窗口仍上下闪；待重启手测）
+
+- 状态：**已改 + 夹具 PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 真实证据：按用户要求连续抓 99 张（`.dsh-scratch/sidebar-live-capture.json`），H48 下帧14@8038 收起页15页首 → 帧15@8841 页15中段 → 帧16@9609 展开页15页首，证明 settle 前后页面整体跳。
+- 根因：`applyPageZoom` 跳过 anchorTop 以上页；fit 预览沿用，只缩当前及以下；settle 时第3–13页、幽灵槽1–2页等一次性按新 fit 重排，当前页被推几百px，在 fit useEffect 恢复前已绘制。
+- 修法：`page.js applyPageZoom` `allPages:true` 让 fit 预览缩所有已挂载页；`view.js` 同时抓 ghost slot 的 inline minHeight 按 ratio 缩放（cancel 恢复、settle 交给 React）；不传 `allPages` 的普通 zoom 不变。`client.js` 3,172.6KB。
+- 验证：`zoom-gesture`69、`client-build`16、build:client/build:host-ui 全0；夹具 top/mid 连续/单页 PASS；真实 H49 需重启确认。

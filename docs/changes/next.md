@@ -119,3 +119,13 @@
 - 验证（定向，真实 `PdfViewer`+真实 theme CSS+fake doc 夹具）：默认页首视图（scrollTop 936、pageTop 996 → page top 视口 y=60）现 `fitAnchor={page:1,fraction:0,reference:60}`，**anchorDrift=0px（H46 前为 14.43px）**；continuous 中段 `FIT_SCROLL=1400` anchorDrift 0.57px、single `FIT_SCROLL=300` 0.48px；top/mid 各模式 blankFrames=0、预览帧/scale/settle/transform 清空全 PASS。`zoom-gesture` **68/68**、`client-build` **16/16**、`build:client` / `build:host-ui` 成功；`node --check` 通过；未跑全量。
 - 风险/未覆盖：真实 DSH 的 grid 过渡仍只能由用户重启后手测；参考线落在页缝/页号带时用最近页顶或页底作锚（不会再无锚）；工具栏自身若因宽度跨断点换行改变 stage.top，PDF 区仍会随阅读区正常下移/上移（不在本补偿范围）；分栏 `SidePdfView` 仍不在此路径。
 - CHANGELOG 草稿：修复在页首阅读时收起/展开侧边栏仍会上下跳一下的问题，并清掉会与这次过渡冲突的旧翻页重试。
+
+## T-20261221-H49 · fit 预览缩所有已挂载页 + 幽灵槽；消掉 settle 时大片页重排造成的上下闪
+
+- 用户可见：收起/展开 DSH 原生侧边栏时，处在页面中后段（例如第15页）上下闪动。现预览期间把**所有已挂载页面和窗口外的幽灵槽**一起按同一比例 transform/min-height 缩放，settle 时不再由多张上方页面一次性重排把当前页顶推走。
+- 现场：用户手动按侧栏按钮时连续截 99 张（`.dsh-scratch/sidebar-live-capture.json`，1708×961，≈0.8s/张）；帧14@8038 收起态是第15页页首，帧15@8841 页15中段（视口内容从页首跳到中段），帧16@9609 展开态又回页首。H48 已在运行（process 1:08:54 启动，commit e272e3f 1:08:13）仍复现。
+- 根因：`applyPageZoom` 为普通滚轮放大设计，会跳过 `anchorTop` 以上的已挂载页面；fit 预览沿用该规则，只缩当前页及下方。真实 reader 当前第15页时挂载窗口约第3–27页，预览只缩14–27；落定 `onRefit`→scale 变更时，第3–13页、窗口外幽灵槽（1–2页）和第14–27页一起按新 fit 重排，在 React commit 到 fit 恢复前就推走第15页顶几百像素 → 一帧上下闪。夹具此前总页数8、当前总在页1/2，页上方最多1张已挂载页，没抓到该路径。
+- 修法：`page.js applyPageZoom` 支持 `allPages: true`：fit 预览的每帧 gesture 事件跳过“anchorTop 以上的页不缩”的裁剪，所有已挂载 zoom 页面一起 `transform:scale(ratio)`；普通 wheel/pinch 不传该标记，行为不变。`view.js` fit 预览同时抓 `.md-reader-slot.md-reader-ghost` 的 inline minHeight，每帧按同 ratio 写回（cancel/ratio≈1 恢复原 minHeight，settle 后由 React 新 scale 接替），再 `keepScrollAnchor`；无新状态/DOM/接口。`client.js` 重建 3,172.6 KB；无 Host/HTML renderer 版本变化。
+- 验证（定向）：`zoom-gesture` **69/69**（新增 allPages/allPages与fit effect 断言）；`client-build`16；夹具 top0 连续/单页、页中连续(0.57px)/单页(0.48px)、blankFrames=0 仍全 PASS；`build:client`/`build:host-ui` 成功；未跑全量。真实 live capture 是 H48 下的失败证据；H49 需用户重启后再按一次最终确认。
+- 风险/未覆盖：幽灵槽高度用其 minHeight 按 ratio 缩放（与真实 measuredBase 四舍五入可能差≤1px/槽）；真实 DSH 的 grid 过渡仍需重启手测；分栏 `SidePdfView` 不在路径。
+- CHANGELOG 草稿：修复中后段页面收起/展开侧边栏时，成片页面到结束瞬间才重排导致 PDF 上下闪一下的问题；预览时全部页面统一缩放。

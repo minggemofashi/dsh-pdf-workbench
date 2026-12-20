@@ -398,11 +398,14 @@ ok('a fit-width resize captures the top page before its transform preview and ho
   && fitPreview.includes('for (const timer of scrollJumpTimers.current) window.clearTimeout(timer)')
   && reader.includes('onFitStart: fitResizePreview,'))
 ok('fit-width transitions scale painted pages with the compositor and commit one real re-fit after the width settles',
-  view.includes("applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })")
+  view.includes("applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable, allPages: true })")
   && view.includes("applyPageZoom(stage, { phase: 'settle', preview: true, from: 1, to: ratio })")
   && view.includes('timer = setTimeout(finish, 120)')
   && view.includes('timer = setTimeout(() => { timer = null; onRefit() }, 120)')
   && view.includes('if (Math.abs(ratio - 1) < 0.001)'))
+ok('fit-width previews scale every mounted page so a lower page does not reflow alone at settle',
+  pageSource.includes('event.allPages !== true && anchorTop !== undefined')
+  && view.includes('allPages: true'))
 ok('continuous fit uses its known base width while a settled re-fit is pending, never a transient scale 1',
   view.includes('const baseWidth = useRef({ doc: null, width: 0 })')
   && view.includes('? (fittedWidth > 0 ? props.fitScale(fittedWidth) : 1)')

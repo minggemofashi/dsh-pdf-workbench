@@ -56,3 +56,4 @@
 
 - 测试：`paint-queue`、`zoom-gesture`、`split-shortcuts`、`split-page-memory`、`reader-history-test`（仓库外历史）、`pdf-text-select`（18）、`chapter-text`/`reader-search` 相关、`question-document-scope`、`chrome-autohide`（94）、`paper-mode`（20）、`page-bookmarks`/`translation-pages`（共享书签/位置）等；实际数量/文件名以 `test/` 当前为准。
 - 真实交互用真实 wheel/touch/pointer/keyboard 与真实页面；无头测试程序设 `scrollTop` 不能替代真实滚动（CB-08）。真机重载后需用户手测：连续滚动后页码（100% 主阅读器与分栏 pane 都要）、分栏切回位置、选字/引用、自动收起、双栏页码。
+- H49：中后段页仍上下闪——`applyPageZoom` 对普通 zoom 跳过 anchorTop 以上页，fit 预览沿用导致只缩当前页及以下；settle 时第3–13页等已挂载页+ghost槽一次性按新 fit 重排，在本页 fit 恢复前推走位置。现在 `applyPageZoom` 支持 `allPages:true` 供 fit 预览统一缩放所有已挂载页，`view.js` 同时按同 ratio 缩 ghost 槽的 inline minHeight（cancel 恢复、settle 交 React）；普通 zoom 不传该标记。`zoom-gesture`69；真实抓屏证实旧行为，H49 需重启手测。

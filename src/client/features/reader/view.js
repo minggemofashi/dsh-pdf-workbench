@@ -544,12 +544,37 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           const wanted = stage.scrollTop + (boxRect.top - stageRect.top) + anchor.fraction * boxRect.height - anchor.reference
           stage.scrollTop = Math.max(0, wanted)
         }
+        // Ghost slots above the mounted window are not part of zoomPages. If
+        // they keep their old min-height during the preview, React enlarges or
+        // shrinks them all at the settled commit and the anchor page jumps for
+        // one painted frame. Scale their reserved heights with the same ratio.
+        let ghostSlots = []
+        const captureGhosts = () => {
+          const list = []
+          for (const node of stage.querySelectorAll('.md-reader-slot.md-reader-ghost')) {
+            const height = Number.parseFloat(String(node.style.minHeight))
+            if (Number.isFinite(height) && height > 0) list.push({ node, height, original: node.style.minHeight })
+          }
+          return list
+        }
+        const scaleGhosts = ratio => {
+          for (const ghost of ghostSlots) {
+            if (ghost.node.isConnected === true) ghost.node.style.minHeight = `${Math.round(ghost.height * ratio)}px`
+          }
+        }
+        const restoreGhosts = () => {
+          for (const ghost of ghostSlots) {
+            if (ghost.node.isConnected === true) ghost.node.style.minHeight = ghost.original
+          }
+        }
         const cancelPreview = () => {
           if (!preview) return
           preview = false
           applyPageZoom(stage, { phase: 'cancel' })
+          restoreGhosts()
           keepScrollAnchor(scrollAnchor)
           scrollAnchor = null
+          ghostSlots = []
           if (typeof onFitStart === 'function') onFitStart(null)
         }
         const finish = () => {
@@ -559,14 +584,18 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
           const ratio = startAvailable > 0 ? lastAvailable / startAvailable : 1
           if (Math.abs(ratio - 1) < 0.001) {
             applyPageZoom(stage, { phase: 'cancel' })
+            restoreGhosts()
             keepScrollAnchor(scrollAnchor)
             scrollAnchor = null
+            ghostSlots = []
             if (typeof onFitStart === 'function') onFitStart(null)
             return
           }
           applyPageZoom(stage, { phase: 'settle', preview: true, from: 1, to: ratio })
+          scaleGhosts(ratio)
           keepScrollAnchor(scrollAnchor)
           scrollAnchor = null
+          ghostSlots = []
           onRefit()
         }
         const observer = new ResizeObserver(() => {
@@ -597,10 +626,12 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
               lastAvailable = available
               preview = true
               scrollAnchor = captureScrollAnchor()
+              ghostSlots = captureGhosts()
               if (typeof onFitStart === 'function') {
                 onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction, reference: scrollAnchor.reference } })
               }
-              applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })
+              applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable, allPages: true })
+              scaleGhosts(available / startAvailable)
               keepScrollAnchor(scrollAnchor)
             } else {
               timer = setTimeout(() => { timer = null; onRefit() }, 120)
@@ -608,7 +639,8 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
             }
           } else {
             lastAvailable = available
-            applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable })
+            applyPageZoom(stage, { phase: 'gesture', preview: true, from: 1, to: available / startAvailable, allPages: true })
+            scaleGhosts(available / startAvailable)
             keepScrollAnchor(scrollAnchor)
           }
           timer = setTimeout(finish, 120)
