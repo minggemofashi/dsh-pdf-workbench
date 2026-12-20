@@ -2480,3 +2480,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 用户：只写“重新识别这 3 页”不知道识别什么，应说 OCR 不完整、重新识别未识别的页。
 - 修：`routes/notes.js` pageAction label；单页 `OCR 不完整，重新识别未识别的第 3 页`；多页 `OCR 不完整，重新识别未识别的 3 页（第 2、4、5 页）`（>6 页列前6+等）；行为/计费/字段不变。
 - 验证：`note-html` 127/127（更新旧标签断言+单页 data-text 文案）；真实 c02 `/note-html` 重渲染 200/1,317,248 长度、新 `reOcrLabel=true`、cover/定义卡等仍过；`node --check routes/notes.js` 0；全量首跑 244/245 仅 note-task 的 Windows 临时文件 rename EPERM 偶发，复跑 **245/245 exit 0（79.6s）**；未改 client。尚未重启后手点。
+
+## T-20261220-H33 · OCR 补页后共享前缀被误判过期（实际 base 仍在）
+
+- 状态：**已修，真实 c02 前缀记录修复并通过 ensureBaseSession 复用验证；待用户重试「生成本节」**；本地提交。
+- 用户：补 OCR 后点生成本节 toast need-prefix，问共享前缀是否因此消失。实测 base session `session-6b66148f-709f-4fb0-8f10-0f137dab4b7a` 仍在；sessions.json base/branches/scan/scanText 全在。
+- 根因：sessions.pdf={3670733,1797759661224}，实际 PDF={3670733,1797759661356}，mtime 差 132ms；verified anchor bytes=3618464、sha 实测匹配；manifest 已是 append 后 size，旧 stale 只认 exact mtime 或 manifest size===anchor size → 误判 stale → need-prefix。非用户没通读。
+- 修：`chapter-sessions.js chapterSessionsStale` 有 verified OCR anchor 时接受 known.size===pdf.size（mtime 漂移）；仍拒绝无锚/坏锚/未增长/size 不符/坏 manifest。数据仅修 c02 sessions.json pdf.mtimeMs=1797759661356，base/branches/scanText 保留；plainStale true→false；ensureBaseSession 真数据 `{created:false, sessionId:6b66…, mapLength:762}`。
+- 验证：prefix-append-renewal **27/27**（+2：drift+anchor fresh、无锚 stale）；node --check 0；补 OCR 成功：coverage1/35页/needsReview[]，source 9节/134条/61 exr，index 8组61题（习题一7题回来），成本 cost pages3 ¥0.0045。
+- 未做/风险：未点生成（会调模型）；旧 scanText 仍写2/4/5页无文本（旧图），更新要重通读；anchor 后同 size 外改无法识别（既有局限）。

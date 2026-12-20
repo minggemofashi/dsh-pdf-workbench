@@ -14,6 +14,7 @@
 - **OCR 被标待复核不毁旧笔记（H29）**：读者刷新会走 `/chapter-source`；扫描章 `text.md` 只有占位页时，若已有当前 parser 的 OCR source 且 blocked OCR markdown 仍在，回退只返回内存 text source、**不覆盖磁盘 OCR source**。否则 22 张笔记卡地址丢失成「未归类」、封面/阅读壳消失，canonical 索引也会被重算成 0 组（CB-25）。真实 c02 已重建 source 9节/124条/54 exr（含回补的 1 条段落定义）、index 7组54题，22/22 张卡地址匹配。
 - **页面操作在阅读壳中前置（H31）**：`renderMarkdownHtml` 的 `pageAction`（如 `re-ocr`）在 `noteReaderOn` 时放入正文前，经 `decorateNoteReader` 进入 `.pdfdesk-reader-preamble`，显示在首个节标题上方；原先接在 body 末会藏到最后一节 §2.8 底部。客户端 `noteHtmlCache` 按 `book|code|view` 缓存；Host 数据/渲染改动后需重启 DSH 清缓存（或换未缓存 view 仅能取到一种视图），`Ctrl+R`/F5 在 Electron 中不一定生效。
 - **OCR 缺页按钮文案（H32）**：`re-ocr` 不放裸「重新识别第 N 页」；单页「OCR 不完整，重新识别未识别的第 N 页」，多页「OCR 不完整，重新识别未识别的 N 页（第 2、4、5 页）」（前 6 页+等）。原因/对象写在按钮 label 里，空笔记说明页和已有笔记阅读壳一致。
+- **补 OCR 后共享前缀不丢（H33）**：OCR append 包后 `sessions.json` 的 mtime 可比实际早（c02 132ms）；`chapterSessionsStale` 在 verified OCR anchor 匹配原前缀且 manifest size===当前 size 时不再要求 mtime 精确一致，note-task/chapter-prefix/ensureBaseSession 共用。真实 c02 旧 base 复用，不重建；旧 scanText 地图仍保留旧缺页描述（重通读才更新）。
 - 保存页：自包含 HTML（浏览器打印）；首屏「卷首」是真实小节/卡片短名组成的字墙、真实计数、首条完整公式关键式、两列节索引；点节进阅读页；默认按节（左目录右正文，窄屏抽屉，节底下一节，末节回卷首），可「连读」整章；阅读位置（当前节/模式/滚动）仅同一次 DSH 运行内记忆（iframe `window.name` + 父页内存 Map），**完整重启回卷首**。
 - 卡片：原文带页码可跳 PDF；例子/情景；按例子的证明（默认折叠，连续教材式证明 3–5 步）；检验理解（判断/单选，全部选完才可提交，提交后显示答案理由，作答写 notebook，刷新/重启仍在）；答疑卡、习题组/习题链接卡、figure 插图块；卡片按类型分色/一字标记；操作条在右下，点标题不误跳原文；「全部/节选」是同一 notebook 两种投影，隐藏/恢复单卡或例子组，不复制数据。
 - 当前主 UI 只保留按节生成、单卡重载、补齐空卡、整理/重建/删除等；`fillEmpty` 只补无导读正文的未剪枝地址，保留已有内容/顺序/隐藏删除状态，空章节或无空卡 Host 先拒绝不烧模型（按钮也禁用且点击打开过程窗）。

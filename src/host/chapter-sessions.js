@@ -161,7 +161,11 @@ export function chapterSessionsStale(manifest, pdf, verifiedOcrAnchor = null) {
   return anchor === null
     || !Number.isInteger(anchor.bytes) || anchor.bytes <= 0
     || typeof anchor.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(anchor.sha256)
-    || known.size !== anchor.bytes
+    // Renewal records the post-append identity. On this host the reported
+    // mtime can settle a moment after the append (c02: recorded 1224, actual
+    // 1356), so accept the current size too when the verified anchor still
+    // proves the original byte prefix. A size difference still refuses.
+    || (known.size !== anchor.bytes && known.size !== pdf.size)
     || pdf.size <= anchor.bytes
 }
 

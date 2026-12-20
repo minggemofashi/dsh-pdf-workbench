@@ -77,6 +77,11 @@ ok('an anchor for a PDF that did not grow is refused',
   chapterSessionsStale(manifest(), { ...oldIdentity, mtimeMs: oldIdentity.mtimeMs + 1 }, anchor) === true)
 ok('a stale manifest whose old size does not equal the anchor is refused (real content growth)',
   chapterSessionsStale({ ...manifest(), pdf: { size: oldIdentity.size + 3, mtimeMs: oldIdentity.mtimeMs } }, { ...newIdentity }, anchor) === true)
+const postAppendManifest = { ...manifest(), pdf: { size: newIdentity.size, mtimeMs: newIdentity.mtimeMs - 132 } }
+ok('a post-append manifest whose mtime drifted stays fresh with the verified anchor and matching current size',
+  chapterSessionsStale(postAppendManifest, newIdentity, anchor) === false)
+ok('the same drifted post-append manifest is still stale without the verified anchor',
+  chapterSessionsStale(postAppendManifest, newIdentity) === true)
 ok('an anchor cannot resurrect a malformed manifest',
   chapterSessionsStale({ ...manifest(), format: 2 }, { ...newIdentity }, anchor) === true
   && chapterSessionsStale({ ...manifest(), base: null }, { ...newIdentity }, anchor) === true
