@@ -2594,3 +2594,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 用户：边界和文字仍抖动，不够平滑。根因是 H44 只看顶页页码，预览未补偿页内偏移；连续 `reader.scale` 重排经过 null→numeric 两段 effect，第二次清掉锚点并 `scrollToPage` 跳页顶。
 - 修法：`view.js` 捕获 `stageRect.top+24` 所在页+页内 fraction，传 `onFitStart({anchor})`；每次 gesture/settle 后按真实 box rect 写 scrollTop 固定该点，cancel/settle 还原；`reader.js` 用 `fitResizeAnchor` 保存 payload，continuous 两段 scale 都恢复精确 fraction、numeric 后清掉，复用 scrollJumpTimers；无页内锚点时不滚回页顶。`client.js` 3,170.4KB。
 - 验证：`.dsh-scratch/fit-smooth/verify.mjs`：continuous mid `FIT_SCROLL=1400` anchorDrift **0.57px**（最终 anchorY 24.57）、single mid `FIT_SCROLL=300` **0.47px**（最终 23.6）、top=0 两模式仍 PASS、blankFrames 0；`zoom-gesture` **68/68**、`client-build`16、`node --check client.js`、`build:client`/`build:host-ui` 全0；未跑全量。
+
+## T-20261221-H47 · 习题/普通分支会话首步就授予 PDF 工具（修 5.9M token/53 步的因；待用户重启 DSH 手测）
+
+- 状态：**已修 + 路由级单测通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户：两道习题解答用了 53 步、5.9M token（97% cache 命中）且很慢。核查真实会话 `aedbe717…`：首步工具表只有 cua/edit/figure_render/read/write，PDF 工具到 step33/启动后 60.687s 才由 tool-addition 加入；前 32 步 cua 探源码使 context 从 11k 涨到 141k，后 21 步重复读 157k–190k，累计 5,856,957。
+- 根因：`chapterCached` 否定缓存 TTL 60s；agent/created 发生在客户端 POST pending 前，缓存 null；`/pdfdesk/pending` 路由只 put，忘了 forgetChapter+refresh（H34 只修了 note-task 自建 pending 路径）。
+- 修法：`routes/sessions.js` 在 `/pending` put 成功后和 `/pending/remove` remove 后调用 `refreshChapterTools`：forgetChapter → await toolVisibilityChanged，再响应；无新契约；纯 Host。
+- 验证：新增 `session-pending-tools` **5/5**（负缓存→POST pending→put/forget/refresh 顺序→refresh 看到 chapter；remove；无回调仍可）；`branch-brief`92、`tools`16、`arch-snapshot`、`check-routes`、`shelf-tree`68、`node --check sessions.js` 全 0；未跑全量。

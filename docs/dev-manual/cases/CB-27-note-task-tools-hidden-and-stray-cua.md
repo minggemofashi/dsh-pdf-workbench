@@ -1,6 +1,6 @@
 # CB-27 · 笔记任务第一轮拿不到 PDF 工具，误用 cua 并触发越权授权
 
-- **状态**：已修（H34）；代码/测试/构建已验；待重启 DSH 后验证第一轮工具表与新文案。
+- **状态**：已修（H34 note-task；H47 补上所有普通分支经过的 `/pending` 路由）；代码/测试已验；待重启 DSH 后验证第一轮工具表。
 - **关联功能卡**：[笔记](../features/notes.md) · [翻译与 OCR](../features/translation-ocr.md) · [CB-25](CB-25-ocr-empty-page-ink-audit.md) · [CB-26](CB-26-shared-prefix-stale-after-ocr-append.md)
 
 ## 现场
@@ -27,3 +27,11 @@
 
 - affected：`note-task` 382、`note-html` 127、`note-reader` ok、`note-cover` ok、`note-view` 111、`note-live-tab` 137、`note-task-client` 257、`branch-brief` 92、`html-render` 568、`workspace-split` ok、`routes-notes` 152、`client-build` ok；全量见 next.md H34。
 - 未覆盖：真实重启后查看 first request/header 工具表（应包含 pdf_text/pdf_page 且不再需要 cua）；`cua_run_code` 彻底不可见需 DSH CUA 层支持；新文案的视觉排版/窄屏待用户截图；未重试 fillEmpty（避免再烧模型）。
+
+## H47 复发：习题/普通分支的 pending 路由没有清负缓存
+
+- 2026-12-21 用户报「两道习题用了快 6M token，还慢」。真实会话 `session-aedbe717-9dce-4e2e-bbe5-65cd8c80ec3a`（袁荣常微分方程 c06 习题）：53 步、54 次工具调用，累计 **5,856,957 totalTokens**（input 163,672 + output 30,949 + **cacheRead 5,662,336，96.7%**）。首步 request/header 只有 `cua_run_code, edit, figure_render, read, write`；PDF 工具直到 **step 33 / +60.687s** 的 developer seq180 tool-addition 才出现。前 32 步模型用 cua 找 runtime、解 app.asar、读插件源码，上下文涨到 141,460；此后每步重复读 157k–190k，所以累计近 6M。答出的两题内容本身正常。
+- 原因与 H34 相同但入口不同：`agent/created` 时 `chapterCached(sessionId)` 在客户端 `/pdfdesk/pending` 之前查询、缓存 null 60s。H34 只在 note-task 自己 `pending.put` 后 `forgetChapter+refresh`；普通 branch 的 pending 是 `src/host/routes/sessions.js` 的通用路由，它只 `pending.put`。直到 TTL 到期、后续 session/event refresh 才授予 PDF 工具。注释里提到 note-task 的同样坑，却没有把清除逻辑放到共享路由。
+- H47 修复：在 `createSessionRoutes` 内加 `refreshChapterTools(sessionId)`，`POST /pdfdesk/pending` 成功后和 `POST /pdfdesk/pending/remove` 后调用：先 `options.forgetChapter(sessionId)`，再 `await options.toolVisibilityChanged(sessionId)`，最后才 `sendJson`。客户端 `registerPending()` 是发送首轮请求之前 await 的，所以新分支第一步就能看到 PDF 工具。无新路由/schema；client.js 未改。
+- 防回归：新增 `test/session-pending-tools.test.mjs` **5/5**（agent/created 先缓存 null，POST pending → `put,forget,refresh` 顺序 → refresh 里 chapterCached 立即看到待绑定章；remove；无回调 host 不崩）。`branch-brief` 92、`tools` 16、`arch-snapshot`/`check-routes`/`shelf-tree` 68 全 0。未跑全量。
+- 风险：需重启新 Host；已结束的 5.9M 会话数据不回滚；`/pending` 请求失败并走 rename 兜底时负缓存仍可能等 60s；`cua_run_code` 仍可能出现在分支工具表（DSH 子作用域限制），但首步 PDF 工具齐全后不应再靠它探索。

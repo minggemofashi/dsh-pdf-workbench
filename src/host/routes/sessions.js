@@ -18,6 +18,25 @@ import { bodyRecord } from './shared.js'
 export function createSessionRoutes(context) {
   const { options, catalog, links, pending, config, readJson, mutationBody, fail, sendJson, writeState, isSameOrigin } = context
 
+  /**
+   * A fresh branch is created before its client can POST the pending chapter
+   * binding. `agent/created` has already asked the chapter locator then, and
+   * its negative answer is cached for 60 s (page-tool.js). Drop that stale
+   * answer and refresh the per-Agent tool grants now, so the first model step
+   * gets pdf_text/pdf_page/article_pdf instead of spending the TTL guessing
+   * how to open the chapter through cua_run_code.
+   * @param {string} sessionId - the session whose chapter binding changed.
+   * @returns {Promise<void>} resolves after the grant refresh (failures are logged by the host).
+   */
+  const refreshChapterTools = async sessionId => {
+    if (typeof options.forgetChapter === 'function') {
+      try { options.forgetChapter(sessionId) } catch { /* locator cache is best-effort */ }
+    }
+    if (typeof options.toolVisibilityChanged === 'function') {
+      try { await options.toolVisibilityChanged(sessionId) } catch { /* a later step re-checks */ }
+    }
+  }
+
   return [
     {
       path: `${PREFIX}/ai-catalog`,
@@ -244,6 +263,7 @@ export function createSessionRoutes(context) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
+        await refreshChapterTools(record.sessionId)
         sendJson(response, 200, { ok: true, pending: await pending.list() })
       },
     },
@@ -256,6 +276,7 @@ export function createSessionRoutes(context) {
         const record = bodyRecord(body)
         if (pending !== undefined && typeof record.sessionId === 'string' && record.sessionId !== '') {
           await pending.remove(record.sessionId)
+          await refreshChapterTools(record.sessionId)
         }
         sendJson(response, 200, { ok: true, pending: pending === undefined ? {} : await pending.list() })
       },

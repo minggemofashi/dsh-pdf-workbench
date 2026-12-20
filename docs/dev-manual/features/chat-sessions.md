@@ -8,6 +8,7 @@
 - **章节聊天页签**（`ChatPane`）：分栏/主栏（整栏）打开聊天；顶部真实章号/章名；FLUX「锋利答疑台」浅色纸白蓝调/深色墨绿柔黄绿；页签/顶部保留了PDF/笔记/习题等切回。
 - **当前槽位只有 `qa` 与 `exercise`**（`shared/session-modes.js` 的 `CHAT_SLOTS`）；旧 `general/extract/guide` 标题解析兼容，但 `chatSlotOf` 归到 `qa`。不要再造旧 3/5 模式 UI。
 - 新建章节会话自动带：书名、章名、PDF、当前页、产物目录、本章附件、概念画像/契约。同章答疑与习题共享只读前缀但各自分支，历史和追问不互污染。模型有 `pdf_page`/`pdf_text`/`pdf_find`/`chapter_index` 等只读工具；页图/框选区可经阅读工具包作无损 WebP 交给视觉模型；扫描章无可用 OCR 时回退页图。
+- **分支工具首步授权（H47/CB-27）**：新建 branch 的 `agent/created` 早于客户端 POST `/pdfdesk/pending`，会命中 `chapterCached` 60s 否定缓存并把 PDF 工具延后（实测习题解答 53 步/5.9M token）。因此公共 `/pdfdesk/pending`（put 成功后）与 `/pending/remove`（remove 后）必须先 `forgetChapter(sessionId)` 再 `await toolVisibilityChanged`，才能回响应；不要只在 note-task 自建 pending 路径清除。纯 Host 改动，需重启。
 - **FLUX 消息与状态**：用户右侧切角块、助手编号（F/0n）、真实产物/答案卡才蓝勾硬阴影；公式/Markdown 安全渲染；只显示真实 `N 轮 M 步`/tok/s/token/缓存命中/上下文用量；输入框含模型选择、官方语音麦克风、发送/取消。
 - **流式稳定**：发送、流式、最终回答是同一轮 keyed 行（`chatTurnRowPlan`/`turn:<...>`），不能因 pending→live→final 重挂导致闪动/跳高；思考折叠只在实际有思考内容时出现；长答按完整段落拆多个助手气泡。
 - **官方语音**（DSH 官方输入）：仅官方语音启用且就绪时显示麦克风；录音条显示实时波形/取消/停止识别；转写文字插入原草稿当前光标，不自动发送；识别期间用户继续编辑草稿不被覆盖（保留待插入并给「插入文字」确认；取消不插入）；插件不存第二套语音设置/默认系统输入设备。章节聊天与通用会话共用实现。
