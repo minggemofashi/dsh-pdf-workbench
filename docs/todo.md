@@ -2535,3 +2535,17 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：collapsed 只视觉隐藏（保留布局盒）；zoom 开始/Fit 捕获视口顶页，开始与提交后 `jumpingUntil` 静默重排，scale effect 滚回 anchor；bridge restoreScroll 立即+rAF+80/240ms 重试并带 generation，用户输入/focus 取消；`HTML_RENDERER_VERSION 30`、`CHAPTER_BANK_RENDERER_VERSION 11`。
 - 验证：`chrome-autohide`94、`zoom-gesture`62、`html-render`569、`client-build`16、`node --check client.js` 全 0；`build:client` 3156.8 KB；`build:host-ui` 成功；`.dsh-scratch/h38-interaction-check.mjs` **2/2**（真实 CSS 收展舞台 top/height/scrollTop 不变；真实 bridge 延迟长高后滚到目标 1300）。按用户要求未重跑全量。详见 `docs/changes/next.md` H38 / `CB-30`。
 - 风险：自动收起保留顶部占位；缩放只保当前顶页（页内精确 y 回到页顶既有行为）；恢复重试仅 240ms；真实 DSH 重启手测待完成。
+
+## T-20261220-H39 · 补修分栏 SidePdfView 直接缩放保页（待用户重启 DSH 手测）
+
+- 状态：**已修并重建 client；定向验证通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户反馈「没修好」+两张分栏截图：左侧 PDF 37/49 → 31/49，右侧仍是章节总览。定位到分栏 PDF 由 `SidePdfView` 渲染，H38 的 `ReaderView` 手势锚点没覆盖它；它直接改 `renderScale`，页高变了 scrollTop 不变，页码倒退。
+- 修法：`side.js` 的 `zoomTo`/`fitToColumn`/`toggleAutoFit`/`toggleFollow` 先 `captureSideZoomAnchor()` 读视口顶边当前页；`renderScale` 变化 effect 在 continuous 时 `scrollToPage(anchor)`；无新契约/缓存版本。
+- 验证：`zoom-gesture` 63、`client-build` 16、`node --check side.js`、`build:client` 全 0；未跑全量，未重启真机手测。
+
+## T-20261221-H40 · 恢复顶部折叠动画；逐帧滚动补偿避免 PDF 位移（待用户重启 DSH 手测）
+
+- 状态：**已改 + 定向验证通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户：H38 只做透明隐藏留出大块空白带、很难看，并把滚动条观感也带坏。撤销该外观方案，恢复高度 0 的 240ms 折叠和原滚动条；不再靠保留空占位。
+- 修法：`theme.js` 恢复原 collapsed 高度/padding/row-gap 折叠规则；`chrome-autohide.js` 在 hidden 切换时逐帧按 stage/iframe rect.top 差值补偿 `scrollTop`/发送 `pdfdesk:inner-scroll-by`，380ms 静默避免回馈；`INNER_SCROLL_SCRIPT` 处理 inner-scroll-by；顶部需 `scrollTop > chrome总高+4` 才允许隐藏，避免 clamp 振荡；`HTML_RENDERER_VERSION 30→31`、`CHAPTER_BANK_RENDERER_VERSION 11→12`。
+- 验证：`chrome-autohide`95、`html-render`569、`zoom-gesture`63、`artifact-html`128、`chapter-exercise-bank`33；真实 fixture 无头 Edge 3/3（折叠高度0/顶部无空带、左栏 paper 视口位置误差≤3px、不反弹）。未跑全量。

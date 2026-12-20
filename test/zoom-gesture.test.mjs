@@ -368,9 +368,11 @@ function fakePage(pageNo, width, height, top = 0) {
 const readerPath = new URL('../src/client/features/reader/reader.js', import.meta.url)
 const viewPath = new URL('../src/client/features/reader/view.js', import.meta.url)
 const pagePath = new URL('../src/client/features/reader/page.js', import.meta.url)
+const sidePath = new URL('../src/client/features/reader/side.js', import.meta.url)
 const reader = readFileSync(readerPath, 'utf8').replace(/\r\n/g, '\n')
 const view = readFileSync(viewPath, 'utf8').replace(/\r\n/g, '\n')
 const pageSource = readFileSync(pagePath, 'utf8').replace(/\r\n/g, '\n')
+const sideSource = readFileSync(sidePath, 'utf8').replace(/\r\n/g, '\n')
 
 const wheel = reader.slice(reader.indexOf('const onWheel = event =>'), reader.indexOf("node.addEventListener('wheel', onWheel"))
 ok('the wheel steps the gesture instead of writing the scale',
@@ -408,6 +410,10 @@ ok('the continuous column registers every mounted page for the gesture',
   pageSource.includes('return registerZoomPage({ canvas: node, box: wrap, slot: holder.current })'))
 ok('the single view registers its page box for the gesture',
   view.includes('return registerZoomPage({ canvas: node, box, slot: null })'))
+ok('the split-pane viewer captures its top page before direct zoom/fit changes and scrolls back after the scale change',
+  sideSource.includes('captureSideZoomAnchor()')
+  && sideSource.includes('const anchorPage = zoomAnchorPage.current ?? displayPageRef.current')
+  && sideSource.includes('scrollToPage(anchorPage)\n      }, [mode, phase, renderScale, scrollToPage])'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

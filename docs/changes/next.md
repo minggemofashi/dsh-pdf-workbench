@@ -25,3 +25,20 @@
 - 验证（按用户要求小 bug 不跑全量）：`chrome-autohide` **94**、`zoom-gesture` **62**、`html-render` **569**、`client-build` **16**、`node --check client.js` 全 0；`npm run build:client` 成功（3,156.8 KB）；`build:host-ui` 在放行 esbuild 后成功；无头 Edge `.dsh-scratch/h38-interaction-check.mjs` **2/2 PASS**（真实 theme CSS 收展前后 PDF 舞台 top/height/scrollTop 不变、bar opacity→0；真实 bridge 在 iframe 长高后恢复滚动到目标 1300）。未重跑 246 文件全量。
 - 风险/未覆盖：实际 DSH 窗口需重启后手测；自动收起保留顶部布局占位（不再释放那几十像素内容高度），换取 PDF/习题位置稳定；缩放保持“视口顶边所在页”，页内精确 y 可能回到该页顶部（沿既有行为）；iframe 恢复只重试 240ms 内，极慢超 240ms 的排版增长不保证追回。
 - CHANGELOG 草稿：修复自动收起工具栏导致 PDF 抖动、页码跳动和习题下滑被弹回的问题；现在缩放保持当前页，切出再回习题也回到上次位置。
+
+## T-20261220-H39 · 补修分栏 PDF 的直接缩放：分栏页不再 37→31
+
+- 用户可见：分栏中左侧 PDF（`SidePdfView`）点 `−/＋`、Fit、自动适应或 Ctrl+滚轮缩放后，PDF 顶部保持缩放前正在看的页，页码不再因为页高变化跳到前面的页。
+- 原因（H38 漏掉的路径）：截图里的 PDF 在分栏 pane，由 `src/client/features/reader/side.js` 的 `SidePdfView` 渲染，不走 `ReaderView` 的滚轮手势。它直接 `setManualScale/renderScale` 重算页高，`scrollTop` 像素值保持不变，于是屏幕顶部从第 37 页变成第 31 页；H38 只修了单栏 `ReaderView` 的 `captureZoomAnchor`。
+- 修法：`side.js` 新增 `zoomAnchorPage`/`captureSideZoomAnchor`，`zoomTo`、`fitToColumn`、`toggleAutoFit`、`toggleFollow`（进入时）先读取 `slots` 中视口顶边所在页；新增 `lastSideScale` effect，`renderScale` 变化后在 continuous+ready 时 `scrollToPage(anchor)`（复用其 80/240/600ms 重试与 900ms `jumping` 静默窗）。
+- 验证（定向，不跑全量）：`node test/zoom-gesture.test.mjs` → 63 checks exit0（新增分栏捕获/回滚断言）；`node test/client-build.test.mjs` → 16 exit0；`node --check src/client/features/reader/side.js` exit0；`npm run build:client` → client.js 3,158.3 KB。
+- 风险/未覆盖：仍未在重启后的真实 DSH 窗口内自动点验分栏缩放；只做了源码/单测 + 之前 H38 的真实 CSS/bridge 无头夹具；需要用户重启后手测分栏左侧 −/＋/Fit/Ctrl+滚轮。
+- CHANGELOG 草稿：修复分栏 PDF 缩放后页码跳页的问题，放大缩小保持当前页。
+
+## T-20261221-H40 · 取代 H38「只透明不折叠」：恢复收展动画，逐帧补偿滚动锚点
+
+- 用户反馈：H38 把工具栏保留占位只做透明，顶部留下大块空白带、很难看，并误以为滚动条也一起没了。**现行方案以 H40 为准**：恢复原来的高度 0/240ms 折叠动画和空白带消失；改由 `chrome-autohide.js` 逐帧补偿滚动位置，避免 PDF 位移和滚动条拖动抖动。
+- 修法：`theme.js` 恢复 `.md-root[data-chrome-collapsed=true]` 的 `height:0/min-height:0/padding:0/overflow:hidden/border-width:0` 与 `.md-blank-body row-gap:0`，保留 240ms 过渡；`chrome-autohide.js` 在可见性真正切换时 `beginStabilize()`：每帧按各 `.md-reader-stage` 的 `getBoundingClientRect().top` 差值调整 `scrollTop`，并向可见 note/习题 iframe 发 `{type:'pdfdesk:inner-scroll-by',delta}`；iframe 的 `INNER_SCROLL_SCRIPT` 收到后同步调 `scrollTop` 并 quiet 300ms；稳定 380ms 内 `evaluate` 不把补偿帧当滚动意图；向下滚动只有 `top > 所有 chrome 高度+4` 才允许折叠，避免近顶部补偿被 clamp 后反复收展。`HTML_RENDERER_VERSION 30→31`、`CHAPTER_BANK_RENDERER_VERSION 11→12`。
+- 验证（定向）：`chrome-autohide` **95/95**、`html-render` **569**、`zoom-gesture` **63**、`artifact-html` **128**、`chapter-exercise-bank` **33** 全 0；无头 Edge 用真实 fixture bundle（重建 `.dsh-scratch/chrome-autohide/fixture.bundle.js`）**3/3 PASS**：真 wheel 下双栏 chrome 高度→0 且 stage 到顶（无空白带）、已滚动左栏 paper 的视口位置在 240ms 折叠前后误差≤3px、等待后不反弹；未跑全量。
+- 风险/未覆盖：真实 DSH 窗口待重启手测；仅浏览器夹具验证分栏 PDF 直接滚动，未自动点验 iframe 内滚动补偿（代码与桥单测已覆盖）；极短文档/近顶部 4px 内不自动收起以避免抖动（属有意行为）。
+- CHANGELOG 草稿：顶部工具栏恢复原来的平滑收起，PDF 和习题内容不再跟着跳；分栏缩放和滚动位置问题也已补修。

@@ -29,7 +29,7 @@ import { CHAPTER_HOME_CSS, CHAPTER_HOME_SCRIPT } from './chapter-exercise-home-a
  * 9 (2026-12-20): the section page's export message carries its canonical
  * section id, so a cached section page is rendered again with the new script.
  */
-export const CHAPTER_BANK_RENDERER_VERSION = 11
+export const CHAPTER_BANK_RENDERER_VERSION = 12
 export const CHAPTER_EXERCISES_TITLE = '章节习题'
 const CHAPTER_HOME_PAGE_SIZE = 5
 const CHAPTER_HOME_POSITIONS = Object.freeze({

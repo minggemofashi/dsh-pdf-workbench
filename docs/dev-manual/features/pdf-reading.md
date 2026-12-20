@@ -6,7 +6,7 @@
 ## 用户可见能力与正确效果
 
 - **单页 / 连续**：内置 pdf.js；连续纵向滚整章；页面按距离当前页优先绘制，冷页释放；顶部有单页/连续切换。模式是全局偏好 `pdfdesk:mode`（不按章分开）。
-- **适应宽度 / 缩放 / 页码 / 历史**：适应宽度、缩放、页码输入跳转；本次访问的阅读前进/后退；`Ctrl/Cmd+±`、F/方向键等可配快捷键（见 [设置](settings-environment.md)）。分栏时快捷键只作用于**当前聚焦的 PDF/译文 pane**，不能操作已卸载的单栏视图。连续模式缩放开始即记录视口顶边实际所在页，缩放提交/重试期间屏蔽重排误报并滚回该页，页码不因放大缩小而改变。
+- **适应宽度 / 缩放 / 页码 / 历史**：适应宽度、缩放、页码输入跳转；本次访问的阅读前进/后退；`Ctrl/Cmd+±`、F/方向键等可配快捷键（见 [设置](settings-environment.md)）。分栏时快捷键只作用于**当前聚焦的 PDF/译文 pane**，不能操作已卸载的单栏视图。连续模式缩放开始即记录视口顶边实际所在页，缩放提交/重试期间屏蔽重排误报并滚回该页，页码不因放大缩小而改变；分栏 `SidePdfView` 的 `zoomTo`/Fit/autoFit/follow 也先捕获顶页，`renderScale` 变化后滚回锚点（H39）。
 - **位置真实持久**：
   - 每章即时位置写 `pdfdesk:page:<book>:<code>`；Host `state.json`（`STATE_VERSION=4`）是去抖快照；分栏聚焦本章 PDF/译文翻页/滚动也要写统一 reader.page，卸载/切章/visibilitychange 兜底；生成 PDF/外章/未聚焦 pane 不得写本章键。
   - 原章位置与拆章可共享：`<库>/.pdfdesk/bookmarks/<book>/_position.json` + `书签 _shared.json` 用页指纹（`页面渲染指纹:出现序号`）；拆分子章按 `拆分清单.json` 映射父章页；指纹不符不共享（`:unmapped:`）；墓碑防旧文件复活；服务时间戳新者胜；无指纹或失败降级为分章行为。
@@ -14,7 +14,7 @@
 - **选择文字（v2.1.1）**：独立于移动标注对象的「选择」工具；只用于**原章节 PDF**（不用于译文/产物/生成 PDF）。开启后当前页叠加 pdf.js 透明 TextLayer，支持鼠标拖选、键盘选区、`Ctrl+C`；有文字则浮出「复制原文 / 引用到聊天」，不生成持久高亮。扫描页无有效文字层时，只读调用 `POST /pdfdesk/chapter-ocr action:'page-text'` 取已有 durable OCR 页文本（不调模型/不计费）；尚未 OCR 明确提示。OCR 回退按页展示，不保证原版面坐标，可能含 Markdown/LaTeX 源码。
 - **引用到聊天**：PDF 选区只写**未发送**答疑草稿，附件含 `payload.excerpt`、物理页、book/code、`source:'pdf'`；不自动发送。
 - **反色与增强**：☾/☀ 三态 `auto → on → off → auto`（`pdfdesk:paper-mode`），只反转纸面/近灰像素、保留彩色插图；日间有轻量增强；按章增强级别持久化（见 [设置](settings-environment.md)）。
-- **自动收起顶部 chrome**：向下滚后标题/标签/工具条成组视觉收起（**只 opacity/transform，保留布局高度与行间距**，不改 PDF/iframe 尺寸）；回顶/向上滚/顶部热区/DSH 原生标题栏可召回，移开 600ms 缓冲；分栏按“每栏都离开顶部”收起、拖中缝不召回；开菜单强制展开；见 [设置](settings-environment.md) 与 `chrome-autohide.js`。
+- **自动收起顶部 chrome**：向下滚后标题/标签/工具条成组折叠到高度 0（240ms）；回顶/向上滚/顶部热区/DSH 原生标题栏可召回，移开 600ms 缓冲；分栏按“每栏都离开顶部”收起、拖中缝不召回；开菜单强制展开。H40 起不再靠保留空占位：`chrome-autohide.js` 在折叠过渡的每一帧按 stage/iframe 顶部位移补偿滚动位置（iframe 走 `pdfdesk:inner-scroll-by`），折叠期间不把补偿 scroll 当滚动意图；`scrollTop` 需大于 chrome 总高+4 才允许隐藏，防止近顶部 clamp 反复收展。见 [设置](settings-environment.md) 与 [CB-30](../cases/CB-30-autohide-layout-zoom-anchor-and-scroll-restore.md)。
 - **拆分入口**：整本卡/导入向导开拆分面板（缩略图+范围/命名预览）；后台 job `/split`，取消只清本次新增；拆分结果归属原书架；详见 [书库与备份](library-import-backup.md)。
 
 ## 关键实现路径

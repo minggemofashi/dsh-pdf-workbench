@@ -1,6 +1,6 @@
 # CB-30 · 自动收起改布局导致 PDF 抖动/习题弹回；缩放后页码改变
 
-- **状态**：已修（H38）；相关定向单测 + 无头 Edge 夹具通过，**待用户重启 DSH 后真机手测**。
+- **状态**：已修（H38→H39→H40，现行方案 H40）；相关定向单测 + 无头 Edge 夹具通过，**待用户重启 DSH 后真机手测**。
 - **关联功能卡**：[PDF 阅读与导航](../features/pdf-reading.md) · [章节习题](../features/exercises.md) · [CB-08 真实输入](CB-08-input-races-and-scroll.md) · [CB-10 阅读位置](CB-10-pdf-render-page-state.md)
 
 ## 现场
@@ -15,18 +15,21 @@
 
 ## 修复
 
-- `src/client/app/theme.js`：`[data-chrome-collapsed="true"]` 只保留 `opacity:0; transform:translateY(-4px); pointer-events:none`（仍配合 inert），**不再改 height/min-height/padding/overflow/border/row-gap**。收起是视觉覆盖，布局盒始终保留；顶部小横条仍提示可用。
+- `src/client/app/theme.js`（H38 曾改成只透明不折叠，H40 按用户反馈撤销）：现行仍是原 `height:0; min-height:0; padding:0; overflow:hidden; border-width:0; opacity:0; translateY(-4px)` + `.md-blank-body row-gap:0` 的 240ms 折叠动画，不保留大块空白带。
+- `src/client/app/chrome-autohide.js`（H40）：`appliedHidden` 真正切换时 `beginStabilize()` 在过渡每帧按 `getBoundingClientRect().top` 差值补偿每个 `.md-reader-stage` 的 `scrollTop`，并向 `.md-note-view-frame/iframe.md-artifact-html` 发 `{type:'pdfdesk:inner-scroll-by',delta}`；`INNER_SCROLL_SCRIPT` 收到后立即同向调 `scrollTop` 并 quiet 300ms。380ms 稳定窗内 `evaluate` 不把补偿 scroll 当翻页意图；只有 `top > chromeFoldHeight()+4` 才允许折叠，避免近顶部补偿被 clamp 后反复收展。
 - `src/client/features/reader/reader.js`：`captureZoomAnchor()` 在每次新手势第一步（及 Fit 按钮）读取 `slotRefs` 中视口顶边（stage.top+24）所在页，存入 `zoomAnchorPage`；手势开始和缩放提交后设 `jumpingUntil=now+1100` 屏蔽重排/重试被当成翻页；提交后的 effect 用捕获页 `scrollToPage(anchorPage)`，不再读可能被改写的 `reader.page`；正常用户 wheel/pointer 仍可 `takeOverContinuousScroll` 立即接管。
-- `src/host/html-render.js`：`restoreScroll` 增加 generation（防旧重试覆盖新目标），立即应用后 rAF、80ms、240ms 重试同一目标；`wheel/touchstart/pointerdown/keydown` 或 `focus-address` 会取消重试。配套 `HTML_RENDERER_VERSION 29→30`、`CHAPTER_BANK_RENDERER_VERSION 10→11`，旧产物和 canonical 按节页缓存自动换新。
+- **H39 补漏**：分栏里的 PDF 不走 `ReaderView`，而是 `side.js` 的 `SidePdfView`。它直接 `setManualScale/setAutoFit/setFollow` 改 `renderScale`，没有滚轮手势。H38 后真实分栏缩放依然从 37 退到 31（用户截图）。补法同源：`captureSideZoomAnchor()` 在 `zoomTo`/Fit/进入 autoFit/follow 前读 `slots` 顶边页，`renderScale` 变化 effect 在 continuous+ready 时 `scrollToPage(anchor)`（复用 80/240/600ms 重试 + 900ms `jumping`）。`zoom-gesture` 63 覆盖。
+- `src/host/html-render.js`：`restoreScroll` 增加 generation（防旧重试覆盖新目标），立即应用后 rAF、80ms、240ms 重试同一目标；`wheel/touchstart/pointerdown/keydown` 或 `focus-address` 会取消重试；`INNER_SCROLL_SCRIPT` 新增 `pdfdesk:inner-scroll-by`。配套 `HTML_RENDERER_VERSION 29→30→31`、`CHAPTER_BANK_RENDERER_VERSION 10→11→12`，旧产物和 canonical 按节页缓存自动换新。
 
 ## 防回归与验证
 
-- `node test/chrome-autohide.test.mjs` **94**：自动收起 CSS 不再有 height/padding/border/row-gap 归零；`node test/zoom-gesture.test.mjs` **62**：新 zoom 捕获顶页、fit 同样捕获、提交后滚回 anchor；`node test/html-render.test.mjs` **569**：恢复滚动在文档长高后重试到 6000；`node test/client-build.test.mjs` **16**；`node --check client.js`；`build:client` / `build:host-ui` 成功。
-- 无头 Edge 定向夹具 `.dsh-scratch/h38-interaction-check.mjs` **2/2 PASS**：真实 theme CSS 下切换 `data-chrome-collapsed` 前后 stage top/height/scrollTop 完全不变且 bar opacity→0；真实 bridge 在高度稍后增长的 iframe 中把延迟恢复滚到目标 1300。
+- `node test/chrome-autohide.test.mjs` **95**：折叠规则高度归零 + 逐帧补偿/iframe 消息/阈值/静默检查；`node test/zoom-gesture.test.mjs` **63**：单栏与分栏 zoom 都捕获顶页并滚回；`node test/html-render.test.mjs` **569**：恢复滚动在文档长高后重试到 6000；`node test/artifact-html.test.mjs` **128**、`chapter-exercise-bank` **33**；`client-build` 16；`node --check client.js`；`build:client` 成功。
+- H40 无头 Edge `.dsh-scratch/h38b-autohide-verify.mjs` **3/3 PASS**（真实 React hook + 重建 fixture bundle + 真 wheel）：双栏 chrome 高度→0 且 stage top≤44（无空白带）、已滚左栏 paper 在 240ms 折叠前后视口位置误差≤3px、700ms 后仍 collapsed 不反弹；截图 `.dsh-scratch/h38b-autohide-folded.png`。H38 的 `h38-interaction-check` 只验证了延迟恢复滚动，其“容器高度不变”断言已被 H40 取代。
+- H39 只跑定向：`zoom-gesture` 63、`client-build` 16、`node --check side.js`、`build:client`（3,158.3 KB）全 0；没有再次启动无头浏览器或全量。
 - 按用户要求不再为小 bug 跑全量；未重跑 246 文件全量，也未在真实 DSH 重启窗口里手测（需用户手测）。
 
 ## 风险/未覆盖
 
-- 自动收起现在保留顶部占位（不再释放那几十像素内容高度），换取 PDF/习题位置稳定；如用户要求“收起后内容上移但不能改变阅读锚点”，需另做 overlay 布局（本轮不做）。
+- H40 恢复内容填满到顶的折叠外观；补偿依赖 `scrollTop` 可回退（顶部前 chrome 总高处不触发自动收起）以及 iframe 新版 `inner-scroll-by` 脚本（缓存版本已升，旧页首次打开重建）。真实 DSH 内 iframe 滚动补偿未自动点验。
 - 缩放锚点按“视口顶边所在页”保持页号；同一页内缩放前已滚到页中间的精确 y 位置仍会拉回该页顶部（与原 H10 行为一致）。若需保持页内精确位置，另开单元。
-- 习题恢复的重试只覆盖 240ms 内长高；超过 240ms 的慢资源完成应已有原内容高度（或用户已滚动接管）。`HTML_RENDERER_VERSION` 已升 30，下一次打开旧产物自动重建。
+- 习题恢复的重试只覆盖 240ms 内长高；超过 240ms 的慢资源完成应已有原内容高度（或用户已滚动接管）。`HTML_RENDERER_VERSION` 已升 31、`CHAPTER_BANK_RENDERER_VERSION` 12，下一次打开旧产物/按节页自动重建。

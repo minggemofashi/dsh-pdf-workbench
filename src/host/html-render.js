@@ -783,6 +783,14 @@ const INNER_SCROLL_SCRIPT = `(function () {
   window.addEventListener('message', function (event) {
     var data = event.data;
     if (data === null || typeof data !== 'object') return;
+    if (data.type === 'pdfdesk:inner-scroll-by' && typeof data.delta === 'number' && isFinite(data.delta)) {
+      var root = scrollRoot();
+      if (root !== null && root !== undefined) {
+        quietUntil = Math.max(quietUntil, clock() + 300);
+        root.scrollTop = Math.max(0, topNow() + data.delta);
+      }
+      return;
+    }
     if (data.type !== 'pdfdesk:restore-scroll' && data.type !== 'pdfdesk:note-place-restore') return;
     quietUntil = Math.max(quietUntil, clock() + 300);
   });

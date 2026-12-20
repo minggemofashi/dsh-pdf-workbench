@@ -721,6 +721,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const visibleTimer = useRef(null)
       const jumping = useRef(false)
       const jumpTimers = useRef([])
+      const zoomAnchorPage = useRef(null)
       const pageRef = useRef(1)
       // The page the document can paint, read by the subscription which runs in
       // a stale-count closure otherwise.
@@ -1380,6 +1381,20 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // identity-stable across renders.
       const renderScaleRef = useRef(renderScale)
       renderScaleRef.current = renderScale
+      const captureSideZoomAnchor = useCallback(() => {
+        const scrollport = stage.current
+        if (mode !== 'continuous' || scrollport === null || scrollport === undefined) return
+        const edge = scrollport.getBoundingClientRect().top + 24
+        let best = null
+        let first = null
+        slots.current.forEach((node, number) => {
+          if (node === null || node === undefined) return
+          if (first === null || number < first) first = number
+          if (node.getBoundingClientRect().top <= edge && (best === null || number > best)) best = number
+        })
+        const chosen = best === null ? first : best
+        if (chosen !== null) zoomAnchorPage.current = chosen
+      }, [mode])
       const canSelectText = !paneReadOnly && docVariant !== 'translated'
       const textSelectLayer = tool === 'readtext' && canSelectText && doc !== null
         ? h(PdfTextSelectLayer, {
@@ -1392,16 +1407,18 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         : null
 
       const zoomTo = useCallback(value => {
+        captureSideZoomAnchor()
         const next = Math.max(0.2, Math.min(4, Math.round(value * 100) / 100))
         setFollow(false)
         setAutoFit(false)
         setManualScale(next)
-      }, [])
+      }, [captureSideZoomAnchor])
       const fitToColumn = useCallback(() => {
+        captureSideZoomAnchor()
         setFollow(false)
         setAutoFit(true)
         setManualScale(null)
-      }, [])
+      }, [captureSideZoomAnchor])
       // Trackpad pinch: Chromium reports it as ctrl+wheel. Keep normal two-finger
       // scrolling untouched and turn the pinch into the preview's own zoom.
       useEffect(() => {
@@ -1430,16 +1447,18 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       modeRef.current = { autoFit, follow }
       const toggleAutoFit = useCallback(() => {
         const next = !modeRef.current.autoFit
+        if (next) captureSideZoomAnchor()
         setFollow(false)
         setAutoFit(next)
         // Leaving auto-fit keeps the size the reader is looking at.
         setManualScale(next ? null : renderScaleRef.current)
-      }, [])
+      }, [captureSideZoomAnchor])
       const toggleFollow = useCallback(() => {
         const next = !modeRef.current.follow
+        if (next) captureSideZoomAnchor()
         setFollow(next)
         if (next) setAutoFit(false)
-      }, [])
+      }, [captureSideZoomAnchor])
 
       // Page 1's intrinsic width: the denominator of every fit.
       useEffect(() => {
@@ -1696,6 +1715,19 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         // The page is read but not watched: pages reported by scrolling must not
         // scroll the column again. `jump` marks the explicit moves.
       }, [jump, mode, phase, scrollToPage])
+      // A split-pane zoom changes every page's height immediately (unlike the
+      // single column's quiet gesture). Scroll back to the top page captured
+      // before that resize instead of leaving the same pixel offset on a
+      // different page (c05 split: 37 → 31 when zooming out).
+      const lastSideScale = useRef(renderScale)
+      useEffect(() => {
+        const changed = lastSideScale.current !== renderScale
+        lastSideScale.current = renderScale
+        if (!changed || mode !== 'continuous' || phase !== 'ready') return
+        const anchorPage = zoomAnchorPage.current ?? displayPageRef.current
+        zoomAnchorPage.current = null
+        scrollToPage(anchorPage)
+      }, [mode, phase, renderScale, scrollToPage])
 
       // A mode switch invalidates any report the view being left had queued:
       // that report would otherwise rename the shared page right after the

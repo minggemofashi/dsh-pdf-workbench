@@ -82,6 +82,8 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
     /** Main-column iframes whose own script reports inner document scrolling. */
     export const INNER_FRAME_SELECTOR = '.md-note-stage .md-note-view-frame, iframe.md-artifact-html'
     export const INNER_SCROLL_SOURCE = 'pdfdesk-inner-scroll'
+    /** Parent → iframe adjustment while the auto-hiding rows change height. */
+    export const INNER_SCROLL_ADJUST_TYPE = 'pdfdesk:inner-scroll-by'
 
     const COLLAPSED_ATTR = 'data-chrome-collapsed'
 
@@ -300,6 +302,12 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
         let lingerTimer = 0
         let lingerDue = 0
         let blankAway = false
+        let appliedHidden = false
+        let stabilizing = false
+        let stabilizeUntil = 0
+        let stabilizeRaf = 0
+        const stabilizeRegions = new Map()
+        const stabilizeFrames = new Map()
 
         const visibleRegions = () => {
           const regions = []
@@ -308,6 +316,83 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
             if (node.clientHeight > 0) regions.push(node)
           }
           return regions
+        }
+
+        /** Height the visible chrome rows are about to give back when they fold. */
+        const chromeFoldHeight = () => {
+          let total = 0
+          for (const node of root.querySelectorAll(CHROME_PART_SELECTOR)) {
+            const rect = node.getBoundingClientRect()
+            if (rect.height > 0) total += rect.height
+          }
+          return total
+        }
+
+        /**
+         * The height transition moves every stage under the chrome. Compensate
+         * the tracked scroll ports frame by frame so their visible content does
+         * NOT move upward with the fold; without this the page looked like it
+         * jumped and a near-bottom scrollbar clamped back (the original bug).
+         * Sandboxed iframes get the same delta via a tiny geometry message.
+         */
+        const stepStabilize = () => {
+          stabilizeRaf = 0
+          if (!live) return
+          for (const [region, previousTop] of [...stabilizeRegions.entries()]) {
+            if (!region.isConnected) {
+              stabilizeRegions.delete(region)
+              continue
+            }
+            const top = region.getBoundingClientRect().top
+            const shift = top - previousTop
+            if (Math.abs(shift) > 0.01) {
+              region.scrollTop = Math.max(0, region.scrollTop + shift)
+              stabilizeRegions.set(region, top)
+            }
+          }
+          for (const [iframe, previousTop] of [...stabilizeFrames.entries()]) {
+            if (!iframe.isConnected || iframe.clientWidth <= 0 || iframe.clientHeight <= 0) {
+              stabilizeFrames.delete(iframe)
+              continue
+            }
+            const top = iframe.getBoundingClientRect().top
+            const shift = top - previousTop
+            if (Math.abs(shift) > 0.01) {
+              try {
+                if (iframe.contentWindow !== null && typeof iframe.contentWindow.postMessage === 'function') {
+                  iframe.contentWindow.postMessage({ type: INNER_SCROLL_ADJUST_TYPE, delta: shift }, '*')
+                }
+              } catch {
+                // A frame navigating away is no longer ours to adjust.
+              }
+              stabilizeFrames.set(iframe, top)
+            }
+          }
+          if (clock() < stabilizeUntil) {
+            stabilizeRaf = requestFrame(stepStabilize)
+          } else {
+            stabilizing = false
+            for (const region of stabilizeRegions.keys()) {
+              if (region.isConnected) lastTop.set(region, region.scrollTop)
+            }
+            stabilizeRegions.clear()
+            stabilizeFrames.clear()
+            scheduleEvaluate()
+          }
+        }
+
+        const beginStabilize = () => {
+          for (const region of visibleRegions()) {
+            if (!stabilizeRegions.has(region)) stabilizeRegions.set(region, region.getBoundingClientRect().top)
+          }
+          for (const iframe of root.querySelectorAll(INNER_FRAME_SELECTOR)) {
+            if (iframe.clientWidth > 0 && iframe.clientHeight > 0 && !stabilizeFrames.has(iframe)) {
+              stabilizeFrames.set(iframe, iframe.getBoundingClientRect().top)
+            }
+          }
+          stabilizing = true
+          stabilizeUntil = clock() + 380
+          if (stabilizeRaf === 0) stabilizeRaf = requestFrame(stepStabilize)
         }
 
         /** Reset intent when a tracked iframe leaves the visible main column. */
@@ -427,8 +512,13 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
          */
         const applyVisibility = (now = clock()) => {
           syncLingerTimer(now)
+          if (state.hidden !== appliedHidden) {
+            appliedHidden = state.hidden
+            beginStabilize()
+            if (state.hidden) root.setAttribute(COLLAPSED_ATTR, 'true')
+            else if (root.hasAttribute(COLLAPSED_ATTR)) root.removeAttribute(COLLAPSED_ATTR)
+          }
           if (state.hidden) {
-            if (root.getAttribute(COLLAPSED_ATTR) !== 'true') root.setAttribute(COLLAPSED_ATTR, 'true')
             for (const node of root.querySelectorAll(CHROME_PART_SELECTOR)) {
               if (node.hasAttribute('inert')) continue
               node.setAttribute('inert', '')
@@ -436,7 +526,6 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
             }
             return
           }
-          if (root.hasAttribute(COLLAPSED_ATTR)) root.removeAttribute(COLLAPSED_ATTR)
           if (forcedInert.size === 0) return
           for (const node of forcedInert) {
             if (node.hasAttribute('inert')) node.removeAttribute('inert')
@@ -456,6 +545,7 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
 
         const evaluate = now => {
           if (!live) return
+          if (stabilizing) return
           pruneInnerFrames(now)
           const regions = visibleRegions()
           syncRegions(now, regions)
@@ -504,10 +594,19 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
             applyVisibility(now)
             return
           }
+          if (stabilizing) {
+            lastTop.set(region, region.scrollTop)
+            return
+          }
           const top = region.scrollTop
           const previous = lastTop.has(region) ? lastTop.get(region) : top
           lastTop.set(region, top)
           const delta = top - previous
+          if (delta > 0 && !state.latched && top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE) {
+            state = { ...state, downTravel: 0 }
+            applyVisibility(now)
+            return
+          }
           if (delta !== 0) {
             state = reduceChromeAutoHide(state, {
               type: 'scroll',
@@ -579,8 +678,14 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
             atTop: data.atTop === true || top <= CHROME_AUTO_HIDE.DISTANCE,
             active,
           })
+          if (stabilizing) return
           const regions = visibleRegions()
           syncRegions(now, regions)
+          if (delta > 0 && !state.latched && top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE) {
+            state = { ...state, downTravel: 0 }
+            applyVisibility(now)
+            return
+          }
           if (delta !== 0) {
             // Wheel/scrollbar scrolling inside the frame proves the pointer is
             // over that document, not on our chrome. Chromium sends no parent
@@ -709,6 +814,11 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
         return () => {
           live = false
           if (scheduled) cancelFrame(scheduleHandle)
+          if (stabilizeRaf !== 0) cancelFrame(stabilizeRaf)
+          stabilizeRaf = 0
+          stabilizing = false
+          stabilizeRegions.clear()
+          stabilizeFrames.clear()
           if (lingerTimer !== 0) win.clearTimeout(lingerTimer)
           lingerTimer = 0
           lingerDue = 0

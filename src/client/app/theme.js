@@ -3418,10 +3418,12 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
 /* 2026-12-17: plugin-only top chrome can be auto-hidden while a PDF stage is
    scrolled down. Only these existing chrome rows animate; the document, the
    floating annotation rail and every host surface stay outside this rule.
-   2026-12-20 (H38): hiding is visual only — the rows always keep their layout
-   box. Collapsing height resized every PDF/exercise iframe under the pointer,
-   shifted the reading position, and clamped a scrolled near-bottom iframe back
-   up (which the next scroll event read as "scroll up" and re-expanded). */
+   interpolate-size lets height animate to/from its intrinsic size, so no
+   guessed max-height delays the last few pixels of the fold.
+   H38 tried keeping the rows' layout height to stop scroll shifts, but that
+   left a large empty white band under the hidden toolbar. We restore the
+   original fold and compensate the tracked scroll regions in
+   chrome-autohide.js while the height transition runs. */
 .md-root :is(.md-reader-bar, .md-reader-subbar, .md-workspace-tabrow, .md-split-bar, .md-split-tabs, .md-side-bar, .md-blank-rail) {
   box-sizing: border-box;
   interpolate-size: allow-keywords;
@@ -3435,12 +3437,23 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
     border-bottom-width 180ms ease;
 }
 .md-root[data-chrome-collapsed="true"] :is(.md-reader-bar, .md-reader-subbar, .md-workspace-tabrow, .md-split-bar, .md-split-tabs, .md-side-bar, .md-blank-rail) {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+  border-bottom-color: transparent !important;
+  border-bottom-width: 0 !important;
   opacity: 0;
   transform: translateY(-4px);
   pointer-events: none;
 }
-/* Keep the whiteboard's rail gap too: collapsing it resized the canvas under
-   the pointer for the same reason the PDF chrome no longer changes height. */
+/* The whiteboard rail sits in a gapped column; fold that gap with it so the
+   canvas really reaches the top instead of leaving an 8px empty strip. */
+.md-root .md-blank-body {
+  transition: row-gap 240ms cubic-bezier(.22,.8,.24,1);
+}
+.md-root[data-chrome-collapsed="true"] .md-blank-body { row-gap: 0 !important; }
 /* A tiny top-centre mark says the chrome is still available by hovering or
    scrolling up. It is a pseudo-element, not a new DOM node. */
 .md-root[data-chrome-collapsed="true"]::after {

@@ -266,14 +266,20 @@ ok('WorkbenchPage mounts the one hook unconditionally on its existing rootRef',
   workbench.includes("import { useChromeAutoHide } from './chrome-autohide.js'")
   && /rootRef,\s*\n\s*\} = useWorkbench\(\)\s*\n\s*useChromeAutoHide\(rootRef\)/u.test(workbench)
   && workbench.includes("h('div', { className: 'md-root'"))
-ok('only the root data attribute and temporary inert are written; no nodes or layout are rebuilt',
-  !/appendChild|removeChild|insertBefore|replaceChild|innerHTML|createPortal|\.animate\(|setState|useReducer|scrollTo\(|scrollTop\s*=|preventDefault/u.test(script)
+ok('only the root data attribute, temporary inert and tracked scroll offsets are written; no nodes or layout are rebuilt',
+  !/appendChild|removeChild|insertBefore|replaceChild|innerHTML|createPortal|\.animate\(|setState|useReducer|scrollTo\(|preventDefault/u.test(script)
   && script.includes("COLLAPSED_ATTR = 'data-chrome-collapsed'")
   && script.includes("root.setAttribute(COLLAPSED_ATTR, 'true')")
   && script.includes('node.setAttribute(\'inert\', \'\')')
   && script.includes('lastTop.set(region, region.scrollTop)')
   && script.includes('reduceChromeAutoHide(')
   && script.includes('new WeakMap()'))
+ok('height-transition compensation runs per frame for direct stages and sandboxed iframes, and pauses the fold feedback',
+  script.includes('const stepStabilize = () => {') && script.includes('region.scrollTop = Math.max(0, region.scrollTop + shift)')
+  && script.includes('INNER_SCROLL_ADJUST_TYPE') && script.includes('delta: shift')
+  && script.includes('if (stabilizing) return')
+  && script.includes('top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE')
+  && script.includes('stabilizeUntil = clock() + 380'))
 ok('the reducer is pure and the hook is the only React/DOM boundary',
   script.indexOf('export function reduceChromeAutoHide') < script.indexOf('export function useChromeAutoHide')
   && !/window\.|document\.|HTMLElement|requestAnimationFrame/u.test(
@@ -351,11 +357,12 @@ ok('host documents with the fixed bridge also ship the independent inner-scroll 
   htmlRender.includes('const INNER_SCROLL_SCRIPT = `(function () {')
   && htmlRender.includes("var SOURCE = 'pdfdesk-inner-scroll';")
   && htmlRender.includes('Math.max(quietUntil, clock() + 300)')
+  && htmlRender.includes("data.type === 'pdfdesk:inner-scroll-by'")
   && htmlRender.includes("${BRIDGE_SCRIPT}</script>\\n<script>\\n${INNER_SCROLL_SCRIPT}</script>")
   && htmlRender.includes('parentWindow === window')
   && !(/const INNER_SCROLL_SCRIPT = `([\s\S]*?)`\n/u.exec(htmlRender)?.[1] ?? '').includes('innerHTML'))
 ok('the HTML renderer cache version is bumped so existing produced pages upgrade to the new reporter',
-  artifactsRoute.includes('const HTML_RENDERER_VERSION = 30'))
+  artifactsRoute.includes('const HTML_RENDERER_VERSION = 31'))
 
 /* ------------------------------------------------- setting: divider + switch -- */
 
@@ -439,17 +446,18 @@ ok('the normal state animates height, padding, opacity, transform and border col
   && /border-bottom-color 180ms ease/u.test(autoCss)
   && /border-bottom-width 180ms ease/u.test(autoCss)
   && !/\.md-root :is\([^}]+overflow/u.test(autoCss.slice(0, autoCss.indexOf('.md-root[data-chrome-collapsed]'))))
-ok('collapsed rows fade/slide without changing height, padding or borders, so the PDF does not resize',
-  /opacity: 0;[^}]*transform: translateY\(-4px\);[^}]*pointer-events: none;/u.test(autoCss)
-  && !/height: 0 !important;/u.test(autoCss) && !/min-height: 0 !important;/u.test(autoCss)
-  && !/padding-top: 0 !important;/u.test(autoCss) && !/padding-bottom: 0 !important;/u.test(autoCss)
-  && !/overflow: hidden !important;/u.test(autoCss)
-  && !/border-bottom-color: transparent !important;/u.test(autoCss)
-  && !/border-bottom-width: 0 !important;/u.test(autoCss)
+ok('collapsed rows still measure zero height (no ugly empty band); JS compensates the scroll position during the transition',
+  /height: 0 !important;/u.test(autoCss) && /min-height: 0 !important;/u.test(autoCss)
+  && /padding-top: 0 !important;[^}]*padding-bottom: 0 !important;/u.test(autoCss)
+  && /overflow: hidden !important;/u.test(autoCss)
+  && /border-bottom-color: transparent !important;/u.test(autoCss)
+  && /border-bottom-width: 0 !important;/u.test(autoCss)
+  && /opacity: 0;[^}]*transform: translateY\(-4px\);[^}]*pointer-events: none;/u.test(autoCss)
   && !/display:\s*none/u.test(autoCss))
-ok('the whiteboard column gap also stays put so its canvas is not resized',
-  !autoCss.includes('.md-root[data-chrome-collapsed="true"] .md-blank-body { row-gap: 0 !important; }')
-  && !autoCss.includes('row-gap 240ms cubic-bezier'))
+ok('the whiteboard column gap folds with its rail so the canvas reaches the top, and JS tracks the geometry change',
+  autoCss.includes('.md-root .md-blank-body {') && /row-gap 240ms cubic-bezier/u.test(autoCss)
+  && autoCss.includes('.md-root[data-chrome-collapsed="true"] .md-blank-body { row-gap: 0 !important; }')
+  && autoCss.includes('.md-root .md-blank-body { transition: none !important; }'))
 ok('the top-centre hint is a pseudo-element with a token-derived color',
   autoCss.includes('.md-root[data-chrome-collapsed="true"]::after')
   && /content: "";[^}]*position: absolute;[^}]*top: 0;[^}]*left: 50%;/u.test(autoCss)
