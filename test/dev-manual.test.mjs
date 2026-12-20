@@ -71,6 +71,14 @@ ok('AGENTS and the programmer role point at the two dev-manual entries and requi
   agents.includes('docs/dev-manual/common-bugs.md') && agents.includes('docs/dev-manual/feature-paths.md')
   && agents.includes('docs/dev-manual/README.md') && role.includes('docs/dev-manual/common-bugs.md')
   && role.includes('docs/dev-manual/feature-paths.md'))
+const readmeText = readFileSync(join(manual, 'README.md'), 'utf8')
+const checklistText = readFileSync(join(manual, 'workflows', 'feature-parity-checklist.md'), 'utf8')
+ok('the mandatory user-question rule covers AGENTS, the programmer role, both human entries, README and the checklist',
+  agents.includes('手册冲突必问') && agents.includes('等用户明确裁决后再继续')
+  && role.includes('手册冲突必问') && role.includes('等用户明确裁决')
+  && readmeText.includes('手册矛盾必问用户') && readmeText.includes('位置**：手册文件 + 小节/条目')
+  && commonText.includes('手册矛盾必问') && featureText.includes('手册矛盾必问')
+  && checklistText.includes('手册矛盾必问') && checklistText.includes('得到裁决前不要改代码或手册'))
 const ids = caseFiles.map(file => /^CB-(\d+)/u.exec(manualRel(file).slice('cases/'.length))?.[1]).filter(Boolean)
 ok('case ids are unique and gap-free from CB-01 onward',
   ids.length === caseFiles.length && [...new Set(ids)].length === ids.length

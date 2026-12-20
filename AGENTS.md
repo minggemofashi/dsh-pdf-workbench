@@ -8,6 +8,7 @@
 
 - **单会话单任务**：一个会话只做一件事；按任务阶段切分，不按时间或 bug 数量切分。
 - **开工先读两手册**：每次改 UI/功能前先读 `docs/dev-manual/common-bugs.md`（常见 bug 人读入口）和 `docs/dev-manual/feature-paths.md`（功能路径人读入口），按需点开同目录 `cases/`、`features/` 细卡；目录/维护规则见 `docs/dev-manual/README.md`。再读 `docs/changes/next.md` 顶部当前口径与 `docs/todo.md`；先列功能对齐表，不重搭已有流程，收尾必须更新对应手册卡。
+- **手册冲突必问（用户固化规则）**：后续开发中，如果用户的新要求、现有代码/数据、测试/验证结果或其它资料与 `docs/dev-manual/**` 手册树中的任何记载**有矛盾**，先停止相关改动，向用户说明“手册位置 + 手册写的是什么 + 现在的矛盾/需求 + 可选项与影响”，等用户明确裁决后再继续。**不得擅自判定手册过期并改手册，也不得默默按手册拒绝新需求或硬按其中一边实现**；用户裁决后再同步改实现与手册/事故卡，并记录这次裁决。纯排版/链接修正不算事实矛盾。
 - **单写者 + 自查**：只有 **programmer** 可以修改业务代码（含 `locale/*.json` 等纯字符串值）。programmer 完成后先按自查清单自查，再交用户手测；不再设独立 code-reviewer / tester 常驻角色。
 - **需求只在对话里**：`requirements` 把用户想法写成需求块，直接发给 programmer；不写 `docs/requirements/`、不落盘。
 - **CI 独立**：只有 `ci` 可以在用户明确发布时升版本、打 tag、push、发 Release、发 npm、改市场条目；programmer 不做任何发布动作。
@@ -118,3 +119,4 @@ node .dsh-scratch\host-test.mjs
 
 优先级从高到低：**用户当前明确指令 → 本文件 → `docs/decisions.md` → `docs/roles/*.md` → 其他文档**。
 发现文档互相矛盾时，停止执行，向用户说明冲突点；不要自行选一个解释继续做。
+**与 `docs/dev-manual/**` 手册树发生矛盾时一律先问用户**（见 §1「手册冲突必问」）：即使用户新指令或现有代码看起来能证明某一方，也先请用户确认“要改实现还是改手册/这是新需求”，得到明确答复前不继续。用户确认后的结论写回对应功能卡/事故卡/入口（必要时 `history/evolution.md`），并把裁决写进 `docs/changes/next.md`。

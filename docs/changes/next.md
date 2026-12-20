@@ -6,7 +6,7 @@
 
 > **当前口径（2026-12-20 凌晨 H12，纠正 H11）**：用户澄清上一轮的“本章 vs 本节”是误判：真正原因是点旧浮层按钮没有跳到新版画面；**章总览 Atlas 本来就应该读整章材料，这是开始前定好的**。因此 H11 的“按当前节过滤/分节存储/本节文案”整条链已撤回，恢复 `本章思维导图` / 整章 source / 每章一个 bundle / 旧的 section 参数不识别（不再传）；保留 H11 的正确修复：旧浮层可见按钮“打开本章导图”只打开新版 HTML 不再调用旧 generate；新版已生成入口卡去掉易误触重建图标，编辑面板重建先确认；新增可见“放大阅读”；导出 sandbox 允许下载/弹窗；ask 并发上限、卸载dispose、校验错误封顶50、导出文件名UTF-16安全、pullView单飞不误报断线。H10 连续滚动修复和 A 准备页继续有效的。H11 下方按节条目是已撤回历史，不代表当前行为。
 
-> **当前口径（2026-12-20 H15–H22，最新）**：章节习题拆解恢复完整闭环——canonical 按节页与旧产物页都能真正启动后台拆解与写回；运行中「查看生成过程」重开同一任务；已生成同逻辑/按逻辑面板提供「重新生成」；关闭面板/切标签/离页不打断，重进可接上。思维导图「专注」隐藏顶栏并出现退出钮（Esc 可退）；「放大阅读」改为应用内真实全屏（**H19 已将 iframe 权限接到正确的 AddonTabStage**），不再依赖被桌面拦截的 `target=_blank`；HTML/思维导图/白纸等非 PDF 舞台隐藏 PDF 右侧工具条。**H21：聚焦图谱左侧概念目录可收起；滚轮上下、Shift+滚轮左右、Ctrl+滚轮以指针为锚局部缩放已接通 studio 画布（含按钮/键盘 + - 0 F 与回退 legacy 路径）**。**H22：章节习题加入 100% 主栏与分栏 pane 的 `＋` 菜单（主栏单栏打开、分栏留在该 pane，复用保留 HTML tab）**。**开发手册树在 `docs/dev-manual/`，已扩为整个项目文档**：人读入口 `common-bugs.md`、`feature-paths.md`，细读卡 21 张事故卡 + 15 张功能卡 + 项目演变/对齐清单，覆盖 v0.14→v2.1.1 与当前未发布批次；AGENTS 与 programmer 角色卡列为开工先读。详见 T-20261220-H15…H22。
+> **当前口径（2026-12-20 H15–H23，最新）**：章节习题拆解恢复完整闭环——canonical 按节页与旧产物页都能真正启动后台拆解与写回；运行中「查看生成过程」重开同一任务；已生成同逻辑/按逻辑面板提供「重新生成」；关闭面板/切标签/离页不打断，重进可接上。思维导图「专注」隐藏顶栏并出现退出钮（Esc 可退）；「放大阅读」改为应用内真实全屏（**H19 已将 iframe 权限接到正确的 AddonTabStage**），不再依赖被桌面拦截的 `target=_blank`；HTML/思维导图/白纸等非 PDF 舞台隐藏 PDF 右侧工具条。**H21：聚焦图谱左侧概念目录可收起；滚轮上下、Shift+滚轮左右、Ctrl+滚轮以指针为锚局部缩放已接通 studio 画布（含按钮/键盘 + - 0 F 与回退 legacy 路径）**。**H22：章节习题加入 100% 主栏与分栏 pane 的 `＋` 菜单（主栏单栏打开、分栏留在该 pane，复用保留 HTML tab）**。**H23：手册冲突必问已固化为硬规则——后续开发若与 `docs/dev-manual/**` 手册树有任何矛盾，先停下向用户说明并等裁决，不擅自选边或改手册（已写入 AGENTS §1/§6、programmer 角色卡、两入口、README 与对齐清单）**。**开发手册树在 `docs/dev-manual/`，已扩为整个项目文档**：人读入口 `common-bugs.md`、`feature-paths.md`，细读卡 21 张事故卡 + 15 张功能卡 + 项目演变/对齐清单，覆盖 v0.14→v2.1.1 与当前未发布批次；AGENTS 与 programmer 角色卡列为开工先读。详见 T-20261220-H15…H23。
 >
 > **当前口径（2026-12-20 H14）**：章节习题的按节星图/单题页已接通深色：生成按节 HTML 时把请求的 `theme` 写为 `<html data-theme>`，渲染器版本 6→7 自动重建缺主题标记的旧缓存。详见下方 T-20261220-H14。
 >
@@ -467,3 +467,17 @@
 - 验证：新增 `test/chapter-exercise-plus.test.mjs` **12/12 PASS**（reducer：单栏/分栏、one-copy 不重复；wiring：app/ReaderView/TabAddMenu/PaneAddMenu、当前 pane active 隐藏、旧调用不显示新行；`renderToStaticMarkup(PaneAddMenu)` 行顺序与隐藏）；`client-build`16、`client-modules`9、`panes-render` PASS、`hook-bindings`33、`chapter-exercise-gating`29、`chapter-exercise-plus`12、`workspace-split`361、`notebook-tab`91、`workspace-layout`120 全 exit0；全量 `test/*.test.mjs` **245/245 exit 0**（首次全量遇到已知偶发 Windows 临时会话文件 rename EPERM：`note-task.test.mjs`；单跑 **382/382**，紧接着全量重跑全绿）。真实 Chrome + React/CDP 菜单夹具（`.dsh-scratch/plus-menu-harness/prove-plus.mjs`，使用真实源码的 `TabAddMenu`/`PaneAddMenu` 打包）**6/6 PASS**：真实点击 `＋` 打开菜单，顺序 chatStart → 章节习题 → blankNew（独立夹具未注册 app locale，前两项以 key 显示；app 中由 locale 显示中文），点击章节习题触发 `single-textbook` 并关闭菜单；分栏菜单行顺序在 chatStart 后、点击触发 `split-textbook`；exerciseActive 时该行隐藏；无浏览器异常。
 - 风险/未覆盖：承载本会话的 DSH 尚未重启，真实桌面里两处 `＋` 菜单需重启/重载后手点（本次改了 `src/client` 并已重建 `client.js`，所以旧进程必须重启才会加载新代码）。React/CDP 夹具直接挂载真实菜单组件，不覆盖在 DSH 全壳内的焦点/弹层定位/真实章节切换；`章节习题` 保留页签与 canonical/legacy 数据由既有 `chapter-exercise-gating`/`chapter-exercise-route` 等测试继续守住。
 - CHANGELOG 草稿：阅读页的 `＋` 菜单现在也提供「章节习题」；主栏可直接打开本章习题，分栏时会在你点开菜单的那一栏打开，不会再找不到入口。
+
+## T-20261220-H23 · 固化“开发与手册矛盾必须先问用户”规则
+
+- 用户指令（2026-12-20 11:45）：后续开发如果和手册中记载的有矛盾，需要询问用户，把它固化为一条规则。
+- 写入位置（纯规则/文档，无业务代码）：
+  - `AGENTS.md` §1 新增硬约束「手册冲突必问（用户固化规则）」：新要求/现有代码/数据/测试/验证或其它资料与 `docs/dev-manual/**` 任一记载有矛盾时，先停止相关改动；“不得擅自判定手册过期并改手册，也不得默默按手册拒绝新需求或硬按其中一边实现”；先说明，等用户明确裁决；裁决后同步改实现/手册并记录。§6 文档冲突追加同一规则（即使新指令/代码看似能证明某一方也先确认；确认后写功能卡/事故卡/入口/必要 history，并记 next.md）。
+  - `docs/roles/programmer.md`：「改动前必须确认」新增手册冲突必问；「禁止」新增不得自行选边或悄悄改手册；工作流第一步改为“对照 dev-manual：有矛盾先停下问用户，得到裁决再继续”。
+  - `docs/dev-manual/README.md`：纠正旧句“代码与测试是最终事实…有冲突先核实再更新手册”，新增维护硬规则第 5 条「手册矛盾必问用户」及四要素报告模板：位置（手册文件+小节/条目）、手册原意、当前矛盾、可选做法及影响；得到明确裁决前不动相关代码和手册事实；纯排版/链接笔误不构成事实矛盾。
+  - `common-bugs.md` 顶部与维护规则、`feature-paths.md` 顶部、`workflows/feature-parity-checklist.md` 快速判断第 0 条同步该硬规则（两入口都提醒；清单第一步先停问）。
+  - `test/dev-manual.test.mjs` 新增一条守门（10 checks），要求 AGENTS、programmer、两入口、README、对齐清单均含本规则与四要素。
+- 口径：本规则优先于旧“代码与测试是最终事实”的默认；发现矛盾时不得自行判定手册过期、删条目、改手册或硬按一边实现，必须向用户报告并等明确裁决。用户裁决后才更新实现与手册卡，并在 `docs/changes/next.md` 记裁决。纯排版/链接修正（不改变事实）可直接做。
+- 验证：`node test/dev-manual.test.mjs` → exit 0（**10 checks**，包含本规则检查、全部相对链接、事故/功能卡全可达等）；文档-only，不改 client.js/路由/存储/schema/locale/package；全量 `test/*.test.mjs` **245/245 exit 0**。
+- 风险：这是行为规则不是技术强制，真正遵守仍依赖未来的 AI 先读 AGENTS/角色卡/两入口；`dev-manual.test.mjs` 只能检查规则文本存在，无法证明它每次被执行。
+- CHANGELOG 草稿：无用户可见界面/功能变化；内部开发流程新增硬规则——开发需求与新手册记载有矛盾时先向用户确认，不擅自改手册或实现。

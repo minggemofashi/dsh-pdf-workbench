@@ -2401,3 +2401,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：复用既有 `{kind:'html', name:TEXTBOOK_EXERCISES_TAB}` 保留 tab 与 `chapterOpenActions`。100% 主栏 `TabAddMenu` 新增 `onOpenTextbook`（菜单顺序聊天 → 章节习题 → 白纸），`ReaderView`/`app/panes/reader.js` 接通 `openTextbookFromPlus`（单栏打开）；分栏 `PaneAddMenu` 新增 `onTextbook`/`exerciseActive`（聊天后一行、当前 pane 已是章节习题时隐藏），`SplitWorkspace.openTextbook(index)` 用 `openInPane` 在点开 `＋` 的 pane 打开并保持分栏。无新路由/存储/schema/依赖/locale 键。
 - 验证：`test/chapter-exercise-plus.test.mjs` **12/12 PASS**；`client-build`16、`client-modules`9、`panes-render` PASS、`hook-bindings`33、`chapter-exercise-gating`29、`workspace-split`361、`notebook-tab`91、`workspace-layout`120 exit0；全量 **245/245 exit 0**（首跑偶发 note-task EPERM，单跑 382/382 后全量重跑绿）；真实 React+Chrome 夹具 `.dsh-scratch/plus-menu-harness/prove-plus.mjs` **6/6 PASS**。`build:client` 产物 3,227,831 B，SHA-256 `1B8B4E60…8ECAA`；`build:host-ui` exit0。详见 `docs/changes/next.md` T-20261220-H22。
 - 风险：未重启 DSH 真机手测；React 夹具不覆盖 DSH 全壳的焦点/弹层定位/真实章节切换。`client.js` 已重建，旧进程必须重载后才加载。
+
+## T-20261220-H23 · 固化“开发与手册矛盾必须先问用户”规则
+
+- 状态：**已落盘**；纯文档/规则 + 单测，不改业务代码，不升版/不 push。
+- 内容：`AGENTS.md` §1/§6、`docs/roles/programmer.md`（改动前必须确认/禁止/工作流）、`docs/dev-manual/README.md` 维护硬规则第 5 条（四要素报告模板 + 等用户裁决）、`common-bugs.md`/`feature-paths.md`/`feature-parity-checklist.md` 同步；`test/dev-manual.test.mjs` 新增规则守门。
+- 验证：`node test/dev-manual.test.mjs` **10/10 PASS**；全量 **245/245 exit 0**。详见 `docs/changes/next.md` T-20261220-H23。
