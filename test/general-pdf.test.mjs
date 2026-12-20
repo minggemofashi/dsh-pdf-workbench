@@ -62,8 +62,8 @@ ok('attachment rows open PDFs in-column on a normal click while modifier clicks 
     && pane.includes('event.preventDefault()') && pane.includes('props.onOpenPdf(item)')
     && pane.includes("target: '_blank', rel: 'noopener noreferrer'"))
 ok('GeneralChat tracks one or more PDF tabs and renders the active attachment in the main column above chat/document views',
-  pane.includes('const [openPdfTabs, setOpenPdfTabs] = useState([])')
-    && pane.includes("const [activePdfName, setActivePdfName] = useState('')")
+  pane.includes('const [openPdfTabs, setOpenPdfTabs] = useState(() => readGeneralChatView(sessionId).openPdfTabs)')
+    && pane.includes('const [activePdfName, setActivePdfName] = useState(() => readGeneralChatView(sessionId).activePdfName)')
     && pane.includes('const activePdf = activePdfName !== \'\' && openPdfTabs.includes(activePdfName) ? activePdfName : \'\'')
     && pane.includes("h(GeneralAttachmentPdfViewer, { key: `${sessionId}:${activePdf}`, sessionId, name: activePdf })")
     && pane.includes("'data-general-pdf-tab': name")
@@ -72,7 +72,7 @@ ok('opening a PDF closes the popover and leaves the chat, while document tabs cl
   pane.includes('onOpenPdf: item => openPdfAttachment(item.name)')
     && pane.includes('setAttachmentsOpen(false)')
     && pane.includes('onRemoved: name => {') && pane.includes('previous.filter(item => item !== name)')
-    && (pane.match(/setActivePdfName\(''\)/g) ?? []).length >= 4
+    && (pane.match(/setActivePdfName\(''\)/g) ?? []).length >= 3
     && pane.includes('onClick: () => { setDocActionError(\'\'); setActivePdfName(\'\'); setOpenDocumentId(document.id); setOpenDocumentQuestionId(\'\') }'))
 
 ok('all PDF viewer locale keys exist in both languages with matching placeholders',

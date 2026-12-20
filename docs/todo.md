@@ -2423,3 +2423,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`src/client/features/reader/side.js` 连续上报 effect 依赖补 `doc, baseWidth`（并注释 stage 延迟挂载原因）；`client.js` 重建 3,228,289 B SHA-256 `12B2971C…D5FB93`；`build:host-ui` 通过。
 - 验证：新增 `reader-continuous-scroll` 1 条（**9 checks**）；`side-jump`14、`split-shortcuts`22、`split-page-memory`21、`workspace-split`361、`client-build`16、`client-modules`9、`chrome-autohide`94、`dev-manual`10 exit0；全量 **245/245 exit 0（93.9s）**；真实 c04 分栏探针 `.dsh-scratch/side-continuous-probe/probe.mjs`：修前真实滚轮 3 次 scrollTop 858→4158 页码 1/22 不变，修后 1→2→3→4 / 22 且 panePages 收到 2/3/4。详见 `docs/changes/next.md` T-20261220-H25。
 - 风险：未重启 DSH 真机手测；探针覆盖分栏连续滚动/页码/回调，不覆盖切回单栏、拖分栏宽度、双 PDF pane、触摸板惯性。
+
+## T-20261220-H26 · 通用会话记忆最后一次停留的界面（待用户重启 DSH 手测）
+
+- 状态：**源码/单测/无头 Edge 卸载重挂夹具已验，待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 根因：`generalNavigation` 只记 list/chat 与 sessionId；通用会话内部所在界面（问题 HTML 文档/题锚点、附件 PDF 页签、附件库面板、已关闭文档页签）是 `GeneralChat` 局部 state。点击原生 DSH 左侧会话时主槽位切到 `conversation`，整棵卸载；回到 PDF 阅读重新挂载，局部 state 归零，被重置回普通聊天页。
+- 修法：`general/state.js` 新增 `generalChatViews` Map + `readGeneralChatView`/`rememberGeneralChatView`（六字段归一化、按 sessionId、不落盘）；`GeneralChat` 六个 state 从记忆初始化、任一变化写回、session/reload 重置 effect 也读记忆、不存在的文档 id 自动清回聊天；`openGeneralChat` 无搜索目标恢复记忆，搜索目标（正文/附件/HTML）仍定向覆盖并保留 PDF 页签/已关闭列表；返回列表/关闭不清记忆。
+- 验证：`node test/general-chat.test.mjs` **89 checks** exit 0（新增 11 条）；无头 Edge `.dsh-scratch/general-ui/verify.mjs` 新增 `window.__setGeneralMounted` 卸载/重挂：**H26 两条 PASS**（问题 HTML 同一文档页签+同 iframe/标题；切聊天后重挂仍在聊天且文档页签保留）；旧夹具另有 3 条既有失败（旧遥测/旧问题管理 selector，非本次路径）。`client.js` 重建 3,231,656 B SHA-256 `A1E27558…0EFA31`；`build:host-ui` 通过。详见 `docs/changes/next.md` T-20261220-H26 与 `CB-24`。
+- 风险：未重启 DSH 真机手测；记忆只在当前页面 renderer 内存，整页刷新/应用重启后不保留；未发送草稿/滚动位置/展开菜单也不在本次范围。

@@ -93,6 +93,8 @@ import {
   closeGeneral,
   findGeneralWorkspace,
   openGeneralChat,
+  readGeneralChatView,
+  rememberGeneralChatView,
   settleGeneralNew,
   startGeneralNew,
 } from './state.js'
@@ -1165,7 +1167,7 @@ import {
       const [renameBusy, setRenameBusy] = useState(false)
       const [renameError, setRenameError] = useState('')
       const [titleOverride, setTitleOverride] = useState('')
-      const [attachmentsOpen, setAttachmentsOpen] = useState(props.general.openAttachments === true)
+      const [attachmentsOpen, setAttachmentsOpen] = useState(() => readGeneralChatView(sessionId).openAttachments === true)
       const [attachmentRevision, setAttachmentRevision] = useState(0)
       const [draftAttachments, setDraftAttachments] = useState([])
       const [libraryQuotes, setLibraryQuotes] = useState([])
@@ -1181,11 +1183,11 @@ import {
       const [pendingFirst, setPendingFirst] = useState(null)
       const [candidateStates, setCandidateStates] = useState({})
       const [documentStates, setDocumentStates] = useState({})
-      const [openDocumentId, setOpenDocumentId] = useState(() => typeof props.general.openDocumentId === 'string' ? props.general.openDocumentId : '')
-      const [openDocumentQuestionId, setOpenDocumentQuestionId] = useState(() => typeof props.general.openDocumentQuestionId === 'string' ? props.general.openDocumentQuestionId : '')
-      const [openPdfTabs, setOpenPdfTabs] = useState([])
-      const [activePdfName, setActivePdfName] = useState('')
-      const [closedDocumentIds, setClosedDocumentIds] = useState([])
+      const [openDocumentId, setOpenDocumentId] = useState(() => readGeneralChatView(sessionId).openDocumentId)
+      const [openDocumentQuestionId, setOpenDocumentQuestionId] = useState(() => readGeneralChatView(sessionId).openDocumentQuestionId)
+      const [openPdfTabs, setOpenPdfTabs] = useState(() => readGeneralChatView(sessionId).openPdfTabs)
+      const [activePdfName, setActivePdfName] = useState(() => readGeneralChatView(sessionId).activePdfName)
+      const [closedDocumentIds, setClosedDocumentIds] = useState(() => readGeneralChatView(sessionId).closedDocumentIds)
       const [docAction, setDocAction] = useState('')
       const [docActionError, setDocActionError] = useState('')
       const currentProvider = modelState !== null && modelState.current !== null && typeof modelState.current === 'object'
@@ -1280,17 +1282,18 @@ import {
 
       questionStateRef.current = questionState
       useEffect(() => {
+        const savedView = readGeneralChatView(sessionId)
         handledDocumentMessages.current = new Set()
         savingDocumentMessages.current.clear()
         setCandidateStates({})
         setDocumentStates({})
         setPendingFirst(null)
         setQuestionModeError('')
-        setOpenDocumentId(typeof props.general.openDocumentId === 'string' ? props.general.openDocumentId : '')
-        setOpenDocumentQuestionId(typeof props.general.openDocumentQuestionId === 'string' ? props.general.openDocumentQuestionId : '')
-        setOpenPdfTabs([])
-        setActivePdfName('')
-        setClosedDocumentIds([])
+        setOpenDocumentId(savedView.openDocumentId)
+        setOpenDocumentQuestionId(savedView.openDocumentQuestionId)
+        setOpenPdfTabs(savedView.openPdfTabs)
+        setActivePdfName(savedView.activePdfName)
+        setClosedDocumentIds(savedView.closedDocumentIds)
         setDocAction('')
         setDocActionError('')
         const initial = { status: 'loading', mode: 'ordinary', modeChosen: false, documents: [] }
@@ -1314,6 +1317,32 @@ import {
         })
         return () => { alive = false }
       }, [sessionId, reloadKey])
+
+      // The DSH main slot unmounts this page when a native sidebar session is
+      // opened. Keep the visible surface (chat / question-HTML document /
+      // attachment PDF tabs / attachment library) in page memory so returning
+      // to PDF阅读 lands on the same screen instead of being reset to chat.
+      useEffect(() => {
+        if (sessionId === '') return
+        rememberGeneralChatView(sessionId, {
+          openAttachments: attachmentsOpen,
+          openDocumentId,
+          openDocumentQuestionId,
+          openPdfTabs,
+          activePdfName,
+          closedDocumentIds,
+        })
+      }, [sessionId, attachmentsOpen, openDocumentId, openDocumentQuestionId, openPdfTabs, activePdfName, closedDocumentIds])
+
+      // A remembered document can vanish while this page was away. Once the
+      // document list is known, drop an id it no longer contains instead of
+      // leaving the tab bar pointing at a missing document.
+      useEffect(() => {
+        if (questionState.status !== 'ready' || openDocumentId === '') return
+        if (questionState.documents.some(document => document !== null && document !== undefined && document.id === openDocumentId)) return
+        setOpenDocumentId('')
+        setOpenDocumentQuestionId('')
+      }, [questionState.status, questionState.documents, openDocumentId])
 
       // A blank page creates its real native chat Session once. The new token is
       // one-shot so a React re-render (including StrictMode's setup/cleanup/setup)

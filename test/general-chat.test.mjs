@@ -223,7 +223,7 @@ ok('G3 search adds attachment filenames via a Workspace-scoped name lookup and o
   && attachmentsClient.includes('general/attachments/search?workspaceId=')
   && pane.includes('searchGeneralAttachmentNames(props.workspaceId, text)')
   && pane.includes("hit.source === 'attachment' ? { openAttachments: true }")
-  && pane.includes('props.general.openAttachments === true'))
+  && pane.includes("readGeneralChatView(sessionId).openAttachments === true"))
 ok('the attachment panel shows the real library path and offers copy-with-status',
   pane.includes('generalAttachmentLibrary(sessionId)') && pane.includes('generalAttachmentsLocation')
   && pane.includes('generalAttachmentCopyFailed') && pane.includes('copyDir')
@@ -449,6 +449,9 @@ const {
   clearGeneralWorkspace,
   findGeneralWorkspace,
   openGeneral,
+  openGeneralChat,
+  readGeneralChatView,
+  rememberGeneralChatView,
   readRememberedGeneralWorkspace,
   useGeneralNav,
 } = await import('../src/client/features/general/state.js')
@@ -485,6 +488,81 @@ chooseGeneralWorkspace('w2')
 clearGeneralWorkspace()
 ok('the explicit clear still forgets the Workspace',
   nav().workspaceId === '' && readRememberedGeneralWorkspace() === '' && !page.has(GENERAL_WORKSPACE_KEY))
+
+/* ------------------------------------- remembered general-chat surface -- */
+const freshView = readGeneralChatView('s-memory-1')
+ok('a general chat with no remembered entry starts on its ordinary chat tab',
+  freshView.openAttachments === false && freshView.openDocumentId === '' && freshView.openPdfTabs.length === 0
+  && freshView.activePdfName === '' && freshView.closedDocumentIds.length === 0)
+rememberGeneralChatView('s-memory-1', {
+  openAttachments: true,
+  openDocumentId: 'doc-1',
+  openDocumentQuestionId: 'q-2',
+  openPdfTabs: ['a.pdf', 'b.pdf', 'a.pdf', ''],
+  activePdfName: 'b.pdf',
+  closedDocumentIds: ['doc-9', 'doc-9'],
+})
+const remembered = readGeneralChatView('s-memory-1')
+ok('the last visible document, PDF tabs, attachment panel and closed tab list are remembered and normalized',
+  remembered.openAttachments === true && remembered.openDocumentId === 'doc-1'
+  && remembered.openDocumentQuestionId === 'q-2'
+  && JSON.stringify(remembered.openPdfTabs) === JSON.stringify(['a.pdf', 'b.pdf'])
+  && remembered.activePdfName === 'b.pdf'
+  && JSON.stringify(remembered.closedDocumentIds) === JSON.stringify(['doc-9']))
+remembered.openPdfTabs.push('mutated.pdf')
+remembered.closedDocumentIds.push('mutated-doc')
+ok('the remembered view is returned as a copy, so a caller cannot mutate page memory',
+  readGeneralChatView('s-memory-1').openPdfTabs.length === 2
+  && readGeneralChatView('s-memory-1').closedDocumentIds.length === 1)
+rememberGeneralChatView('s-memory-1', { openPdfTabs: ['a.pdf'], activePdfName: 'not-open.pdf' })
+ok('an active PDF that is not one of the open attachment tabs is not remembered as active',
+  readGeneralChatView('s-memory-1').activePdfName === '')
+
+rememberGeneralChatView('s-memory-2', {
+  openAttachments: true,
+  openDocumentId: 'doc-2',
+  openDocumentQuestionId: 'q-4',
+  openPdfTabs: ['notes.pdf'],
+  activePdfName: 'notes.pdf',
+  closedDocumentIds: ['doc-7'],
+})
+openGeneralChat('s-memory-2')
+ok('opening a general chat without a search target restores the interface it last showed',
+  nav().view === 'chat' && nav().sessionId === 's-memory-2'
+  && nav().openAttachments === true && nav().openDocumentId === 'doc-2' && nav().openDocumentQuestionId === 'q-4')
+backToGeneralList()
+openGeneralChat('s-memory-2')
+ok('leaving to the list and opening the same conversation again still restores its last interface',
+  nav().view === 'chat' && nav().openDocumentId === 'doc-2' && nav().openAttachments === true)
+openGeneralChat('s-memory-2', { openDocumentId: 'doc-3', openDocumentQuestionId: 'q-8' })
+const jumped = readGeneralChatView('s-memory-2')
+ok('a search hit can still target another document/question, keeping the remembered PDF tab set',
+  nav().openDocumentId === 'doc-3' && nav().openDocumentQuestionId === 'q-8'
+  && nav().openAttachments === false
+  && jumped.openDocumentId === 'doc-3' && jumped.openAttachments === false
+  && JSON.stringify(jumped.openPdfTabs) === JSON.stringify(['notes.pdf'])
+  && jumped.activePdfName === '')
+openGeneralChat('s-memory-2', { highlightQuery: '  needle  ' })
+ok('a chat-body search hit lands on the chat interface and clears document/panel targets',
+  nav().view === 'chat' && nav().highlightQuery === 'needle'
+  && nav().openDocumentId === '' && nav().openAttachments === false
+  && readGeneralChatView('s-memory-2').openDocumentId === '')
+openGeneralChat('s-memory-2', { openAttachments: true })
+ok('an attachment search hit reopens the attachment library from memory',
+  nav().openAttachments === true && nav().openDocumentId === '')
+openGeneralChat('s-memory-never-seen')
+ok('an unvisited conversation has no stale interface from the previous session',
+  nav().sessionId === 's-memory-never-seen' && nav().openDocumentId === ''
+  && nav().openAttachments === false && readGeneralChatView('s-memory-never-seen').openPdfTabs.length === 0)
+ok('GeneralChat initialises every visible-surface state from the memory and writes it back on change',
+  pane.includes("useState(() => readGeneralChatView(sessionId).openAttachments === true)")
+  && pane.includes("useState(() => readGeneralChatView(sessionId).openDocumentId)")
+  && pane.includes("useState(() => readGeneralChatView(sessionId).openDocumentQuestionId)")
+  && pane.includes("useState(() => readGeneralChatView(sessionId).openPdfTabs)")
+  && pane.includes("useState(() => readGeneralChatView(sessionId).activePdfName)")
+  && pane.includes("useState(() => readGeneralChatView(sessionId).closedDocumentIds)")
+  && pane.includes('rememberGeneralChatView(sessionId, {')
+  && pane.includes('}, [sessionId, attachmentsOpen, openDocumentId, openDocumentQuestionId, openPdfTabs, activePdfName, closedDocumentIds])'))
 
 const generalPaneStart = pane.indexOf('    function GeneralPane(props) {')
 const generalPaneEnd = pane.indexOf('\nexport { GeneralPane', generalPaneStart)

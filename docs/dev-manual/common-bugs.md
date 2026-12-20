@@ -17,7 +17,7 @@
 9. **异步“暂缺”不是“已删除”。** `[]`/null/loading 不等于不存在；UI 与后台读到的数据类型/返回形状要对；书/章/题/页身份不能拿文件名/本地页码凑；旧数据只读兼容、不静默覆盖。
 10. **写进手册才算记住。** 新 bug → 本页一行 + 一张事故卡 + 一个回归测试；新功能 → 一张功能卡；改完在手册里留“真实测了什么/没测什么”。
 
-## 常见 bug 速查（CB-01…CB-23）
+## 常见 bug 速查（CB-01…CB-24）
 
 | 编号 | 用户会看到的症状 | 真正原因（一句话） | 以后必须怎么防 | 详情 |
 | --- | --- | --- | --- | --- |
@@ -44,6 +44,7 @@
 | CB-21 | 新版聚焦图谱/轨道图里左侧概念目录没法收起，滚轮上下/Shift 左右/Ctrl 局部放大都没有反应 | studio 接管画布只做了整板 fit，核心滚轮/缩放/键盘都被 `studio.active()` 提前跳过；目录只有固定三栏没有折叠状态；旧测试只验 legacy 路径 | 新渲染层必须接平移缩放状态与真实事件；按指针锚缩放；目录折叠给按钮/aria/重排；真滚轮+真键盘测试覆盖 studio active | [详情](cases/CB-21-mindmap-studio-canvas-controls.md) |
 | CB-22 | canonical「章节习题」按节页点「导出 PDF」提示导出失败 | 保留 tab 名 `__textbook-exercises__` 被当产物文件名；Host 只认 `.md/.markdown/.html`，400 `bad-name` | 导出消息/请求带 canonical 节身份；Host 读 `index.json` 生成静态打印页；两套 renderer 同步升版 | [详情](cases/CB-22-canonical-exercise-export-name.md) |
 | CB-23 | 分栏 PDF 面板连续滚动到第 4 页，页码仍显示 1 / 22 | `SidePdfView` 的滚动上报 effect 只依赖 `phase`；stage 要等 `doc`+`baseWidth` 才挂载，首次 ready 拿到 null 退出后不再订阅 | 滚动上报监听要在滚动容器真正挂载后重跑（`doc/baseWidth` 就绪依赖）；用真实分栏 pane + 真实滚轮验证，别只测主阅读器 | [详情](cases/CB-23-side-pane-continuous-scroll-stage.md) |
+| CB-24 | 通用会话停在问题 HTML 文档/附件 PDF/附件库时，点原生 DSH 左侧会话再回 PDF 阅读被重置回聊天首页 | `GeneralChat` 的文档/PDF 页签/附件面板是组件局部 state；主槽位切到原生 conversation 时整棵卸载，回来 `useState` 归零 | 页面级按 sessionId 内存记住「最后停留界面」（文档+题锚点+PDF 页签+附件面板）；无目标重开恢复、搜索定向覆盖；用卸载/重挂夹具验证 | [详情](cases/CB-24-general-chat-view-lost-on-sidebar-switch.md) |
 
 ## 每次改动的固定动作
 

@@ -17,6 +17,79 @@ import { GENERAL_WORKSPACE_KEY } from '../../shared/storage-keys.js'
     let generalNextNewToken = 0
 
     /**
+     * What one general chat last showed underneath its header: the active
+     * question-HTML document, its question anchor, open attachment PDF tabs,
+     * and whether the attachment library was open. This is page memory, not
+     * session data: it survives switching the main slot to a native DSH chat
+     * and back, without adding a storage key.
+     * @type {Map<string, { openAttachments: boolean, openDocumentId: string, openDocumentQuestionId: string, openPdfTabs: string[], activePdfName: string, closedDocumentIds: string[] }>}
+     */
+    const generalChatViews = new Map()
+
+    /** @returns {{ openAttachments: boolean, openDocumentId: string, openDocumentQuestionId: string, openPdfTabs: string[], activePdfName: string, closedDocumentIds: string[] }} a fresh default chat view. */
+    function emptyGeneralChatView() {
+      return { openAttachments: false, openDocumentId: '', openDocumentQuestionId: '', openPdfTabs: [], activePdfName: '', closedDocumentIds: [] }
+    }
+
+    /**
+     * Keep only strings in one open-tab list, without duplicates.
+     * @param {unknown} value - candidate list.
+     * @returns {string[]} the clean list.
+     */
+    function generalViewNames(value) {
+      if (!Array.isArray(value)) return []
+      const seen = new Set()
+      const names = []
+      for (const item of value) {
+        if (typeof item !== 'string' || item === '' || seen.has(item)) continue
+        seen.add(item)
+        names.push(item)
+      }
+      return names
+    }
+
+    /**
+     * Normalize one remembered chat view and copy its arrays.
+     * @param {object | null | undefined} value - stored or supplied view.
+     * @returns {{ openAttachments: boolean, openDocumentId: string, openDocumentQuestionId: string, openPdfTabs: string[], activePdfName: string, closedDocumentIds: string[] }} the clean view.
+     */
+    function normalizeGeneralChatView(value) {
+      const record = value !== null && value !== undefined && typeof value === 'object' ? value : {}
+      const openPdfTabs = generalViewNames(record.openPdfTabs)
+      return {
+        openAttachments: record.openAttachments === true,
+        openDocumentId: typeof record.openDocumentId === 'string' ? record.openDocumentId : '',
+        openDocumentQuestionId: typeof record.openDocumentQuestionId === 'string' ? record.openDocumentQuestionId : '',
+        openPdfTabs,
+        activePdfName: typeof record.activePdfName === 'string' && openPdfTabs.includes(record.activePdfName) ? record.activePdfName : '',
+        closedDocumentIds: generalViewNames(record.closedDocumentIds),
+      }
+    }
+
+    /**
+     * Read the last view shown for one general chat. A missing entry is the
+     * ordinary chat tab. Callers get their own copy, safe to keep in state.
+     * @param {string} sessionId - native Session id.
+     * @returns {{ openAttachments: boolean, openDocumentId: string, openDocumentQuestionId: string, openPdfTabs: string[], activePdfName: string, closedDocumentIds: string[] }} the remembered view.
+     */
+    function readGeneralChatView(sessionId) {
+      if (typeof sessionId !== 'string' || sessionId === '') return emptyGeneralChatView()
+      const stored = generalChatViews.get(sessionId)
+      return stored === undefined ? emptyGeneralChatView() : normalizeGeneralChatView(stored)
+    }
+
+    /**
+     * Remember the view one general chat is showing, for this page's lifetime.
+     * @param {string} sessionId - native Session id.
+     * @param {object} view - the complete visible view snapshot.
+     * @returns {void}
+     */
+    function rememberGeneralChatView(sessionId, view) {
+      if (typeof sessionId !== 'string' || sessionId === '') return
+      generalChatViews.set(sessionId, normalizeGeneralChatView(view))
+    }
+
+    /**
      * Replace the navigation snapshot and notify every mounted general page.
      * @param {object} patch - fields to change.
      * @returns {void}
@@ -100,15 +173,30 @@ import { GENERAL_WORKSPACE_KEY } from '../../shared/storage-keys.js'
      */
     function openGeneralChat(sessionId, options) {
       if (typeof sessionId !== 'string' || sessionId === '') return
+      const remembered = readGeneralChatView(sessionId)
+      const targeted = options !== null && options !== undefined && typeof options === 'object'
+      const hint = targeted ? options : null
+      const hintDocument = hint !== null && typeof hint.openDocumentId === 'string' ? hint.openDocumentId : ''
+      const view = targeted
+        ? {
+          openAttachments: hint.openAttachments === true,
+          openDocumentId: hintDocument,
+          openDocumentQuestionId: hintDocument === '' || typeof hint.openDocumentQuestionId !== 'string' ? '' : hint.openDocumentQuestionId,
+          openPdfTabs: remembered.openPdfTabs,
+          activePdfName: '',
+          closedDocumentIds: remembered.closedDocumentIds,
+        }
+        : remembered
+      if (targeted) rememberGeneralChatView(sessionId, view)
       updateGeneralNavigation({
         view: 'chat',
         sessionId,
-        highlightQuery: options !== null && options !== undefined && typeof options.highlightQuery === 'string'
-          ? options.highlightQuery.trim()
+        highlightQuery: hint !== null && typeof hint.highlightQuery === 'string'
+          ? hint.highlightQuery.trim()
           : '',
-        openAttachments: options !== null && options !== undefined && options.openAttachments === true,
-        openDocumentId: options !== null && options !== undefined && typeof options.openDocumentId === 'string' ? options.openDocumentId : '',
-        openDocumentQuestionId: options !== null && options !== undefined && typeof options.openDocumentQuestionId === 'string' ? options.openDocumentQuestionId : '',
+        openAttachments: view.openAttachments,
+        openDocumentId: view.openDocumentId,
+        openDocumentQuestionId: view.openDocumentQuestionId,
       })
     }
 
@@ -180,4 +268,6 @@ export {
   findGeneralWorkspace,
   readRememberedGeneralWorkspace,
   rememberGeneralWorkspace,
+  readGeneralChatView,
+  rememberGeneralChatView,
 }
