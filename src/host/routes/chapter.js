@@ -389,14 +389,25 @@ export function createChapterRoutes(context) {
             pdfPath = null
           }
           const pages = (text.match(/^## 第 /gm) ?? []).length
-          const source = await writeSource(library, book, code, buildSourceRecord({
+          const quality = chosen.provider === 'ocr' ? 'ok' : textQualityOf(text, pages)
+          const previousSource = await readSource(library, book, code)
+          const blockedOcrPresent = (await stat(ocrPaths(library.libraryDir, book, code).markdown).catch(() => null))?.isFile() === true
+          const record = buildSourceRecord({
             book,
             code,
             text,
             provider: chosen.provider,
-            quality: chosen.provider === 'ocr' ? 'ok' : textQualityOf(text, pages),
+            quality,
             pdf: await pdfIdentityOf(pdfPath, match),
-          }))
+          })
+          // A scanned chapter's text.md can be only 「本页无文本」 placeholders.
+          // While its OCR sidecar is blocked for review, do not replace the
+          // last OCR-derived source with that empty fallback: existing notes
+          // still need the old section/address space (2026-12-20, CB-25).
+          const keepOcrSource = chosen.provider === 'text' && quality === 'low' && blockedOcrPresent
+            && previousSource !== null && previousSource.provider === 'ocr'
+            && previousSource.parserVersion === PARSER_VERSION
+          const source = keepOcrSource ? record : await writeSource(library, book, code, record)
           sendJson(response, 200, { ok: true, source, cached: false })
         } catch (error) {
           fail(response, 500, 'chapter-source-failed', String(error?.message ?? error))

@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { resolveChapter } from '../src/host/artifacts.js'
-import { PARSER_VERSION } from '../src/host/chapter-source.js'
+import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js'
 import { chapterCacheDir, chapterTextPath } from '../src/host/chapter-text.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr, writeOcrAllow } from '../src/host/ocr.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
@@ -364,6 +364,31 @@ ok('coverage 0.7 falls back to text.md instead of the OCR view',
   && belowCoverage.json.source.theorems?.[0]?.number === '1.1', belowCoverage.json)
 ok('a cached OCR record does not outrank a sidecar that fails the gate',
   belowCoverage.json.cached === false && belowCoverage.json.source.provider === 'text', belowCoverage.json)
+
+// H29: c02's real regression — the blocked OCR fallback used to write the
+// placeholder text.md source over the last OCR-derived source. The note page
+// then lost every address and its reading-shell cover. Return the same text
+// fallback, but keep the previous OCR source on disk while the sidecar exists.
+const previousOcrSource = buildSourceRecord({
+  book: 'book1',
+  code: 'c07',
+  text: '## 第 1 页\n\n定义 9.9 上一次 OCR 保留的地址。',
+  provider: 'ocr',
+  quality: 'ok',
+  pdf: null,
+})
+await writeSource(library, 'book1', 'c07', previousOcrSource)
+await writeFile(textPath('c07'), '## 第 1 页\n\n（本页无文本，可能是扫描页）\n', 'utf8')
+const keptOcr = await call({ book: 'book1', code: 'c07' })
+const keptRecord = await readSource(library, 'book1', 'c07')
+ok('a low-quality text fallback does not replace the stored OCR source while its sidecar is blocked',
+  keptOcr.statusCode === 200 && keptOcr.json.source.provider === 'text'
+    && keptOcr.json.source.quality.warnings.includes('no-text')
+    && keptOcr.json.cached === false
+    && keptRecord !== null && keptRecord.provider === 'ocr'
+    && keptRecord.updatedAt === previousOcrSource.updatedAt
+    && keptRecord.sections.length === previousOcrSource.sections.length,
+  { response: keptOcr.json.source?.provider, warnings: keptOcr.json.source?.quality?.warnings, cached: keptRecord?.updatedAt === previousOcrSource.updatedAt })
 
 const belowNoText = await call({ book: 'book1', code: 'c08' })
 ok('coverage 0.7 without text.md is a 404 no-chapter-text, not the OCR',

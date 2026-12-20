@@ -11,6 +11,7 @@
 - 无笔记点「生成笔记」：共享前缀/OCR 已就绪时打开按索引的零令牌骨架；未就绪时进入 `NotePreparation` 准备页（与聊天/空习题共用 `useChatPrefix`、`create('prefix','qa')`，准备流程末步文案「提取原文为卡片」）。
 - 按节生成：用户点「生成本节」才启动模型任务；只读本节 source/OCR，定义发现只扫本节（旧整章缓存可复用）；扫描章先过 OCR 门（可显式 `accept` 放行，缺页可能不完整）；PPT/讲义按 `18-1`/`第一讲` 等标题成节，无标题每 12 页成节，并按要点组写要点卡。
 - **OCR 缺页入口（H27/H28）**：OCR 空文本但页身有墨迹的页会进 `quality.needsReview`；即使该章已有 source/笔记（`prepared.code='no-ocr'`、投影非空），`/note-html` 也取 `ocrGateReport` 并保留 `re-ocr` pageAction「重新识别这 N 页」。既有笔记照常显示，不再只在空白笔记页才出现按钮；`allow-ocr` 仍只在空投影拒绝分支。
+- **OCR 被标待复核不毁旧笔记（H29）**：读者刷新会走 `/chapter-source`；扫描章 `text.md` 只有占位页时，若已有当前 parser 的 OCR source 且 blocked OCR markdown 仍在，回退只返回内存 text source、**不覆盖磁盘 OCR source**。否则 22 张笔记卡地址丢失成「未归类」、封面/阅读壳消失，canonical 索引也会被重算成 0 组（CB-25）。真实 c02 已重建 source 9节/124条/54 exr（含回补的 1 条段落定义）、index 7组54题，22/22 张卡地址匹配。
 - 保存页：自包含 HTML（浏览器打印）；首屏「卷首」是真实小节/卡片短名组成的字墙、真实计数、首条完整公式关键式、两列节索引；点节进阅读页；默认按节（左目录右正文，窄屏抽屉，节底下一节，末节回卷首），可「连读」整章；阅读位置（当前节/模式/滚动）仅同一次 DSH 运行内记忆（iframe `window.name` + 父页内存 Map），**完整重启回卷首**。
 - 卡片：原文带页码可跳 PDF；例子/情景；按例子的证明（默认折叠，连续教材式证明 3–5 步）；检验理解（判断/单选，全部选完才可提交，提交后显示答案理由，作答写 notebook，刷新/重启仍在）；答疑卡、习题组/习题链接卡、figure 插图块；卡片按类型分色/一字标记；操作条在右下，点标题不误跳原文；「全部/节选」是同一 notebook 两种投影，隐藏/恢复单卡或例子组，不复制数据。
 - 当前主 UI 只保留按节生成、单卡重载、补齐空卡、整理/重建/删除等；`fillEmpty` 只补无导读正文的未剪枝地址，保留已有内容/顺序/隐藏删除状态，空章节或无空卡 Host 先拒绝不烧模型（按钮也禁用且点击打开过程窗）。
@@ -35,6 +36,7 @@
 - **另起/收入/生成模型漏带 `choice`**（T-20261215-04 `24a3593`）：笔记生成任务曾在 agentOptions 里没带 UI 选中的模型（走了默认模型）；修：`startNoteTask` 始终带会话 model choice 快照，UI 重挂不覆盖；**调研发现当前 pin 只修到 generate 起点，absorb/locate 的静默 note-task 仍未全部带 `choice`（见平台/聊天调研不确定项）**，下次改模型选择要全链检查。
 - **H7 `notePrefix is not defined`**（`296a824`）：`useNotePreparation` 被插到兄弟组件 `NoteViewPanel`，实际引用在 `NoteViewStage`；旧静态测试只 grep 字符串；修：hook 移回 `NoteViewStage` 顶层，新增“声明在 Stage 内且只在声明后被引用”结构检查 + `panes-render` + 真实页。`note-preparation.test`（H9 扩样式/窄屏/深色）。
 - **有旧笔记反而看不到 OCR 缺页入口**（CB-25 / H28）：`/note-html` 的 `ocrGateReport` 触发条件只覆盖 `unavailable`（投影为空）和 `ocrSource`（OCR 可用），`prepared.ok=false, code=no-ocr` 但已有 source/notebook→投影非空→两个条件皆假，review 空、无 re-ocr 按钮。修：`ocrBlocked` 纳入触发条件，既有笔记仍投影，`pageAction` 追加 re-ocr；测试 `note-html` 126 覆盖“已有 source 的被阻塞 OCR 笔记页仍含 re-ocr/pages=3”。
+- **OCR 待复核把笔记样式/索引覆盖没**（CB-25 / H29）：`/chapter-source` 低质量 text fallback 覆盖旧 OCR source → 3 个占位节、卡全「未归类」、封面壳消失、index 0 组。修：低质量 text fallback 在存在 blocked OCR md + 当前 OCR source 时不落盘；测试 `chapter-source-route` 48 覆盖旧 source 保留。
 - **生成重挂/闪动/丢失**：运行中重挂不得把消息显示回退；`note_cards_put` 小批草稿 + `resumeFrom` + 过程日志回放；停/失败不清草稿，超时/晚到 summary 不覆盖已完成/失败状态（`note-task.test.mjs` 多例、`note-task-client` 257）。
 - **解析/排版**：整批 JSONL 解析过拟合/污染、坏引号、裸 LaTeX、text 前缀、`$...$` 单/双美元公式、目录题名裸公式、串题（`note-projection`/`note-cards`/`html-render`/`note-html`）；已修的具体现场在 `docs/changes/next.md` H4-H13 与 `v2.0.*`。**不要把文件头旧注释/旧 `docs/features.md` 当现状**（例如 note-task.js 文件头仍说整批 JSONL）。
 - **反思编辑漂锚**（T-20261218-37 / `2f1064a`）：`saveReflection` 对已有项也采用新 anchor，换相邻卡再保存就跑位；修：existing 保留原字段，仅新建生成 id；墓碑/恢复保守。`reflection-notes.test.mjs`。

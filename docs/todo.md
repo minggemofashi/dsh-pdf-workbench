@@ -2447,3 +2447,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`src/host/routes/notes.js` `/note-html` 新增 `ocrBlocked`（prepared.ok!==true && code==='no-ocr'）并纳入 `ocrGateReport` 触发；既有笔记照常渲染，pageAction 追加 re-ocr「重新识别这 3 页」；allow-ocr 仍只在 unavailable 分支。
 - 验证：`note-html.test.mjs` **126/126**（新增 1 条：有旧 source 的被阻塞 OCR 笔记页仍渲染 §1.1 集合、含 re-ocr/pages=3、不含 allow）；全量 **245/245 exit 0（109.2s）**；`node --check routes/notes.js` 通过。详见 `docs/changes/next.md` T-20261220-H28 与 CB-25。
 - 风险：未重启真机手点；`/note-preview` 不变；已有笔记时不显示 allow-ocr；按钮在阅读壳中的可见度待用户确认。
+
+## T-20261220-H29 · OCR 待复核回退不覆盖已有 OCR source（已恢复 c02 数据，待用户重启加载 H29）
+
+- 状态：**代码/单测/全量/真实数据恢复已验；待用户重启 DSH 加载 H29 手测**，本地提交、未升版/未 push。
+- 现场：H27 后用户笔记页样式消失，变成「第 1–12 页 / 第 13–24 页 / 第 25–35 页 / 未归类」，且没看到按钮。实证 source c02 在 14:35:30 被覆盖为 `provider:'text', 3 节/0 theorem, quality chars:0 no-text`；index 变 0 组。
+- 根因：c02 needsReview [2,4,5] → `/chapter-source` 回退到 c02 只有占位的 `text.md`，旧逻辑 `writeSource` 把 OCR source 覆盖 → 22 张笔记本卡地址不匹配挤进未归类，cover/section 样式壳消失；`ensureChapterQuizFor` 从退化 source 把 index 重算为 0 组。H28 按钮条件修复有效（单测 126），但截图若来自 H28 前进程仍无按钮。
+- 修法：`routes/chapter.js` `/chapter-source` 在 chosen=text、textQuality=low、blocked OCR markdown 存在、previous source 为 current-gen OCR 时不写 fallback（照旧返回 text source + cached:false）；保留 OCR source 快照，gate 仍挡生成。真实修复：用 c02 `ocr.md` 重建 source，并按原哈希回补丢失的 `def-prose-c8b0c3de8d0d` 定义行（9节/124条/54 exr，chars37441 pages35，22/22 张卡地址匹配）；quiz service 重建 canonical index 7组/54题，chapter.ensure 重渲 chapter.html 成功；坏 source 备份在 scratch。
+- 验证：chapter-source-route **48/48**（+1）；note-html 126、note-task 382；全量 **245/245 exit 0（104s）**；真实 c02 文件核对通过；未付费重 OCR。
+- 风险：未重启真实 DSH 手测；旧 Host 若在重启前再调 `/chapter-source` 可再次覆盖（需重启）；source 回退返回 text 是既有语义；习题一仍须点击补 OCR。
