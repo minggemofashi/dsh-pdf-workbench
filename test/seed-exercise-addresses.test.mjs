@@ -18,6 +18,7 @@ import { join } from 'node:path'
 
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { chapterSectionText, exerciseAddressIndex, scanSectionText } from '../src/host/base-session.js'
+import { PARSER_VERSION } from '../src/host/chapter-source.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
 import { writeSource } from '../src/host/stores/source.js'
 
@@ -68,10 +69,14 @@ const index = exerciseAddressIndex(source([
   exercise('3', 'thm-exr-3', 0, '投影'),
 ]))
 ok('the index names itself so the contract can point at it', index.includes('习题地址索引'), index)
+ok('the index points both canonical solves and explicit HTML products at its addresses',
+  index.includes('pdfdesk-solutions') && index.includes('article_pdf'), index.slice(0, 180))
 ok('the index tells the model to copy verbatim and to use an empty string otherwise',
   index.includes('逐字复制') && index.includes('空字符串'), index)
 ok('the index says addresses only affect HTML anchors',
   index.includes('HTML 锚点') && !index.includes('PDF'), index)
+ok('the index names the owning exercise group before its number rows',
+  index.includes('【题组】习题一 · 18.1 第一节'), index.split('\n').slice(0, 4))
 const lines = index.split('\n').filter(line => line.startsWith('- '))
 ok('only exr rows are listed, in source order',
   lines.length === 3
@@ -155,9 +160,12 @@ async function exerciseBranchSection() {
     await writeFile(pdfFile, '%PDF-1.4 seed-index route', 'utf8')
     const scanPdf = join(bookDir, 'book1_c02_p3-4.pdf')
     await writeFile(scanPdf, '%PDF-1.4 seed-index scan route', 'utf8')
+    const unsourcedPdf = join(bookDir, 'book1_c03_p5-5.pdf')
+    await writeFile(unsourcedPdf, '%PDF-1.4 seed-index unsourced route', 'utf8')
     const info = await stat(pdfFile)
     const scanInfo = await stat(scanPdf)
-    const chapterBody = '第一章正文。这里放足够长的中文，让文字层质量检查判定为可用文字层。'
+    const unsourcedInfo = await stat(unsourcedPdf)
+    const chapterBody = '第一章正文。这里放足够长的中文，让文字层质量检查判定为可用文字层。\n\n练习题\n\n1. 最小二乘。'
     await writeChapterSessions(libraryDir, 'book1', 'c01', {
       format: CHAPTER_SESSIONS_FORMAT,
       base: { id: 'session-base', atSeq: 3 },
@@ -172,10 +180,17 @@ async function exerciseBranchSection() {
       scan: true,
       scanText: '## 8.1 p3-4\n关键定理 24',
     })
+    await writeChapterSessions(libraryDir, 'book1', 'c03', {
+      format: CHAPTER_SESSIONS_FORMAT,
+      base: { id: 'session-unsourced-base', atSeq: 2 },
+      pdf: { size: unsourcedInfo.size, mtimeMs: Math.round(unsourcedInfo.mtimeMs) },
+      branches: {},
+    })
     await writeSource({ libraryDir }, 'book1', 'c01', {
       format: 1,
       book: 'book1',
       code: 'c01',
+      parserVersion: PARSER_VERSION,
       provider: 'text',
       theorems: [exercise('1', 'thm-exr-1', 9, '最小二乘')],
     })
@@ -183,6 +198,7 @@ async function exerciseBranchSection() {
       format: 1,
       book: 'book1',
       code: 'c02',
+      parserVersion: PARSER_VERSION,
       provider: 'ocr',
       theorems: [exercise('9', 'thm-exr-9', 30, '扫描题')],
     })
@@ -216,6 +232,7 @@ async function exerciseBranchSection() {
           chapters: [
             { code: 'c01', title: '1', file: 'book1_c01_p1-1', from: 1, to: 1 },
             { code: 'c02', title: '2', file: 'book1_c02_p3-4', from: 3, to: 4 },
+            { code: 'c03', title: '3', file: 'book1_c03_p5-5', from: 5, to: 5 },
           ],
         }],
       }),
@@ -224,6 +241,7 @@ async function exerciseBranchSection() {
         if (book !== 'book1') return null
         if (code === 'c01') return pdfFile
         if (code === 'c02') return scanPdf
+        if (code === 'c03') return unsourcedPdf
         return null
       },
       toolOutput: async (script, args) => {
@@ -245,7 +263,8 @@ async function exerciseBranchSection() {
     const exerciseRoute = await call('exercise')
     const guideRoute = await call('guide')
     const scanRoute = await call('exercise', 'c02')
-    return { exerciseRoute, guideRoute, scanRoute, chapterBody }
+    const unsourcedRoute = await call('exercise', 'c03')
+    return { exerciseRoute, guideRoute, scanRoute, unsourcedRoute, chapterBody }
   } finally {
     await rm(libraryDir, { recursive: true, force: true })
   }
@@ -276,6 +295,12 @@ try {
   ok('the scan route index copies the source address verbatim',
     routeState.scanRoute.text.includes('thm-exr-9') && routeState.scanRoute.text.includes('p30'),
     routeState.scanRoute.text.slice(-260))
+  ok('an exercise branch without a stored source builds it from the prepared text first',
+    routeState.unsourcedRoute.response.statusCode === 200
+    && routeState.unsourcedRoute.text.includes('习题地址索引')
+    && routeState.unsourcedRoute.text.includes('thm-exr-1')
+    && routeState.unsourcedRoute.text.includes('【题组】章首练习'),
+    routeState.unsourcedRoute.text.slice(-400))
 } catch (error) {
   ok('the exercise route glue runs', false, String(error && error.message !== undefined ? error.message : error))
 }

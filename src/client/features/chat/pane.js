@@ -44,7 +44,7 @@ import { createPortal } from 'react-dom'
 import { dropChatAct, peekChatAct, peekChatFocus, takeChatAct, takeChatFocus } from './act-queue.js'
 import { chatContextQuery, useChatContext } from './context.js'
 import { isEmptyDrafts, attachmentDraftKey, readDrafts, writeDrafts } from './draft-store.js'
-import { extractExerciseMetaFence, extractSolutionsFence } from './solutions.js'
+import { canonicalSolutionTargets, extractExerciseMetaFence, extractSolutionsFence, solutionsAddressesOf } from './solutions.js'
 import {
   addAttachment,
   attachmentKey,
@@ -163,6 +163,14 @@ import {
      * sidecar written). A remount in the same session adopts the target.
      */
     const pendingAnswerWrites = new Map()
+
+    /**
+     * `${book}|${code}|${session}` → the last answer checked by the free-form
+     * exercise auto-write. Module-level so switching tabs (which unmounts
+     * ChatPane) keeps the watermark: an answer that settled while away is
+     * picked up on return, while older history is not replayed.
+     */
+    const manualSolutionAnswersSeen = new Map()
 
     /** How many mounted chat panes currently show one session. */
     const activeChatSessionCounts = new Map()
@@ -363,6 +371,70 @@ import {
         }
         return true
       })
+    }
+
+    /**
+     * Write a solutions fence from a plain exercise-chat answer into the
+     * canonical chapter-exercise index. A manual request carries no picker
+     * target, so the fence's address markers find the owning groups through
+     * the chapter index. Each group write is sequential because the Host
+     * rewrites the one index file; catalogue metadata rides along only when
+     * the answer supplied it.
+     * @param {string} bookId - the chapter's book id.
+     * @param {string} code - the chapter code.
+     * @param {string} body - the `pdfdesk-solutions` fence.
+     * @param {unknown} catalog - optional `pdfdesk-exercise-meta` items.
+     * @returns {Promise<boolean>} whether at least one canonical write landed.
+     */
+    async function postCanonicalSolutionsForAnswer(bookId, code, body, catalog) {
+      const addresses = solutionsAddressesOf(body)
+      if (addresses.length === 0) return false
+      let index = null
+      try {
+        const payload = await request(
+          'GET',
+          `chapter-exercises/index?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}`,
+          undefined,
+          30000,
+        )
+        index = payload !== null && payload !== undefined ? payload.index : null
+      } catch (reason) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn(`[pdfdesk:chapter-answers] cannot read the chapter index: ${errorTextOf(reason)}`)
+        }
+        return false
+      }
+      const targets = canonicalSolutionTargets(index, addresses)
+      let wrote = false
+      for (const target of targets) {
+        /** @type {Record<string, unknown>} */
+        const payload = {
+          action: 'solutions',
+          book: bookId,
+          code,
+          address: target.targetAddress,
+          text: body,
+        }
+        if (Array.isArray(catalog) && catalog.length > 0) payload.catalog = catalog
+        try {
+          await request('POST', 'chapter-exercises/answers', payload, 60000)
+          wrote = true
+        } catch (reason) {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:chapter-answers] the manual solutions write failed: ${errorTextOf(reason)}`)
+          }
+        }
+      }
+      if (wrote && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        try {
+          window.dispatchEvent(new CustomEvent(CHAPTER_EXERCISES_CHANGED_EVENT, {
+            detail: { bookId, code },
+          }))
+        } catch {
+          // ignore a broken listener
+        }
+      }
+      return wrote
     }
 
     const awaySolutionWrites = createAwaySolutionWriteController({
@@ -3859,6 +3931,9 @@ import {
       // `{ address, bookId, code }`. State, not a ref: the row's button has to
       // paint when the turn settles.
       const [solutionsMiss, setSolutionsMiss] = useState(() => new Map())
+      // Message keys whose exercise-solution fence already went through the
+      // picker target path. The plain-chat fallback must not post it twice.
+      const handledSolutionAnswers = useRef(new Set())
       // T-120: a 拆解 whose scaffold fields still carry bare Unicode maths is
       // not written to the page; this one line tells the reader why and how to
       // retry. State, so the notice appears when the turn settles.
@@ -4193,6 +4268,7 @@ import {
         if (target.kind === 'exercise-solution') {
           const body = extractSolutionsFence(message.text)
           if (body !== null) {
+            handledSolutionAnswers.current.add(`${String(target.session ?? '')}|${String(lastAnswerKey)}`)
             writeSolutions(target, body, extractExerciseMetaFence(message.text))
             return
           }
@@ -4484,6 +4560,7 @@ import {
         pendingSolutions.current = null
         const body = extractSolutionsFence(message.text)
         if (body !== null) {
+          handledSolutionAnswers.current.add(`${String(retry.session || effectiveId)}|${String(lastAnswerKey)}`)
           writeSolutions(retry, body, extractExerciseMetaFence(message.text))
           return
         }
@@ -4497,6 +4574,42 @@ import {
           return next
         })
       }, [view, running, sending, lastAnswerKey, writeSolutions, effectiveId, activeSlot])
+
+      // A plain exercise-chat answer has no picker target. Once its fence has
+      // settled, use the address markers to write every owning canonical group
+      // (the Host still validates the fence and only accepts real questions).
+      // The module watermark starts at the answer visible when a chat is opened
+      // (so old history is not replayed) and survives tab switches, so a fence
+      // that settled while the pane was unmounted is written on return.
+      useEffect(() => {
+        if (activeSlot !== chatSlotOf('exercise') || effectiveId === '') return
+        if (running === true || sending === true || view.streaming === true) return
+        const scope = `${String(chatChapter.bookId ?? '')}|${String(chatChapter.code ?? '')}|${effectiveId}`
+        const seenAnswer = manualSolutionAnswersSeen.get(scope)
+        if (seenAnswer === undefined) {
+          manualSolutionAnswersSeen.set(scope, lastAnswerKey)
+          return
+        }
+        if (lastAnswerKey === '' || seenAnswer === lastAnswerKey) return
+        const message = view.messages.find(item => item !== null && typeof item === 'object'
+          && String(item.key ?? '') === lastAnswerKey)
+        if (message === undefined || message.role !== 'assistant') return
+        manualSolutionAnswersSeen.set(scope, lastAnswerKey)
+        const answerKey = `${effectiveId}|${lastAnswerKey}`
+        if (handledSolutionAnswers.current.has(answerKey)) return
+        const body = extractSolutionsFence(message.text)
+        if (body === null) return
+        const bookId = String(chatChapter.bookId ?? '')
+        const code = String(chatChapter.code ?? '')
+        if (bookId === '' || code === '') return
+        void postCanonicalSolutionsForAnswer(bookId, code, body, extractExerciseMetaFence(message.text)).then(written => {
+          if (written !== true || !mounted.current) return
+          if (String(chatChapter.bookId ?? '') !== bookId || String(chatChapter.code ?? '') !== code) return
+          markNoteWritten(bookId, code)
+          if (typeof props.onArtifactWritten === 'function') props.onArtifactWritten()
+          if (typeof props.loadArtifacts === 'function') void props.loadArtifacts(bookId, code, true)
+        })
+      }, [view, running, sending, lastAnswerKey, activeSlot, effectiveId, chatChapter.bookId, chatChapter.code, markNoteWritten, props.onArtifactWritten, props.loadArtifacts])
 
       // boss 2026-12-13: the composer's own right-click menu. It holds a
       // position only; what it offers is derived from the chapter products on

@@ -41,7 +41,7 @@ import {
 } from '../src/client/features/chat/act-queue.js'
 import { htmlActRequest } from '../src/client/features/chat/pane.js'
 import { stripCardFence } from '../src/client/features/chat/card.js'
-import { extractSolutionsFence } from '../src/client/features/chat/solutions.js'
+import { canonicalSolutionTargets, extractSolutionsFence, solutionsAddressesOf } from '../src/client/features/chat/solutions.js'
 
 let checks = 0
 let failures = 0
@@ -390,6 +390,35 @@ ok('an answer with no fence, an empty one or an unclosed one posts nothing',
   && extractSolutionsFence('```pdfdesk-solutions\n\n```') === null
   && extractSolutionsFence('```pdfdesk-solutions\n<!-- 地址：thm-exr-1 -->') === null
   && extractSolutionsFence(null) === null)
+ok('solution markers yield the addresses a manual answer means to write',
+  JSON.stringify(solutionsAddressesOf([
+    '已解完。',
+    '```pdfdesk-solutions',
+    '<!-- 地址：thm-exr-1 -->',
+    '第一条。',
+    '<!-- thm-exr-3 -->',
+    '第三条。',
+    '<!-- 地址：thm-exr-1 -->',
+    '```',
+  ].join('\n'))) === JSON.stringify(['thm-exr-1', 'thm-exr-3'])
+  && solutionsAddressesOf('已解完。').length === 0)
+ok('a manual answer maps across canonical groups, one target address per group',
+  JSON.stringify(canonicalSolutionTargets({
+    groups: [
+      { sectionId: 's-5.1', addresses: ['thm-exr-1', 'thm-exr-2'] },
+      { sectionId: 's-5.3', addresses: ['thm-exr-2-s5.3', 'thm-exr-3-s5.3'] },
+      { sectionId: 's-5.5', addresses: ['thm-exr-1-s5.5'] },
+    ],
+  }, ['thm-exr-2', 'thm-exr-2-s5.3', 'thm-exr-3-s5.3', 'thm-exr-unknown'])) === JSON.stringify([
+    { sectionId: 's-5.1', targetAddress: 'thm-exr-2' },
+    { sectionId: 's-5.3', targetAddress: 'thm-exr-2-s5.3' },
+  ]))
+ok('a plain exercise answer writes its fence to the owning canonical groups without a picker target',
+  /async function postCanonicalSolutionsForAnswer\(bookId, code, body, catalog\)/.test(paneText)
+  && paneText.includes('chapter-exercises/index?book=')
+  && paneText.includes("await request('POST', 'chapter-exercises/answers', payload, 60000)")
+  && /postCanonicalSolutionsForAnswer\(bookId, code, body, extractExerciseMetaFence\(message\.text\)\)/.test(paneText)
+  && /A plain exercise-chat answer has no picker target/.test(paneText))
 
 clearChatActs()
 console.log(`\n${checks} checks`)

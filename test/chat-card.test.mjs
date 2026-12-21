@@ -1223,6 +1223,14 @@ ok('the exercise contract says a 检验 or plain answer carries no scaffold',
   zh.exerciseContract.includes('不要写 scaffold') && en.exerciseContract.includes('carry no scaffold'))
 ok('the exercise contract still says 2–4 steps in both languages',
   zh.exerciseContract.includes('scaffold.steps 2–4') && en.exerciseContract.includes('scaffold.steps holds 2–4'))
+ok('both exercise contracts route plain in-book solves to the canonical solutions fence, not a separate HTML product',
+  ['```pdfdesk-solutions', '不要调用 article_pdf', '不要写独立 HTML', '习题地址索引']
+    .every(token => zh.exerciseContract.includes(token))
+  && ['```pdfdesk-solutions', 'do not call article_pdf', 'do not write a separate HTML', '习题地址索引']
+    .every(token => en.exerciseContract.includes(token)))
+ok('both contracts reserve the HTML/article_pdf path for explicit handout requests',
+  zh.exerciseContract.includes('只有用户明确要求生成 HTML 习题页/讲义')
+  && en.exerciseContract.includes('only when the user explicitly asks for an HTML exercise page/handout'))
 
 /* ---------------------------------------------------------- pane wiring -- */
 const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')

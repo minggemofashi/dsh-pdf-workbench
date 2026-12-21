@@ -2760,3 +2760,17 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修复：`src/client/features/chat/pane.js` 有 scope 统一写 `<组名>的第 <题号列表> 题`，单题「章首练习的第 5 题」；done 同源。元数据行增加“这些地址只用于星图元数据，不是本次解题范围；只解「地址」行列出的题”。元数据仍覆盖整组。注释同步。重建 `client.js`（3199.7 KB）。
 - 验证：`chat-action` **73**（新增单题 thm-exr-5 + group 1..6 夹具，检查首句/地址/done/无歧义/元数据范围）；`chat-act-queue` **63**；`exercise-bank` **60**；`client-build` **16**；build exit0。`npm run build:client` 被本机 PowerShell 执行策略拒绝，改用 `node scripts/build-client.mjs --out client.js`。未真实模型/真机。
 - 风险：需重启 DSH 重新选第5题；旧请求不重写。该项不解决“聊天自由请求创建独立 HTML 而非写回章节习题”，另案。
+
+## T-20261222-H69 · 自由聊天解书本题另起独立 HTML、未写回章节习题（已修，c05 已补，待重启手测）
+
+- 状态：**已按用户确认方案落地（默认写回章节习题 + 当前 c05 一起补进）；本地提交未 push；需重启 DSH 并另起/新开习题会话验收**。未调用真实模型/OCR。
+- 证据：c05 canonical 修复前 5 组/35 题/answers=0/meta=0；12 道题地址本来就在。自由聊天没有 picker 的 `exercises/group`，旧合同默认 HTML；习题分支 23:30 早于习题页 23:33，缺地址索引；一次 12 题跨 4 组。
+- 代码：
+  - `locale.js` zh/en `exerciseContract` 新增优先分流（书内已有题用 `pdfdesk-solutions`，地址从索引逐字复制，不写 HTML；元数据不迫使多解题；优先于默认 HTML 输出；明确要 HTML/【来自笔记 · 习题】例外）。
+  - `base-session.js`：地址索引头同时指向 canonical 解答与明确 HTML；`exerciseAddressIndex` 用 `exerciseGroupsOf` 插入 `【题组】label · 节号标题` 组标题，逐题行格式不变。
+  - `routes/chapter.js`：抽出 `currentChapterSource(library,match,pdfPath,force)`，`/chapter-source` 与 exercise 分支共用；分支在 source 缺失/parser 过期时从准备文本/OCR 建 canonical source 后注入地址索引，stored 当前 source 复用。
+  - `client/features/chat/solutions.js`：`solutionsAddressesOf` + `canonicalSolutionTargets`；`pane.js`：`postCanonicalSolutionsForAnswer` 按 canonical 索引顺序跨组 POST `/chapter-exercises/answers`，组件 effect 自动处理无 picker 目标的新回答；`handledSolutionAnswers` 用 session|message 去重，重开旧会话不重放。
+  - `README.md` 更新习题会话默认行为；`features/exercises.md`、`common-bugs.md`、CB-47 同步。
+- 当前 c05 数据：官方 `writeChapterQuiz` 写入 12 answers + 12 meta，题号严格映射（5.1.1–5.5.1）；分组合计 习题一 2/5、习题二 0/5、习题三 4/6、习题四 5/5、习题五 1/14；重建复跑保留。备份 `E:\插件开发\.dsh-scratch\h69-c05-index-before-1797868738666.json`。独立 HTML 保留。
+- 验证：seed-exercise-addresses 23；chapter-source-route 48；chapter-source 174；chat-card 340；chat-act-queue 66；article-exercise-default 57；note-task 382；prefix-append-renewal 27；ocr-prefix 39；branch-brief 94；client-build 16；build-client exit0（3207.5 KB）；node --check 关键文件 0。真实 c05 index/rebuilt/只读 render 验证；未真机。
+- 风险：旧 c05 chat 有旧合同/无地址索引，需「另起」；跨组写回依赖模型新回答带围栏及地址；章节索引 OCR 门控失败则只 warn；极长索引 cap 未改。

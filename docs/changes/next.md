@@ -319,3 +319,20 @@
 - 验证：`node scripts/build-client.mjs --out client.js` exit0（3199.7 KB）；`client-build` 16；`chat-action` **73**（新增单题 thm-exr-5 + group 1..6 夹具，断言首句/地址行/done/无歧义+元数据范围句）；`chat-act-queue` **63**；`exercise-bank` **60**；三测试均 exit0。`npm run build:client` 因 PowerShell 禁止 npm.ps1 未执行（改用 Node 入口，非构建失败）。未调用真实模型/OCR/真机点击。
 - 风险/未覆盖：需重启 DSH 加载新 `client.js`，重新选章首第 5 题验证。旧聊天已提交的请求不会重写。本单元不处理“自由聊天解书本题另起独立 HTML 而非写回章节习题”，那是另一个路由/产品行为问题，另行确认方案。
 - CHANGELOG 草稿：修复只选某一道题却被读成“若干道题”的歧义——解题请求现在明确写“第 5 题”，并说明整组地址只用于星图元数据，不代表本次解题范围。
+
+## T-20261222-H69 · 自由聊天解书本题另起独立 HTML，未写回章节习题（已修，c05 已补，待重启/新会话手测）
+
+- 用户现场（已选方案：默认写回章节习题 + 当前 c05 一起补进）：第五章聊天里手动输入「完成5.1节：1,2；5.3节：2；5.4节：1,2,3；5.5节：1；5.3节：3,4,5；5.4节：4,5」，模型交付独立产物 `概率论习题集 第五章 习题五 解答.html`；章节习题页没有这些答案。用户报告“题目没有直接写进章节习题，而是另起了习题 html”。
+- 取证：canonical `.pdfdesk/exercises/概率论习题集/c05/index.json` 修复前 **5 组/35 题/answers=0/meta=0**——题目地址全部存在，12 个题号也在；独立产物在 `legacy.unmapped` 中记为 `prf:no-anchors`。会话 `session-5f0e0680-…` 的用户消息为自由文本，没有 `exercise-solve` 的 `exercises/group`，模型的 reasoning 按当时合同默认走 `article_pdf`。分支 23:30 建于习题页 23:33 ensure 之前，系统段当时也没有 `习题地址索引`；旧索引行无题组标题，跨节重复题号难对应。
+- 根因：自由聊天没有 picker 目标，`pdfdesk-solutions` 自动写回只挂在 autoCard/「收入习题页」上；旧 exercise 合同默认 HTML；分支索引依赖已存在 source/地址表；一次跨多组的解答需要按 canonical index 分组顺序写。
+- 修复（为让模型拿到地址，分支创建时自动补齐 canonical source 后再注入带组标题的地址索引）：
+  - `src/client/shared/locale.js` zh/en `exerciseContract` 开头新增优先分流：用户要求解/完成书内已有题（面板或聊天点名）→不要 `article_pdf`、不要独立 HTML，只用 `pdfdesk-solutions`（每题 `<!-- 地址：thm-exr-… -->`），地址按「习题地址索引」逐题复制，缺索引不猜不编；可见回复只写“第…题已做完：”+每题一句在问什么；`pdfdesk-exercise-meta` 只覆盖实际解答地址；明确“优先于默认输出（读者设置）的 HTML 要求”，仅明确要 HTML 习题页/讲义或【来自笔记 · 习题】才走 HTML 流程。
+  - `src/host/base-session.js`：地址索引头说明 canonical 解答与 article_pdf 两种用途；`exerciseAddressIndex` 用 `exerciseGroupsOf` 在重复题号前输出 `【题组】习题一 · 5.1 随机变量的特征函数` / `【题组】章首练习 · 练习题` 等组标题，逐题行格式不变，仍 200 项/4000 字 cap。
+  - `src/host/routes/chapter.js`：抽出 `currentChapterSource`（与 `/chapter-source` 共用 provider/parserVersion/mtime 重建、blocked OCR 保留旧 source 的语义），`/chapter-source` 复用；exercise 分支若 stored source 缺失/parser 过期，先按同路径从已备文本/OCR 建 source，再注入地址索引；stored 当前 source 直接复用。
+  - `src/client/features/chat/solutions.js`：新增 `solutionsAddressesOf`（从围栏注释取地址、去重、形状校验）与 `canonicalSolutionTargets`（地址→canonical group，每组一个目标地址）。
+  - `src/client/features/chat/pane.js`：新增 `postCanonicalSolutionsForAnswer`（GET 索引→按组顺序 POST `/chapter-exercises/answers`→广播更改事件）。组件 effect 对无 picker 目标、结算后的习题回答含 `pdfdesk-solutions` 时自动写回；`handledSolutionAnswers` 用 `session|message` 与 picker autoCard/pendingSolutions 路径去重；已查到哪条回答记录在模块级 `manualSolutionAnswersSeen`，打开旧会话只以现有最后回答为起点，不重放旧围栏，切换页签后仍能补写期间新结算的回答。原有 picker 路径不变。
+- 当前 c05 数据补入（用户确认一起补进）：用官方 `writeChapterQuiz` 写 canonical 索引，导入前备份 `E:\插件开发\.dsh-scratch\h69-c05-index-before-1797868738666.json`。严格按独立 md 的 `## 5.1.1` 等题号映射地址（非按顺序猜），写入 **answers=12、meta=12**（短标题/星级来自产物题干，tags 空），分组命中 习题一 2/5、习题二 0/5、习题三 4/6、习题四 5/5、习题五 1/14；官方 `buildChapterQuizIndex(source, previous)` 复跑仍保留 12 answers/12 meta。独立 HTML 保留未删。
+- 验证：`seed-exercise-addresses` **23**（新增组标题、无 stored source 分支自建 source、索引头）、`chapter-source-route` **48/48**、`chapter-source` **174/174**、`chat-card` **340**（zh/en 分流合同断言）、`chat-act-queue` **66**（地址提取、跨组 targets、pane 接线）、`article-exercise-default` **57**、`note-task` **382/382**、`prefix-append-renewal` **27/27**、`ocr-prefix` **39/39**、`branch-brief` **94**、`client-build` **16**；`node scripts/build-client.mjs --out client.js` exit0（3207.5 KB）；changed host/client `node --check` 0。真实 c05 只读重解析/渲染成功；未调用真实模型/OCR，未真机新会话手测，未跑全量。
+- 契约/快照：无新路由、locale 键、事件、存储键或 schema；`pane.js` 首次使用既有 `GET chapter-exercises/index` 读取分组地址，故 `test/arch/snapshot.json` 的 `clientEndpoints` 有意新增 `chapter-exercises/index`（endpoints 125→126），已 `--write`；`build:host-ui` 重跑产物无源码 diff。
+- 风险/未覆盖：必须重启 DSH，且已存在的 c05 习题分支带旧合同/旧无索引系统段，继续在该旧 chat 里问仍可能走旧 HTML；请点「另起」或新建习题会话。自由聊天的跨组写回依赖新增回答带围栏与地址注释；若章节索引受 OCR 门控不可用，客户端只记 warn 不写。旧独立 HTML 不会自动迁移为 canonical（本次 c05 是一次性精确导入）。索引 cap 未改，极长章可能截断，模型不得猜未列地址。
+- CHANGELOG 草稿：在习题聊天里直接点名的书内已有题，现在会把完整解答写回对应的章节习题分组，聊天里只保留简短说明；只有明确要求 HTML 习题页/讲义时才另起独立习题 HTML。此前聊天里产出的 12 道题解答也已补进章节习题页。

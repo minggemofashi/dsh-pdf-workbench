@@ -53,6 +53,54 @@ import { EXERCISE_META_FENCE_TAG, PROTOCOL_FENCE_TAGS, SOLUTIONS_FENCE_TAG, scan
     }
 
     /**
+     * The addresses named by one answer's solution markers, in fence order.
+     *
+     * A manual exercise answer has no picker target; its fence itself names
+     * every address through the same `<!-- 地址：… -->` markers the Host reads.
+     * The caller uses this list only to find the owning canonical groups; the
+     * Host still parses and validates the fence it receives.
+     * @param {unknown} text - one settled assistant message.
+     * @returns {string[]} unique addresses, in first-seen order.
+     */
+    function solutionsAddressesOf(text) {
+      const fence = extractSolutionsFence(text)
+      if (fence === null) return []
+      const addresses = []
+      const marker = /<!--\s*(?:地址[：:]\s*)?([^<>]*?)\s*-->/gu
+      for (const found of fence.matchAll(marker)) {
+        const value = found[1].trim()
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u.test(value)) continue
+        if (!addresses.includes(value)) addresses.push(value)
+      }
+      return addresses
+    }
+
+    /**
+     * The canonical groups one manual solutions answer belongs to, with one
+     * target address per group for the group-scoped Host write. Unknown
+     * addresses and groups are ignored; no assumed group is invented.
+     * @param {unknown} index - the canonical chapter-exercise index.
+     * @param {string[]} addresses - addresses named by the answer markers.
+     * @returns {Array<{ sectionId: string, targetAddress: string }>} one usable target address per group.
+     */
+    function canonicalSolutionTargets(index, addresses) {
+      const wanted = new Set(Array.isArray(addresses) ? addresses : [])
+      const groups = index !== null && typeof index === 'object' && Array.isArray(index.groups) ? index.groups : []
+      const targets = []
+      for (const group of groups) {
+        if (group === null || typeof group !== 'object' || !Array.isArray(group.addresses)) continue
+        const targetAddress = group.addresses.find(address => wanted.has(address))
+        if (typeof targetAddress === 'string' && targetAddress !== '') {
+          targets.push({
+            sectionId: typeof group.sectionId === 'string' ? group.sectionId : '',
+            targetAddress,
+          })
+        }
+      }
+      return targets
+    }
+
+    /**
      * The visible text of one answer: the same words without any protocol
      * fence (the answer card and the solutions alike).
      * @param {unknown} text - the message text.
@@ -97,7 +145,9 @@ import { EXERCISE_META_FENCE_TAG, PROTOCOL_FENCE_TAGS, SOLUTIONS_FENCE_TAG, scan
     }
 
 export {
+  canonicalSolutionTargets,
   extractExerciseMetaFence,
   extractSolutionsFence,
+  solutionsAddressesOf,
   stripSolutionsFence,
 }

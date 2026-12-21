@@ -12,6 +12,7 @@
 
 import { chapterTextPath } from './chapter-text.js'
 import { sourceIds } from './chapter-source.js'
+import { exerciseGroupsOf } from './exercise-page.js'
 import {
   SESSION_MODES,
   branchSessionId,
@@ -87,7 +88,7 @@ export function scanSectionText(brief, map) {
 }
 
 /** 习题地址索引的抬头：模型只从这里逐字复制地址，不猜。 */
-const EXERCISE_INDEX_HEAD = '习题地址索引（本章 source 里的练习题；写 article_pdf 的 addresses 时按正文 `##` 题节的出现顺序逐字复制，索引里没有的题传空字符串 ""；地址只影响 HTML 锚点）：'
+const EXERCISE_INDEX_HEAD = '习题地址索引（本章 source 里的练习题；解答书内已有题时，把对应题号行的地址逐字复制进 pdfdesk-solutions 的 <!-- 地址：thm-exr-… -->；只有明确要 HTML 习题页时才写进 article_pdf 的 addresses。拿不准或索引里没有的题传空字符串 "", 不要猜、不要编；地址只影响 HTML 锚点）：'
 
 /** 索引最多列多少题。 */
 const EXERCISE_INDEX_ITEMS = 200
@@ -131,10 +132,34 @@ export function exerciseAddressIndex(source) {
     .filter(row => row !== null && typeof row === 'object' && row.kind === 'exr'
       && typeof row.id === 'string' && row.id !== '' && known.has(row.id))
   if (rows.length === 0) return ''
+  // Group headings keep repeated numbers (`1` under 5.1, `1` under 5.2)
+  // unambiguous. The headings are not `- ` rows, so the compact per-problem
+  // address lines below keep their existing shape.
+  const sections = Array.isArray(record.sections) ? record.sections : []
+  const groupOfAddress = new Map()
+  for (const group of exerciseGroupsOf(record)) {
+    const section = sections.find(item => item !== null && typeof item === 'object' && item.id === group.sectionId) ?? null
+    const detail = [section?.number, section?.title]
+      .filter(part => typeof part === 'string' && part.trim() !== '')
+      .join(' ')
+    const key = `${group.sectionId}|${group.label}`
+    for (const address of group.addresses) groupOfAddress.set(address, {
+      key,
+      heading: `【题组】${group.label}${detail === '' ? '' : ` · ${detail}`}`,
+    })
+  }
   const lines = []
   let chars = 0
+  const emittedGroups = new Set()
   for (const row of rows) {
     if (lines.length >= EXERCISE_INDEX_ITEMS) break
+    const group = groupOfAddress.get(row.id) ?? null
+    if (group !== null && !emittedGroups.has(group.key)) {
+      if (chars + group.heading.length + 1 > EXERCISE_INDEX_CHARS) break
+      lines.push(group.heading)
+      emittedGroups.add(group.key)
+      chars += group.heading.length + 1
+    }
     const line = exerciseIndexLine(row)
     if (chars + line.length + 1 > EXERCISE_INDEX_CHARS) break
     lines.push(line)

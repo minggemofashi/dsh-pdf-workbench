@@ -149,6 +149,51 @@ async function pdfIdentityOf(path, match) {
 }
 
 /**
+ * Read the current chapter source, rebuilding it when its text provider,
+ * parser generation or mtime moved ahead of the stored record. Shared by the
+ * chapter-source route and exercise-branch address setup so the brief and the
+ * chapter-exercise page never use two different address spaces.
+ * @param {{ libraryDir: string }} library - the active library.
+ * @param {{ book: object, chapter: object }} match - the catalog chapter pair.
+ * @param {string | null} pdfPath - the chapter PDF.
+ * @param {boolean} [force] - ignore a matching stored record (`refresh=1`).
+ * @returns {Promise<{ chosen: object | null, source: object | null, cached: boolean }>} the selected text and record.
+ */
+async function currentChapterSource(library, match, pdfPath, force = false) {
+  const book = match.book.id
+  const code = match.chapter.code
+  const chosen = await existingChapterSource(library.libraryDir, book, code)
+  if (chosen === null) return { chosen: null, source: null, cached: false }
+  const stored = await readSource(library, book, code)
+  if (!force && stored !== null
+    && stored.provider === chosen.provider
+    && stored.parserVersion === PARSER_VERSION
+    && stored.updatedAt >= Math.floor(chosen.info.mtimeMs)) {
+    return { chosen, source: stored, cached: true }
+  }
+  const text = await readFile(chosen.path, 'utf8').catch(() => null)
+  if (typeof text !== 'string' || text.trim() === '') return { chosen, source: null, cached: false }
+  const pages = (text.match(/^## 第 /gm) ?? []).length
+  const quality = chosen.provider === 'ocr' ? 'ok' : textQualityOf(text, pages)
+  // A scanned chapter's text.md can be only 「本页无文本」 placeholders.
+  // While its OCR sidecar is blocked for review, do not replace the last
+  // OCR-derived source with that empty fallback: existing notes and exercise
+  // addresses still need the old section/address space (2026-12-20, CB-25).
+  const blockedOcrPresent = (await stat(ocrPaths(library.libraryDir, book, code).markdown).catch(() => null))?.isFile() === true
+  const record = buildSourceRecord({
+    book,
+    code,
+    text,
+    provider: chosen.provider,
+    quality,
+    pdf: await pdfIdentityOf(pdfPath, match),
+  })
+  const keepOcrSource = chosen.provider === 'text' && quality === 'low' && blockedOcrPresent
+    && stored !== null && stored.provider === 'ocr' && stored.parserVersion === PARSER_VERSION
+  return { chosen, source: keepOcrSource ? record : await writeSource(library, book, code, record), cached: false }
+}
+
+/**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
@@ -356,31 +401,11 @@ export function createChapterRoutes(context) {
           const library = await activeLibrary()
           const book = match.book.id
           const code = match.chapter.code
-          const chosen = await existingChapterSource(library.libraryDir, book, code)
-          if (chosen === null) {
-            fail(response, 404, 'no-chapter-text', '这一章还没有文本：先提取章节文本或完成 OCR')
-            return
-          }
           // The record is derived data, so a newer `text.md` / `ocr.md` outranks
           // it, and so does a parser upgrade: a record the current rules did not
           // write cannot answer for the current rules. The provider is re-checked
           // too: a finished OCR takes over from a text record even if both writes
           // land in the same millisecond.
-          if (url.searchParams.get('refresh') !== '1') {
-            const stored = await readSource(library, book, code)
-            if (stored !== null
-              && stored.provider === chosen.provider
-              && stored.parserVersion === PARSER_VERSION
-              && stored.updatedAt >= Math.floor(chosen.info.mtimeMs)) {
-              sendJson(response, 200, { ok: true, source: stored, cached: true })
-              return
-            }
-          }
-          const text = await readFile(chosen.path, 'utf8').catch(() => null)
-          if (typeof text !== 'string' || text.trim() === '') {
-            fail(response, 404, 'no-chapter-text', '这一章还没有文本：先提取章节文本或完成 OCR')
-            return
-          }
           let pdfPath = null
           try {
             pdfPath = await chapterPdf(library, book, code)
@@ -388,27 +413,12 @@ export function createChapterRoutes(context) {
             // The PDF identity is a bonus, never the reason a source lookup fails.
             pdfPath = null
           }
-          const pages = (text.match(/^## 第 /gm) ?? []).length
-          const quality = chosen.provider === 'ocr' ? 'ok' : textQualityOf(text, pages)
-          const previousSource = await readSource(library, book, code)
-          const blockedOcrPresent = (await stat(ocrPaths(library.libraryDir, book, code).markdown).catch(() => null))?.isFile() === true
-          const record = buildSourceRecord({
-            book,
-            code,
-            text,
-            provider: chosen.provider,
-            quality,
-            pdf: await pdfIdentityOf(pdfPath, match),
-          })
-          // A scanned chapter's text.md can be only 「本页无文本」 placeholders.
-          // While its OCR sidecar is blocked for review, do not replace the
-          // last OCR-derived source with that empty fallback: existing notes
-          // still need the old section/address space (2026-12-20, CB-25).
-          const keepOcrSource = chosen.provider === 'text' && quality === 'low' && blockedOcrPresent
-            && previousSource !== null && previousSource.provider === 'ocr'
-            && previousSource.parserVersion === PARSER_VERSION
-          const source = keepOcrSource ? record : await writeSource(library, book, code, record)
-          sendJson(response, 200, { ok: true, source, cached: false })
+          const current = await currentChapterSource(library, match, pdfPath, url.searchParams.get('refresh') === '1')
+          if (current.chosen === null || current.source === null) {
+            fail(response, 404, 'no-chapter-text', '这一章还没有文本：先提取章节文本或完成 OCR')
+            return
+          }
+          sendJson(response, 200, { ok: true, source: current.source, cached: current.cached })
         } catch (error) {
           fail(response, 500, 'chapter-source-failed', String(error?.message ?? error))
         }
@@ -567,7 +577,17 @@ export function createChapterRoutes(context) {
           // 的 addresses 里按题节顺序逐字复制（Host 会拒绝索引外的地址）。追加在
           // 章节文本 / 章节地图末尾，不新开 section；索引里的地址只影响 HTML 锚点。
           if (mode === 'exercise') {
-            const record = await readSource(library, book, code).catch(() => null)
+            // A chat can be opened before the chapter-exercise page has ever
+            // run. Build the same address space here so a plain-language solve
+            // request can name canonical addresses instead of guessing (or
+            // publishing a separate HTML product).
+            let record = await readSource(library, book, code).catch(() => null)
+            if (record === null || record.parserVersion !== PARSER_VERSION) {
+              const current = resolved.ok
+                ? await currentChapterSource(library, resolved, source).catch(() => null)
+                : null
+              if (current?.source !== null && current?.source !== undefined) record = current.source
+            }
             const index = exerciseAddressIndex(record)
             if (index !== '') {
               if (scan) scanMap = `${scanMap.trimEnd()}\n\n${index}`
