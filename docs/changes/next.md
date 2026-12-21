@@ -360,3 +360,16 @@
 - 验证：真实 c04 重跑 `renderChapterSectionHtml`（s-4.2）能读到上述短标题/摘要；`chat-card` **342**、`chat-pane` **432**、`article-exercise-default` **57**、`client-build` **16**、`node --check locale.js/client.js`、`build-client`/`build-host-ui` 均通过。未调用真实模型/OCR，未在真实 UI 点击验证。
 - 风险/未覆盖：改的是客户端 system prompt，必须重启 DSH 且**新开/另起习题会话**才会要求元数据；旧 c04 分支系统段仍是“如要附”，继续在旧 chat 里问新的题仍可能不带 meta。本次 c04 已解 17 题已补好，不用重做；未解 40 题按用户裁定保持待生成。若模型未来仍漏元数据，客户端只能保留未生成提示，不会伪造星级。
 - CHANGELOG 草稿：修复在习题聊天里解书内题后，章节习题的短标题、难度星和题目信息没有生成的问题；以后会有这些题目信息；同时补上了这次第四章已解 17 题的信息。
+
+## T-20261222-H72 · npm 正式版发布改为 GitHub Actions + Trusted Publishing（workflow 已加入，待一次性 npm 配置）
+
+- 用户要求：把 npm 正式版更新路径尽量全 AI 化，后续不要让用户每次 npm 登录/批准。已向用户解释边界：首次 npm Trusted Publisher 配置仍需人工一次（账号 2FA）；之后不再需要 npm 登录或手动发布。
+- 现状：仓库没有 `.github/workflows`，[ci.md §6](../ci.md) 的 npm 流程需要 `npm login` + `npm stage publish` + 用户批准；当前本地 `main` 比 `origin/main` 多 35 个提交，且本机 git 代理 `127.0.0.1:7890` 当前不通，GitHub 不可达。
+- 新增：
+  - `.github/workflows/release.yml`：只由 push tag `v*` 触发，`runs-on: windows-latest`、`timeout-minutes: 45`、Node 26.13.1、npm 11.20.0；权限 `contents: write` + `id-token: write`。步骤：`npm ci` → 校验 tag=`v${package.json version}` 且 package-lock 根版本一致 → `node --check`、`arch-snapshot`、`check-routes`、`dev-manual`、全部 `test/*.test.mjs`、检查测试未弄脏 checkout → 从 `CHANGELOG.md` 取当前版本段生成 runner 临时目录发布说明 → `build-dist.ps1` → `npm publish --access public`（OIDC，不存 `NPM_TOKEN`）→ 轮询 public registry 确认版本 → `gh release create` 附 zip/说明 → `scripts/upload-release-tgz.mjs` 上传 npm 同版 tgz。**不会自动改 DSH 市场条目。**
+  - `build-dist.ps1`：复制分发文件时排除 `.github`，避免 workflow 被打进插件 zip。npm 包由 `files` allowlist 发布，本就不含 `.github`。
+  - `docs/ci.md`（当前状态、§6 手动兜底标记、§9 自动发布步骤/一次性 npm Trusted Publisher 配置/2 天有效期/故障处理）与 `docs/RELEASE.md` 顶部路径说明。
+- 一次性 npm 侧配置（由用户完成，不索取凭据/2FA）：先把 workflow 推到 GitHub，npmjs.com → package settings → Trusted Publisher → GitHub Actions，owner `minggemofashi`、repo `dsh-pdf-workbench`、workflow filename `release.yml`、environment 留空、Allowed actions 勾选 `npm publish`；或 npm ≥11.15.0 时 `npm login` 一次后 `npm trust github dsh-pdf-workbench --repository minggemofashi/dsh-pdf-workbench --file release.yml --allow-publish`。新配置要在 2 天内成功发布一次，否则过期。首次配置前不要推 `v*` tag。
+- 验证：PyYAML 成功解析 workflow（12→13 steps、permissions 正确）；本地以 `GITHUB_REF_NAME=v2.2.0` 检查 tag/package/lock 通过；在 runner 临时目录语境下验证 CHANGELOG 提取（3968 bytes，标题 `## v2.2.0`）；PowerShell Parser 验证 `build-dist.ps1` 语法；`node --check` 不涉及前端代码改动。**未在 GitHub Actions 上实际跑过 workflow；未调用真实模型/OCR；未推送、未打 tag、未修改 package 版本、未发布 npm。**
+- 风险/未覆盖：GitHub 网络当前不通、main 35 commits 未推；首次真实发布前需要推 workflow 到 GitHub 并完成 npm Trusted Publisher 配置。`docs/roles/ci.md` 仍写着 npm 需人工登录/批准，按要求角色文档修改需用户明确确认，先未改；旧 `docs/RELEASE.md` 保留为兜底。若 GitHub Actions 在 Windows runner 上的 256 个 repo 测试出现平台差异、或 npm Trusted Publishing 配置字段有误，首次 run 会失败，修复后重跑；npm 已被 publish 而 Release 失败时不要重跑整个 workflow。
+- CHANGELOG 草稿：发布流程已迁移到 GitHub Actions，正式版更新会更顺；用户安装/升级 npm 包的方式不变。

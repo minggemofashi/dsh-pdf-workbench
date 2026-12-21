@@ -2,6 +2,7 @@
 
 > 本文是详细的本地发布 runbook；体系入口、门禁和 CI 现状见 [`docs/ci.md`](ci.md)。
 > 两者冲突时，先停下请用户确认，不要自行选一个执行。
+> **2026-12-22 起**：正式版的正常路径是 `.github/workflows/release.yml` + npm Trusted Publishing，详见 [`docs/ci.md`](ci.md) §9。本文的本地 npm 登录/发布流程只作为 npm 侧首次配置前或 workflow/网络故障时的兜底。
 >
 > **发布类型先问**：收到「更新 / 发版 / 发布」后，先问用户「这次是 demo 还是正式版？」。**demo 不走本文**：按 [`docs/ci.md`](ci.md) §2A 发 GitHub Pre-release（tag `demo-YYYYMMDD-<7位短sha>`，不升版本、不发 npm/市场、不归档 next.md）。本文只在用户明确选**正式版**后使用。
 > 用户明确选正式版时，严格按本文执行；本文**取代**之前只做本地交付的旧流程。日常修改仍然只本地提交；只有明确发版才升版本、打 tag、push、Release、npm。

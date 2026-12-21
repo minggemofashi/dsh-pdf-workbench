@@ -1,0 +1,132 @@
+name: Publish npm release
+
+# Normal official release path. npm authenticates through its Trusted
+# Publisher (OIDC), so no NPM_TOKEN is stored here. See docs/ci.md §9.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.13.1'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag, package version, and lockfile
+        id: release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $version = (node -p "require('./package.json').version").Trim()
+          if ($tag -ne "v$version") {
+            throw "Tag $tag does not match package.json version $version"
+          }
+          node -e "const p=require('./package.json');const l=require('./package-lock.json');if(l.version!==p.version||!l.packages||!l.packages['']||l.packages[''].version!==p.version){process.exit(1)}"
+          if ($LASTEXITCODE -ne 0) {
+            throw "package-lock.json root version does not match $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Release version: $version"
+
+      - name: Check syntax and repository invariants
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in @('client.js', 'index.js')) {
+            node --check $file
+            if ($LASTEXITCODE -ne 0) { throw "$file failed node --check" }
+          }
+          Get-ChildItem src\host -Recurse -Filter '*.js' | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "$($_.FullName) failed node --check" }
+          }
+          node scripts\arch-snapshot.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'arch-snapshot failed' }
+          node scripts\check-routes.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'check-routes failed' }
+          node test\dev-manual.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'dev-manual failed' }
+
+      - name: Run all repository tests
+        shell: pwsh
+        run: |
+          $failed = [System.Collections.Generic.List[string]]::new()
+          Get-ChildItem test -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object {
+            Write-Host "`n===== $($_.Name) ====="
+            node $_.FullName
+            if ($LASTEXITCODE -ne 0) { $failed.Add($_.Name) }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "Failed tests: $($failed -join ', ')"
+            exit 1
+          }
+
+      - name: Ensure the checkout is still clean
+        shell: pwsh
+        run: |
+          $status = git status --porcelain --untracked-files=all
+          if ($status) {
+            $status | Write-Host
+            throw 'the release checks modified the checkout'
+          }
+
+      - name: Extract release notes from CHANGELOG
+        shell: pwsh
+        run: |
+          node -e "const fs=require('fs');const p=require('./package.json');const t=fs.readFileSync('CHANGELOG.md','utf8').replace(/\r\n?/g,'\n');const s=t.indexOf('## v'+p.version);if(s<0){console.error('CHANGELOG lacks v'+p.version);process.exit(1)}const r=t.slice(s);const n=r.indexOf('\n## v',4);const body=(n<0?r:r.slice(0,n)).trim();if(body===''){console.error('empty release notes');process.exit(1)}fs.writeFileSync(process.env.RUNNER_TEMP+'/release-notes.md',body+'\n','utf8')"
+          if ($LASTEXITCODE -ne 0) { throw 'release notes extraction failed' }
+
+      - name: Build distribution zip
+        shell: powershell
+        run: .\build-dist.ps1
+
+      - name: Publish to npm with Trusted Publishing
+        run: npm publish --access public
+
+      - name: Wait for the npm version to appear
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          for ($attempt = 1; $attempt -le 30; $attempt++) {
+            node -e "fetch('https://registry.npmjs.org/dsh-pdf-workbench/' + process.env.VERSION).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds 5
+          }
+          throw "npm did not expose version $env:VERSION"
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME "../dist/dsh-pdf-workbench-$env:VERSION.zip" --title $env:GITHUB_REF_NAME --notes-file "$env:RUNNER_TEMP\release-notes.md"
+
+      - name: Attach the npm tarball to the Release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts\upload-release-tgz.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'npm tarball upload failed' }

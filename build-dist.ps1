@@ -18,7 +18,7 @@ foreach ($required in @('vendor\host-ui.cjs', 'vendor\host-ui.css')) {
 if (Test-Path $distRoot) { Remove-Item $distRoot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $pkg | Out-Null
 Get-ChildItem $root -Force |
-    Where-Object { $_.Name -notin @('.git', 'node_modules', 'dist', '.dsh-scratch') } |
+    Where-Object { $_.Name -notin @('.git', '.github', 'node_modules', 'dist', '.dsh-scratch') } |
     ForEach-Object { Copy-Item $_.FullName -Destination $pkg -Recurse -Force }
 
 # The shipped patch must stay path-neutral. The repository's own patch already is

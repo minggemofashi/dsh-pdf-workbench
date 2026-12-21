@@ -2,7 +2,7 @@
 
 > **执行者：ci**。本文是发布细节的体系入口；`docs/RELEASE.md` 是 2026-11-24 实测的详细 runbook（含历史坑）。两者冲突时，先停下请用户确认，不自行选一个执行。
 >
-> **当前状态（2026-11-25）：仓库没有 `.github/workflows`，发布仍由 ci 在本地手动执行；Trusted Publishing 尚未启用。** 不要因为读了本文就假设 CI 已经在跑。
+> **当前状态（2026-12-22）：仓库已加入 `.github/workflows/release.yml`；正式版由 push `v*` tag 触发 GitHub Actions，经 npm Trusted Publishing 发布。** npm 侧还需按 §9 做一次性 Trusted Publisher 配置；首次配置成功前，§5–§6 的手动流程仍是兜底。不要因为 workflow 存在就假设 npm 侧已启用。
 >
 > **发布类型（2026-12-21 用户固化）**：每次收到「更新 / 发布」后，CI 先问用户 **「这次是 demo 还是正式版？」**。日常更新走 **demo → GitHub Pre-release**（§2A）；只有用户明确选正式版，才进入 §2–§8 的全量发布，并先问用户本次版本号。
 
@@ -125,6 +125,8 @@ node scripts/upload-release-tgz.mjs --tag vX.Y.Z --repo owner/repo
 
 ## 6. npm
 
+> **正常正式版不再走本节**：见 §9 的 GitHub Actions 自动发布。本节只用于 npm 侧尚未完成首次 Trusted Publisher 配置，或 workflow/网络故障时的兜底；同一版本不要和自动流程同时发布。
+
 npm 包名固定 **`dsh-pdf-workbench`**。必须从干净 worktree 发布，避免工具包装脚本、`__pycache__` 等进入包。
 
 ```powershell
@@ -175,20 +177,27 @@ tarball: https://github.com/minggemofashi/dsh-pdf-workbench/releases/download/vX
 - [ ] 实验/未实测功能仍如实标记；
 - [ ] 远程 main 包含发版提交。
 
-## 9. CI / Trusted Publishing（尚未启用）
+## 9. GitHub Actions + npm Trusted Publishing（正式版自动发布）
 
-当前状态：**无 CI 工作流，无 npm Trusted Publisher 配置。** 以下是未来迁移方案，不是已实现事实；新增或修改 CI 需要用户确认（见 `AGENTS.md`）。
+**正常路径（2026-12-22 起）**：`.github/workflows/release.yml` 只在 push tag `v*` 时运行。用户仍须先明确选正式版并给出本次 `X.Y.Z`；AI 更新版本、`package-lock.json`、`CHANGELOG.md`，提交后创建并推送 `vX.Y.Z` tag。此后不需要人工登录 npm：
 
-迁移到 GitHub Actions + npm Trusted Publishing 时，目标形态：
+- **权限**：工作流使用 `contents: write`（创建 GitHub Release）和 `id-token: write`（npm OIDC）；不存 `NPM_TOKEN`，不跑 npm 登录/2FA。
+- **工作流步骤**：Windows runner → Node 26.13.1 / npm 11.20 / `npm ci` → 校验 tag 与 `package.json` / lockfile 根版本一致 → 语法检查、`arch-snapshot`、`check-routes`、`dev-manual`、全部 `test/*.test.mjs`、检查测试未弄脏 checkout → 从 `CHANGELOG.md` 取该版本发布说明 → `build-dist.ps1` 生成 zip（不把 `.github` 打进 zip）→ `npm publish --access public`（OIDC，npm CLI 需 ≥11.5.1 / Node ≥22.14）→ 等 registry 可见 → `gh release create` 附 zip 和发布说明 → `scripts/upload-release-tgz.mjs` 把 npm 的同一份 tgz 放进 Release。
+- **npm 侧一次性配置**（先把 workflow 推到 GitHub；npm 包已存在）。登录 npmjs.com（账号已开 2FA）→ Packages → `dsh-pdf-workbench` → Settings → Trusted Publisher → GitHub Actions：
+  - Organization or user：`minggemofashi`
+  - Repository：`dsh-pdf-workbench`
+  - Workflow filename：`release.yml`（只写文件名）
+  - Environment name：留空（workflow 不使用环境）
+  - Allowed actions：勾选 **npm publish**（直接发布；不要只留 stage publish）
+  - 保存。也可用 npm CLI（要求 npm ≥ 11.15.0 且账号开启 2FA）：先在仓库根执行一次 `npm login --auth-type=web --registry=https://registry.npmjs.org`，再执行 `npm trust github dsh-pdf-workbench --repository minggemofashi/dsh-pdf-workbench --file release.yml --allow-publish`，用 `npm trust list dsh-pdf-workbench` 核对。
+- **有效期**：新建的 Trusted Publisher 必须在 **2 天内完成第一次成功发布**，否则配置过期；过期就删除后重建。建议等下一次正式版准备发布时再做这次配置。
+- **Provenance**：GitHub Actions + Trusted Publishing 会自动生成 provenance，不需要额外传 `--provenance`；公开仓库/公开包即可。发布后可在 npm 包页面看到 provenance。
+- **安全建议**：首次发布成功后，可在 npm → Settings → Publishing access 选择「Require two-factor authentication and disallow tokens」，这只禁用传统 token 发布，不影响 Trusted Publishing；需要保留人工兜底时先不要改。
+- **市场**：workflow 会创建 GitHub Release 并附 zip/tgz，但不会自动改 `awesome-dsh-plugin` 市场条目；市场仓库的同步仍是单独一件事。
+- **失败/重试**：npm 尚未发布时可修因后重跑 workflow；如果 npm publish 已成功但 Release 失败，不要重跑整个 workflow（会撞已存在版本），先查 run 日志并手动补 Release。首次 npm 侧未配置好时不要推 `v*` tag，否则自动流程会失败。
+- **本地检查**：workflow 运行仓库全部 `test/*.test.mjs`；`.dsh-scratch` 的仓库外检查和真实入口手测仍由发版前后的人工/AI 证据负责。
 
-- **触发**：push tag `v*`（tag 仍只由 ci 在用户明确发版后创建），或 `workflow_dispatch` 做发布演练；不要在每个 merge 上自动发布。
-- **权限**：`permissions: contents: write`（创建 GitHub Release）和 `id-token: write`（npm OIDC）；不要长期保存 `NPM_TOKEN`。
-- **npm 侧**：在 npm 包设置中配置 Trusted Publisher：GitHub 仓库 `minggemofashi/dsh-pdf-workbench` + workflow 文件名（例如 `.github/workflows/release.yml`）+ 允许的环境（如 `npm-publish`）。具体字段以 npm 当前文档为准。
-- **工作流步骤**：checkout tag → 校验 tag 与 `package.json` 版本一致 → 跑本文第 3 节检查 → 构建 zip → `npm publish --provenance --access public` → 创建 GitHub Release / 上传资产。
-- **人工批准**：若仍使用 staged publish，保留用户批准步骤；CI 不索取 2FA，不在日志打印凭据。
-- **前置条件**：Workflow 文件、npm 配置、仓库权限三者必须同时真实存在；只写文档或只加 workflow 而未配置 npm 侧，不能对外宣称“已启用 Trusted Publishing”。
-
-迁移完成前，按本文第 3–8 节的手动流程执行；迁移后，ci 仍需检查发布结果与市场同步。
+**npm 侧未配置或 workflow 故障时的兜底**：按 §3–§8 手动执行。手动发布的同一版本不要再次推 `v*` tag，以免自动流程撞版本号；反过来，若自动流程已经发出 npm 版本，也不要用手动 staged 流程重发同一版本。
 
 ## 10. 失败处理
 
