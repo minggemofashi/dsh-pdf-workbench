@@ -48,8 +48,37 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          node --input-type=module -e "import('./src/host/typst-install.js').then(async (m) => { const result = await m.installTypst(); console.log('typst ' + result.version + ' ' + result.path); }).catch((error) => { console.error(error.message); process.exit(1); })"
-          if ($LASTEXITCODE -ne 0) { throw 'Typst test runtime installation failed' }
+          $ProgressPreference = 'SilentlyContinue'
+          # The app's own installer failed to unpack on windows-latest (its
+          # Windows PowerShell child reported that typst.exe was missing). Use
+          # its pinned URL/SHA, but unpack here in PowerShell 7 and hand the
+          # executable to the tests through the supported MATH_DESK_TYPST env.
+          $meta = node --input-type=module -e "import('./src/host/typst-install.js').then(m => console.log(JSON.stringify({ version: m.TYPST_VERSION, url: m.TYPST_URL, sha256: m.TYPST_SHA256 })))" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $meta.url -or -not $meta.sha256) { throw 'Unable to read the pinned Typst metadata' }
+          $zip = Join-Path $env:RUNNER_TEMP 'typst-test.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'typst-test-extract'
+          $targetDir = Join-Path $env:RUNNER_TEMP 'typst'
+          $target = Join-Path $targetDir 'typst.exe'
+          Invoke-WebRequest -Uri $meta.url -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $meta.sha256.ToLowerInvariant()) { throw "Typst archive checksum mismatch: $hash" }
+          New-Item -ItemType Directory -Force -Path $extract, $targetDir | Out-Null
+          $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+          $extracted = $false
+          if ($null -ne $tar) {
+            & $tar.Source -xf $zip -C $extract
+            $extracted = $LASTEXITCODE -eq 0
+          }
+          if (-not $extracted) {
+            Write-Host 'tar.exe unavailable or failed; using Expand-Archive'
+            Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+          }
+          $exe = Get-ChildItem -LiteralPath $extract -Recurse -File -Filter 'typst.exe' | Select-Object -First 1
+          if ($null -eq $exe) { throw 'typst.exe missing after extracting the pinned archive' }
+          Copy-Item -LiteralPath $exe.FullName -Destination $target -Force
+          & $target --version
+          if ($LASTEXITCODE -ne 0) { throw 'typst.exe did not run after installation' }
+          Write-Host "Installed Typst $($meta.version) at $target"
 
       - name: Verify tag, package version, and lockfile
         id: release
@@ -92,6 +121,7 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+          MATH_DESK_TYPST: ${{ runner.temp }}\typst\typst.exe
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           $failed = [System.Collections.Generic.List[string]]::new()
