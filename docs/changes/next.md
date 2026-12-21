@@ -301,3 +301,12 @@
 - 验证：`test/ocr-prefix.test.mjs` 增加回调注入与严格生命周期断言 `put → forget → refresh → followup`、回调 session id 等于该隐藏 base id；**39/39** exit0。现有 `needsReview` 不允许→回退页图测试通过。另跑 `chapter-prefix`/`prefix-append-renewal`/`agent-tool-visibility` 与守门待收尾。未调用真实模型/OCR（费用规则），未修改 c06 的 OCR/PDF，未在真实 UI 重试。
 - 风险/未覆盖：必须重启 DSH 加载 Host 修改，然后在 c06 点重试验收：应新建隐藏 base，授予 `pdf_page` 后读4页生成 sessions.json/scanText 并放行。c06 现有 OCR 仍过不了质量门，重试会继续合法的页图回退，不是重复收费 OCR；要直接用该 OCR 需用户明确允许低质量 OCR（现有 allow 流程），本轮不改门禁。若重启后仍无工具，继续查 DSH scoped registry/preset。
 - CHANGELOG 草稿：修复扫描章建立共享前缀时，隐藏基础会话没有收到 `pdf_page` 授权导致的“基础会话没有读取章节文件”失败。
+
+## T-20261221-H67 · 章首无编号“练习题”被并进 6.1，章节习题少一组（已修，待重启手测）
+
+- 用户现场：截图显示《概率论习题集》第六章 c06 的章节习题总览 `03 GROUPS / 37 EXERCISES`，只有习题一（分布函数弱收敛）、习题二（弱收敛等价条件）、习题三（第六章复习题）；用户反馈“练习题未识别”。
+- 只读证据：c06 OCR 正常（8776 字节，37 个 exr）；真实段首有 4 组练习题：章首知识要点后6题、6.1后5题、6.2后6题、6.3复习题20题。持久化 index 有3组，其中 s-6.1 组有11个地址（thm-exr-1..6 + thm-exr-1-s6.1..5）；章首6题记录无 sectionId。因此是分组归属，不是 OCR 漏题。根因：`chapter-source.js::startExerciseBlock` 在尚无任何 section 时把 exerciseSection 设为 null；后续 `exerciseSectionIdsOf` 无 hint 按页推断，页1后续就有6.1，把章首6题并入6.1；展示层共用一个 owner。
+- 修复：`chapter-source.js` PARSER_VERSION 12→13；新增并导出 `OPENING_EXERCISE_SECTION_ID='s-opening-exercises'`。`startExerciseBlock(state, number='', page=1, heading='')` 在 `named===null && printed==='' && state.section===null` 时先建合成节（标题取印刷抬头如「练习题」，page 透传），其余正常题仍绑定现有节；`startSection` 增加可选 idHint。`note-projection.js::skeletonExerciseLabelOf` 对该 id 返回「章首练习」，6.1/6.2/6.3 仍叫习题一/二/三，不重编号；`exercise-page.js::exerciseLabelFromStem` 识别章首练习产物 stem。无 schema/路由/存储键/客户端/受保护契约改变；旧 source/index 按 parser v13 下次读取重建。
+- 验证：chapter-source **174/174**；exercise-page **125**；exercise-quiz **101**；note-projection **343/343**；chapter-exercise-bank **35**；chapter-exercise-route **50**；chapter-source-route **48/48**；node --check parser/projection/exercise-page exit0。真实 c06 OCR 只读重解析与官方 buildChapterQuizIndex：**4 groups / 37 questions** = 章首练习(s-opening-exercises, 6) / 习题一(s-6.1,5) / 习题二(s-6.2,6) / 习题三(s-6.3,20)。未写真实缓存/未重 OCR/未调用模型/未跑全量；未在真实 UI 手测。
+- 风险/未覆盖：需重启 DSH 载入 Host 新解析器，再打开 c06 章节习题；旧 index 自动重建，应显示 `04 GROUPS / 37 EXERCISES`，首组为「章首练习」。合成节会进入 source section 列表，尚未真机核对笔记页/按节页完整显示；只改“章首、尚无任何 section、无书印节号”的习题抬头，不扩到 `习题 6.1` 这类带号但尚未建节的场景。历史其它书同样受益但未逐本重跑。
+- CHANGELOG 草稿：修复章首无编号“练习题”被并入第一节、章节习题总览少一组的问题；现在章首练习题独立显示为「章首练习」，原有分节习题编号不变。

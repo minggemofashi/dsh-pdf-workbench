@@ -125,6 +125,7 @@
  * @module dsh-pdf-workbench/note-projection
  */
 import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES, repairDefinitionGuideCard, stripGuideTextLabel, stripTitleNumberStars } from './note-cards.js'
+import { OPENING_EXERCISE_SECTION_ID } from './chapter-source.js'
 import { isTextbookExerciseLink } from './exercise-textbook-link.js'
 import { hiddenBlockIds } from './stores/notebook.js'
 
@@ -3311,6 +3312,7 @@ function skeletonRowCallouts(address, entry, output) {
  * @returns {string} the printed group label.
  */
 export function skeletonExerciseLabelOf(section) {
+  if (trimOf(section?.id) === OPENING_EXERCISE_SECTION_ID) return '章首练习'
   const number = trimOf(section.number)
   const tail = number.includes('.') ? number.slice(number.lastIndexOf('.') + 1) : number
   const ordinal = tail === '' ? 0 : Math.trunc(Number(tail))

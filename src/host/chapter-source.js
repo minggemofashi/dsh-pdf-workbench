@@ -43,7 +43,15 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 12
+export const PARSER_VERSION = 13
+
+/**
+ * Stable id of the synthetic section created for an exercise run printed
+ * before the chapter's first numbered section (`知识要点` → `练习题` → `6.1`).
+ * It keeps that opening run out of the first numbered section's group; the
+ * exercise label layer recognizes this id as `章首练习`.
+ */
+export const OPENING_EXERCISE_SECTION_ID = 's-opening-exercises'
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -768,9 +776,10 @@ function allocateTheoremId(state, kind, number, page) {
  * @param {string} number - the printed number, '' when unnumbered.
  * @param {string} title - the title.
  * @param {number} page - the page.
+ * @param {string} [idHint] - explicit id for a synthetic section.
  * @returns {void}
  */
-function startSection(state, number, title, page) {
+function startSection(state, number, title, page, idHint = '') {
   closeProof(state)
   closeTheorem(state)
   state.exerciseMode = false
@@ -781,6 +790,8 @@ function startSection(state, number, title, page) {
   let id
   if (cleanNumber !== '') {
     id = claimId(state.used, `s-${cleanNumber}`)
+  } else if (idHint !== '') {
+    id = claimId(state.used, idHint)
   } else {
     const count = (state.unnumberedSections.get(page) ?? 0) + 1
     state.unnumberedSections.set(page, count)
@@ -1001,14 +1012,25 @@ function addStep(state, text, page) {
  * opened on the same page (袁荣 c06 p4).
  * @param {object} state - the parse state.
  * @param {string} [number] - the printed block/section number, when present.
+ * @param {number} [page] - the page the exercise heading sits on.
+ * @param {string} [heading] - the printed heading (used for an opening run).
  * @returns {void}
  */
-function startExerciseBlock(state, number = '') {
+function startExerciseBlock(state, number = '', page = 1, heading = '') {
   closeProof(state)
   closeTheorem(state)
   state.exerciseMode = true
   const printed = cleanSectionNumber(number)
   const named = printed === '' ? null : state.sections.find(section => cleanSectionNumber(section.number) === printed) ?? null
+  if (named === null && state.section === null && printed === '') {
+    // A chapter-opening exercise heading (before any numbered section) owns
+    // its own synthetic section. Without it the page fallback puts those items
+    // in the first numbered section, so `知识要点` → `练习题` → `6.1` shows one
+    // 11-question 习题一 instead of a separate opening group (c06, 2026-12-21).
+    startSection(state, '', cleanTitle(heading) || '练习题', page, OPENING_EXERCISE_SECTION_ID)
+    state.lastTheorem = null
+    return
+  }
   state.exerciseSection = named ?? state.section
   state.lastTheorem = null
 }
@@ -1114,7 +1136,7 @@ function parseLine(state, raw, page) {
   const label = matchLabel(labelText)
   if (label !== null) {
     if (label.label === '习题' && label.body === '') {
-      startExerciseBlock(state, label.number)
+      startExerciseBlock(state, label.number, page)
       return
     }
     // A numbered item repeated inside the same section is a back-reference
@@ -1139,7 +1161,7 @@ function parseLine(state, raw, page) {
 
   // 5. A heading that is not a section: an exercise block, or the chapter title.
   if (isExerciseBlockHeading(text)) {
-    startExerciseBlock(state)
+    startExerciseBlock(state, '', page, text)
     return
   }
   // A `### 7. …` line inside an exercise mode is an OCR heading level over a

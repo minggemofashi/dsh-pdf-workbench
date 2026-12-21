@@ -274,6 +274,7 @@ function readProduct(dir, stem) {
   ok('a product stem names its 习题 label',
     exerciseLabelFromStem('卓里奇数分二 第十七章 习题一 解答') === '习题一'
     && exerciseLabelFromStem('习题 三 解答') === '习题三'
+    && exerciseLabelFromStem('概率论习题集 第六章 章首练习 解答') === '章首练习'
     && exerciseLabelFromStem('没有编号的产物') === '')
   const fenced = [
     '# 标题',

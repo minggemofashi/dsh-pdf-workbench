@@ -415,7 +415,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [12, PARSER_VERSION])
+  [enOcr.parserVersion, PARSER_VERSION], [13, PARSER_VERSION])
 
 /* --------------------------- parser v4: one printed section, one entry -- */
 // The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed
@@ -653,6 +653,31 @@ const LECTURE_TITLE = parseChapterSource({
 })
 same('parser v12: a 习题课 lesson title is not treated as an exercise collection',
   LECTURE_TITLE.theorems.filter(theorem => theorem.kind === 'exr').length, 0)
+
+/* ---------- parser v13: chapter-opening exercise block -------------------- */
+// 概率论习题集 c06 opens with 知识要点, an unnumbered 练习题 run, then 6.1.
+// Without its own owner the page fallback folded those six items into 6.1's
+// 习题一: the exercise home showed 3 groups instead of the book's 4.
+const OPENING_EXERCISES = [
+  '## 第 1 页', '',
+  '知识要点', '',
+  '1. 第一条要点.', '',
+  '练习题', '',
+  '1. 章首第一题.', '2. 章首第二题.', '',
+  '## 6.1 第一节', '',
+  '练习题', '',
+  '1. 第一节第一题.', '2. 第一节第二题.', '',
+].join('\n')
+const openingExercises = parseChapterSource({ text: OPENING_EXERCISES, provider: 'ocr' })
+same('parser v13: an unnumbered opening 练习题 gets its own synthetic section',
+  openingExercises.sections.map(section => [section.id, section.number, section.title]),
+  [['s-opening-exercises', '', '练习题'], ['s-6.1', '6.1', '第一节']])
+same('parser v13: the opening 练习题 is a separate 章首练习 group, not merged into 习题一',
+  exerciseGroupsOf(openingExercises).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
+  [['章首练习', 's-opening-exercises', ['1', '2']], ['习题一', 's-6.1', ['1', '2']]])
+same('parser v13: opening items carry the synthetic owner and following items keep 6.1',
+  openingExercises.theorems.filter(theorem => theorem.kind === 'exr').map(theorem => theorem.sectionId),
+  ['s-opening-exercises', 's-opening-exercises', 's-6.1', 's-6.1'])
 
 /* ---------- parser v7: numbered run-in concept definitions (c17 §1) -------- */
 // 卓里奇《数学分析》第二卷 c17 §1 (p1) prints its definition as a numbered

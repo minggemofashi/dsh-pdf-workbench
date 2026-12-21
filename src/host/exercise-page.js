@@ -77,7 +77,7 @@ const SOLUTIONS_SUFFIX = '解答'
  * One 习题 group: the problems of one section's run, in book order.
  * @typedef {object} ExerciseGroup
  * @property {string} sectionId - the section the run belongs to.
- * @property {string} label - its printed group label (`习题一`).
+ * @property {string} label - its group label (`习题一`, or `章首练习` for a run before the first numbered section).
  * @property {number} order - the section's order in the chapter.
  * @property {string[]} addresses - the problems' P4 addresses, in book order.
  * @property {ExerciseProblem[]} problems - the same problems, with their text.
@@ -236,7 +236,11 @@ export function exerciseGroupsOf(source) {
  * @returns {string} the label (`习题一` …), or '' when the name carries none.
  */
 export function exerciseLabelFromStem(stem) {
-  const found = /习题\s*([一二三四五六七八九十百零〇]+)/u.exec(trimOf(stem))
+  const text = trimOf(stem)
+  // The synthetic chapter-opening group has a descriptive label instead of a
+  // printed exercise number; it must still pair with a product named after it.
+  if (/章首练习/u.test(text)) return '章首练习'
+  const found = /习题\s*([一二三四五六七八九十百零〇]+)/u.exec(text)
   return found === null ? '' : `习题${found[1]}`
 }
 

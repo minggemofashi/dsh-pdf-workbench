@@ -2744,3 +2744,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 证据：c06 OCR `coverage=0.75, needsReview=[2]` 不满足 `ocrQualityUsable`，应走 `baseScanPrompt` + `pdf_page`；两个隐藏 base 日志无真实 tool call 且无 `tool/result`，模型把工具调用输出成文本，导致 `!opened`。`ensureBaseSession` 在 agents.create 后才 pending.put，`agent/created` 时 `chapterCached` 把“无章节”负结果缓存 60s；以后没有 forget/refresh。restrictBaseTools 白名单不等于授予 scoped tool。
 - 验证：`ocr-prefix.test.mjs` **39/39**（新增 put→forget→refresh→followup 的顺序与 id 断言）；待跑 `chapter-prefix` 等相关测试。未调用真实模型/OCR；未真机重试。
 - 风险：需重启 DSH 加载 Host 修改，在 c06 点重试；若仍无 pdf_page 则继续查 scoped registry/preset。c06 的 OCR 仍低于质量门，本次修复后走页图回退是预期，不是重复 OCR。
+
+## T-20261221-H67 · 章首练习题被并入 6.1，章节习题少一组（已修，待重启 DSH 手测）
+
+- 状态：**已修 parser + 标签层并完成只读真实数据验证；本地提交未 push；需重启 DSH 后打开 c06 章节习题验收**。未改真实 source/index/OCR/PDF，未调用模型。
+- 入口：`chapter-source.js` parser 12→13；`OPENING_EXERCISE_SECTION_ID='s-opening-exercises'`。`startExerciseBlock` 在“尚无任何 section 且习题抬头不带节号”时先建无编号合成节（标题保留印刷抬头），将该组习题 `exerciseSection` 绑定它；`startSection` 接受可选 idHint，普通无编号节仍 s-pN-n。`note-projection.js::skeletonExerciseLabelOf` 对该合成节命名「章首练习」，不重排 6.1→习题一、6.2→习题二、6.3→习题三；`exercise-page.js::exerciseLabelFromStem` 支持章首练习 stem。无 schema/路由/存储键/客户端改动。
+- 证据：真实 c06 OCR 正常，原 index 3 组37题、s-6.1 有11题；OCR 4段两组共6+5+6+20。真实只读重解析官方 buildChapterQuizIndex 得 4组37题：章首练习6 /习题一5 /习题二6 /习题三20；前6题 sectionId=s-opening-exercises，后5题 s-6.1。
+- 验证：chapter-source 174/174、exercise-page 125、exercise-quiz 101、note-projection 343/343、chapter-exercise-bank 35、chapter-exercise-route 50、chapter-source-route 48/48；node --check 0；提交前补跑路由/架构/文档守门。未全量、未真机、未重 OCR。
+- 风险：重启后 c06 应显示 04 GROUPS / 37 EXERCISES，首组「章首练习」；需顺带看笔记页/按节页对合成节显示是否正常。带节号但尚无节的 `习题 6.1` 不走此规则，避免误挂。
