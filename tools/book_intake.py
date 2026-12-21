@@ -1331,9 +1331,13 @@ def probe_sheet(pdf, pages, out_path, columns=2, tile_w=780, tile_h=1115, dpi=PR
 def doctor(library=None):
     r"""开工前的环境预检：缺哪个库一句话说清，别再让会话去猜解释器。
 
-    给了 `--library` 时顺带查**能不能写**：`分片\`、`书库\` 常是指向别处的 junction，
-    沙箱按真实路径判定权限，写入会被挡在界外。这里把**真实路径**报出来，用户照着加
-    进工作区即可 —— 不写死任何本机目录，换台机器、换个用户照样适用。
+    给了 `--library` 时顺带查当前书库**确实会写**的位置：`分片\`、`整本\`、`缓存\`。
+    它们常是指向别处的 junction，沙箱按真实路径判定权限，写入会被挡在界外。这里把
+    可复制的**真实路径**单独写进 detail，用户照着加进工作区即可 —— 不写死任何本机
+    目录，换台机器、换个用户照样适用。
+
+    旧布局的 `书库\` 只是查整本来源的只读参考，拆分动作从不写它；不要把整个来源父
+    目录加进工作区，那会把书库以外的书也一并暴露给拆分会话。
     """
     fitz = _fitz_module()
     rows = [{"item": "python", "ok": True,
@@ -1357,14 +1361,17 @@ def doctor(library=None):
     writable = True
     if library is not None:
         root = Path(library)
-        for label in ("分片", "书库", "整本", "缓存"):
+        for label in ("分片", "整本", "缓存"):
             target = root / label
             if not target.is_dir():
                 continue
             real = Path(os.path.realpath(target))
             linked = os.path.normcase(str(real)) != os.path.normcase(os.path.abspath(target))
-            detail = str(real) + ("（链接）" if linked else "")
+            # `detail` is meant to be copied verbatim as a workspace path. Keep
+            # the link marker as a separate field, never glued onto the path.
+            detail = str(real)
             row_ok = True
+            row_error = ""
             probe = target / ".dsh-write-probe"
             try:
                 probe.write_text("probe", encoding="utf-8")
@@ -1372,8 +1379,12 @@ def doctor(library=None):
             except OSError as error:
                 row_ok = False
                 writable = False
-                detail += "  不可写：%s" % str(error)[:70]
-            rows.append({"item": "write %s" % label, "ok": row_ok, "detail": detail})
+                row_error = str(error)[:70]
+            row = {"item": "write %s" % label, "ok": row_ok, "detail": detail,
+                   "linked": linked, "via": str(target) if linked else ""}
+            if row_error:
+                row["error"] = row_error
+            rows.append(row)
     ready = fitz is not None and any(row["item"] == "Pillow" and row["ok"] for row in rows)
     if library is not None and not writable:
         ready = False
@@ -2271,7 +2282,10 @@ def main(argv=None):
             print(json.dumps(report, ensure_ascii=False, indent=1))
         else:
             for row in report["rows"]:
-                print("%-4s %-18s %s" % ("OK" if row["ok"] else "MISS", row["item"], row["detail"]))
+                line = "%-4s %-18s %s" % ("OK" if row["ok"] else "MISS", row["item"], row["detail"])
+                if row.get("error"):
+                    line += "  不可写：%s" % row["error"]
+                print(line)
             print("环境就绪：可以开始。" if report["ok"]
                   else "环境不齐：先补上面标 MISS 的（写权限那条把真实路径加进工作区），再开跑。")
         return 0 if report["ok"] else 2

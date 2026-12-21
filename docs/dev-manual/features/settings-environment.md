@@ -1,6 +1,6 @@
 # 功能卡 · 设置、快捷键、主题/外壳、环境与可选外接
 
-- **状态**：2026-12-21 H56 后；当前设置页 9 个页签（`docs/TESTING.md` 的 4 页签等内容已过时，以源码/测试为准）。
+- **状态**：2026-12-21 H61 后；当前设置页 9 个页签（`docs/TESTING.md` 的 4 页签等内容已过时，以源码/测试为准）。
 - **先看入口**：[功能实现路径](../feature-paths.md)；相关事故：[CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-20](../cases/CB-20-release-build-contract-drift.md)
 
 ## 1. 设置页签（`features/settings/tabs.js::SETTINGS_TABS`）
@@ -30,6 +30,7 @@
 ## 3. 环境、模型与可选外接
 
 - **阅读工具包**：便携 Python + PyMuPDF + Pillow；用于读正文/缩略图/整章翻译/笔记生成/导出打印版 PDF/OCR 相关流程。`src/runtime/python` 等路径与设置页状态由 `routes/env` 暴露。**不是阅读/看 HTML 的前置**。
+- **拆书 `工具\py.cmd` 不能再跟随 DSH 内置 Python**：DSH 升级会整目录替换 `~/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python`，装进去的 PyMuPDF 会丢；本机曾因此 doctor 报 MISS 而插件阅读工具包明明已就绪（[CB-41](../cases/CB-41-split-doctor-runtime-and-workspace-scope.md)）。`src/host/toolkit.js::TOOLKIT_WRAPPERS` 在每次开拆书会话的 `toolkit/install` 时按用户环境生成 `py.cmd`/`node.cmd`，优先 `MATH_DESK_PYTHON`，其次 `%LOCALAPPDATA%\dsh-pdf-workbench\python\python.exe`，再到 DSH runtime / PATH fallback；发布包不再依赖开发机上被忽略且写死用户名的两个 `.cmd`。固定路径的旧 wrapper 只当本机遗留，不要重新提交。
 - **Typst / TeX**：排版引擎自动（有 Typst 用 Typst）/LaTeX/Typst 可选；Typst 可由设置页下载安装（`~/.dsh` toolkit 标记），TeX Live 可选回退；分块翻译修复（v2.1.1）在 Typst 生成上踩过空底数上下标、字体 fallback 等（CB-12）。
 - **AI 模型选择**：`features/chat/pane.js` / `settings` 的 model choice；章节会话默认跟随 DSH 默认，也可固定 provider/model；翻译/阅读会话/绘图/OCR 各有入口；切换只影响后续调用，不自作主张改全局默认。**生成笔记任务、答案/吸收/locate 的静默 note-task 也要带对 `choice`**（历史上曾漏传，CB-14/CB-20 范围）。
 - **可选外接 `dsh-study-clock`**：独立 bundle，读插件报的“正在读哪本书/页”，提供番茄钟（专注/短休/长休、语录独立窗、胶囊、记录）与“每日感悟/热力图”（日记写 `<库>/.pdfdesk/journal/`；热力图/配色/emoji 设置在本机）。它自己的 `~/.dsh/study-clock/records.jsonl` 与 `<...>:settings` **不在 pdfdesk 整机备份白名单**；不要宣传随书库迁移。没装不影响阅读、提问、笔记；热力图卡片显示未开启。

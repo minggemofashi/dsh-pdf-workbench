@@ -2698,3 +2698,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/chapter-source.js` 新增 `compactExerciseLabel`/`isExerciseBlockHeading`/`isExerciseSectionTitle`/`sameNumberedSectionHeading`，调整 `isHeaderCandidate`、`buildLines`、`startSection`、`parseLine`；`PARSER_VERSION 11→12`。无新路由/事件/schema/locale/客户端逻辑，旧 source/index 下次读取自动重建，不写真实库。
 - 验证：新增 c07 同形重复/复习题节、10 种带名抬头、页眉溢出归属、测试卷/习题课反向保护后 `chapter-source` **171/171**；`chapter-source-route`48、`chapter-exercise-route`50、`chapter-exercise-bank`35、`chapter-exercise-gating`29、`note-task`382、`note-html`127、arch/check-routes/build 全 0；37 份缓存 OCR 旧/新内存对照仅 5 份《概率论》章节改善：c07 4组19→6组38（习题四7.4六题、习题六7.6十三题），c05 5→21（5/5/6/5），c01 19→25，c02 同21/ c03同18纠正错归节；真实 c07 内存生成 canonical 总览/按节 HTML 并用无头 Edge 核对 6组38题、s7.4六题/s7.6十三题。未跑全量、未调真实模型/OCR、未重启真实 DSH。
 - 风险/未覆盖：重启后旧 source/index 自动按 parser12 重建，需手测 c07 及《概率论》c01/c02/c03/c05；本轮不动真实 `.pdfdesk` 缓存。带名词表限中文教材常见形式；独立「测试题/单元测试题」卷/大纲合集（c90）与「习题课」不自动抽题；英文 Exercises 节及无同页真实标题可消歧的无编号溢出抬头不在范围。
+
+## T-20261221-H61 · 拆书预检改用持久工具包，工作区只授权当前书库（待用户重启 DSH 手测）
+
+- 状态：**已改 + 定向测试/真实 doctor 通过；待用户重启 DSH 后从新拆书会话手测**；本地提交、未升版/未 push。用户质疑拆书不应获取书库外目录，确认修复方向。
+- 入口：`src/host/toolkit.js` 新增 `TOOLKIT_WRAPPERS` 每次安装按用户生成 `py.cmd`/`node.cmd`（持久工具包优先）；`tools/book_intake.py::doctor` 只探当前库 `分片/整本/缓存`，不把只读 `书库` 当写点，路径与 `linked/via/error` 分字段；`tools/split-role.md` 收紧范围，README/功能卡/CB-41 同步。仓库与真实书库工具同步；未发布。
+- 本机配置：`~\.dsh\storages\workspace.json` 以备份+原子写仅新增 `D:\各种课本\大学数学电子课本\拆分后常用课本`（当前库 `分片` 真实目标），父目录未登记；该条需重启 DSH 载入。真实 doctor exit0：PyMuPDF1.24.14、pypdf7.2.0、Pillow10.4.0、只写分片/整本/缓存全 OK。未启动拆分。
+- 验证：新增 `split-toolkit` **10/10**，`split-role` **9/9**、`arch-snapshot`/`check-routes`/JS及Python语法全 0；真实 doctor 复跑 exit0；未跑全量、未重启 DSH、未用 computer use（用户禁用）、未在受限拆书会话复测。
+- 风险/未覆盖：旧 DSH 进程内存工作区列表不含窄授权，必须重启；其他用户需升级到 H61 并新开拆书会话生成 wrapper；没装阅读工具包时 PyMuPDF 仍真 MISS，属正常环境要求。`书库` 只读来源仍可供工具查找对应整本；取消的是写要求和父目录授权。

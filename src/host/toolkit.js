@@ -8,8 +8,45 @@
  *
  * @module dsh-pdf-workbench/toolkit
  */
-import { copyFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+
+/**
+ * Per-machine launchers written by the installer instead of shipped in the
+ * package. The old checked-in copies hard-coded one developer's DSH runtime;
+ * a DSH update could replace that runtime without PyMuPDF. Prefer the
+ * plugin-owned reading toolkit, whose path is stable across DSH upgrades.
+ */
+export const TOOLKIT_WRAPPERS = {
+  'py.cmd': [
+    '@echo off',
+    'setlocal',
+    'if defined MATH_DESK_PYTHON (',
+    '  "%MATH_DESK_PYTHON%" %*',
+    '  exit /b %ERRORLEVEL%',
+    ')',
+    'set "DSH_PDF_PYTHON=%LOCALAPPDATA%\\dsh-pdf-workbench\\python\\python.exe"',
+    'if exist "%DSH_PDF_PYTHON%" goto run',
+    'set "DSH_PDF_PYTHON=%USERPROFILE%\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\python\\python.exe"',
+    'if exist "%DSH_PDF_PYTHON%" goto run',
+    'set "DSH_PDF_PYTHON=python"',
+    ':run',
+    '"%DSH_PDF_PYTHON%" %*',
+    'exit /b %ERRORLEVEL%',
+    '',
+  ].join('\r\n'),
+  'node.cmd': [
+    '@echo off',
+    'setlocal',
+    'set "DSH_PDF_NODE=%USERPROFILE%\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\node\\bin\\node.exe"',
+    'if exist "%DSH_PDF_NODE%" goto run',
+    'set "DSH_PDF_NODE=node"',
+    ':run',
+    '"%DSH_PDF_NODE%" %*',
+    'exit /b %ERRORLEVEL%',
+    '',
+  ].join('\r\n'),
+}
 
 /** Files installed under `<libraryDir>/工具/`. */
 export const TOOLKIT_FILES = [
@@ -21,8 +58,6 @@ export const TOOLKIT_FILES = [
   'auto_chapters.py',
   'rename_chapters.py',
   'dsfile.mjs',
-  'py.cmd',
-  'node.cmd',
   '规范/00_共同约定.md',
   '规范/01_文本提取.md',
   '规范/02_答疑.md',
@@ -51,6 +86,18 @@ export async function installToolkit(toolsDir, libraryDir) {
       copied += 1
     } catch {
       // An optional file missing from the package is skipped.
+    }
+  }
+  // The wrappers are generated here because their paths belong to this
+  // machine, not to the release archive. They must still exist for a packaged
+  // install: the split prompt and the user's tools\*.cmd both name them.
+  for (const [name, content] of Object.entries(TOOLKIT_WRAPPERS)) {
+    try {
+      await mkdir(target, { recursive: true })
+      await writeFile(join(target, name), content, 'utf8')
+      copied += 1
+    } catch {
+      // A later file may still succeed; copied === 0 reports total failure.
     }
   }
   if (copied === 0) throw new Error('工具文件缺失，请重新安装插件')
