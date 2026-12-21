@@ -36,9 +36,9 @@
 3. **CHANGELOG（仅正式版）**：以 `docs/changes/next.md` 第一节（用户可感知变化）为草稿，对照 `git diff` 核对后，在 `CHANGELOG.md` 顶部新增版本条目；写清“改了什么、为什么”，面向用户，不写内部实现细节。改动记录与 diff 对不上时停下退回 programmer。demo 不写正式 CHANGELOG 条目。
 4. **构建校验**：正式版按 `docs/ci.md` 跑全量检查、必要的 UI 构建和分发 zip，确认版本、tag、zip 文件名一致；demo 至少成功构建 `build-dist.ps1 -Version "demo-YYYYMMDD-<7位短sha>"` 生成的 demo zip。失败就停，不改代码。
 5. **打 tag**：只有用户要求发布时才 push。正式版创建 `vX.Y.Z` tag；demo 创建新的 `demo-YYYYMMDD-<7位短sha>` tag（每次 demo 新 tag，不覆盖旧 demo）。
-6. **触发 CI 发布**：当前仓库尚未配置 CI 时，按 `docs/ci.md` 手动发布，不得假装 CI 已运行；以后启用 CI / Trusted Publishing 后，按 `docs/ci.md` 对应小节执行。
-7. **GitHub Release**：正式版按 `docs/ci.md` / `docs/RELEASE.md` 的流程创建正式 Release（`prerelease=false`）、上传 zip；npm 可见后跑 `node scripts/upload-release-tgz.mjs` 把同一份 tgz 也放进 Release（市场条目要求 tarball 托管在 GitHub releases）；正文来自 CHANGELOG 的用户可读版本。demo 只建 GitHub **Pre-release**（`prerelease=true`）、只传 demo zip 与简短说明，不上传 tgz。
-8. **npm（仅正式版）**：按当前实际流程发布/暂存；Agent 只提供登录或批准网址，用户在浏览器完成 2FA/批准。
+6. **触发 CI 发布**：正式版按 `docs/ci.md` §9，更新版本/CHANGELOG 后创建并推送 `vX.Y.Z` tag，由 GitHub Actions 触发发布。npm 侧 Trusted Publisher 的首次配置由用户一次性完成；配置完成后的常规发布不需要 npm 登录、2FA 或人工批准。只有 npm 侧尚未配置、workflow 或网络故障时，才按 §5–§8 手动兜底；不得假装 CI 已运行。
+7. **GitHub Release**：正式版的正常路径由同一 workflow 创建 `vX.Y.Z` 正式 Release（`prerelease=false`）、上传 zip，并通过 `scripts/upload-release-tgz.mjs` 把 npm 同版 tgz 放进 Release（市场条目要求 tarball 托管在 GitHub releases）；正文来自 CHANGELOG 的用户可读版本。人工兜底时才按 `docs/RELEASE.md` 手动创建/补传。demo 只建 GitHub **Pre-release**（`prerelease=true`）、只传 demo zip 与简短说明，不上传 tgz。
+8. **npm（仅正式版）**：正常由 GitHub Actions + npm Trusted Publishing（OIDC）执行 `npm publish`，不存 `NPM_TOKEN`，不需要用户 npm 登录或 2FA。首次配置 Trusted Publisher 时由用户本人在 npmjs.com 完成一次（或一次登录后运行 `npm trust`）；Agent 不得索要、代填或打印 2FA 码/密码/token。
 9. **同步验证（仅正式版）**：确认 npm 与市场索引同步状态；市场 tarball 必须指向新版本后才能认为完成。
 10. **一致性检查**：正式版核对 package / lock / tag / GitHub Release / npm / README / 市场 / zip 文件名；demo 核对 tag、`prerelease=true`、zip 可下载、package.json 仍为正式版号且 npm/市场未动。
 11. **记录**：demo 给 tag、GitHub Pre-release URL、zip 与已知问题；正式版给一份可复制的发布结果（版本、Release URL、npm 版本、市场状态、已知问题）；不新增未约定的仓库目录。
