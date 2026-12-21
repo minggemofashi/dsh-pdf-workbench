@@ -1,6 +1,6 @@
 # CB-41 · 拆书预检误报 PyMuPDF 没装，并把只读来源父目录当成可写工作区（H61）
 
-- **状态**：已修（H61）；定向测试与真实 `--doctor` 通过，**待重启 DSH 后拆书会话手测**。拆章尚未开跑。
+- **状态**：PyMuPDF 误报与只读 `书库` 写检查已修（H61）；**H62 更正：新增工作区并不能扩大已有拆书会话权限，该做法已撤销，改见 [CB-42](CB-42-split-workspace-boundary-and-shadowed-function.md)**。拆章尚未开跑。
 - **关联功能卡**：[设置、环境](../features/settings-environment.md) · [书库、导入与拆分](../features/library-import-backup.md) · [CB-34 抬头变体](CB-34-ocr-exercise-heading-variants.md)
 
 ## 现场
@@ -23,13 +23,13 @@
 
 - `src/host/toolkit.js`：删除 `TOOLKIT_FILES` 里两个机器专用 cmd；新增导出 `TOOLKIT_WRAPPERS`，`installToolkit` 每次都按当前用户环境写 `py.cmd` / `node.cmd`。Python 顺序：`MATH_DESK_PYTHON` 显式覆盖 → `%LOCALAPPDATA%\dsh-pdf-workbench\python\python.exe` 插件持久工具包 → `%USERPROFILE%\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe` DSH runtime → PATH `python`。Node wrapper 同理找 DSH runtime 后回退 PATH。路径全部是 `%…%` 可移植变量，不再写死用户名。开拆书会话本来就在 `startSplitSession` 先 POST `toolkit/install`，旧用户新开一次拆书即可拿到新 wrapper，无需重装插件或新配置。
 - `tools/book_intake.py::doctor`：写权限循环只保留当前书库自己的 `分片`、`整本`、`缓存`；`书库` 只读参考完全不参与写检查。`detail` 只放可复制的真实路径，`linked`/`via` 与可选的 `error` 分开，错误不再粘进路径。`preflight()` 的范围本来就对，未改。
-- `tools/split-role.md`：明确只把 doctor 报的**当前书库可写真实路径**加入工作区；旧 `书库` 只是只读来源，不要要求加整个来源父目录。仓库与真实书库 `工具/` 的 `book_intake.py`/`split-role.md`/两个 wrapper 已同步（hash 一致）。
+- `tools/split-role.md`：H61 当时要求只把 doctor 报的**当前书库可写真实路径**加入工作区；旧 `书库` 只是只读来源。**H62 发现这条在已有拆书会话里不生效，已改成不要求新建工作区，见 CB-42。** 仓库与真实书库 `工具/` 的 `book_intake.py`/`split-role.md`/两个 wrapper 已同步。
 - `test/split-toolkit.test.mjs`（新增）：**10/10**——发布包不含机器 wrapper、安装时生成两份并计数、wrapper 无开发者绝对路径且优先持久工具包；真实调用 `book_intake.py --doctor --json` 的临时库：只出现 `write 分片/整本/缓存`、绝无 `write 书库`；junction 的 `detail` 是干净真实路径、`linked:true`/`via` 分字段，stdout 无「（链接）」。`test/split-role.test.mjs` 9/9、`arch-snapshot`、`check-routes`、`node --check src/host/toolkit.js`、`python -m py_compile tools/book_intake.py` 全部 exit 0；真实书库用更新后的 `工具\py.cmd` 跑 doctor exit0：Python 3.12.16、PyMuPDF 1.24.14、pypdf7.2.0、Pillow10.4.0、pdftocairo，`write 分片/整本/缓存` 全 OK，且不再输出 `书库` 写行。
-- 本机权限收窄：DSH 重启后工作区恢复为原有 5 个；已原子写入只增加 `D:\各种课本\大学数学电子课本\拆分后常用课本`（书库 `分片` 的真实目标）一个工作区，未再登记 `D:\各种课本\大学数学电子课本`。文件备份 `~\.dsh\storages\workspace.json.bak-1797849280603-before-scoped-fragment`。**该次文件写入发生在 DSH 启动之后，当前进程内存还是旧列表，需重启 DSH 才会载入这一条；未用 computer use。**
+- 本机权限收窄：H61 曾只增加 `D:\各种课本\大学数学电子课本\拆分后常用课本` 一个工作区（未登记父目录）并备份；**H62 已从 workspace 存储移除该条目**（备份 `workspace.json.bak-1797850131596-remove-extra-workspace`）。实际拆书会话仍以 `D:\长期文件\数学文件拆分稿` 为根，这个额外条目并不生效，详见 CB-42。
 
 ## 风险/未覆盖
 
-- 定向修复未重启 DSH、未在受限拆书会话里再次跑 doctor、未启动实际拆章；需重启后用新开的拆书会话验一次。若运行中的拆书会话仍显示 MISS 写 `分片`，先重启 DSH 让收窄后的工作区登记生效；若仍不行，在 GUI 只添加 `拆分后常用课本`，不要再加父目录。
+- 定向修复未在受限拆书会话里通过写 `分片` 验证；**不要再按 H61 的建议新增工作区，它不解决已有会话权限**。当前 Windows 沙箱对 `workspace-write` 只授予当前会话根与私有临时区；真实 `分片` 目录在书库工作区外时，必须由用户决定把目录放回书库工作区，或明确把该会话切完全权限。见 CB-42。
 - 已存在的拆书会话不会重新生成 wrapper（新开拆书会话每次才 POST `toolkit/install`）；但真实书库的四个工具文件本轮已手工同步，命令行 doctor 即时通过。其他发布用户需升级到含 H61 的版本并新开一次拆书会话；若尚未安装阅读工具包，doctor 仍会如实报 PyMuPDF MISS，到 设置→环境 安装即可，这是缺少依赖不是误报。
 - wrapper 的回退顺序假定插件工具包用默认 `%LOCALAPPDATA%`（`python-install.js::desktopRoot` 也是此默认；改过该根的自定义环境可用 `MATH_DESK_PYTHON` 覆盖）。Node wrapper 沿用 DSH runtime 路径，不能解决所有自定义运行时布局，但不是 PyMuPDF 问题的条件。
-- 收窄后的工作区仍包含当前书库 `分片` 链接的全部 46 个书目录——这就是当前书库已登记的全部内容，不是来源父目录的 759 份 PDF；拆书脚本的 `--pending`/`--plan` 入口本来就只扫当前库 `分片`、`整本`。`书库` 作为来源参考仍会被 Python 读取同名整本，不在本轮禁止读范围。
+- doctor 只探当前书库 `分片` 链接背后的 46 个书目录，不探来源父目录的 759 份 PDF；这仍只是**逻辑检查**，不会扩大 DSH 进程实际可写范围。`书库` 作为来源参考仍会被 Python 读取同名整本，不在本轮禁止读范围。

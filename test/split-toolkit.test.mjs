@@ -76,6 +76,12 @@ try {
   }
   ok('a Python runtime is available to execute the read-only doctor fixture', python !== '', candidates)
   if (python !== '') {
+    const ast = spawnSync(python, ['-c', 'import ast, collections, json, sys; tree = ast.parse(open(sys.argv[1], encoding="utf-8").read()); names = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]; print(json.dumps([name for name, count in collections.Counter(names).items() if count > 1]))', join(repo, 'tools', 'book_intake.py')], {
+      encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    })
+    ok('no top-level function silently shadows another implementation',
+      ast.status === 0 && ast.stdout.trim() === '[]', { status: ast.status, stdout: ast.stdout, stderr: ast.stderr })
+
     const run = spawnSync(python, [join(repo, 'tools', 'book_intake.py'), '--doctor', '--library', doctorLib, '--json'], {
       encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
     })
@@ -93,6 +99,33 @@ try {
       linked?.detail === fragmentTarget && linked?.linked === true && linked?.via === join(doctorLib, '分片')
       && !linked.detail.includes('（链接）'), linked)
     ok('human-facing rows do not glue the link suffix onto any path', !run.stdout.includes('（链接）'), run.stdout)
+
+    const planLib = join(root, 'plan-library')
+    const bookDir = join(planLib, '分片', '测试书')
+    await mkdir(bookDir, { recursive: true })
+    await mkdir(join(planLib, '整本'))
+    await mkdir(join(planLib, '缓存'))
+    await writeFile(join(bookDir, 'test_p001-002.pdf'), 'not a real pdf: plan must not reach PDF parsing here', 'utf8')
+    await writeFile(join(bookDir, 'test_p003-004.pdf'), 'not a real pdf either', 'utf8')
+    const plan = spawnSync(python, [join(repo, 'tools', 'book_intake.py'), '--plan', '--library', planLib, '--json'], {
+      encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    })
+    let planReport = null
+    try { planReport = JSON.parse(plan.stdout) } catch { /* reported below */ }
+    ok('--plan reaches the three-argument whole-source finder and does not report the old TypeError',
+      plan.status === 0 && planReport !== null && Array.isArray(planReport.books) && planReport.books.length === 1
+      && !plan.stdout.includes('whole_candidates() takes 1 positional argument'),
+      { status: plan.status, stderr: plan.stderr, stdout: plan.stdout })
+
+    const single = spawnSync(python, [join(repo, 'tools', 'book_intake.py'), bookDir, '--json'], {
+      encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    })
+    let singleReport = null
+    try { singleReport = JSON.parse(single.stdout) } catch { /* reported below */ }
+    ok('single-book --json reaches the same finder and returns a report instead of a TypeError',
+      singleReport !== null && typeof singleReport.book === 'string' && singleReport.book !== ''
+      && !single.stdout.includes('whole_candidates() takes 1 positional argument'),
+      { status: single.status, stderr: single.stderr, stdout: single.stdout })
   }
 } finally {
   await rm(root, { recursive: true, force: true })

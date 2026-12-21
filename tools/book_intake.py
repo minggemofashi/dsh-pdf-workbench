@@ -1594,7 +1594,7 @@ def outline_chapter_plan(pdf):
     return _plan_codes(chapters)
 
 
-def whole_candidates(library):
+def pending_whole_books(library):
     """整本里还没处理的书。
 
     拆分会话**默认只做按章拆分**：合订本（书签/书名里有 2 卷以上）不在本会话拆，
@@ -2123,7 +2123,7 @@ def batch_report(library, apply_renames=False, yes=False):
     # 整本 / 合订本：不能改名，只能先拆；一律进 ask-user，并给出选项。
     rows = pending_books(library)
     # 整本：拆分会话默认只做「按章拆分」，所以它们不进自动/人工计数，单独当多选问题。
-    whole_rows = whole_candidates(library)
+    whole_rows = pending_whole_books(library)
     # 能不能写：`分片\`、`整本\` 是指向别处的 junction 时，workspace-write 会挡住，
     # 等到 --run 改目录名才报错就太晚了。这里先探一次，写进报告。
     write_problems = preflight(library)
@@ -2287,7 +2287,8 @@ def main(argv=None):
                     line += "  不可写：%s" % row["error"]
                 print(line)
             print("环境就绪：可以开始。" if report["ok"]
-                  else "环境不齐：先补上面标 MISS 的（写权限那条把真实路径加进工作区），再开跑。")
+                  else "环境不齐：先补上面标 MISS 的；写权限那条若指向书库工作区之外，"
+                       "请把真实目录放回书库工作区，或由用户调整该会话权限，不要新建工作区。")
         return 0 if report["ok"] else 2
 
     if args.plan or args.run:
@@ -2302,7 +2303,7 @@ def main(argv=None):
         library = Path(os.path.abspath(args.library)) if args.library else Path.cwd()
         rows = pending_books(library)
         # 整本：拆分会话默认只按章拆，所以合订本不在这里处理，只做提示。
-        cands = whole_candidates(library)
+        cands = pending_whole_books(library)
         if args.json:
             print(json.dumps({"library": str(library), "pending": rows,
                               "wholeCandidates": cands}, ensure_ascii=False))

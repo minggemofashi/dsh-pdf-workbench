@@ -1,6 +1,6 @@
 # 功能卡 · 书库、书架、导入拆分、备份与书身份
 
-- **状态**：2026-12-21（H61）；覆盖书页上次阅读定位、拆书预检范围、书身份/备份修复与平台调研。
+- **状态**：2026-12-21（H62）；覆盖书页上次阅读定位、拆书预检/工具修复、书身份与备份修复及平台调研。
 - **先看入口**：[功能实现路径](../feature-paths.md)；事故卡 [CB-15](../cases/CB-15-book-identity-and-migrations.md) / [CB-16](../cases/CB-16-library-import-backup-gaps.md)
 
 ## 1. 用户能做什么 / 正确效果
@@ -21,7 +21,7 @@
 
 - 导入 PDF / 包；按页拆分、每 N 页、拆分会话并行、`book_intake.py` 书签/卷册识别；整本→分片写 `索引.json`；可配置覆盖/跳过/合并；`设置 → 数据 → 导入向导`。
 - 拆分面板缩略图：有阅读工具包走 Host Python 缩略图；没有时退回浏览器 pdf.js（慢但可用）；缓存按路径+大小+修改时间，暂不自动清理，可在设置→数据清可重建缓存。
-- 拆书预检与工作区范围（H61，[CB-41](../cases/CB-41-split-doctor-runtime-and-workspace-scope.md)）：`tools/book_intake.py::doctor` 只探**当前书库自己会写**的 `分片\`、`整本\`、`缓存\`；旧 `书库\` 只供 `whole_candidates`/`whole_from_manifest` 查整本来源，是只读参考，不探写、不要求把它的整个父目录加进工作区（否则会把库外几百份原始教材暴露给拆书会话）。写权限 row 的 `detail` 永远是可整段复制的真实路径；`linked`/`via`/`error` 分开，不能再把“（链接）/不可写：…”粘进路径里。`TOOLKIT_WRAPPERS` 每个用户生成自身 `py.cmd`/`node.cmd`，优先插件持久阅读工具包，不让 DSH runtime 升级清掉 PyMuPDF；`split-role.md` 已同步这两条口径。
+- 拆书预检与工作区范围（H61/H62，[CB-41](../cases/CB-41-split-doctor-runtime-and-workspace-scope.md) / [CB-42](../cases/CB-42-split-workspace-boundary-and-shadowed-function.md)）：`tools/book_intake.py::doctor` 只探**当前书库自己会写**的 `分片\`、`整本\`、`缓存\`；旧 `书库\` 只供 `whole_candidates`/`whole_from_manifest` 查整本来源，是只读参考，不探写、不要求把它的整个父目录加进工作区。写权限 row 的 `detail` 永远是可整段复制的真实路径；`linked`/`via`/`error` 分开。`TOOLKIT_WRAPPERS` 每个用户生成自身 `py.cmd`/`node.cmd`，优先插件持久阅读工具包，不让 DSH runtime 升级清掉 PyMuPDF。**H62 更正**：DSH 的 `workspace-write` 只认当前会话工作区根（Windows 子进程也不吃 `additionalWritableRoots`）；给另一个目录新登记工作区不会扩大已有拆书会话的权限，已撤销该做法。书库 `分片` 若是指向会话工作区外的 junction，只能在“把真实书籍目录放回书库自己的工作区”和“用户明确把该会话切完全权限”之间选择；`split-role.md`/doctor 已改为不要求新建工作区。`pending_whole_books` 由原第二个 `whole_candidates` 重命名而来，避免覆盖三参数 `whole_candidates` 导致 `--plan`/单本 `--json` TypeError（CB-42）。
 - 拆分后书归属当前书架/整本所在书架；拆分成功回当前书架；重复 PDF 报告、导入记录、回收站、清缓存等在设置→数据。
 - **当前限制/冲突**：DEC-0014 写“拒绝 `.lnk`”，但 `src/host/imports.js` 实际会解析 `.lnk` 并复制目标本地 PDF（当前缺少专属导入安全测试）；单库导出/导入向导不能跟随自定义 `artifactDir/coverDir/indexPath`、不能完整恢复封面/全部笔记/来源/产物；换机请用整机迁移包并自留书籍 PDF 和原件。这些差异要写进用户告知，不能当已修复。
 
