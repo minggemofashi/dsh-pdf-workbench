@@ -398,6 +398,24 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
     }
 
     /**
+     * Content bounds for a wheel over a continuous column. The top/bottom
+     * writing pads are scrollable for the hand tool's pointer drag, but the
+     * wheel stops at the first/last real page instead of entering blank paper.
+     * @param {number} scrollTop - current stage offset.
+     * @param {number} deltaY - wheel delta.
+     * @param {number} unit - pixels per wheel delta unit.
+     * @param {number} min - top of the first real page in scroll coordinates.
+     * @param {number} max - bottom of the last real page in scroll coordinates.
+     * @returns {number | null} clamped target when the wheel would leave the
+     *   content range; null lets the native in-range wheel scroll proceed.
+     */
+    function clampContinuousWheelScroll(scrollTop, deltaY, unit, min, max) {
+      const raw = scrollTop + deltaY * unit
+      if (raw >= min && raw <= max) return null
+      return Math.max(min, Math.min(max, raw))
+    }
+
+    /**
      * One scrollable PDF view: the stage, the page box, the painting, and the
      * zoom value it reports back. Bilingual columns pass `variant: 'column'`
      * so the caller owns the scroll container. Extra layers (the overlay
@@ -435,6 +453,39 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
         stage.current = node
         if (props.stageRef !== null && props.stageRef !== undefined) props.stageRef.current = node
       }
+      // The writing margins above page one and below the last page belong to
+      // the hand tool. A wheel scroll must not enter them, while the pointer
+      // drag (`scrollGrab`) keeps writing offsets directly and can still reach
+      // both pads. Measure the pads from the mounted column so zoom and
+      // repagination use the current sizes.
+      useEffect(() => {
+        if (props.mode !== 'continuous' || props.doc === null || props.doc === undefined) return undefined
+        const node = stage.current
+        if (node === null || node === undefined) return undefined
+        const onWheel = event => {
+          if (event.defaultPrevented || event.ctrlKey === true || event.metaKey === true || event.shiftKey === true) return
+          const deltaY = Number(event.deltaY)
+          if (!(deltaY !== 0)) return
+          const column = node.querySelector('.md-reader-continuous')
+          if (column === null || column === undefined) return
+          const first = column.firstElementChild
+          const last = column.lastElementChild
+          const topPad = first !== null && first !== undefined && first.classList.contains('md-reader-plane-pad')
+            ? first.getBoundingClientRect().height : 0
+          const bottomPad = last !== null && last !== undefined && last.classList.contains('md-reader-plane-pad')
+            ? last.getBoundingClientRect().height : 0
+          if (!(topPad > 0) && !(bottomPad > 0)) return
+          const min = topPad > 0 ? topPad : 0
+          const max = Math.max(min, node.scrollHeight - bottomPad - node.clientHeight)
+          const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1
+          const target = clampContinuousWheelScroll(node.scrollTop, deltaY, unit, min, max)
+          if (target === null) return
+          event.preventDefault()
+          node.scrollTop = target
+        }
+        node.addEventListener('wheel', onWheel, { passive: false })
+        return () => node.removeEventListener('wheel', onWheel)
+      }, [props.mode, props.doc])
       // Coming back from the continuous column, the stage can be scrolled
       // thousands of pixels down; the single view is much shorter, and a stale
       // scroll offset leaves its one page outside the viewport (blank). Enter the
@@ -1035,4 +1086,5 @@ export {
   createPlane,
   ContinuousView,
   PdfViewer,
+  clampContinuousWheelScroll,
 }

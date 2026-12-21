@@ -1,6 +1,6 @@
 # 功能卡 · 设置、快捷键、主题/外壳、环境与可选外接
 
-- **状态**：2026-12-20；当前设置页 9 个页签（`docs/TESTING.md` 的 4 页签等内容已过时，以源码/测试为准）。
+- **状态**：2026-12-21 H56 后；当前设置页 9 个页签（`docs/TESTING.md` 的 4 页签等内容已过时，以源码/测试为准）。
 - **先看入口**：[功能实现路径](../feature-paths.md)；相关事故：[CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-20](../cases/CB-20-release-build-contract-drift.md)
 
 ## 1. 设置页签（`features/settings/tabs.js::SETTINGS_TABS`）
@@ -23,7 +23,7 @@
 
 - **DSH 主题**：`shared/theme.js` `useThemeDark()` 优先 `ctx.get('theme').getTheme().active.colorScheme`，否则 `body[data-ds-dark-theme]`/`html[data-ds-theme-source]` 回退；`theme/change` + MutationObserver 订阅。`src/client/app/theme.js` 的 `.md-root` 是插件样式范围；只把 `--pdf-*` 等映射到 DSH `--dsw-alias-*`，别在共享 `.md-*` 规则硬编码白/黑或污染其它界面。
 - **反色阅读**：按钮三态 `auto → on → off → auto`（`pdfdesk:paper-mode=auto|on|off`，缺省 auto），只反转纸面/近灰像素、保留彩色插图色相；不会把 UI/设置/打印一起变白。旧两态实现会静默覆盖 auto（CB-17）。
-- **顶部工具栏自动收起**：`chrome-autohide.js`（不是 `reader/chrome.js`）；`pdfdesk:chrome-auto-hide='0'` 才关（缺省开）；向下滚标题/标签/工具条成组收起，回顶/向上滚/指针到顶部热区/DSH 原生标题栏可召回，移开 600ms 缓冲；分栏按“每栏都离开顶部”收起，拖中缝不召回，打开菜单强制展开。Chromium iframe 内滚动不冒泡到父页，需要专门消息/状态；旧 hover 陈旧会永不再收。规则见 CB-17。
+- **顶部工具栏自动收起**：`chrome-autohide.js`（不是 `reader/chrome.js`）；`pdfdesk:chrome-auto-hide='0'` 才关（缺省开）；向下滚标题/标签/工具条成组收起。单栏回顶/滚轮上滑可召回；**左右分栏**按“每栏都离开顶部”收起，收起后轻微上滑不召回，只有滚轮在那栏实际滚到逻辑顶部才展开（H56 用户确认覆盖旧“向上滚即召回”）；指针到顶部热区/DSH 原生标题栏/打开菜单仍强制召回，移开 600ms 缓冲；拖中缝不召回。`splitHold` 防止折叠补偿把短滚动 iframe 夹回顶时误展开；标签行只横向滚动（`overflow-y:hidden`）。Chromium iframe 内滚动不冒泡到父页，用 `pdfdesk-inner-scroll` 专门消息；顶部召回意图单独上报。规则见 CB-17/CB-35。
 - **工作区外壳**：`features/workspace/{layout,tabs,split,html-view,addon-registry,address-bridge}.js`；各舞台规则见 [阅读器与工作台](reading-workspace.md)。PDF 右栏工具条只在 PDF 舞台显示；反色/自动隐藏/舞台数据属性与浮层处理不要互相越界。
 - **文件打开/外部链接**：GitHub/反馈等 http(s) 链接用 `<a target=_blank>` 由 Electron `setWindowOpenHandler` 交系统浏览器；**不要拿 target=_blank 做应用内功能弹窗**（见 CB-05）。内部 iframe 下载需要 sandbox `allow-downloads`；文件下载/导出见各功能卡。
 
@@ -37,6 +37,6 @@
 
 ## 4. 关键测试/验证
 
-- `settings-tabs.test.mjs`（25 checks：页签登记/默认/clock 分支）、`settings-cleanup.test.mjs`（21）、`shortcuts`/`split-shortcuts`（22）、`chrome-autohide`（94）、`paper-mode`（20）、`theme-scope`（17）、`env-steps`（UI 顺序/折叠，不测 WindowsApps 假就绪）、`model-choice`（27）、`settings` 相关路由 smoke。
+- `settings-tabs.test.mjs`（25 checks：页签登记/默认/clock 分支）、`settings-cleanup.test.mjs`（21）、`shortcuts`/`split-shortcuts`（22）、`chrome-autohide`（97）、`continuous-wheel-bounds`（7）、`paper-mode`（20）、`theme-scope`（17）、`env-steps`（UI 顺序/折叠，不测 WindowsApps 假就绪）、`model-choice`（27）、`settings` 相关路由 smoke。
 - 改主题/外壳：`npm.cmd run build:client` + `build:host-ui` + 真浏览器（明暗/三宽度/自动隐藏/自动收回） + `theme-scope`/`chrome-autohide`/`workspace-split`。无头 Edge 真实点击 fixture 见 `.dsh-scratch/*`（仓库外）。
 - 改设置页：注意“删除 UI 同时也清/迁移偏好/seed”的历史教训；不要留下不生效的保留 prefs；`storage-keys` 与 `arch-snapshot` 需同步。

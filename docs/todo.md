@@ -2660,3 +2660,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 状态：**已改 + CSS/client-build 检查通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
 - 入口：`src/client/features/chat/flux-style.js` 的 `.md-flux-msg.is-assistant .md-flux-copy > p + p` 用既有 `--flux-msg-rule` 加 1px 上边线和 12px 上内边距；同一个气泡内分段，首段「你问的是」仍独立气泡；无 DOM/状态/接口变化；`client.js` 重建 3,180.2 KB。
 - 验证：`flux-chat` 26、`client-build` 16、`node --check client.js` exit0；未重启 DSH、未做浏览器截图。旧消息重载后自动套用。
+
+## T-20261221-H56 · 分栏顶端召回/滚轮边界 + 笔记裸 LaTeX 与裸数学统一修复（待用户重启 DSH 手测）
+
+- 状态：**已改 + 定向单测/构建/真实浏览器夹具通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 用户确认：2026-12-21 用户报告分栏 PDF 下滑工具栏反复收展（右笔记栏轻微滚动可稳定复现）、分栏上滑应到顶才展开、连续分栏滚轮不能进预留空白（只能手形拖动）、笔记公式裸排版/阶乘/变量不显示为 LaTeX；并在提出旧手册“向上滚即召回”冲突后回复“继续吧”，确认按新规则同步实现、手册与 README（单栏即时召回保留，分栏到顶才召回）。
+- 入口/修法：`src/client/app/chrome-autohide.js` 加 `splitHold`/`isSplitView`/`stageTopInset`/`stagesAwayNow`，分栏收起后不被补偿 clamp 误展开，只有真实上滑到逻辑顶才清 latch；`src/client/app/theme.js` 给标签行 `overflow-y:hidden`；`src/host/html-render.js` 的 `INNER_SCROLL_SCRIPT` 上报 iframe 已顶的向上滚轮意图；`src/client/features/reader/view.js` 连续模式 stage `wheel` 以 `topPad` 与 `scrollHeight-bottomPad-clientHeight` 夹边界（手形 `scrollDrag` 直接写不改），导出纯函数 `clampContinuousWheelScroll`；`html-render.js::wrapBareMathLines` 去引用前缀识别整块裸环境；`note-projection.js::wrapBareQaMath` 扩展为受保护扫描并覆盖 guide-card 原文/字段/例子/结论，`plainMathToTex` 修 `\ln`、`^()`/`_()` 分组、阶乘/全角感叹号、顶层逗号列表；`HTML_RENDERER_VERSION 35→36`、`CHAPTER_BANK_RENDERER_VERSION 14→15`，`client.js` 重建 3,185.4 KB，`build-host-ui` 重建。
+- 验证：`chrome-autohide`97、`continuous-wheel-bounds`7、`qa-card-math`36、`html-render`571、`note-projection`343、`definition-guide-completeness`18、`note-html`127、`note-reader`65、`artifact-html`130、`chapter-exercise-bank`33、`chapter-exercise-route`50、`client-build`16、`client-modules`9、`zoom-gesture`72、`side-jump`14、`reader-continuous-scroll`9、`workspace-split`361、`hook-bindings`33、`arch-snapshot` ok、`check-routes` ok、`node --check` client/index/host 全 0。真实无头 Edge：`probe-split-note-recall` 3/3、`probe-split-recall` 6/6、`probe-wheel-bounds` 6/6、既有 `h38b`3/3、`h38c` PASS；真实 c19 只读投影+HTML 渲染 607 KaTeX、47 display、0 error，实拍 `h56-note-qa.png`/`h56-note-aligned.png`；未跑全量、未调用真实模型/OCR、未重启真机 DSH。
+- 风险/未覆盖：真实桌面窗口需重启加载新 Host/client 后手测；滚轮边界只夹纵向滚轮，滚动条拖拽/键盘/程序滚动仍可到 pad（H43 拖条跟手保留）；分栏召回限 wheel/touch 现有语义，iframe 顶部向上滚轮由消息桥上报；旧 c17/c18 还有既有行内 `\tag` 错误未扩范围。

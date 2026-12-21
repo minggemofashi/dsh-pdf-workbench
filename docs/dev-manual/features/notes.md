@@ -1,6 +1,6 @@
 # 功能卡 · 笔记（准备、生成、阅读、恢复、反思）
 
-- **状态**：2026-12-20 H34 后；相关事故 [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-15](../cases/CB-15-book-identity-and-migrations.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-25](../cases/CB-25-ocr-empty-page-ink-audit.md) / [CB-27](../cases/CB-27-note-task-tools-hidden-and-stray-cua.md)
+- **状态**：2026-12-21 H56 后；相关事故 [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-15](../cases/CB-15-book-identity-and-migrations.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-25](../cases/CB-25-ocr-empty-page-ink-audit.md) / [CB-27](../cases/CB-27-note-task-tools-hidden-and-stray-cua.md) / [CB-37](../cases/CB-37-note-bare-latex-and-plain-math.md)
 - **先看入口**：[功能实现路径](../feature-paths.md) · [HTML 产物](html-artifacts.md) · [聊天与答疑](chat-sessions.md)
 
 ## 1. 用户可见能力与正确效果
@@ -44,10 +44,11 @@
 - **补漏卡 runaway / 工具错配**（CB-27 / H34）：fillEmpty 首步工具表无 pdf_text；`chapterCached` 60 秒负缓存卡住 pending 后的 refresh，模型改用 `cua_run_code` 96 次、申请 danger-full-access。修：forgetChapter 清缓存再 refresh + prompt 禁 cua + 文案；测试 branch-brief 92 覆盖负缓存可清。
 - **生成重挂/闪动/丢失**：运行中重挂不得把消息显示回退；`note_cards_put` 小批草稿 + `resumeFrom` + 过程日志回放；停/失败不清草稿，超时/晚到 summary 不覆盖已完成/失败状态（`note-task.test.mjs` 多例、`note-task-client` 257）。
 - **解析/排版**：整批 JSONL 解析过拟合/污染、坏引号、裸 LaTeX、text 前缀、`$...$` 单/双美元公式、目录题名裸公式、串题（`note-projection`/`note-cards`/`html-render`/`note-html`）；已修的具体现场在 `docs/changes/next.md` H4-H13 与 `v2.0.*`。**不要把文件头旧注释/旧 `docs/features.md` 当现状**（例如 note-task.js 文件头仍说整批 JSONL）。
+- **笔记公式渲染（H56 / CB-37）**：`html-render.js::wrapBareMathLines` 必须按去掉 `> ` 后的正文识别围栏/展示式/裸 `\begin{env}…\end{env}`；callout 每行都有 `> `，按原串匹配会把整块拆成多条坏公式。`note-projection.js::wrapBareQaMath` 是投影层只读修复：用于 qa 字段、引用型 guide-card 原文/字段/例子/结论；保护已有 `$…$`、`$$…$$`、`\(…\)`、`\[…\]`、代码、URL/HTML-like，再扫描裸正文；`plainMathToTex` 把已知函数加反斜杠、`^()`/`_()` 转为 TeX 分组、ASCII/全角阶乘保留、顶层逗号列表逐个包裹。它不写 notebook/source，幂等。改 `wrapBareMathLines` 需同步 `HTML_RENDERER_VERSION`/`CHAPTER_BANK_RENDERER_VERSION`。
 - **反思编辑漂锚**（T-20261218-37 / `2f1064a`）：`saveReflection` 对已有项也采用新 anchor，换相邻卡再保存就跑位；修：existing 保留原字段，仅新建生成 id；墓碑/恢复保守。`reflection-notes.test.mjs`。
 - **思考/完成顺序与旧数据**：独立通用会话的问题 HTML 与笔记无关；旧 `guide-derivation`/`exercise` 块/旧模板卡不保证被新投影展示；旧卡缺新定义要重生成该节；清理旧数据必须先备份试跑，不静默丢用户内容。
 - **任务生命周期**：内存任务表 + 日志回放；Host 重启（或 DSH 完全重启）会丢运行中任务；日志只覆盖已写出的终态；`resumeFrom` 只在 failed/cancelled 且可恢复草稿路径承诺，最终仍要模型补完并校验写 notebook；模型费用只在用户动作后发生，「复盘」点击才调用。`review` 运行中 409；旧任务无 process 不可复盘。
 
 ## 4. 测试与验证
 
-`note-task`（382）、`note-task-client`（257）、`note-html`、`note-reader`、`note-projection`、`note-cards`、`note-card-reload`、`note-card-jump`、`note-live-tab`、`note-preparation`、`note-preview`、`note-review`、`notebook`、`notebook-block-prune`、`reflection-notes`、`notes-review`（旧）、`definition-guide-completeness`、`note-absorb`、`quiz` 相关、`ocr-*`、`chat-*`。真实模型生成质量、真实 OCR 质量、真实 DSH 重载后的过程窗/滚动体验需手测；单测证明机制不证明生成内容正确。
+`note-task`（382）、`note-task-client`（257）、`note-html`（127）、`note-reader`（65）、`note-projection`（343）、`qa-card-math`（36：受保护裸公式/函数/阶乘/定义原文）、`html-render`（571：含 callout 引用内裸 aligned 环境）、`note-cards`、`note-card-reload`、`note-card-jump`、`note-live-tab`、`note-preparation`、`note-preview`、`note-review`、`notebook`、`notebook-block-prune`、`reflection-notes`、`notes-review`（旧）、`definition-guide-completeness`（18）、`note-absorb`、`quiz` 相关、`ocr-*`、`chat-*`。真实模型生成质量、真实 OCR 质量、真实 DSH 重载后的过程窗/滚动体验需手测；单测证明机制不证明生成内容正确。

@@ -308,6 +308,12 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
         let stabilizeRaf = 0
         const stabilizeRegions = new Map()
         const stabilizeFrames = new Map()
+        // In a left/right split the hidden state survives layout compensation:
+        // folding the chrome subtracts its height from every scroller, which can
+        // clamp a lightly scrolled notes pane back to 0. That is not the reader
+        // scrolling back to the top, so only an actual upward gesture reaching
+        // the top clears the latch (single-column keeps its wheel-up recall).
+        let splitHold = false
         // Only a recent wheel/touch scroll may fold the chrome. Scrollbar
         // thumb drags and programmatic scrolls still scroll the region, but
         // compensating them mid-drag would pull the thumb away from the
@@ -322,6 +328,35 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
             if (node.clientHeight > 0) regions.push(node)
           }
           return regions
+        }
+
+        const isSplitView = () => {
+          const split = root.querySelector('.md-workspace-split')
+          return split !== null && split !== undefined && split.clientWidth > 0 && split.clientHeight > 0
+        }
+
+        /**
+         * The continuous column's top writing margin is a pad inside the same
+         * scroller, not page-one's top. Measure from the content top so chrome
+         * rules and the wheel boundary agree on where the top is.
+         */
+        const stageTopInset = region => {
+          const column = region.querySelector('.md-reader-continuous')
+          const first = column === null || column === undefined ? null : column.firstElementChild
+          if (first === null || first === undefined || !first.classList.contains('md-reader-plane-pad')) return 0
+          const height = first.getBoundingClientRect().height
+          return Number.isFinite(height) && height > 0 ? height : 0
+        }
+
+        const stagesAwayNow = regions => chromeStagesAway(regions.map(region => ({
+          clientHeight: region.clientHeight,
+          scrollHeight: region.scrollHeight,
+          scrollTop: Math.max(0, region.scrollTop - stageTopInset(region)),
+        })), frameSnapshots())
+
+        const syncSplitHold = split => {
+          if (!split || !state.latched) splitHold = false
+          else if (state.hidden) splitHold = true
         }
 
         /** Height the visible chrome rows are about to give back when they fold. */
@@ -543,6 +578,7 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
           const same = regions.length === activeRegions.length && regions.every((region, index) => region === activeRegions[index])
           if (same) return false
           blankAway = false
+          splitHold = false
           activeRegions = regions
           for (const region of regions) lastTop.set(region, region.scrollTop)
           state = reduceChromeAutoHide(state, { type: 'reset', now })
@@ -555,17 +591,21 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
           pruneInnerFrames(now)
           const regions = visibleRegions()
           syncRegions(now, regions)
+          const split = isSplitView()
+          syncSplitHold(split)
           const flags = refreshPointer()
+          const away = splitHold ? true : stagesAwayNow(regions)
           let next = reduceChromeAutoHide(state, {
             type: 'observe',
             now,
-            away: chromeStagesAway(regions, frameSnapshots()),
+            away,
             menuOpen: hasOpenOverlay(),
           })
           if (next.pointerInTopZone !== flags.pointerInTopZone || next.pointerOnChrome !== flags.pointerOnChrome) {
             next = reduceChromeAutoHide(next, { type: 'pointer', now, ...flags })
           }
           state = next
+          syncSplitHold(split)
           applyVisibility(now)
         }
 
@@ -604,24 +644,37 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
             lastTop.set(region, region.scrollTop)
             return
           }
-          const top = region.scrollTop
-          const previous = lastTop.has(region) ? lastTop.get(region) : top
-          lastTop.set(region, top)
-          const delta = top - previous
+          const rawTop = region.scrollTop
+          const top = Math.max(0, rawTop - stageTopInset(region))
+          const previous = lastTop.has(region) ? lastTop.get(region) : rawTop
+          lastTop.set(region, rawTop)
+          const delta = rawTop - previous
           if (now - lastWheelAt > 300) return
+          const split = isSplitView()
+          if (split && state.latched && delta < 0) {
+            if (top <= CHROME_AUTO_HIDE.DISTANCE) {
+              splitHold = false
+              state = reduceChromeAutoHide(state, { type: 'wheel', now, deltaY: -1 })
+            }
+            applyVisibility(now)
+            return
+          }
           if (delta > 0 && !state.latched && top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE) {
             state = { ...state, downTravel: 0 }
             applyVisibility(now)
             return
           }
           if (delta !== 0) {
+            syncSplitHold(split)
+            const away = splitHold ? true : stagesAwayNow(regions)
             state = reduceChromeAutoHide(state, {
               type: 'scroll',
               now,
               delta,
               top,
-              away: chromeStagesAway(regions, frameSnapshots()),
+              away,
             })
+            syncSplitHold(split)
           }
           applyVisibility(now)
         }
@@ -632,8 +685,25 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
           lastWheelAt = now
           const before = state
           if (event.deltaY < 0) {
-            blankAway = false
-            state = reduceChromeAutoHide(state, { type: 'wheel', now, deltaY: event.deltaY })
+            const split = isSplitView()
+            let reveal = true
+            if (split) {
+              // In a split, wheel-up recalls only once the scrolled pane has
+              // actually reached its top. While the latch is hidden, ordinary
+              // upward scrolling is handled by onScroll/onInnerScroll near the end.
+              const target = event.target
+              const stageNode = target !== null && target !== undefined && typeof target.closest === 'function'
+                ? target.closest('.md-reader-stage')
+                : null
+              reveal = stageNode !== null && stageNode !== undefined && root.contains(stageNode)
+                && stageNode.clientHeight > 0
+                && stageNode.scrollTop - stageTopInset(stageNode) <= CHROME_AUTO_HIDE.DISTANCE
+            }
+            if (reveal) {
+              blankAway = false
+              splitHold = false
+              state = reduceChromeAutoHide(state, { type: 'wheel', now, deltaY: event.deltaY })
+            }
           } else if (event.deltaY > 0 && event.ctrlKey !== true && event.metaKey !== true
             && event.shiftKey !== true && event.target !== null && event.target !== undefined
             && typeof event.target.closest === 'function' && event.target.closest('.md-blank-viewport') !== null) {
@@ -690,6 +760,8 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
           if (data.wheel !== true) return
           const regions = visibleRegions()
           syncRegions(now, regions)
+          const split = isSplitView()
+          syncSplitHold(split)
           if (delta > 0 && !state.latched && top <= chromeFoldHeight() + CHROME_AUTO_HIDE.DISTANCE) {
             state = { ...state, downTravel: 0 }
             applyVisibility(now)
@@ -711,13 +783,25 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
                 pointerOnChrome: false,
               })
             }
+            if (split && state.latched) {
+              if (delta < 0 && top <= CHROME_AUTO_HIDE.DISTANCE) {
+                splitHold = false
+                state = reduceChromeAutoHide(state, { type: 'wheel', now, deltaY: -1 })
+                applyVisibility(now)
+                return
+              }
+              evaluate(now)
+              return
+            }
+            const away = splitHold ? true : stagesAwayNow(regions)
             state = reduceChromeAutoHide(state, {
               type: 'scroll',
               now,
               delta,
               top,
-              away: chromeStagesAway(regions, frameSnapshots()),
+              away,
             })
+            syncSplitHold(split)
             applyVisibility(now)
             return
           }

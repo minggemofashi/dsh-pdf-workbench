@@ -967,22 +967,26 @@ function isPruned(card) {
  */
 const PARAGRAPH_BREAK = ''
 
-/* ------------------------------------ bare math in a qa field (2026-12-16) -- */
+/* ------------------- bare math in generated note prose (2026-12-16/21) -- */
 // A qa block is written by the 答疑 prompt's `pdfdesk-card` fence and loaded
 // verbatim into the notebook. The answer prose is Markdown with `$…$` math, but
 // the short summary in the fence's `fields` is JSON and the model has been seen
 // to drop the delimiters there (the visible answer has `$f=O(g)$（$x\in X$）`,
 // the card's `answer` has `f=O(g)（x∈X）`). The renderer is not at fault: it only
 // turns `$…$` into KaTeX, so undelimited fields print as plain text. The prompt
-// now asks for `$…$` in every field; this display-layer repair also fixes cards
+// asks for `$…$` in every field; this display-layer repair also fixes cards
 // already stored that way and any future slip, without rewriting the notebook.
+// The same repair covers quoted guide-card text (OCR definitions often leave
+// f(x), X and B bare) and model-written guide-card fields.
 //
-// The repair is deliberately conservative. It only runs on a field with no
-// `$`, backtick or LaTeX-style delimiters (an already-authored field is never
-// touched), and wraps only unambiguous runs: a single Latin/Greek variable, a
-// run with a math operator/Unicode symbol/TeX command, or a short function-like
-// group. Plain prose, dates, addresses, URLs and HTML-like strings stay text;
-// `<`/`>` are still escaped by the Markdown renderer (`html: false`).
+// The repair is deliberately conservative. It protects existing `$…$` /
+// `$$…$$` / `\(…\)` / `\[…\]`, code, links and HTML-like text, and wraps only
+// unambiguous runs: a single Latin/Greek variable, a run with a math operator,
+// Unicode symbol, factorial or TeX command, a function product (`n ln n`) or a
+// short function-like group. Bare ASCII notation is translated before KaTeX
+// sees it: `ln` → `\ln`, `x^(-n)` → `x^{-n}`, `n！`/`0!,1!` → factorials.
+// Plain prose, dates, addresses, URLs and HTML-like strings stay text; `<`/`>`
+// are still escaped by the Markdown renderer (`html: false`).
 
 /** Greek letters that may appear bare inside a qa field. */
 const QA_GREEK = '\\p{Script=Greek}'
@@ -998,17 +1002,24 @@ const QA_SCRIPT_CHARS = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ₀₁�
  * punctuation are deliberately absent, so a run stops at the prose around it.
  */
 const QA_MATH_RUN = new RegExp(
-  `^[A-Za-z0-9${QA_GREEK}${QA_MATH_SYMBOLS}${QA_SCRIPT_CHARS}\\s()\\[\\]{},.;:+\\-/=<>|!?'^_%\\\\]+$`,
+  `^[A-Za-z0-9${QA_GREEK}${QA_MATH_SYMBOLS}${QA_SCRIPT_CHARS}\\s()\\[\\]{},.;:+\\-/=<>|!?'^_%\\\\！]+$`,
   'u',
 )
 
-/** Words that may sit inside a formula without making the run English prose. */
-const QA_MATH_FUNCTIONS = new Set([
-  'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan',
-  'sinh', 'cosh', 'tanh', 'log', 'ln', 'lg', 'exp', 'lim', 'max', 'min',
-  'sup', 'inf', 'det', 'dim', 'ker', 'deg', 'gcd', 'lcm', 'mod', 'arg',
-  'rank', 'trace', 'sgn', 'sign', 'abs', 'const', 'forall', 'exists',
-])
+/** Familiar function words that may sit inside a formula and their TeX names. */
+const QA_TEX_FUNCTIONS = Object.freeze({
+  arcsin: 'arcsin', arccos: 'arccos', arctan: 'arctan',
+  sinh: 'sinh', cosh: 'cosh', tanh: 'tanh',
+  sin: 'sin', cos: 'cos', tan: 'tan', cot: 'cot', sec: 'sec', csc: 'csc',
+  log: 'log', ln: 'ln', lg: 'lg', exp: 'exp', lim: 'lim',
+  max: 'max', min: 'min', sup: 'sup', inf: 'inf',
+  det: 'det', dim: 'dim', ker: 'ker', deg: 'deg', gcd: 'gcd', lcm: 'lcm', arg: 'arg',
+  mod: 'bmod', rank: 'operatorname{rank}', trace: 'operatorname{trace}',
+  sgn: 'operatorname{sgn}', sign: 'operatorname{sgn}', abs: 'operatorname{abs}',
+  const: 'operatorname{const}', forall: 'operatorname{forall}', exists: 'operatorname{exists}',
+})
+const QA_TEX_FUNCTION_NAMES = Object.keys(QA_TEX_FUNCTIONS).sort((left, right) => right.length - left.length).join('|')
+const QA_TEX_FUNCTION_RE = new RegExp(`(^|[^\\\\A-Za-z{])(${QA_TEX_FUNCTION_NAMES})(?![A-Za-z])`, 'gu')
 
 /**
  * Whether one trimmed run is unambiguous enough to wrap as inline math.
@@ -1022,7 +1033,7 @@ function looksLikeBareQaMath(core) {
   // prose (`PDF`, `well-known`, `https`), which must never be wrapped.
   const plain = core.replace(/\\[A-Za-z]+/gu, ' ')
   for (const word of plain.match(/[A-Za-z]{3,}/gu) ?? []) {
-    if (!QA_MATH_FUNCTIONS.has(word.toLowerCase())) return false
+    if (QA_TEX_FUNCTIONS[word.toLowerCase()] === undefined) return false
   }
   const hasLetter = new RegExp(`[A-Za-z${QA_GREEK}]`, 'u').test(core)
   const hasGreek = new RegExp(QA_GREEK, 'u').test(core)
@@ -1031,6 +1042,9 @@ function looksLikeBareQaMath(core) {
   const hasOperator = /[=<>^_∈∉∋⊂⊆⊃⊇∪∩∀∃⇒⇔→←↔↦±×÷∂∇∝∴∵∠⊥∥⊙⊗⊕∑∏∐∫∮√∞≤≥≠≈≃≅∼≡≪≫≺≻−+]/u.test(core)
   const hasGroup = /\([^()]*\)|\[[^\[\]]*\]/u.test(core)
   const hasSlash = /[A-Za-z0-9)\]}]\s*\/\s*[A-Za-z0-9(\[{]/u.test(core)
+  const hasFactorial = /[A-Za-z0-9)\]}\u0370-\u03ff][!！]/u.test(core)
+  const plainWords = plain.match(/[A-Za-z]+/gu) ?? []
+  const hasFunction = plainWords.some(word => word.length >= 2 && QA_TEX_FUNCTIONS[word.toLowerCase()] !== undefined)
   // `X`, `f`, `α`: an isolated variable is the most common bare formula in a
   // Chinese summary. Multi-letter all-caps words (`PDF`) have already failed
   // the word check above and never reach this branch.
@@ -1040,11 +1054,78 @@ function looksLikeBareQaMath(core) {
     && [...core.replace(/['′]+$/u, '')].length === 1
   if (isVariable || isGreek) return true
   if (hasCommand || hasGreek || hasScript) return true
-  if (hasLetter && (hasOperator || hasGroup || hasSlash)) return true
-  // A digit-only run still needs a real relation/script/command; plain numbers,
-  // dates (`2026-12-16`) and section addresses (`s-1.1`) stay untouched.
-  if (!hasLetter) return /[=<>≤≥≠≈∈^_]|\\[A-Za-z]+/u.test(core)
+  if (hasLetter && (hasOperator || hasGroup || hasSlash || hasFactorial)) return true
+  // `n ln n`, `sin x`: a familiar function beside another operand is a formula
+  // even without an equals sign or brackets. A lone English word is not.
+  if (hasLetter && hasFunction && plainWords.length >= 2) return true
+  // A digit-only run still needs a real relation/script/factorial; plain
+  // numbers, dates (`2026-12-16`) and section addresses (`s-1.1`) stay untouched.
+  if (!hasLetter) return /[0-9]/u.test(core) && (hasFactorial || /[=<>≤≥≠≈∈^_]|\\[A-Za-z]+/u.test(core))
   return false
+}
+
+/**
+ * Plain-text math notation → the TeX the author meant. Bare prose often has
+ * `x^(-n)`, `ln(n!)` or `0!,1!`; wrapping those literally gives italic
+ * letters and a stray parenthesised superscript. Only the notation inside a
+ * run already judged to be math is rewritten here.
+ * @param {string} core - one bare math run.
+ * @returns {string} TeX without outer delimiters.
+ */
+function plainMathToTex(core) {
+  return core
+    .replace(/！/gu, '!')
+    .replace(/\^\(([^()]*)\)/gu, '^{$1}')
+    .replace(/_\(([^()]*)\)/gu, '_{$1}')
+    .replace(QA_TEX_FUNCTION_RE, (all, before, name) => `${before}\\${QA_TEX_FUNCTIONS[name]}`)
+}
+
+/**
+ * Split a bare run at top-level commas, keeping each piece's spacing.
+ * `0!,1!,2!` becomes three formulas; commas inside `(x, y)` stay in one.
+ * @param {string} core - candidate run.
+ * @returns {string[] | null} pieces, or null when there is no top-level comma.
+ */
+function splitMathCommas(core) {
+  const pieces = []
+  let depth = 0
+  let start = 0
+  for (let index = 0; index < core.length; index += 1) {
+    const char = core[index]
+    if (char === '(' || char === '[' || char === '{') depth += 1
+    else if (char === ')' || char === ']' || char === '}') depth = Math.max(0, depth - 1)
+    else if (char === ',' && depth === 0) {
+      pieces.push(core.slice(start, index))
+      start = index + 1
+    }
+  }
+  if (pieces.length === 0) return null
+  pieces.push(core.slice(start))
+  return pieces
+}
+
+/**
+ * Wrap one already-trimmed math candidate, or return null if it is prose.
+ * @param {string} core - candidate without outer punctuation.
+ * @returns {string | null} Markdown/TeX or null.
+ */
+function wrapBareMathCandidate(core) {
+  const pieces = splitMathCommas(core)
+  if (pieces !== null) {
+    const wrapped = []
+    let math = true
+    for (const piece of pieces) {
+      const match = /^(\s*)([\s\S]*?)(\s*)$/u.exec(piece)
+      const value = match === null ? piece.trim() : match[2]
+      if (value === '' || !looksLikeBareQaMath(value)) {
+        math = false
+        break
+      }
+      wrapped.push(`${match[1]}$${plainMathToTex(value)}$${match[3]}`)
+    }
+    if (math && wrapped.length > 0) return wrapped.join(',')
+  }
+  return looksLikeBareQaMath(core) ? `$${plainMathToTex(core)}$` : null
 }
 
 /**
@@ -1068,10 +1149,33 @@ function wrapBareQaMathLine(line) {
       candidate = ''
       return
     }
-    const sentence = /[.,;:!?]+$/u.exec(core)
-    if (sentence !== null) {
-      tail = sentence[0] + tail
-      core = core.slice(0, -sentence[0].length).trimEnd()
+    // ASCII sentence punctuation glued to the previous prose word is not part
+    // of a following formula (`, B 是…`): keep it with the surrounding prose.
+    while (core.length > 0 && '.,;:!?'.includes(core[0])) {
+      lead += core[0]
+      core = core.slice(1)
+      while (core.length > 0 && /\s/u.test(core[0])) {
+        lead += core[0]
+        core = core.slice(1)
+      }
+    }
+    if (core === '') {
+      out += lead + tail
+      candidate = ''
+      return
+    }
+    // Sentence punctuation comes off the run; a factorial `!` attached to an
+    // operand stays inside the formula (`n!`, `(n-1)!`, fullwidth `n！`).
+    let punctuation = ''
+    while (core.length > 0 && '.,;:!?'.includes(core[core.length - 1])) {
+      const last = core[core.length - 1]
+      if (last === '!' && /[A-Za-z0-9)\]}\u0370-\u03ff!]/u.test(core[core.length - 2] ?? '')) break
+      punctuation = last + punctuation
+      core = core.slice(0, -1)
+    }
+    if (punctuation !== '') {
+      tail = punctuation + tail
+      core = core.trimEnd()
     }
     while (core.startsWith('(') && (core.match(/\(/gu) ?? []).length > (core.match(/\)/gu) ?? []).length) {
       lead += '('
@@ -1102,7 +1206,8 @@ function wrapBareQaMathLine(line) {
       tail = `${emphasis[1]}${tail}`
       core = emphasis[2].trim()
     }
-    out += looksLikeBareQaMath(core) ? `${lead}$${core}$${tail}` : candidate
+    const wrapped = wrapBareMathCandidate(core)
+    out += wrapped === null ? candidate : `${lead}${wrapped}${tail}`
     candidate = ''
   }
   for (let index = 0; index < line.length; index += 1) {
@@ -1126,19 +1231,145 @@ function wrapBareQaMathLine(line) {
 }
 
 /**
- * Wrap unambiguous bare math in one qa field as inline `$…$` Markdown.
+ * Wrap bare math in one line while leaving already-authored math, code spans,
+ * links and HTML-like text byte-for-byte intact.
+ * @param {string} line - one line of note prose.
+ * @returns {{ text: string, continuing: string | null }} processed line and
+ *   the delimiter that must close on a later line (`$$` / `\\]`), if any.
+ */
+function wrapBareNoteMathLine(line) {
+  let out = ''
+  let plain = ''
+  const flush = () => {
+    if (plain === '') return
+    out += wrapBareQaMathLine(plain)
+    plain = ''
+  }
+  for (let index = 0; index < line.length;) {
+    const char = line[index]
+    if (char === '`') {
+      let ticks = 1
+      while (line[index + ticks] === '`') ticks += 1
+      const marker = '`'.repeat(ticks)
+      const close = line.indexOf(marker, index + ticks)
+      if (close >= 0) {
+        flush()
+        out += line.slice(index, close + ticks)
+        index = close + ticks
+        continue
+      }
+    }
+    if (char === '$' && line[index + 1] === '$') {
+      flush()
+      const close = line.indexOf('$$', index + 2)
+      if (close >= 0) {
+        out += line.slice(index, close + 2)
+        index = close + 2
+        continue
+      }
+      out += line.slice(index)
+      return { text: out, continuing: '$$' }
+    }
+    if (char === '$') {
+      let close = -1
+      for (let next = index + 1; next < line.length; next += 1) {
+        if (line[next] === '$' && line[next - 1] !== '\\') { close = next; break }
+      }
+      if (close >= 0) {
+        flush()
+        out += line.slice(index, close + 1)
+        index = close + 1
+        continue
+      }
+      // An unmatched dollar is prose/TeX noise, not a safe place to inject a
+      // second delimiter into the rest of the line.
+      flush()
+      out += line.slice(index)
+      return { text: out, continuing: null }
+    }
+    if (char === '\\' && (line[index + 1] === '[' || line[index + 1] === '(')) {
+      const opener = line.slice(index, index + 2)
+      const closer = opener === '\\[' ? '\\]' : '\\)'
+      const close = line.indexOf(closer, index + 2)
+      flush()
+      if (close >= 0) {
+        out += line.slice(index, close + 2)
+        index = close + 2
+        continue
+      }
+      out += line.slice(index)
+      return { text: out, continuing: opener === '\\[' ? '\\]' : null }
+    }
+    if (char === '<') {
+      const tag = /^<\/?[A-Za-z][^<>]*>/u.exec(line.slice(index))
+      if (tag !== null) {
+        flush()
+        out += tag[0]
+        index += tag[0].length
+        continue
+      }
+    }
+    plain += char
+    index += 1
+  }
+  flush()
+  return { text: out, continuing: null }
+}
+
+/**
+ * Wrap unambiguous bare math in generated note prose as inline `$…$` Markdown.
  *
- * Called only on the text the note page prints from a `qa` block (`question`
- * title, `stuck` / `answer` lines). A field already using `$…$`, backticks or
- * `\(…\)` / `\[…\]` is returned untouched; the stored notebook is never
- * modified. The result is idempotent: a second pass sees `$` and stops.
- * @param {unknown} value - one qa field value.
- * @returns {unknown} the value with delimiters added where safe (non-strings pass through).
+ * The stored notebook/source is never rewritten. Existing `$…$` / `$$…$$`,
+ * `\(…\)` / `\[…\]`, inline/fenced code, HTML-like text and Markdown links are
+ * left alone; only the prose around them is scanned. A second pass is a no-op
+ * because each inserted span is recognised as existing math. Bare LaTeX
+ * environments (including multi-line ones without delimiters) are preserved
+ * whole for `html-render.js` to wrap once as display math rather than broken
+ * into per-line commands.
+ * @param {unknown} value - one generated field or quoted body.
+ * @returns {unknown} the text with safe delimiters added (non-strings pass through).
  */
 export function wrapBareQaMath(value) {
   if (typeof value !== 'string' || value === '') return value
-  if (value.includes('$') || value.includes('\x60') || value.includes('\\(') || value.includes('\\[')) return value
-  return value.split('\n').map(wrapBareQaMathLine).join('\n')
+  const rows = value.split('\n')
+  const out = []
+  let fence = null
+  let closing = null
+  let environment = null
+  for (const line of rows) {
+    if (fence !== null) {
+      out.push(line)
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line)
+      if (close !== null && close[1][0] === fence.char && close[1].length >= fence.length) fence = null
+      continue
+    }
+    if (closing !== null) {
+      out.push(line)
+      if (line.includes(closing)) closing = null
+      continue
+    }
+    if (environment !== null) {
+      out.push(line)
+      if (line.includes(`\\end{${environment}}`)) environment = null
+      continue
+    }
+    const openFence = /^ {0,3}(`{3,}|~{3,})/u.exec(line)
+    if (openFence !== null) {
+      fence = { char: openFence[1][0], length: openFence[1].length }
+      out.push(line)
+      continue
+    }
+    const openEnvironment = /^ {0,3}\\begin\{([A-Za-z*]+)\}/u.exec(line)
+    if (openEnvironment !== null) {
+      out.push(line)
+      if (!line.includes(`\\end{${openEnvironment[1]}}`)) environment = openEnvironment[1]
+      continue
+    }
+    const processed = wrapBareNoteMathLine(line)
+    out.push(processed.text)
+    closing = processed.continuing
+  }
+  return out.join('\n')
 }
 
 /**
@@ -1271,7 +1502,7 @@ function blockLines(block) {
       // A qa field arrives from the model's JSON fence and is printed as
       // Markdown; repair bare math there (2026-12-16) without touching the
       // stored notebook. Guide-card fields already follow their own prompt.
-      const value = type === 'qa' ? wrapBareQaMath(fields[key]) : fields[key]
+      const value = type === 'qa' || type === 'guide-card' ? wrapBareQaMath(fields[key]) : fields[key]
       pushField(lines, label, value)
     }
   }
@@ -1285,7 +1516,10 @@ function blockLines(block) {
   // A chapter-level guide card reaches this renderer directly (without
   // entryCallouts' quoted-guide path), so the transport label must be removed
   // here too. The helper is idempotent; ordinary bodies are untouched.
-  pushText(lines, fence === '' ? (type === 'guide-card' ? stripGuideTextLabel(record.text) : record.text) : fence)
+  const guideText = type === 'guide-card' && fence === ''
+    ? wrapBareQaMath(stripGuideTextLabel(record.text))
+    : record.text
+  pushText(lines, fence === '' ? guideText : fence)
   return lines.length === 0 ? null : lines
 }
 
@@ -2210,7 +2444,7 @@ function conclusionRowOf(block) {
   if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return ''
   const record = /** @type {Record<string, unknown>} */ (block)
   const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
-  return skeletonLineOf(fields.conclusion)
+  return wrapBareQaMath(skeletonLineOf(fields.conclusion))
 }
 
 /**
@@ -2232,7 +2466,7 @@ function pushGuideRows(block, lines, printConclusion) {
   const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
   for (const [key, label] of FIELD_LABELS.get('guide-card') ?? []) {
     if (key === 'conclusion' && printConclusion !== true) continue
-    pushField(lines, label, fields[key])
+    pushField(lines, label, wrapBareQaMath(fields[key]))
   }
 }
 
@@ -2748,7 +2982,7 @@ function exampleBodyOf(guides) {
     const record = /** @type {Record<string, unknown>} */ (block)
     const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
     const body = trimOf(fields.example)
-    if (body !== '') return body
+    if (body !== '') return wrapBareQaMath(body)
   }
   return ''
 }
@@ -2935,7 +3169,7 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
   } else if (quoted.length > 0) {
     const definition = context.sourceKind === 'def' || context.kind === 'def' || context.kind === 'definition'
     for (const block of quoted) {
-      const text = stripGuideTextLabel(/** @type {{ text?: unknown }} */ (block).text)
+      const text = wrapBareQaMath(stripGuideTextLabel(/** @type {{ text?: unknown }} */ (block).text))
       if (definition) pushDefinitionText(body, text)
       else pushText(body, text)
     }

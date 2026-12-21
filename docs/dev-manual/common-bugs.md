@@ -17,7 +17,7 @@
 9. **异步“暂缺”不是“已删除”。** `[]`/null/loading 不等于不存在；UI 与后台读到的数据类型/返回形状要对；书/章/题/页身份不能拿文件名/本地页码凑；旧数据只读兼容、不静默覆盖。
 10. **写进手册才算记住。** 新 bug → 本页一行 + 一张事故卡 + 一个回归测试；新功能 → 一张功能卡；改完在手册里留“真实测了什么/没测什么”。
 
-## 常见 bug 速查（CB-01…CB-28）
+## 常见 bug 速查（CB-01…CB-37）
 
 | 编号 | 用户会看到的症状 | 真正原因（一句话） | 以后必须怎么防 | 详情 |
 | --- | --- | --- | --- | --- |
@@ -55,6 +55,9 @@
 | CB-32 | 收起/展开 DSH 原生侧边栏时 PDF 页「抖动」：旧尺寸停住后放大；闪回 scale 1；文字闪白；中段上下回弹；页首仍上下闪；中后段页整页上下闪；主栏好后右侧分栏 PDF 仍上下闪 | 主栏 H44–H49（anchorTop 跳过→上方页/ghost 在 settle 重排；`applyPageZoom allPages`、ghost minHeight、两段 scale）已好；用户澄清真正坏的是**分栏 SidePdfView**：auto-fit 仍每帧 ResizeObserver `setStageWidth`→`renderScale`→`scrollToPage` 页顶；接入主栏预览后又发现 settle 的 pageHeight 更新使 ContinuousView `padTop` effect 追加 raw delta（实测 scrollTop 937→1869，anchor drift466px），rAF 不补也仍有画出的跳帧 | H50：SidePdfView autoFit 暂停 stageWidth 帧提交，复用 `PdfViewer` `fitMode` 预览；settle 后 `refitSide` 一次提交 `stageWidth+sideFitCommit`，以 `{page,fraction,reference}` 精确锚点 immediate+rAF+80/240/600/1000ms 恢复并清旧 jumpTimers；`view.js` 新增可选 `fitPadAnchor`：padTop 变化用同一精确锚点替代 raw delta（仅 Side 传，主栏不变）；普通手动 zoom 仍走原 `captureSideZoomAnchor`；见 H44–H50 | [详情](cases/CB-32-sidebar-fit-width-jitter.md) |
 | CB-33 | 根据附件 homework13 让 AI 解答出的「第十九章 习题十三 解答」重新打开仍是旧版 handout 长文（大标题/题干证明横条/无星图）；H51 只读星图后又缺三种拆解和问 AI | `product/习题十三 解答.md` 没有 `.addresses.json`，stem 的习题十三不在 c19 canonical 两组中，`headingAnchors=[]`；`renderArtifactHtml` 的 `isBank` 只认全 `thm-exr` 地址 → 落到 `renderMarkdownHtml` 旧 handout。H51 的 `hw-N` 只是展示序号，不能当 canonical 写回地址 | H51→H52：无地址但每节 `stmt`+`prf` 完整的作业解答走习题星图/单题壳；H52 用归一化题干 SHA-256 前 16 位生成稳定 `hw-…` 本地地址（同文重复序号区分），拆解写独立 `<stem>.homework.json`（同 address+mode 覆盖）并带可选 `homework:true` 走 `/exercise-scaffold-task` 作业分支；`readOnly` 默认语义保留，作业页用 `capabilities` 补回三种拆解与问 AI（只引用、不调用模型），生成解答/在笔记中查看仍隐藏；不碰 canonical index/地址表/旧 `.scaffold.json`；`HTML_RENDERER_VERSION 34→35`，canonical 仍 14；H44–H50 PDF 不动 | [详情](cases/CB-33-homework-answer-old-handout-style.md) |
 | CB-34 | 整组章节习题读不到：卓里奇 c19 §2 十七题缺失、概率论第六章练习题索引为 0 | OCR 把习题抬头写成粗体+字间空格（`**习 题**`）或写成「练习题」；旧逻辑在去装饰之前规范化「习 题」、且只认「习题」，exerciseMode 从未打开 | 先 `stripDecoration` 再折叠「习 题」并去尾部强调符，接受「练习题」；parser v10→11 自动重建；真实 c19 8→25（8+17）、概率论 c06 0→16（6/5/5）；单测 164 | [详情](cases/CB-34-ocr-exercise-heading-variants.md) |
+| CB-35 | 分栏 PDF 下滑时工具栏每约 400ms 反复收展；轻微上滑就展开；标签行收展过渡冒出纵向滚动条 | 分栏一侧只滚了一小段（如右笔记 iframe），折叠补偿把它的 `scrollTop` 夹到 0，稳定窗结束后 `away=false` 误判回顶→展开，展开补偿又把它推到 >4→再收起；父页拿不到已顶 iframe 的向上滚轮；标签行 `overflow-x:auto` 让另一轴也 auto | 分栏 latch 后 `splitHold` 保持收起，只有该栏真实滚轮上滑到逻辑顶部（连续模式扣掉页首 pad）才清 latch；iframe 已顶向上滚轮上报召回意图；标签行 `overflow-y:hidden`；单栏滚轮上滑即时召回保留 | [详情](cases/CB-35-split-autohide-near-top-oscillation.md) |
+| CB-36 | 连续模式滚轮一路滚进页首/页尾预留的书写空白，无法停在真实第一页/最后一页边界 | `.md-reader-continuous` 把上下 `.md-reader-plane-pad` 当普通滚动内容，原生滚动范围包含全部 pad；chrome 逻辑顶也用原始 `scrollTop` | `PdfViewer` 仅连续模式拦越界纵向滚轮，夹在 `topPad` 与 `scrollHeight-bottomPad-clientHeight`；手形拖动直接写 `scrollTop` 仍进 pad；chrome 扣 `stageTopInset`；见 H56 | [详情](cases/CB-36-continuous-wheel-writing-pad-bounds.md) |
+| CB-37 | 笔记里 `\begin{aligned}` 整块变成带 `>` 的原始红字 TeX；`n ln n`、`x^(-n)e^x`、`0!,1!,2!`、定义里的 `f(x)/X/B` 不按数学排版 | callout 每行前缀 `> `，`wrapBareMathLines` 只认裸行首→环境被拆且 `>`/`&` 进 KaTeX；`wrapBareQaMath` 只用于 qa、遇任意 `$` 跳过、漏函数并写/阶乘且直接塞 `^()` | 行首去引用后整块包 `$$`；投影层受保护扫描已有数学/代码/URL，裸环境留给渲染器；已知函数→`\ln` 等、`^()`→`^{…}`、阶乘/全角感叹号保留、列表逐个包；升 renderer 36 / chapter bank 15；真实 c19 0 错误 | [详情](cases/CB-37-note-bare-latex-and-plain-math.md) |
 
 ## 每次改动的固定动作
 

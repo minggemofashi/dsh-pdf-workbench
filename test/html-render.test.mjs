@@ -472,6 +472,22 @@ try {
     && bareCasesBody.includes('pdfdesk-math-block')
     && !bareCasesBody.includes('<p>' + bs + 'begin{cases}')
     && !bareCasesBody.includes(bs + 'dfrac{dx}{dt}'), bareCasesBody.slice(0, 1200))
+  const bareQuotedBody = article(await renderMarkdownHtml([
+    '> [!说明] 引理',
+    '> 由定义可得',
+    '> ' + bs + 'begin{aligned}',
+    '> ' + bs + 'cos x &= O(1), ' + bs + ' x ' + bs + 'in ' + bs + 'mathbb{R}, ' + bs + bs,
+    '> ' + bs + 'ln e^z &= 1 + z + o(z), ' + bs + ' z ' + bs + 'to 0.',
+    '> ' + bs + 'end{aligned}',
+    '> 附注 1. 后续正文。',
+  ].join('\n'), { title: '笔记引用裸公式' }))
+  ok('a bare aligned environment inside a note callout wraps whole with its quote markers outside math',
+    bareQuotedBody.includes('class="katex-display"')
+    && !bareQuotedBody.includes('katex-error')
+    && !bareQuotedBody.includes('&gt; ' + bs + 'cos')
+    && !bareQuotedBody.includes('&amp;=')
+    && !bareQuotedBody.includes(bs + 'begin{aligned}')
+    && bareQuotedBody.includes('附注 1. 后续正文。'), bareQuotedBody.slice(0, 1400))
 
   const html = await renderMarkdownHtml(source, { title: '基础 <测试>', assetDir: work })
   const body = article(html)

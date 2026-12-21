@@ -762,6 +762,11 @@ const INNER_SCROLL_SCRIPT = `(function () {
   var lastWheelAt = -1e9;
   window.addEventListener('wheel', function () { lastWheelAt = clock(); }, { passive: true, capture: true });
   window.addEventListener('touchmove', function () { lastWheelAt = clock(); }, { passive: true, capture: true });
+  // Already at the top, a wheel-up makes no scroll event. Report the recall
+  // intent explicitly so split chrome can expand once the pane has reached top.
+  window.addEventListener('wheel', function (event) {
+    if (event && event.deltaY < 0 && topNow() <= DISTANCE) report(0, -1, true);
+  }, { passive: true, capture: true });
   // Initial placement and the parent's saved-place restore are not reading
   // gestures. The baseline still lets the parent ignore an inactive top frame.
   var quietUntil = clock() + 420;
@@ -6453,55 +6458,68 @@ function wrapBareMathLines(source) {
   const lines = text.split('\n')
   const out = []
   let fence = null
-  let inDisplay = false
+  let displayQuote = null
+  const quoteAndBody = line => {
+    const match = /^((?: {0,3}>[ \t]?)+)/u.exec(line)
+    if (match === null) return { quote: '', body: line }
+    return { quote: match[1], body: line.slice(match[1].length) }
+  }
+  const hasProseOrDelimiter = value => value.includes('$') || value.includes('`')
+    || /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(value)
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
+    const { quote, body } = quoteAndBody(line)
+    const bodyTrimmed = body.trim()
     if (fence !== null) {
       out.push(line)
-      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line)
-      if (close !== null && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null
+      if (quote === fence.quote) {
+        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(body)
+        if (close !== null && close[1][0] === fence.char && close[1].length >= fence.length) fence = null
+      }
       continue
     }
-    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line)
+    if (displayQuote !== null) {
+      out.push(line)
+      if (bodyTrimmed.endsWith('$$')) displayQuote = null
+      continue
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(body)
     if (open !== null) {
       out.push(line)
-      fence = open[1]
+      fence = { char: open[1][0], length: open[1].length, quote }
       continue
     }
-    const trimmed = line.trim()
-    if (inDisplay) {
+    if (bodyTrimmed.startsWith('$$')) {
       out.push(line)
-      if (trimmed.endsWith('$$')) inDisplay = false
+      if (!(bodyTrimmed.length >= 4 && bodyTrimmed.endsWith('$$'))) displayQuote = quote
       continue
     }
-    if (trimmed.startsWith('$$')) {
-      out.push(line)
-      if (!(trimmed.length >= 4 && trimmed.endsWith('$$'))) inDisplay = true
-      continue
-    }
-    const indent = line.length - line.trimStart().length
+    const indent = body.length - body.trimStart().length
     // A multi-line bare LaTeX environment (`\begin{cases} … \end{cases}`)
     // can lose its delimiters in OCR/Markdown copies. Wrapping the whole
     // block gives KaTeX one formula instead of a raw red text block. Only
     // unindented, delimiter-free formula blocks are repaired; ordinary prose,
     // code fences, existing math and CJK-containing text are left untouched.
-    const environment = /^\\begin\{([A-Za-z*]+)\}/u.exec(trimmed)
-    if (environment !== null && indent <= 3 && !trimmed.includes('$') && !trimmed.includes('`')
-      && !/[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(trimmed)) {
+    // Note cards carry every body line inside a `>` callout, so inspect the
+    // blockquote-stripped body and keep the same `> ` prefix on the added
+    // delimiters. Otherwise each line is mistaken for a standalone formula
+    // and the environment split into several invalid KaTeX blocks.
+    const environment = /^\\begin\{([A-Za-z*]+)\}/u.exec(bodyTrimmed)
+    if (environment !== null && indent <= 3 && !hasProseOrDelimiter(bodyTrimmed)) {
       const endToken = `\\end{${environment[1]}}`
       let end = -1
-      let valid = !trimmed.includes(endToken)
+      let valid = !bodyTrimmed.includes(endToken)
       if (valid) {
         for (let next = index + 1; next < lines.length; next += 1) {
-          const candidate = lines[next].trim()
-          if (/^ {0,3}(`{3,}|~{3,})/u.test(lines[next])) { valid = false; break }
-          if (candidate.includes('$') || candidate.includes('`')
-            || /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(candidate)) { valid = false; break }
+          const nextLine = quoteAndBody(lines[next])
+          if (nextLine.quote !== quote) { valid = false; break }
+          const candidate = nextLine.body.trim()
+          if (/^ {0,3}(`{3,}|~{3,})/u.test(nextLine.body) || hasProseOrDelimiter(candidate)) { valid = false; break }
           if (candidate.endsWith(endToken)) { end = next; break }
         }
       }
       if (valid && end > index) {
-        const pad = line.slice(0, indent)
+        const pad = quote + body.slice(0, indent)
         out.push(pad + '$$')
         for (let blockLine = index; blockLine <= end; blockLine += 1) out.push(lines[blockLine])
         out.push(pad + '$$')
@@ -6509,15 +6527,14 @@ function wrapBareMathLines(source) {
         continue
       }
     }
-    if (indent > 3 || trimmed === '' || trimmed.includes('$') || trimmed.includes('`')
-      || !/\\[A-Za-z]+/u.test(trimmed)
-      || /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/u.test(trimmed)
-      || !/[=<>^_]/u.test(trimmed)
-      || /[A-Za-z]{3,}/u.test(trimmed.replace(/\\[A-Za-z]+/gu, ' '))) {
+    if (indent > 3 || bodyTrimmed === '' || hasProseOrDelimiter(bodyTrimmed)
+      || !/\\[A-Za-z]+/u.test(bodyTrimmed)
+      || !/[=<>^_]/u.test(bodyTrimmed)
+      || /[A-Za-z]{3,}/u.test(bodyTrimmed.replace(/\\[A-Za-z]+/gu, ' '))) {
       out.push(line)
       continue
     }
-    out.push(line.slice(0, indent) + '$$' + trimmed + '$$')
+    out.push(quote + body.slice(0, indent) + '$$' + bodyTrimmed + '$$')
   }
   return out.join('\n')
 }

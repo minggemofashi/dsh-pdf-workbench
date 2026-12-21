@@ -123,10 +123,10 @@ async function renderNote(notebook) {
   ok('the repair is idempotent', wrapBareQaMath(wrapped) === wrapped)
   ok('every repaired field is idempotent',
     Object.values(STORED_FIELDS).every(value => wrapBareQaMath(wrapBareQaMath(value)) === wrapBareQaMath(value)))
-  ok('a field already using $…$ is left exactly as written',
-    wrapBareQaMath('若 $f=O(g)$ 已有定界符，x∈X 也不动。') === '若 $f=O(g)$ 已有定界符，x∈X 也不动。')
-  ok('a field with an inline code span is left exactly as written',
-    wrapBareQaMath('用 `x^2` 表示代码，f(x) 也不动。') === '用 `x^2` 表示代码，f(x) 也不动。')
+  ok('existing $…$ math is preserved while bare math beside it is still wrapped',
+    wrapBareQaMath('若 $f=O(g)$ 已有定界符，x∈X 也不动。') === '若 $f=O(g)$ 已有定界符，$x∈X$ 也不动。')
+  ok('an inline code span stays code while bare math outside it is wrapped',
+    wrapBareQaMath('用 `x^2` 表示代码，f(x) 也不动。') === '用 `x^2` 表示代码，$f(x)$ 也不动。')
   ok('a field using LaTeX delimiters is left exactly as written',
     wrapBareQaMath('设 \\(x∈X\\) 成立。') === '设 \\(x∈X\\) 成立。'
     && wrapBareQaMath('见 \\[f(x)\\]。') === '见 \\[f(x)\\]。')
@@ -150,6 +150,23 @@ async function renderNote(notebook) {
   ok('prose comparisons are wrapped but a lone hyphenated identifier is not',
     wrapBareQaMath('比较 x<y 和 x≤y；A⊆B。') === '比较 $x<y$ 和 $x≤y$；$A⊆B$。'
     && wrapBareQaMath('见 x-y 与 and/or。') === '见 x-y 与 and/or。')
+  const asymptotic = '例6将求和与积分比较，面积积分给出主项 n ln n，较小误差并入 O(n)。例7由积分上限处被积函数的指数增长识别出端点值 x^(-n)e^x 作为比较函数。例8对 ∫_1^x e^t/t^m dt 反复分部积分，每次乘上 m，边界项依次产生 e^x/x、e^x/x^2、2e^x/x^3 等，系数为 0!,1!,2!,...，下限常数与剩余积分成为余项。'
+  const asymptoticMath = wrapBareQaMath(asymptotic)
+  ok('function products, caret groups and factorial lists are wrapped as real TeX',
+    asymptoticMath.includes('面积积分给出主项 $n \\ln n$，较小误差并入 $O(n)$。')
+    && asymptoticMath.includes('端点值 $x^{-n}e^x$ 作为比较函数')
+    && asymptoticMath.includes('系数为 $0!$,$1!$,$2!$,...，'), asymptoticMath)
+  ok('factorials and fullwidth exclamation become math without swallowing prose punctuation',
+    wrapBareQaMath('系数为 n! 与 (n-1)!，其中 0！也成立。')
+      === '系数为 $n!$ 与 $(n-1)!$，其中 $0!$也成立。'
+    && wrapBareQaMath(asymptoticMath) === asymptoticMath, wrapBareQaMath('系数为 n! 与 (n-1)!，其中 0！也成立。'))
+  {
+    const wrappedAsymptotic = await renderMarkdownFragment(wrapBareQaMath(asymptotic), { title: '例8' })
+    ok('the wrapped asymptotic summary reaches KaTeX with zero parse errors',
+      wrappedAsymptotic.body.includes('class="katex"') && !wrappedAsymptotic.body.includes('katex-error')
+      && !wrappedAsymptotic.body.includes('主项 n ln n')
+      && !wrappedAsymptotic.body.includes('系数为 0!,1!,2!'), wrappedAsymptotic.body.slice(0, 900))
+  }
   ok('Markdown emphasis around a formula keeps its markers outside the math span',
     wrapBareQaMath('强调 _x_ 与 __f(x)__。') === '强调 _$x$_ 与 __$f(x)$__。')
   {
@@ -159,6 +176,35 @@ async function renderNote(notebook) {
       && wrapPage.body.includes('<strong><span class="katex">')
       && !wrapPage.body.includes('katex-error'), wrapPage.body)
   }
+}
+
+/* ------------------------------------------------- bare guide-card text -- */
+{
+  const definitionSource = {
+    ...SOURCE,
+    theorems: [{ id: 'thm-def-2', kind: 'def', number: '2', title: '', page: 6 }],
+  }
+  const definitionNotebook = {
+    cards: [{
+      id: 'card-thm-def-2',
+      address: 'thm-def-2',
+      kind: 'definition',
+      blocks: [{
+        id: 'blk-def-2',
+        type: 'guide-card',
+        text: '设 f(x) 是定义在集合 X 上的函数, B 是集合 X 中的基. 我们把在基 B 上成立的渐近公式序列',
+        fields: { name: '渐近展开式' },
+      }],
+    }],
+  }
+  const markdown = projectNoteMarkdown(definitionNotebook, definitionSource)
+  ok('bare variables in quoted guide-card text are wrapped, including after ASCII punctuation',
+    markdown.includes('设 $f(x)$ 是定义在集合 $X$ 上的函数, $B$ 是集合 $X$ 中的基. 我们把在基 $B$ 上成立的渐近公式序列'),
+    markdown)
+  const rendered = await renderMarkdownFragment(markdown, { title: '定义 2' })
+  ok('the quoted definition renders its letters as KaTeX with no error',
+    rendered.body.includes('class="katex"') && !rendered.body.includes('katex-error')
+    && !rendered.body.includes('设 f(x) 是定义在集合 X'), rendered.body.slice(0, 1000))
 }
 
 /* ------------------------------------------------------------- security -- */
@@ -176,8 +222,8 @@ async function renderNote(notebook) {
     body.includes('class="katex"') && !body.includes('katex-error'))
 
   const quote = wrapBareQaMath('"><svg onload=alert(1)> α')
-  ok('a quote/tag payload stays text (the field is skipped, not rewritten)',
-    quote === '"><svg onload=alert(1)> α', quote)
+  ok('a quote/tag payload stays literal while the following bare Greek variable still becomes math',
+    quote === '"><svg onload=alert(1)> $α$', quote)
 }
 
 /* ------------------------------------------------------- answerCardPrompt -- */

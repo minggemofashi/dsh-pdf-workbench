@@ -306,7 +306,17 @@ ok('crossing into a sandboxed iframe clears a stale parent pointer hold on the n
 ok('a real inner-frame scroll delta drops stale parent coordinates before latching',
   script.includes('pointer.inside = false') && script.includes('pointer.hostTop = false')
   && script.includes('if (state.pointerInTopZone || state.pointerOnChrome) {')
-  && script.includes('away: chromeStagesAway(regions, frameSnapshots()),'))
+  && script.includes('const away = splitHold ? true : stagesAwayNow(regions)'))
+ok('split chrome holds a fold while its panes are compensated and only recalls after a real wheel-up reaches top',
+  script.includes('let splitHold = false')
+  && script.includes('const isSplitView = () => {')
+  && script.includes('const stageTopInset = region => {')
+  && script.includes('if (split && state.latched && delta < 0) {')
+  && script.includes('if (delta < 0 && top <= CHROME_AUTO_HIDE.DISTANCE) {')
+  && script.includes('if (reveal) {')
+  && script.includes('if (split && state.latched) {'))
+ok('the embedded frame reports a wheel-up at its own top without moving',
+  htmlRender.includes("if (event && event.deltaY < 0 && topNow() <= DISTANCE) report(0, -1, true);"))
 ok('the standalone blank canvas uses one virtual away region, cleared by wheel-up or layout change',
   script.includes('let blankAway = false')
   && script.includes('if (blankAway) frames.push({ top: CHROME_AUTO_HIDE.DISTANCE + 1, atTop: false })')
@@ -364,8 +374,8 @@ ok('host documents with the fixed bridge also ship the independent inner-scroll 
   && htmlRender.includes("${BRIDGE_SCRIPT}</script>\\n<script>\\n${INNER_SCROLL_SCRIPT}</script>")
   && htmlRender.includes('parentWindow === window')
   && !(/const INNER_SCROLL_SCRIPT = `([\s\S]*?)`\n/u.exec(htmlRender)?.[1] ?? '').includes('innerHTML'))
-ok('the HTML renderer cache version is bumped so existing produced pages upgrade to the new reporter',
-  artifactsRoute.includes('const HTML_RENDERER_VERSION = 35'))
+ok('the HTML renderer cache version is bumped so existing produced pages upgrade to the new reporter and quoted math repairs',
+  artifactsRoute.includes('const HTML_RENDERER_VERSION = 36'))
 
 /* ------------------------------------------------- setting: divider + switch -- */
 
@@ -441,14 +451,15 @@ ok('only the existing chrome rows are selected and the floating rail is left alo
   autoCss.includes(`.md-root :is(${chromeList})`)
   && autoCss.includes(`.md-root[data-chrome-collapsed="true"] :is(${chromeList})`)
   && !autoCss.includes('.md-rail-wrap') && !autoCss.includes('.md-reader-stage') && !autoCss.includes('.md-reader-canvas'))
-ok('the normal state animates height, padding, opacity, transform and border color with no clipping',
+ok('the normal state animates height, padding, opacity, transform and border color; only sideways tab rows clip vertically',
   /interpolate-size: allow-keywords;/u.test(autoCss)
   && /height 240ms cubic-bezier\(\.22,\.8,\.24,1\)/u.test(autoCss)
   && /opacity 200ms ease/u.test(autoCss)
   && /transform 240ms cubic-bezier\(\.22,\.8,\.24,1\)/u.test(autoCss)
   && /border-bottom-color 180ms ease/u.test(autoCss)
   && /border-bottom-width 180ms ease/u.test(autoCss)
-  && !/\.md-root :is\([^}]+overflow/u.test(autoCss.slice(0, autoCss.indexOf('.md-root[data-chrome-collapsed]'))))
+  && autoCss.includes('.md-root :is(.md-workspace-tabrow, .md-split-tabs) { overflow-y: hidden; }')
+  && !/\.md-root :is\(\.md-reader-bar[^}]+\{[^}]*overflow/u.test(autoCss.slice(0, autoCss.indexOf('.md-root[data-chrome-collapsed]'))))
 ok('collapsed rows still measure zero height (no ugly empty band); JS compensates the scroll position during the transition',
   /height: 0 !important;/u.test(autoCss) && /min-height: 0 !important;/u.test(autoCss)
   && /padding-top: 0 !important;[^}]*padding-bottom: 0 !important;/u.test(autoCss)

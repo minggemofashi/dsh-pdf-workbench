@@ -3436,6 +3436,10 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
     border-bottom-color 180ms ease,
     border-bottom-width 180ms ease;
 }
+/* The tab rows scroll sideways only. Without clipping the vertical axis,
+   overflow-x:auto computes overflow-y:auto too and a height transition shows
+   a stray scrollbar inside the row while it grows back. */
+.md-root :is(.md-workspace-tabrow, .md-split-tabs) { overflow-y: hidden; }
 .md-root[data-chrome-collapsed="true"] :is(.md-reader-bar, .md-reader-subbar, .md-workspace-tabrow, .md-split-bar, .md-split-tabs, .md-side-bar, .md-blank-rail) {
   height: 0 !important;
   min-height: 0 !important;

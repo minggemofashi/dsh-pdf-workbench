@@ -88,7 +88,7 @@ const HTML_META_FORMAT = 1
  * sidecar also records the homework sidecar's identity; a page rendered by 34
  * stays the old read-only one and is rendered again on its next open.
  */
-const HTML_RENDERER_VERSION = 35
+const HTML_RENDERER_VERSION = 36
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
