@@ -346,3 +346,17 @@
 - 验证：真实 c04 source 只读重跑 `exerciseAddressIndex` → 4550 字、57 个 exr 地址全部出现（58 个 `thm-exr-` token 含抬头占位 `thm-exr-…`），六个点名地址全中，输出含【仅地址补全】。`test/seed-exercise-addresses.test.mjs` **27 checks**（新增：205 题明细截断后地址仍全部存在、补全带组标题、计数不含题组标题、旧“没有地址”误句移除、模型不得说未见于索引）；`chapter-source-route` **48/48**、`prefix-append-renewal` **27/27**、`note-task` **382/382**、`node --check src/host/base-session.js` exit0。未调用真实模型/OCR，未做真实 UI 手测，未跑全量。
 - 风险/未覆盖：需重启 DSH 加载 Host 改动；已有 c04 习题分支的系统段仍是旧的截断文本，继续在该旧 chat 里问仍可能看不到后半章，须点「另起」或新建习题会话。仅地址补全本身不设总量上限，极端几百题的长章会多占上下文；本次 c04 总量只比旧索引多约 400 字。c04 当前 17 个 canonical 答案（含 6 个）已存在，不需仅为这 6 题重做。
 - CHANGELOG 草稿：修复章节习题地址索引在题面明细截断后丢掉后半章地址的问题；现在即使只展示前一部分题面，也会用紧凑的“题号=地址”补全剩余题目，聊天里的书内习题都能对应到章节习题。
+
+## T-20261222-H71 · 自由聊天解题后星级和题目信息缺失（已修，c04 已补 17 题，待重启/新会话手测）
+
+- 用户现场：c04 第四章聊天解题后，章节习题页的星球/单题没有短标题、难度星和题目信息（界面显示“暂无星级”“题目信息待生成”）。用户问“星级和题目信息怎么都没有？”
+- 只读取证：c04 canonical `answers=17`、`meta=0`；该次最终 assistant 消息（47770 字，含 `pdfdesk-solutions`）完全不包含 `pdfdesk-exercise-meta` 围栏。H69 的 free-chat 分流把元数据写成“如要附”，只约束了范围、没有强制输出；picker 的 `exerciseSolveRequirement` 才要求整组元数据。缺 meta 时 `exercise-bank.js` 用 `暂无星级 / 题目信息待生成` 兜底，17 份答案照常写回，所以用户看到“有答案、无星级信息”。
+- 用户裁定（H71 问答确认）：当前只补 c04 本次已解 17 题，未解 40 题保持“待生成”；以后自由聊天只覆盖本次实际解答的地址（覆盖范围不变），选题面板的整组元数据清单仍优先。未调用真实模型/OCR。
+- 修复代码：
+  - `src/client/shared/locale.js` zh/en `exerciseContract` 将自由聊天（非 HTML 流程）的 `pdfdesk-exercise-meta` 从可选改为**必出**：解答围栏之后放独立围栏，每个实际解答地址一项，给出 address/shortTitle/stars/tags 的形状和字段上界；不写摘要字段（Host `normalizeCatalogItem` 按 tags 生成），不漏题/不编地址；不覆盖未解题，也不为元数据多解题。若消息另有「这次元数据要覆盖整组的全部地址：…」清单（picker），以该清单为准，不改变 picker 既有行为。
+  - `test/chat-card.test.mjs` 增加两条断言：free-chat 必须给每个已解地址元数据；picker 整组清单优先。
+  - 客户端重建：`node scripts/build-client.mjs --out client.js` → 3208.7 KB；`node scripts/build-host-ui.mjs` → host-ui 产物无额外 diff。
+- 当前 c04 数据补入（用户确认只补 17 题）：用官方 `writeChapterQuiz` 写入 17 条 metadata（短标题/1–5 星/1–3 个标签，Host 自动生成 summary/summaryTemplate），修复前备份 `E:\插件开发\.dsh-scratch\h71-c04-index-before-1797870871204.json`。结果 `answers=17 / meta=17`，17 个已解地址全部有短标题、星级、tags、summary；40 个未解题没有 meta。列表：4.2-2 泊松分布的递推刻画★3、4.2-3 两个独立正态的最大值期望★3、4.2-4 随机车牌号的最大值期望★3、4.3-1 有放回与不放回抽样的和★3、4.3-2 偶密度的不相关与不独立★4、4.3-3 三角形密度下的协方差★3、4.3-4 重叠和的协方差与相关系数★3、4.4-4 随机和的方差分解★4、4.5-1 复合泊松总人数的母函数★3、4.6-2 泊松分布的阶乘矩★2、4.6-12 空盒数的期望★2、4.6-17 线性组合的最小方差权重★3、4.6-18 对帽人数的期望与方差★3、4.6-21 正态阈值指示量的相关★3、4.6-23 随机白球数下的抽球概率★2、4.6-30 随机开花数下的结果数★3、4.6-33 首张红券与集齐颜色★4。标签见索引/CB-49。
+- 验证：真实 c04 重跑 `renderChapterSectionHtml`（s-4.2）能读到上述短标题/摘要；`chat-card` **342**、`chat-pane` **432**、`article-exercise-default` **57**、`client-build` **16**、`node --check locale.js/client.js`、`build-client`/`build-host-ui` 均通过。未调用真实模型/OCR，未在真实 UI 点击验证。
+- 风险/未覆盖：改的是客户端 system prompt，必须重启 DSH 且**新开/另起习题会话**才会要求元数据；旧 c04 分支系统段仍是“如要附”，继续在旧 chat 里问新的题仍可能不带 meta。本次 c04 已解 17 题已补好，不用重做；未解 40 题按用户裁定保持待生成。若模型未来仍漏元数据，客户端只能保留未生成提示，不会伪造星级。
+- CHANGELOG 草稿：修复在习题聊天里解书内题后，章节习题的短标题、难度星和题目信息没有生成的问题；以后会有这些题目信息；同时补上了这次第四章已解 17 题的信息。

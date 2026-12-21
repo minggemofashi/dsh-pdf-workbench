@@ -2782,3 +2782,12 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修复：`base-session.js::exerciseAddressIndex` 保留 200 条/4000 字题面明细预算，但截断后按组追加 `【仅地址补全】` 的“题号=地址”补全；抬头说明以补全区为准，补全区声明这些题都在书里、不得说未见于索引；尾句计数只算明细行，地址完整。纯 Host 改动，无 schema/路由/客户端/渲染器版本变化。
 - 验证：真实 c04 重跑输出 4550 字、57 个地址全在（六个点名地址全中）；`seed-exercise-addresses` **27**、`chapter-source-route` 48/48、`prefix-append-renewal` 27/27、`note-task` 382/382、`node --check` exit0。未调用模型/OCR、未真机。
 - 风险：旧 c04 chat 系统段仍是截断文本，需「另起」；补全区无独立总量上限（极端长章会增加上下文）；c04 17 个答案已在索引中，本次无需重做。既有日志门禁、canonical 答案保护不变。
+
+## T-20261222-H71 · 自由聊天解题后没有星级和题目信息（已修，c04 已补 17 题，待重启手测）
+
+- 状态：**已修并补 c04 已解 17 题 metadata；本地提交未 push；需重启 DSH 并另起/新开习题会话验收**。未调用真实模型/OCR。
+- 证据：c04 修复前 `answers=17 / meta=0`；会话最终 assistant 消息含 `pdfdesk-solutions`、无 `pdfdesk-exercise-meta`。H69 的 free-chat 合同写“如要附”，picker 才强制元数据。`exercise-bank.js` 无元数据时显示“暂无星级/题目信息待生成”。
+- 用户裁定：以后 free-chat 仍只覆盖本次实际解答的地址（不复用整组）；当前只补 c04 本次已解 17 题，未解 40 题保持待生成。
+- 修复：`locale.js` 中/英 `exerciseContract` 改为自由聊天必出 `pdfdesk-exercise-meta`，每个已解地址一项（shortTitle≤20、stars 1–5、tags 1–3 且单个≤12、不写摘要）；picker 的“这次元数据要覆盖整组的全部地址”清单仍优先。`chat-card` 342 新增两条断言。重建 client.js 3208.7 KB 与 host-ui。c04 用官方 `writeChapterQuiz` 补 17 条，备份 `E:\插件开发\.dsh-scratch\h71-c04-index-before-1797870871204.json`，现 answers=17/meta=17，17/17 已解都有 shortTitle/stars/tags/summary；未解 40 题无 meta。
+- 验证：`chat-card` 342、`chat-pane` 432、`article-exercise-default` 57、`client-build` 16、`node --check`、build-client/build-host-ui 0；真实 c04 s-4.2 只读 render 能读到补入短标题/摘要。未真机。
+- 风险：旧 c04 chat 的 system prompt 仍是“如要附”，继续旧 chat 解新题可能仍缺元数据，需另起/新开；若模型仍漏，客户端不会伪造星级。未解 40 题按裁定保持待生成。

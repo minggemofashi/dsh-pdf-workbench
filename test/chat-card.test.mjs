@@ -1231,6 +1231,14 @@ ok('both exercise contracts route plain in-book solves to the canonical solution
 ok('both contracts reserve the HTML/article_pdf path for explicit handout requests',
   zh.exerciseContract.includes('只有用户明确要求生成 HTML 习题页/讲义')
   && en.exerciseContract.includes('only when the user explicitly asks for an HTML exercise page/handout'))
+ok('free-chat solves must return exercise metadata for every solved address',
+  ['```pdfdesk-exercise-meta', '每个本次实际解答的地址一项', '必须覆盖本次实际解答的地址', '"shortTitle"', '"stars"', '"tags"', '不要写摘要字段']
+    .every(token => zh.exerciseContract.includes(token))
+  && ['```pdfdesk-exercise-meta', 'one item for every address actually solved', 'It must cover the addresses actually solved', '"shortTitle"', '"stars"', '"tags"', 'write no summary field']
+    .every(token => en.exerciseContract.includes(token)))
+ok('the picker whole-group metadata list still wins over the free-chat solved-address scope',
+  zh.exerciseContract.includes('这次元数据要覆盖整组的全部地址：…」清单，那份清单优先')
+  && en.exerciseContract.includes('if this message also gives a 「这次元数据要覆盖整组的全部地址：…」 list, that list wins'))
 
 /* ---------------------------------------------------------- pane wiring -- */
 const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')
