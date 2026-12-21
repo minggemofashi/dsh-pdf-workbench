@@ -35,3 +35,10 @@
 - H47 修复：在 `createSessionRoutes` 内加 `refreshChapterTools(sessionId)`，`POST /pdfdesk/pending` 成功后和 `POST /pdfdesk/pending/remove` 后调用：先 `options.forgetChapter(sessionId)`，再 `await options.toolVisibilityChanged(sessionId)`，最后才 `sendJson`。客户端 `registerPending()` 是发送首轮请求之前 await 的，所以新分支第一步就能看到 PDF 工具。无新路由/schema；client.js 未改。
 - 防回归：新增 `test/session-pending-tools.test.mjs` **5/5**（agent/created 先缓存 null，POST pending → `put,forget,refresh` 顺序 → refresh 里 chapterCached 立即看到待绑定章；remove；无回调 host 不崩）。`branch-brief` 92、`tools` 16、`arch-snapshot`/`check-routes`/`shelf-tree` 68 全 0。未跑全量。
 - 风险：需重启新 Host；已结束的 5.9M 会话数据不回滚；`/pending` 请求失败并走 rename 兜底时负缓存仍可能等 60s；`cua_run_code` 仍可能出现在分支工具表（DSH 子作用域限制），但首步 PDF 工具齐全后不应再靠它探索。
+
+## H58 再复发：`/pending` 客户端登记仍晚于题解首问（CB-39）
+
+- 2026-12-21 16:00:26 用户点「生成解答」（概率论习题集 c07 习题二 2、3 题），真实 exercise 会话 `session-89ba4e18-2117-44ca-8f5a-115fc8e2ec3a` 的 step 1 request/header 仍只有 `cua_run_code, edit, figure_render, read, write` 五个工具；8 步后（16:01:31，step 9）developer `tool-addition` 才补 `article_pdf/chapter_index/concept_mark/pdf_find/pdf_page/pdf_text`。模型这 65 秒一直用 `cua_run_code` 翻文件、找到旧 checkout 继续看源码；25 步 24 次全是 cua，16:03:16 用户中止 `turn/end reason:aborted/user`，没有产出解答。
+- 为什么 H47 的 `/pending` 修复不够：Host 在 `/base-session` 的 `ensureBranchSession` 里 `agents.create` 后先做 workspace attach 等收尾，约 23 秒后才回 HTTP；浏览器在 `createSession` 返回后才 `registerPending`（真实 `links.createdAt` 16:00:49，比 agent 创建 16:00:26 晚 22.8 秒）。但 DSH 的 `agent/created` 在创建瞬间就查了 chapter，并缓存 null；题解 action 看到新会话后 16:00:26.633 已发送首问，因此 step1 仍缺工具。H47 对普通客户端先登记路径有效，但无法覆盖 Host 自己创建、浏览器提前可见的分支。
+- 修法见 [CB-39](CB-39-parallel-exercise-solves-and-missing-first-tools.md)：`ensureBranchSession` 两种新分支路径均在 `agents.create` **之前** `pending.put(sessionId,{title,bookId,code,mode})`（create 失败清理）；路由传 `pending/pendingTitle`；浏览器之后 POST 的正式标题覆盖临时标题。公共 pending 路由的 forget/refresh 保留。
+- 回归：`test/branch-pending-binding.test.mjs` 6/6（section/seeded 两条新分支路径在 create 前绑定、fake locator 在 create 当下已读到章、create 拒绝清理）；`branch-brief` 94、`fork-parent-source` 7、`session-pending-tools` 5 均 exit0。未再次调用真实模型验证线上首轮工具表，需用户重启 Host 后看新会话首步。

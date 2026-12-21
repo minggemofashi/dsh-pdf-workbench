@@ -1076,7 +1076,10 @@ import { setSettingsHandler } from './settings-request.js'
         const chapter = chapters.find(item => item !== null && typeof item === 'object' && item.code === code)
         if (chapter === undefined) throw new Error(format('sessionCreateFailed'))
         const fresh = options !== undefined && options.fresh === true
-        const continuation = fresh ? nextContinuation(book.id, chapter.code, mode, '') : 0
+        // An explicit fresh branch (另起 or one solve request per exercise
+        // conversation) must never fall back to the old branch just because
+        // its predecessor is still untitled and absent from the title count.
+        const continuation = fresh ? Math.max(2, nextContinuation(book.id, chapter.code, mode, '')) : 0
         const target = await ensureWorkspaceTarget()
         if (target === null) throw new Error(format('workspaceRequired'))
         const sessionId = await createSession(chapter, mode, {

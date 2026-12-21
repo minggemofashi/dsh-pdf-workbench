@@ -594,6 +594,13 @@ export function createChapterRoutes(context) {
               scan,
               scanMap,
               agentOptions,
+              // Bind a newly created branch to this chapter before its agent
+              // exists. The browser may see the branch and queue its first
+              // exercise prompt before this request finishes; without the
+              // early binding the first tool table has only generic tools and
+              // waits out the locator's 60 s negative cache.
+              pending,
+              pendingTitle: `[${book} ${code}] ${mode}`,
               newId: () => `session-${randomUUID()}`,
             })
           }

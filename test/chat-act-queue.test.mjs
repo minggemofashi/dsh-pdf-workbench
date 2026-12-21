@@ -312,15 +312,15 @@ ok('the pane reads the queue itself, so a pane opened after the click still send
   && queueEffect.indexOf('peekChatAct(') < queueEffect.indexOf('beginExerciseTurn('))
 ok('去习题会话生成 creates a fresh 习题 conversation before queueing the request',
   // 2026-12-14 (T-111): the 习题 picker's submit (`exercise-solution`) takes the
-  // same door, so both kinds open their own conversation. 2026-12-14 (T-121):
-  // a 拆解 is a new question too and must not inherit the solution context.
-  /const needsFreshSession = kind === 'exercise-product' \|\| kind === 'exercise-solution' \|\| kind === 'scaffold'/u.test(queueEffect)
-  && /needsFreshSession && exerciseRows\.length > 0 && typeof prefix\.create === 'function'/u.test(queueEffect)
-  && /prefix\.create\('session', exerciseSlot\)\.then\(id => \{[\s\S]{0,500}beginExerciseTurn\(text, \{[\s\S]{0,200}session: id/u.test(queueEffect)
+  // same door. H58: every solve submit gets its own fresh conversation even
+  // while a previous one is running or the auto-created blank is not listed
+  // yet; `wait` serializes that explicit create behind the auto-create.
+  /const needsFreshSession = exerciseActNeedsFreshSession\(\{[\s\S]{0,520}?pendingTurn:[\s\S]{0,300}?if \(needsFreshSession && typeof prefix\.create === 'function'\)/u.test(queueEffect)
+  && /prefix\.create\('session', exerciseSlot, \{ fresh: true, wait: true \}\)\.then\(id => \{[\s\S]{0,500}beginExerciseTurn\(text, \{[\s\S]{0,200}session: id/u.test(queueEffect)
   && /if \(id === ''\) \{[\s\S]{0,200}armedAct\.current = null/u.test(queueEffect)
-  && queueEffect.indexOf("prefix.create('session', exerciseSlot)") < queueEffect.indexOf('startTurn()'))
+  && queueEffect.indexOf("prefix.create('session', exerciseSlot, { fresh: true, wait: true })") < queueEffect.indexOf('startTurn()'))
 ok('a 拆解 click also takes the fresh-session door (T-121)',
-  /needsFreshSession = .*kind === 'scaffold'/u.test(queueEffect))
+  /kind !== 'exercise-product' && kind !== 'exercise-solution' && kind !== 'scaffold'/u.test(paneText))
 ok('the request waits for the session it created, never the slot\'s previous one',
   /session: typeof opts\.session === 'string' \? opts\.session : ''/u.test(paneText)
   && /pending\.session !== '' && effectiveId !== pending\.session/u.test(paneText))

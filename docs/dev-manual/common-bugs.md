@@ -17,7 +17,7 @@
 9. **异步“暂缺”不是“已删除”。** `[]`/null/loading 不等于不存在；UI 与后台读到的数据类型/返回形状要对；书/章/题/页身份不能拿文件名/本地页码凑；旧数据只读兼容、不静默覆盖。
 10. **写进手册才算记住。** 新 bug → 本页一行 + 一张事故卡 + 一个回归测试；新功能 → 一张功能卡；改完在手册里留“真实测了什么/没测什么”。
 
-## 常见 bug 速查（CB-01…CB-38）
+## 常见 bug 速查（CB-01…CB-39）
 
 | 编号 | 用户会看到的症状 | 真正原因（一句话） | 以后必须怎么防 | 详情 |
 | --- | --- | --- | --- | --- |
@@ -59,6 +59,7 @@
 | CB-36 | 连续模式滚轮一路滚进页首/页尾预留的书写空白，无法停在真实第一页/最后一页边界 | `.md-reader-continuous` 把上下 `.md-reader-plane-pad` 当普通滚动内容，原生滚动范围包含全部 pad；chrome 逻辑顶也用原始 `scrollTop` | `PdfViewer` 仅连续模式拦越界纵向滚轮，夹在 `topPad` 与 `scrollHeight-bottomPad-clientHeight`；手形拖动直接写 `scrollTop` 仍进 pad；chrome 扣 `stageTopInset`；见 H56 | [详情](cases/CB-36-continuous-wheel-writing-pad-bounds.md) |
 | CB-37 | 笔记里 `\begin{aligned}` 整块变成带 `>` 的原始红字 TeX；`n ln n`、`x^(-n)e^x`、`0!,1!,2!`、定义里的 `f(x)/X/B` 不按数学排版 | callout 每行前缀 `> `，`wrapBareMathLines` 只认裸行首→环境被拆且 `>`/`&` 进 KaTeX；`wrapBareQaMath` 只用于 qa、遇任意 `$` 跳过、漏函数并写/阶乘且直接塞 `^()` | 行首去引用后整块包 `$$`；投影层受保护扫描已有数学/代码/URL，裸环境留给渲染器；已知函数→`\ln` 等、`^()`→`^{…}`、阶乘/全角感叹号保留、列表逐个包；升 renderer 36 / chapter bank 15；真实 c19 0 错误 | [详情](cases/CB-37-note-bare-latex-and-plain-math.md) |
 | CB-38 | c07 原生文字层读出整段乱码却被当正常文本，笔记/章节习题不提示，习题页只显示「本章暂无习题」；分栏窄窗下该空态卡与统计/页脚文字重叠 | 质量门只认 PUA，该 PDF 的坏 ToUnicode 输出 C0/C1 控制符+Latin-1 乱码（实测控制符 5.84%）；`/chapter-exercises` 只有 `ocrGateReport` 非空才拦 `no-ocr`，无 OCR sidecar 的损坏章走旧索引/空索引；≤860px `.cx-intro` 已进文档流但 `.cx-empty-state` 仍 absolute top:57%，短分栏视口压住 intro/stats/footer | 质量门把控制符/U+FFFD >0.5% 判破损（正常缓存 ≤0.02%）；只要 `prepared.code==='no-ocr'` 必渲染缺口页，无 report 按缓存文字区分原生损坏/空白扫描并给准备入口，不自动 OCR；≤860px 空态卡回到文档流且空态页脚不再提示点星系；`CHAPTER_BANK_RENDERER_VERSION 16`；定向 94/35/50/127 与 604×680 实拍 | [详情](cases/CB-38-damaged-native-text-and-empty-chapter-layout.md) |
+| CB-39 | 同时点多个题组「生成解答」后只剩两个「奋笔疾书」状态行，等了近 3 分钟没答案；第一问长时间翻旧源码，第二问一直没开始 | Host 在 `/base-session` 建好 agent 并立即可见，但等 workspace attach 完才回 HTTP，浏览器随后才 `/pending`，避不开 `chapterCached` 60s 否定缓存；求解路径只在 `exerciseRows>0` 调 `prefix.create` 且没传 `fresh`/不等待 busy，实际复用了当前/刚建的同一分支，第二问被 `session.prompt(...,'queue')` 排成 `next-turn` | `ensureBranchSession` 在 `agents.create` 前 `pending.put(sessionId,{title,bookId,code,mode})`（create 失败移除）；每次求解用 `exerciseActNeedsFreshSession` 判当前会话是否已有历史/在途请求，`prefix.create(...,{fresh:true,wait:true})` 串行新建独立分支，`createChatSession` fresh 至少编号续2；离开正在跑的题解会话由 background retain 在完成时写回 fence；`branch-pending-binding` 6、`exercise-parallel-sessions` 17 | [详情](cases/CB-39-parallel-exercise-solves-and-missing-first-tools.md) |
 
 ## 每次改动的固定动作
 

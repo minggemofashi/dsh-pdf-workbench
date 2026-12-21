@@ -1261,7 +1261,7 @@ ok('a prefix create asks for a workspace before building the base',
 // keeps the old unnumbered path.
 ok('另起 numbers a new continuation through nextContinuation',
   /const fresh = options !== undefined && options\.fresh === true/u.test(chatCreateBlock)
-  && /const continuation = fresh \? nextContinuation\(book\.id, chapter\.code, mode, ''\) : 0/u.test(chatCreateBlock)
+  && /const continuation = fresh \? Math\.max\(2, nextContinuation\(book\.id, chapter\.code, mode, ''\)\) : 0/u.test(chatCreateBlock)
   && /continuation,\n\s+target,/u.test(chatCreateBlock))
 // Chain: page → reader → split → ChatPane, new props after the existing ones.
 ok('the reader hands the model and workspace surfaces to the split workspace',

@@ -164,6 +164,241 @@ import {
      */
     const pendingAnswerWrites = new Map()
 
+    /** How many mounted chat panes currently show one session. */
+    const activeChatSessionCounts = new Map()
+
+    /**
+     * Whether a page act must open a new 习题 conversation instead of reusing
+     * the one on screen. A blank conversation (for example the one auto-created
+     * by opening 习题) can take the first request. Any prior exchange, running
+     * turn, in-flight send or waiting solve gets its own fresh conversation;
+     * otherwise a second solve is queued behind the first and never starts
+     * while the first is stuck.
+     * @param {{ kind?: string, effectiveId?: string, hasRows?: boolean, messageCount?: number,
+     *   running?: boolean, sending?: boolean, pendingRequest?: boolean, pendingTurn?: boolean }} input - the pane state at the click.
+     * @returns {boolean} true when the act needs a fresh branch.
+     */
+    function exerciseActNeedsFreshSession(input) {
+      const value = input !== null && typeof input === 'object' ? input : {}
+      const kind = typeof value.kind === 'string' ? value.kind : ''
+      if (kind !== 'exercise-product' && kind !== 'exercise-solution' && kind !== 'scaffold') return false
+      if (value.pendingRequest === true || value.pendingTurn === true
+        || value.sending === true || value.running === true) return true
+      if (typeof value.effectiveId === 'string' && value.effectiveId !== '') {
+        return Number(value.messageCount) > 0
+      }
+      return value.hasRows === true
+    }
+
+    /**
+     * Keep reading a detached solution turn and write its fence when it settles.
+     *
+     * A fresh solve can move the visible pane to its successor while the prior
+     * conversation is still running. The normal settle effect only watches the
+     * retained/visible session, so this small controller retains the hidden
+     * one until its new durable answer lands, then hands the same fence to the
+     * existing dual write. It never sends a model turn and never handles a
+     * missing fence: that answer stays in pendingAnswerWrites for the pane's
+     * 「收入习题页」 row when the reader returns.
+     * @param {{ readTarget: Function, isActive: Function, retain: Function,
+     *   observe: Function, snapshot: Function, extract: Function, take: Function, post: Function }} deps - session access and the shared fence writer.
+     * @returns {{ watch: Function, stop: Function }} controller.
+     */
+    function createAwaySolutionWriteController(deps) {
+      const watches = new Map()
+      const stop = sessionId => {
+        const close = watches.get(sessionId)
+        if (close !== undefined) close()
+      }
+      const watch = sessionId => {
+        const id = typeof sessionId === 'string' ? sessionId : ''
+        if (id === '' || watches.has(id)) return false
+        const target = deps.readTarget(id)
+        if (target === null || target === undefined || target.kind !== 'exercise-solution'
+          || deps.isActive(id) === true) return false
+        let reference = null
+        try {
+          reference = deps.retain(id)
+        } catch {
+          return false
+        }
+        if (reference === null || reference === undefined) return false
+        let stopped = false
+        let handled = false
+        let cleanup = null
+        const close = () => {
+          if (stopped) return
+          stopped = true
+          watches.delete(id)
+          if (typeof cleanup === 'function') {
+            try { cleanup() } catch { /* already closed */ }
+          }
+          try {
+            if (typeof reference.release === 'function') reference.release()
+          } catch { /* already released */ }
+        }
+        watches.set(id, close)
+        const check = () => {
+          if (stopped || handled) return
+          // Returning to this conversation hands ownership back to its pane,
+          // whose existing settle effect owns the visible row and retry.
+          if (deps.isActive(id) === true || deps.readTarget(id) !== target) {
+            close()
+            return
+          }
+          let state = null
+          try { state = deps.snapshot(binding) } catch { return }
+          if (state === null || state === undefined || state.running === true || state.streaming === true) return
+          const messages = Array.isArray(state.messages) ? state.messages : []
+          let last = null
+          for (let index = messages.length - 1; index >= 0; index -= 1) {
+            const message = messages[index]
+            if (message !== null && typeof message === 'object'
+              && message.role === 'assistant' && message.streaming !== true) {
+              last = message
+              break
+            }
+          }
+          if (last === null) return
+          const key = String(last.key ?? '')
+          if (key === '' || key === String(target.baselineKey ?? '')) return
+          handled = true
+          const solution = deps.extract(typeof last.text === 'string' ? last.text : '')
+          if (solution === null || solution === undefined) {
+            close()
+            return
+          }
+          // Take the target before the async write so the visible pane cannot
+          // post the same fence a second time if the reader switches back.
+          deps.take(id, target)
+          close()
+          void Promise.resolve(deps.post(target, solution)).catch(() => {})
+        }
+        let binding = null
+        Promise.resolve(reference.ready).then(ready => {
+          if (stopped) return
+          binding = ready
+          if (binding === null || binding === undefined) {
+            close()
+            return
+          }
+          try {
+            cleanup = deps.observe(binding, check)
+          } catch {
+            close()
+            return
+          }
+          check()
+        }, () => close())
+        return true
+      }
+      return { watch, stop }
+    }
+
+    /**
+     * Write one solution fence to the legacy exercise page and the canonical
+     * chapter index in parallel. Either successful leg is a write; a broken leg
+     * only logs its own warning. The chapter-exercise tabs hear the change
+     * through the one existing change event.
+     * @param {object} target - `{ bookId, code, address, ... }`.
+     * @param {string} body - solution Markdown from the fence.
+     * @param {unknown} catalog - optional exercise metadata fence.
+     * @returns {Promise<boolean>} whether at least one leg landed.
+     */
+    function postExerciseSolutions(target, body, catalog) {
+      if (target === null || typeof target !== 'object' || typeof body !== 'string' || body === '') {
+        return Promise.resolve(false)
+      }
+      const payload = {
+        action: 'solutions',
+        book: target.bookId,
+        code: target.code,
+        address: target.address,
+        text: body,
+      }
+      // 2026-12-16: the optional structured metadata fence rides along with
+      // the same write. Older answers without it keep the exact old body and
+      // the page shows honest pending placeholders.
+      if (Array.isArray(catalog) && catalog.length > 0) payload.catalog = catalog
+      // 2026-12-19 (片 G1): the same answer is written to two places in
+      // parallel. The old `exercise-page` chain keeps producing the
+      // `.solutions.json` + Markdown product (so the old flow can still fall
+      // back to it); the canonical route writes the chapter index B's 课本习题
+      // page reads, so a generated answer no longer depends on the old
+      // product surviving. Both legs get the same payload and settle
+      // independently: one failing is only its own warning — never an
+      // unhandled rejection and never a reason to skip the other leg's
+      // refresh.
+      const legacyWrite = request('POST', 'exercise-page', payload, 60000).then(
+        () => true,
+        reason => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:exercise-solve] the solutions write failed: ${errorTextOf(reason)}`)
+          }
+          return false
+        },
+      )
+      const canonicalWrite = request('POST', 'chapter-exercises/answers', payload, 60000).then(
+        () => true,
+        reason => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:chapter-answers] the canonical solutions write failed: ${errorTextOf(reason)}`)
+          }
+          return false
+        },
+      )
+      return Promise.all([legacyWrite, canonicalWrite]).then(([legacyOk, canonicalOk]) => {
+        if (!legacyOk && !canonicalOk) return false
+        // 2026-12-19 (片 B): the new chapter HTML needs to know the answers
+        // changed. A mounted 课本习题 tab hears this and reloads; a tab
+        // rebuilt later re-reads the route anyway.
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          try {
+            window.dispatchEvent(new CustomEvent(CHAPTER_EXERCISES_CHANGED_EVENT, {
+              detail: { bookId: target.bookId, code: target.code },
+            }))
+          } catch {
+            // ignore a broken listener
+          }
+        }
+        return true
+      })
+    }
+
+    const awaySolutionWrites = createAwaySolutionWriteController({
+      readTarget: sessionId => pendingAnswerWrites.get(sessionId) ?? null,
+      isActive: sessionId => (activeChatSessionCounts.get(sessionId) ?? 0) > 0,
+      retain: sessionId => {
+        const service = sessionService()
+        return service !== null && service !== undefined && typeof service.retain === 'function'
+          ? service.retain(sessionId, { source: 'controllerOperation' })
+          : null
+      },
+      observe: (binding, check) => {
+        const stops = []
+        try { stops.push(binding.eventSource.subscribe(check)) } catch { /* no source */ }
+        try { stops.push(binding.session.subscribe(check)) } catch { /* no face */ }
+        return () => {
+          for (const stop of stops) {
+            if (typeof stop === 'function') stop()
+          }
+        }
+      },
+      snapshot: binding => ({
+        running: binding.session.getSnapshot().running === true,
+        streaming: binding.eventSource.getSnapshot().streaming === true,
+        messages: chatMessages(binding.eventSource.getSnapshot()),
+      }),
+      extract: text => {
+        const body = extractSolutionsFence(text)
+        return body === null ? null : { body, catalog: extractExerciseMetaFence(text) }
+      },
+      take: (sessionId, target) => {
+        if (pendingAnswerWrites.get(sessionId) === target) pendingAnswerWrites.delete(sessionId)
+      },
+      post: (target, solution) => postExerciseSolutions(target, solution.body, solution.catalog),
+    })
+
     /**
      * Whether a message list is close enough to its end to follow new text.
      * @param {number} scrollHeight - the list's full content height.
@@ -3853,64 +4088,13 @@ import {
       // keeps its button so the press can be repeated.
       const writeSolutions = useCallback((target, body, catalog) => {
         if (target === null || typeof target !== 'object' || typeof body !== 'string' || body === '') return
-        const payload = {
-          action: 'solutions',
-          book: target.bookId,
-          code: target.code,
-          address: target.address,
-          text: body,
-        }
-        // 2026-12-16: the optional structured metadata fence rides along with
-        // the same write. Older answers without it keep the exact old body and
-        // the page shows honest pending placeholders.
-        if (Array.isArray(catalog) && catalog.length > 0) payload.catalog = catalog
-        // 2026-12-19 (片 G1): the same answer is written to two places in
-        // parallel. The old `exercise-page` chain keeps producing the
-        // `.solutions.json` + Markdown product (so the old flow can still fall
-        // back to it); the canonical route writes the chapter index B's 课本习题
-        // page reads, so a generated answer no longer depends on the old
-        // product surviving. Both legs get the same payload and settle
-        // independently: one failing is only its own warning — never an
-        // unhandled rejection and never a reason to skip the other leg's
-        // refresh. The old request literal above is pinned by the queue tests.
-        const legacyWrite = request('POST', 'exercise-page', payload, 60000).then(
-          () => true,
-          reason => {
-            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-              console.warn(`[pdfdesk:exercise-solve] the solutions write failed: ${errorTextOf(reason)}`)
-            }
-            return false
-          },
-        )
-        const canonicalWrite = request('POST', 'chapter-exercises/answers', payload, 60000).then(
-          () => true,
-          reason => {
-            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-              console.warn(`[pdfdesk:chapter-answers] the canonical solutions write failed: ${errorTextOf(reason)}`)
-            }
-            return false
-          },
-        )
-        void Promise.all([legacyWrite, canonicalWrite]).then(([legacyOk, canonicalOk]) => {
+        void postExerciseSolutions(target, body, catalog).then(written => {
           // 片 G1: either leg landing is a successful write. The old chain
           // alone keeps its old behaviour (a failure there still does not
           // refresh); canonical alone must refresh too, because the new
           // 课本习题 tab reads the canonical index, not the old product.
-          if (!legacyOk && !canonicalOk) return
+          if (written !== true) return
           if (!mounted.current) return
-          // 2026-12-19 (片 B): the new chapter HTML needs to know the answers
-          // changed. A mounted 课本习题 tab hears this and reloads; a tab
-          // rebuilt later re-reads the route anyway. A listener's failure must
-          // never turn a successful write into an error.
-          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-            try {
-              window.dispatchEvent(new CustomEvent(CHAPTER_EXERCISES_CHANGED_EVENT, {
-                detail: { bookId: target.bookId, code: target.code },
-              }))
-            } catch {
-              // ignore a broken listener
-            }
-          }
           // Only a write to the chapter these panes show can be on screen.
           if (target.bookId !== props.bookId || target.code !== props.code) return
           markNoteWritten(target.bookId, target.code)
@@ -4822,10 +5006,24 @@ import {
         // follow-up on what the previous solution turn said. Every scaffold
         // click opens its own 习题 conversation, like the solver and the old
         // product request did (T-107).
-        const needsFreshSession = kind === 'exercise-product' || kind === 'exercise-solution' || kind === 'scaffold'
-        if (needsFreshSession && exerciseRows.length > 0 && typeof prefix.create === 'function') {
+        const needsFreshSession = exerciseActNeedsFreshSession({
+          kind,
+          effectiveId,
+          hasRows: exerciseRows.length > 0,
+          messageCount: view.messages.length,
+          running: face !== null && face !== undefined && face.running === true,
+          sending: sending === true || sendingRef.current === true,
+          pendingRequest: pendingExerciseRequest.current !== null,
+          pendingTurn: pendingKeyRef.current !== ''
+            && pendingKeyRef.current === `${chatKey}|${exerciseSlot}|${effectiveId}`,
+        })
+        if (needsFreshSession && typeof prefix.create === 'function') {
           armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
-          void prefix.create('session', exerciseSlot).then(id => {
+          // One solve is one dedicated fresh conversation. `wait` serializes
+          // this explicit create behind a just-started automatic blank one;
+          // the blank is then no longer selected because onCreated picks this
+          // new id, and the prompt below waits for exactly this session.
+          void prefix.create('session', exerciseSlot, { fresh: true, wait: true }).then(id => {
             if (id === '') {
               if (armedAct.current !== null && armedAct.current.id === act.id) armedAct.current = null
               return
@@ -4857,7 +5055,32 @@ import {
         const armed = armedAct.current
         if (armed !== null && armed.id === act.id) armedAct.current = null
         dropChatAct(act.bookId, act.code, act.id)
+        // The next click may already be queued behind this one. Reading a
+        // newer head is driven by the revision, not by a timer or a later
+        // unrelated state change.
+        setHtmlActionRevision(value => value + 1)
       }
+
+      // A solve may open its own fresh conversation while the previous one is
+      // still writing. The visible pane owns its session; when this pane
+      // leaves a session, a small retention watcher takes over only if that
+      // session still owes a solution fence. Returning stops the watcher and
+      // lets the normal visible effect adopt the pending write again.
+      useEffect(() => {
+        const id = effectiveId
+        if (id === '') return undefined
+        activeChatSessionCounts.set(id, (activeChatSessionCounts.get(id) ?? 0) + 1)
+        awaySolutionWrites.stop(id)
+        return () => {
+          const remaining = (activeChatSessionCounts.get(id) ?? 1) - 1
+          if (remaining > 0) {
+            activeChatSessionCounts.set(id, remaining)
+            return
+          }
+          activeChatSessionCounts.delete(id)
+          awaySolutionWrites.watch(id)
+        }
+      }, [effectiveId])
 
       useEffect(() => {
         setView(emptyChatView())
@@ -5174,14 +5397,19 @@ import {
         setPendingSince(writingStarted)
         try {
           const result = await session.prompt([{ type: 'text', text: promptText }], 'queue')
-          if (!mounted.current) return
           if (result === null || result === undefined || result.ok !== true) {
-            clearPending()
-            if (flowStarted !== null && longformFlow.current === flowStarted) setLongformFlow(null)
-            if (internal && longformFlow.current !== null) setLongformFlow(null)
-            setSendError(errorTextOf(result === null || result === undefined ? 'no prompt result' : result.error))
-            return
+            if (mounted.current) {
+              clearPending()
+              if (flowStarted !== null && longformFlow.current === flowStarted) setLongformFlow(null)
+              if (internal && longformFlow.current !== null) setLongformFlow(null)
+              setSendError(errorTextOf(result === null || result === undefined ? 'no prompt result' : result.error))
+            }
+            return false
           }
+          // The prompt was accepted. If this pane unmounted meanwhile, the
+          // detached-solution watcher now owns the pending write; report the
+          // acceptance so its caller does not erase pendingAnswerWrites.
+          if (!mounted.current) return true
           if (flowStarted !== null && longformFlow.current === flowStarted) {
             flowStarted.accepted = true
             setLongformRevision(value => value + 1)
@@ -6359,6 +6587,8 @@ export {
   chatHasLiveAssistant,
   chatTurnRowPlan,
   chatPendingSeconds,
+  exerciseActNeedsFreshSession,
+  createAwaySolutionWriteController,
   ChatAvatar,
   ChatBubble,
   ChatMessageBody,

@@ -809,6 +809,7 @@ function isArchivedBranch(workspace, sessionId) {
  *   cwd: string, manifest: object, mode: string, brief?: string,
  *   chapterText?: string, scan?: boolean, scanMap?: string,
  *   section?: boolean, agentOptions?: object, fresh?: boolean,
+ *   pending?: { put: Function, remove?: Function }, pendingTitle?: string,
  *   newId: () => string }} options - the services and the chapter map.
  *   `scan` puts the base's quick-browse map into a fresh no-seed branch, so the
  *   scan prefix is fast and the READY turn never enters the conversation.
@@ -818,6 +819,9 @@ function isArchivedBranch(workspace, sessionId) {
  *   caller supplies the same route the base used.
  *   `fresh` skips the existing branch even when it is healthy, so 另起 gets a
  *   new conversation instead of a renamed old one.
+ *   `pending` binds each newly created branch to its chapter before
+ *   `agents.create` fires `agent/created`, so the first tool table already
+ *   includes `pdf_text`/`article_pdf` instead of caching a negative lookup.
  * @returns {Promise<{ manifest: object, sessionId: string, created: boolean, briefApplied: boolean, briefReason?: string }>} the selected branch.
  */
 export async function ensureBranchSession(options) {
@@ -876,6 +880,29 @@ export async function ensureBranchSession(options) {
     manifest = { ...manifest, branches, sections }
     await writeChapterSessions(libraryDir, book, code, manifest)
   }
+  const bindPending = async sessionId => {
+    if (options.pending === undefined || options.pending === null
+      || typeof options.pending.put !== 'function') return false
+    const proposed = typeof options.pendingTitle === 'string' ? options.pendingTitle.trim() : ''
+    const fallback = `${book} ${code} ${mode}`.trim()
+    await options.pending.put(sessionId, {
+      title: (proposed === '' ? fallback : proposed).slice(0, 200),
+      bookId: book,
+      code,
+      mode,
+    })
+    return true
+  }
+  const createBranch = async (sessionId, bound, createOptions) => {
+    try {
+      await agents.create(createOptions)
+    } catch (error) {
+      if (bound && typeof options.pending?.remove === 'function') {
+        await options.pending.remove(sessionId).catch(() => {})
+      }
+      throw error
+    }
+  }
   if (options.section === true || options.scan === true) {
     // The text/scan map is already on disk; no base turn is inherited, so the
     // branch starts with no inherited history and Chat never shows the READY
@@ -892,7 +919,11 @@ export async function ensureBranchSession(options) {
     const outcome = { applied: false }
     const setup = branchSetup(composition, sectionText, outcome)
     const sessionId = options.newId()
-    await agents.create({
+    // The branch is visible to the browser the instant agents.create emits
+    // agent/created. Bind its chapter first; a client /pending POST that only
+    // arrives after this HTTP response is already too late for a queued solve.
+    const bound = await bindPending(sessionId)
+    await createBranch(sessionId, bound, {
       sessionId,
       meta: {
         cwd: options.cwd,
@@ -938,7 +969,8 @@ export async function ensureBranchSession(options) {
   const outcome = { applied: false }
   const setup = branchSetup(composition, sectionText, outcome)
   const sessionId = options.newId()
-  await agents.create({
+  const bound = await bindPending(sessionId)
+  await createBranch(sessionId, bound, {
     sessionId,
     seed: prefix,
     inheritedEventCount: prefix.length,

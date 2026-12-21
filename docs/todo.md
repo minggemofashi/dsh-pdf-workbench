@@ -2676,3 +2676,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`chapter-text.js` 新增控制符/U+FFFD/PUA >0.5% 的 `textLayerDamagedOf` 供 `textQualityOf` 与 `chooseNoteText` 拒绝原生损坏层；`/chapter-exercises` 对任意 `prepared.code==='no-ocr'` 必出缺口页（无 OCR report 也拦，区分原生损坏与空白扫描）；`chapter-exercise-home.js` 原生损坏说明与既有准备按钮、真实页脚；`chapter-exercise-home-assets.js` ≤860px 空态卡入流；`CHAPTER_BANK_RENDERER_VERSION 15→16`，README/手册卡同步。无新路由/事件/schema/OCR 调用。
 - 验证：`native-text-quality-gate` 7/7、`branch-brief` 94、`chapter-exercise-ocr-gate` 4/4、`chapter-exercise-bank` 35、`chapter-exercise-route` 50、`note-html` 127/127，修改源 `node --check`、`build-host-ui`、README lint 全 exit 0；真实 c07 只读判定 `low/damaged`，预览返回 `no-ocr` 并说明原生层损坏；无头 Edge 604×680 旧 CSS 复现重叠，新两页各 12 项几何检查 PASS。未跑全量、未调用真实模型/OCR、未重启真实 DSH。
 - 风险/未覆盖：需重启 DSH 后手测 c07 笔记/章节习题提示与分栏布局；真实损坏缓存未手删/未改写，由门控与版本失效；检测为保守启发式，无明显控制符的纯拉丁乱码可能漏检。
+
+## T-20261221-H58 · 多题组求解独立习题会话 + 分支首问绑定 + 离屏回写（待用户重启 DSH 手测）
+
+- 状态：**已改 + 定向单测/构建/真实日志只读诊断通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。用户已确认按“两处一起修”实施。
+- 现场：真实 exercise 会话 `session-89ba4e18-2117-44ca-8f5a-115fc8e2ec3a` c07 习题二 2、3 题首问 16:00:26 即发，step1 只有通用工具，step9（+65s）才获 PDF 工具，24 次调用全是 cua 翻旧源码；第二问 16:00:49 只是 `next-turn` 插队，全程仅 1 次 turn/start，16:03:16 用户中止，无解答。
+- 修法：`ensureBranchSession` 在两种新分支 `agents.create` 前绑定 pending（失败清理），路由传 pending/临时标题；`pane.js` 每次求解经 `exerciseActNeedsFreshSession` 判新开并用 `{fresh:true,wait:true}`，`createCreateQueue` 串行创建；`createChatSession` fresh 至少续2；离屏 `awaySolutionWrites` retain 隐藏求解会话，收 durable fence 后共用 `postExerciseSolutions` 双写并广播；无新路由/事件/schema/模型调用。
+- 验证：新增 `branch-pending-binding` **6/6**、`exercise-parallel-sessions` **18/18**；`chat-pane`432、`chat-act-queue`63、`chat-prefix`56、`branch-brief`94、`fork-parent-source`7、`session-pending-tools`5、`workspace-split`361、`chat-chapter`86、`note-preparation`12、`client-build`16、`client-modules`9、`hook-bindings`33、`arch-snapshot`/`check-routes`、README lint、dev-manual 10/10、`build-client` 3,193.2 KB、`build-host-ui` 全 exit0。未重启 DSH/未重跑真实模型。
+- 风险/未覆盖：并行会话同时消耗模型额度；真实桌面手测两个题组各自生成及后台写回。离屏写回只扩 `exercise-solution`，缺围栏保留返回后手动收入；无新回答的异常中止 watcher 可能保留 retain 到返回。旧日志/旧会话不改写。

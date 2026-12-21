@@ -114,6 +114,33 @@ import { request } from '../../shared/api.js'
      * @param {{ bookId?: string, code?: string, onCreate?: Function, onCreatePrefix?: Function, onCreated?: Function }} props - chapter and callbacks.
      * @returns {{ status: object|null, loading: boolean, building: boolean, failure: object|null, create: Function, reload: Function }} the state; `building` is local or Host-reported, `reload(quiet)` skips the loading flag.
      */
+    /**
+     * Serialize one hook's explicit create tasks. Ordinary calls are dropped
+     * while busy (double-click guard); calls with `wait: true` queue behind
+     * the active task instead of being lost or reusing its result.
+     * @returns {{ enqueue: (wait: boolean, work: Function) => Promise<string> }} serial queue.
+     */
+    function createCreateQueue() {
+      let busy = false
+      let tail = Promise.resolve()
+      const enqueue = (wait, work) => {
+        if (busy && wait !== true) return Promise.resolve('')
+        if (!busy) busy = true
+        const previous = tail
+        const task = previous.then(async () => {
+          busy = true
+          try {
+            return await work()
+          } finally {
+            busy = false
+          }
+        })
+        tail = task.then(() => undefined, () => undefined)
+        return task
+      }
+      return { enqueue }
+    }
+
     function useChatPrefix(props) {
       const options = props !== null && typeof props === 'object' ? props : {}
       const bookId = typeof options.bookId === 'string' ? options.bookId : ''
@@ -126,8 +153,14 @@ import { request } from '../../shared/api.js'
       const [localBuilding, setLocalBuilding] = useState(false)
       const [failure, setFailure] = useState(null)
       const alive = useRef(true)
-      const busy = useRef(false)
       const generation = useRef(0)
+      // Creation requests are serialized. Ordinary clicks still drop while a
+      // create is busy (no accidental double click), while an explicit solve
+      // submit passes `wait: true`: its fresh branch must be created after the
+      // automatic blank session rather than being dropped or falling back to
+      // that blank/running conversation.
+      const queue = useRef(null)
+      if (queue.current === null) queue.current = createCreateQueue()
       // The Host keeps building even when this pane unmounts (the POST is the
       // page's, not the pane's). Its status read says so, so an in-flight build
       // started elsewhere/earlier still disables the button after a remount.
@@ -220,38 +253,38 @@ import { request } from '../../shared/api.js'
        * 重试; nothing falls back to a plain session and nothing is sent.
        * @param {'prefix' | 'session'} kind - what failed or is being built.
        * @param {string} mode - the active chat slot.
-       * @param {object} [options] - create options for the slot verb (`{ fresh: true }` starts a new continuation); the prefix kind ignores them.
+       * @param {object} [options] - create options for the slot verb (`{ fresh: true }` starts a new continuation, `wait: true` queues behind an in-flight create); the prefix kind ignores them.
        * @returns {Promise<string>} the new (base or branch) session id, or '' on failure.
        */
-      const create = useCallback(async (kind, mode, options) => {
-        if (busy.current === true) return ''
+      const create = useCallback((kind, mode, options) => {
+        const wait = options !== null && typeof options === 'object' && options.wait === true
         const handler = kind === 'session' ? onCreate : onCreatePrefix
-        if (typeof handler !== 'function') return ''
-        busy.current = true
-        setFailure(null)
-        setLocalBuilding(true)
+        if (typeof handler !== 'function') return Promise.resolve('')
         const failureKind = kind === 'session' ? 'session' : 'prefix'
-        try {
-          const sessionId = await handler(bookId, code, mode, options)
-          if (typeof sessionId !== 'string' || sessionId === '') return ''
-          // P3-2f: only a slot branch may become the slot's conversation. The
-          // prefix answer is the hidden base, so picking it would open a
-          // chapter-read session as 答疑/提取/习题/导读.
-          if (kind === 'session' && typeof onCreated === 'function') onCreated(sessionId, mode)
-          await reload()
-          return sessionId
-        } catch (reason) {
-          if (alive.current) {
-            setFailure({
-              kind: failureKind,
-              message: String(reason !== null && reason !== undefined && reason.message !== undefined ? reason.message : reason),
-            })
+        return queue.current.enqueue(wait, async () => {
+          setFailure(null)
+          setLocalBuilding(true)
+          try {
+            const sessionId = await handler(bookId, code, mode, options)
+            if (typeof sessionId !== 'string' || sessionId === '') return ''
+            // P3-2f: only a slot branch may become the slot's conversation. The
+            // prefix answer is the hidden base, so picking it would open a
+            // chapter-read session as 答疑/提取/习题/导读.
+            if (kind === 'session' && typeof onCreated === 'function') onCreated(sessionId, mode)
+            await reload()
+            return sessionId
+          } catch (reason) {
+            if (alive.current) {
+              setFailure({
+                kind: failureKind,
+                message: String(reason !== null && reason !== undefined && reason.message !== undefined ? reason.message : reason),
+              })
+            }
+            return ''
+          } finally {
+            if (alive.current) setLocalBuilding(false)
           }
-          return ''
-        } finally {
-          busy.current = false
-          if (alive.current) setLocalBuilding(false)
-        }
+        })
       }, [bookId, code, onCreate, onCreatePrefix, onCreated, reload])
 
       return { status, loading, building, failure, create, reload }
@@ -263,5 +296,6 @@ export {
   chatPrefixPhase,
   chatPrefixAction,
   chatPrefixLocked,
+  createCreateQueue,
   useChatPrefix,
 }
