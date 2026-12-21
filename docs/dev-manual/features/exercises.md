@@ -1,6 +1,6 @@
 # 功能卡 · 章节习题（总览、按节、单题、写回、打印）
 
-- **状态**：2026-12-21 H52 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试、H51 无地址作业解答的只读星图样式、H52 无地址作业的题干指纹本地地址 / 三种拆解 / 问 AI 在此文档统一描述。
+- **状态**：2026-12-21 H53 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试、H51 无地址作业解答的只读星图样式、H52 无地址作业的题干指纹本地地址 / 三种拆解 / 问 AI、H53 兼容粗体+空格的「习 题」和「练习题」抬头（parser 11）在此文档统一描述。
 - **先看入口**：[功能实现路径](../feature-paths.md)；详细拆解链看 [拆解任务](scaffold-task.md)。
 
 ## 两条数据来源（最重要）
@@ -24,7 +24,7 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
    pageStem 为空；bank-data 带 canonicalSolve:true / canonicalSectionId / canonicalExercises；回写 index.json。
 ```
 
-**规则**：题库界面与脚本只有一套（`exercise-bank.js` + `exercise-bank-assets.js`）；动作必须两条来源都跑通，或明确说明该动作只支持哪一条。不要把 canonical 当 legacy 去找 `产物/` Markdown。章节习题源遵守与笔记相同的 OCR 质量门：`prepared.code==='no-ocr'` 时不渲染旧索引，改显示 OCR 缺口说明与缺页数；源解析用习题抬头印刷的节号绑定所属分节（`exr.sectionId` 可选字段），不按页眉猜。
+**规则**：题库界面与脚本只有一套（`exercise-bank.js` + `exercise-bank-assets.js`）；动作必须两条来源都跑通，或明确说明该动作只支持哪一条。不要把 canonical 当 legacy 去找 `产物/` Markdown。章节习题源遵守与笔记相同的 OCR 质量门：`prepared.code==='no-ocr'` 时不渲染旧索引，改显示 OCR 缺口说明与缺页数；源解析用习题抬头印刷的节号绑定所属分节（`exr.sectionId` 可选字段），不按页眉猜。`PARSER_VERSION 11`（H53，[CB-34](../cases/CB-34-ocr-exercise-heading-variants.md)）先去掉 Markdown 装饰再归一化被 OCR 拆开的「习 题」，并接受粗体包住的抬头与「练习题」；否则 `**习 题**` 和「练习题」两整组都不会进入 `exr`。
 
 **无地址的 AI 作业解答（H51→H52）**：由附件/图片让 AI 写的「作业N 习题十三 解答」没有 `.addresses.json`，也未必在 canonical `index.json` 的分组里。若 stem 含 `习题N`、`headingAnchors` 为空且每个 `##` 同时有非空 `::: stmt` 和 `::: prf`，`routes/artifacts.js` 用 `homeworkAnchorsOf` 为每题生成 **`hw-<16位hex>` 题干指纹地址**（归一化 `::: stmt` 正文 + 同文重复序号取 SHA-256 前 16 位；不含标题/证明/顺序/mtime），照走 `renderExerciseBankHtml`（新星图+单题壳），`kind:'bank'` 沿用打印/导出。作业页的显示能力用 `capabilities` 细粒度控制：`asking:true`（问 AI，只进未发送草稿）、`scaffold:true`（同逻辑/按逻辑/自动）、`solve:false`（无生成解答）、`openNote:false`（无在笔记中查看）；有真实地址的 canonical / 旧题库不传 capabilities，走原 `readOnly` 默认，HTML 与共享脚本字节不变。拆解结果写作业自己的 `<stem>.homework.json`（format 1，按 `hw` 地址 + mode 存 steps/updatedAt），`/exercise-scaffold-task` 的 start 带可选 `homework:true` 走 `homeworkTargetOf` → `writeHomeworkScaffoldResult`，复用同一任务服务/过程窗，不写 canonical index、不碰 `.addresses.json`/`.scaffold.json`/md；`bankScriptFor(true)` 只为作业页派生 `homework:true` act 标记与 `address` 视图恢复。`HTML_RENDERER_VERSION` 当前 **35 / 14**（H52 只升 artifact HTML；canonical 未升）；详见 [CB-33](../cases/CB-33-homework-answer-old-handout-style.md)。
 

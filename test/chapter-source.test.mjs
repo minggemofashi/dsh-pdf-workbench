@@ -415,7 +415,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [10, 10])
+  [enOcr.parserVersion, PARSER_VERSION], [11, PARSER_VERSION])
 
 /* --------------------------- parser v4: one printed section, one entry -- */
 // The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed
@@ -531,6 +531,39 @@ same('parser v10: exercise blocks carry the owning section id for later projecti
   ['s-6.1', 's-6.1', 's-6.2', 's-6.2'])
 same('parser v10: the resumed section heading closes the previous exercise item text',
   runningExercises.theorems.find(theorem => theorem.id === 'thm-exr-2')?.statement, '第二题.')
+
+// 卓里奇 c19 §2 prints its exercise heading as `**习 题**`: OCR added both an
+// emphasis wrapper and a space between the two glyphs. Parsing `习 题` before
+// stripping the decoration left the stars around the label, so no exercise
+// block opened and all 17 items of that section disappeared from the source.
+const BOLD_SPACED_EXERCISES = [
+  '## 第 1 页', '', '## § 1. 第一节', '', '习题', '',
+  '1. 第一组第一题.', '2. 第一组第二题.', '',
+  '## 第 2 页', '',
+  '## § 2. 第二节', '', '**习 题**', '',
+  '1. 第二组第一题.', '2. 第二组第二题.', '3. 第二组第三题.', '',
+].join('\n')
+const boldSpacedExercises = parseChapterSource({ text: BOLD_SPACED_EXERCISES, provider: 'ocr' })
+same('parser v11: a bold, spaced exercise heading opens the next exercise block',
+  exerciseGroupsOf(boldSpacedExercises).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
+  [['习题一', 's-1', ['1', '2']], ['习题二', 's-2', ['1', '2', '3']]])
+same('parser v11: the items under the bold heading stay in that section',
+  boldSpacedExercises.theorems.filter(theorem => theorem.kind === 'exr').map(theorem => [theorem.number, theorem.sectionId]),
+  [['1', 's-1'], ['2', 's-1'], ['1', 's-2'], ['2', 's-2'], ['3', 's-2']])
+
+// 概率论 uses `练习题` as the exercise-block heading (no 习题 number). It was
+// not a theorem label, so those numbered items used to stay ordinary prose.
+const PRACTICE_EXERCISES = [
+  '## 第 1 页', '', '## § 1. 第一节', '', '正文一.', '正文二.', '正文三.', '', '练习题', '',
+  '1. 第一题.', '2. 第二题.', '',
+  '## 第 2 页', '',
+  '## § 2. 第二节', '', '正文一.', '正文二.', '正文三.', '', '练习题', '',
+  '1. 第三题.', '',
+].join('\n')
+const practiceExercises = parseChapterSource({ text: PRACTICE_EXERCISES, provider: 'ocr' })
+same('parser v11: a 练习题 heading opens an exercise block under its section',
+  exerciseGroupsOf(practiceExercises).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
+  [['习题一', 's-1', ['1', '2']], ['习题二', 's-2', ['1']]])
 
 /* ---------- parser v7: numbered run-in concept definitions (c17 §1) -------- */
 // 卓里奇《数学分析》第二卷 c17 §1 (p1) prints its definition as a numbered

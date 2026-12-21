@@ -1,11 +1,12 @@
 /**
  * `/pdfdesk/intent`: one very short judgement — is the user asking for a
- * specific exercise to be solved, or for a whole-chapter exam-review long
- * form?
+ * specific exercise to be solved, a whole-chapter problem overview, or a
+ * whole-chapter exam-review long form?
  *
  * A 答疑 message can ask what a concept means, ask for one exercise to be
- * solved, or ask for a whole-chapter review long form, and the chat flow
- * differs. The client asks this endpoint once before
+ * solved, ask what a chapter is broadly about or why it is studied, or ask
+ * for a whole-chapter review long form, and the chat flow differs. The client
+ * asks this endpoint once before
  * sending, so the Host must be cheap, fast and side-effect free: one model turn
  * with no history, no preset, no tools and no writes — never a local keyword
  * table, because “这题怎么做” and “这个定理怎么用” share almost every word.
@@ -77,7 +78,9 @@ export function intentPrompt(text) {
   return [
     '判断下面这句话属于哪一类，只输出一行 JSON，不要解释、不要代码块、不要多余文字：',
     '要求解答具体的习题/题目 → {"kind":"exercise"}',
+    '笼统地问这一章或这一节大概讲什么、主要问题是什么、为什么值得研究（只要问题概括，不要展开细节）→ {"kind":"overview"}',
     '要求整章或整节的系统复习、备考串讲、讲成长文（如“准备考试，帮我复习整章”“系统讲一遍”“讲详细点”）→ {"kind":"longform"}',
+    '只问概括才是 overview；若同时要求详细展开或系统复习，按 longform。',
     '其它 → {"kind":"other"}',
     '只问一个点的“复习一下这个定理”、长文之后的简短追问，都属于 other。',
     '',
@@ -126,7 +129,7 @@ function closingBrace(text, start) {
  * safe default, and the client treats an unclassified message as `other` anyway.
  * This function never throws and never returns a third value.
  * @param {unknown} reply - the model's answer.
- * @returns {'exercise' | 'longform' | 'other'} the kind.
+ * @returns {'exercise' | 'overview' | 'longform' | 'other'} the kind.
  */
 export function parseIntentReply(reply) {
   try {
@@ -140,7 +143,7 @@ export function parseIntentReply(reply) {
     if (end < 0) return 'other'
     const value = JSON.parse(text.slice(start, end + 1))
     if (!isRecord(value)) return 'other'
-    return value.kind === 'exercise' || value.kind === 'longform' ? value.kind : 'other'
+    return value.kind === 'exercise' || value.kind === 'overview' || value.kind === 'longform' ? value.kind : 'other'
   } catch {
     return 'other'
   }
@@ -289,8 +292,8 @@ async function disposeHandle(handle) {
  *
  * The model call is the same preset-free, history-free, archived-and-disposed
  * turn `generateAnswerCard` runs, with a 20 s deadline and no card contract:
- * the reply only has to contain `{"kind":"exercise"}`, `{"kind":"longform"}`
- * or `{"kind":"other"}`.
+ * the reply only has to contain `{"kind":"exercise"}`, `{"kind":"overview"}`,
+ * `{"kind":"longform"}` or `{"kind":"other"}`.
  *
  * Refusals carry the endpoint's contract codes: `400 bad-request` (empty),
  * `413 too-long` (over 4 KB), `503 no-service` (no session services or no model
@@ -299,7 +302,7 @@ async function disposeHandle(handle) {
  * with the repository's `{ ok: false, error: { code, message } }` envelope.
  * @param {unknown} text - the message body's `text` field.
  * @param {{ services?: unknown, cwd?: string, timeoutMs?: number }} [options] - the session services, working directory and deadline.
- * @returns {Promise<{ ok: true, kind: 'exercise' | 'longform' | 'other' } | { ok: false, status: number, code: string, message: string }>} the kind or the refusal.
+ * @returns {Promise<{ ok: true, kind: 'exercise' | 'overview' | 'longform' | 'other' } | { ok: false, status: number, code: string, message: string }>} the kind or the refusal.
  */
 export async function classifyIntent(text, options = {}) {
   const sentence = typeof text === 'string' ? text.trim() : ''

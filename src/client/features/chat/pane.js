@@ -120,7 +120,7 @@ import {
   stripCardFence,
   turnAddressKey,
 } from './card.js'
-import { classifyChatIntent } from './intent.js'
+import { OVERVIEW_INTENT, classifyChatIntent } from './intent.js'
 import {
   chatAutoSessionWanted,
   chatGuardNeeded,
@@ -1572,6 +1572,26 @@ import {
     const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，除开头固定句外用「我们」，纯文字为主（开头固定句用「你」）、式子用 $…$；第一段必须只写一句「你问的是……」，这一句单独成段，段后必须真正空一行，再直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；答题不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。写法不设模板：开头固定只写「你问的是……」，正文从第二段起再换起句、衔接、句长、公式排布和可选加粗，开头固定句、答案、公式、结论、结构、字数上限和围栏都不变，正例只学语感不照抄句式。不确定时先自己查书；查不到或问题有歧义（哪一步、哪个定理、哪个符号、OCR 看不清），不猜、不答，直接在正文列 2–4 个具体编号选项（每项写清指哪一步、哪页、哪个式子或哪种理解），请读者选一个或补充；这一轮只确认问题：不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark、不写文件——确认轮是唯一允许编号列表的地方，而且确认轮也必须先用一句「你问的是……」复述你目前的理解。读者选定后的下一轮再按完整写法作答并输出围栏。正式作答时末尾输出三行 pdfdesk-card 围栏（单行 JSON）。'
 
     /**
+     * The per-turn contract for “这一章在讲什么 / 为什么研究” answers.
+     *
+     * It is used in place of the ordinary short-answer reminder for this one
+     * turn: old session seeds are frozen, and the ordinary contract's single
+     * chain and short per-type budget cannot express a chapter overview. The
+     * fixed lead, plain voice and final card fence still apply.
+     * @type {string}
+     */
+    const CHAPTER_OVERVIEW_HINT = [
+      '本轮按「章节问题概括」回答，优先于前面的一般答疑写法与档位限制（单链、只答被问的一点、A–H 字数、举例、快答/精读字数）：本轮不受它们约束；开头固定句、平实口吻和末尾的 pdfdesk-card 围栏照旧。',
+      '读者问的是这一章（或这一节）大概在讲什么、主要问题是什么、为什么值得研究；不是要你复述某一条定理，也不是要备考长文。',
+      '第一段仍只写一句「你问的是……」，复述读者实际问的这句话（如「你问的是：这一章大概在讲什么，为什么值得研究。」）；不要把本章的技术问题改写成「你问的是」。',
+      '第二段另起，用一句或几句写明「这一章的主要问题是：……」。这是整章的问题，要能覆盖这一章的主要部分，不能缩成只有某一节才成立的技术问题；读者明确问某一节时按那一节回答。',
+      '接着说明：前置知识已经能走到哪一步，为什么还不够；这一章在什么对象上、用什么办法把问题推进。比的是读者已会的知识和本章的新问题，不是历史上谁先做过。不要解释积分、导数这类已经学过的常识，也不要用未解释的本章术语（如「主项」）；必须用时先用白话说明。不要写成定理清单或挤成一串公式。',
+      '可以点出本章习题所要求的能力，用来说明作者希望学完能做什么，但语气随文意走，不要每次都用同一句收尾。不是每章都在「更进一步」，打基础或建立语言的章也要说清它为哪类问题准备工具。',
+      '先查本章目录、章首、关键定义定理和本章习题再答，不要凭章名猜，也不要通读别的章。长度适中，一口气能读完；不要压成术语串，也不要展开成复习长文。',
+      '正式回答末尾仍按 qaContract 输出 pdfdesk-card 围栏（三行、单行 JSON）；address 拿不准写空字符串。',
+    ].join('\n')
+
+    /**
      * The per-turn surface-style whitelist. Every hint changes only how one
      * answer is phrased — never the answer, its formulas, structure, length or
      * fence. They are a closed list so a test can prove the random pick never
@@ -1611,9 +1631,10 @@ import {
      * body that already carries the block comes back unchanged.
      * @param {unknown} text - the prompt body ({@link promptWithAttachments}'s result).
      * @param {unknown} slot - the active chat slot.
-     * @param {{ rng?: Function, vary?: boolean }} [options] - `vary:false` keeps
-     *   the fixed-structure longform outline turn free of the random style
-     *   hint; `rng` injects the hint draw (tests only).
+     * @param {{ rng?: Function, vary?: boolean, overview?: boolean }} [options] -
+     *   `vary:false` keeps the fixed-structure longform outline turn free of
+     *   the random style hint; `overview:true` swaps in the chapter-overview
+     *   contract for this turn; `rng` injects the hint draw (tests only).
      * @returns {string} the prompt to send.
      */
     function promptWithFenceReminder(text, slot, options) {
@@ -1621,6 +1642,9 @@ import {
       if (FENCE_REMINDER !== true || slot !== QA_SLOT || body.trim() === '') return body
       if (body.includes(FENCE_REMINDER_START)) return body
       const settings = options !== null && typeof options === 'object' ? options : {}
+      if (settings.overview === true) {
+        return `${FENCE_REMINDER_START}\n${CHAPTER_OVERVIEW_HINT}\n${FENCE_REMINDER_END}\n\n${body}`
+      }
       const salt = settings.vary === false
         ? ''
         : `\n${QA_STYLE_HINT_PREFIX}${qaStyleHint(settings.rng)}`
@@ -5058,26 +5082,11 @@ import {
         // row and keeps the parsed list for its quote line, so the bubble body
         // still holds only the words the reader typed.
         const attached = attachments
-        // The qa slot also re-states the card fence: an old conversation's
-        // frozen system prompt predates it (see FENCE_REMINDER above).
-        const ordinaryPrompt = promptWithFenceReminder(
-          promptWithAttachments(chatPromptText(text, target), attached),
-          activeSlot,
-          { vary: opts.longform !== 'outline' },
-        )
-        // The confirmed 长文·脉络 turn: ordinary qa style + fence, with one
-        // per-turn hint only (never in the frozen seed), so the next sends
-        // return to the ordinary answer without any session state. The raw
-        // hidden follow-up (`internal`) is sent as written: no fence reminder,
-        // no target line and no attachments.
-        const promptText = internal
-          ? text
-          : (opts.longform === 'outline' ? longformOutlinePrompt(ordinaryPrompt) : ordinaryPrompt)
-        if (promptText === '') return
         // The latch is taken before the await: a second Enter must neither
         // classify twice nor slip a second prompt past the guard. The composer
         // shows its 发送中… state while the classification is in flight, and
         // only a confirmed continuation reaches the send below.
+        let overviewTurn = false
         if (!internal && chatGuardNeeded({ slot: activeSlot, text, bypass: opts.bypass })) {
           sendingRef.current = true
           setSending(true)
@@ -5091,11 +5100,30 @@ import {
               setGuardKind(kind)
               return
             }
+            overviewTurn = kind === OVERVIEW_INTENT
           } finally {
             sendingRef.current = false
             if (mounted.current) setSending(false)
           }
         }
+        // The qa slot also re-states the card fence: an old conversation's
+        // frozen system prompt predates it (see FENCE_REMINDER above). The
+        // chapter-problem overview is its own one-turn contract instead of the
+        // ordinary short-answer reminder; other qa turns keep the old shape.
+        const ordinaryPrompt = promptWithFenceReminder(
+          promptWithAttachments(chatPromptText(text, target), attached),
+          activeSlot,
+          { vary: opts.longform !== 'outline' && !overviewTurn, overview: overviewTurn },
+        )
+        // The confirmed 长文·脉络 turn: ordinary qa style + fence, with one
+        // per-turn hint only (never in the frozen seed), so the next sends
+        // return to the ordinary answer without any session state. The raw
+        // hidden follow-up (`internal`) is sent as written: no fence reminder,
+        // no target line and no attachments.
+        const promptText = internal
+          ? text
+          : (opts.longform === 'outline' ? longformOutlinePrompt(ordinaryPrompt) : ordinaryPrompt)
+        if (promptText === '') return
         // The answer arrives after `await`; the chapter (and slot) the text was
         // sent from must be the one whose draft is cleared, not the one the
         // user happens to be looking at when the prompt resolves.
@@ -6306,6 +6334,7 @@ export {
   FENCE_REMINDER_END,
   FENCE_REMINDER_START,
   FENCE_REMINDER_TEXT,
+  CHAPTER_OVERVIEW_HINT,
   QA_STYLE_HINT_PREFIX,
   QA_STYLE_HINTS,
   qaStyleHint,

@@ -163,3 +163,21 @@
 - 验证（定向，未跑全量 / 未调真实模型 / 未起无头浏览器）：新增 `homework-scaffold` 18；`artifact-html` 130（无地址页 → hw 地址 / 三 tab / 问 AI / 无 solve/open-note；写 sidecar 后缓存失效并显示拆解；renderer 35）；`chapter-exercise-route` 50（homework task start→done→`<stem>.homework.json`；同 mode 覆盖、另一 mode 保留；拒绝错地址 / 带 section；canonical index、`.scaffold.json`、`.addresses.json`、md 不变；重排+只改证明后新渲染仍命中同一地址）；`act-bridge` 82；`exercise-scaffold-task` 24；`exercise-bank` 60；`chapter-exercise-bank` 33；`chrome-autohide` 95；`client-build` 16；`node --check` 全部改动源文件；`build-client` 成功（`client.js` 3,176.8 KB）；`build-host-ui` 成功；真实 homework13 只读纯渲染（`.dsh-scratch/homework-bank/check-real-h52.mjs`，未写真实库）4 题 → 4×同/按/自动 tab、4 个问 AI、12 个请求按钮、0 生成解答/在笔记中查看。先前还跑过 `workspace-split` 361、`zoom-gesture` 72、`html-view` 14、`client-modules` 9、`arch-snapshot`、`check-routes`、`shelf-tree` 68 全 0，非本轮新增用例。**未跑**：全量、无头 Edge 真实点击、真实模型调用（按交接新约束取消）、重启 DSH 后手测。
 - 风险/未覆盖：真实 DSH 尚未重启加载新 Host/client，真实任务生成（隐藏会话、模型返回 `pdfdesk-card`）需用户重启后手测。身份只看题干：只改证明保留旧拆解；题干重写（即使同题）会变成新地址，旧拆解不再挂到新题但保留在 sidecar 中不删除；没有对应题干的 sidecar 旧条目不会自动清理（无害）。同文件写入由进程内队列串行，跨进程并发未覆盖。`hw-…` 不是 canonical 地址，不接「在笔记中查看」「生成解答」；未做真实重启后的持久化验收。
 - CHANGELOG 草稿：给附件生成的 AI 作业解答补上「同逻辑 / 按逻辑 / 自动」拆解和「问 AI 这道题」：拆解按题干指纹保存在作业自己的本地记录里，重排或只改证明后仍能找回，不碰章节题库索引；有真实章节地址的旧题库保持原样。
+
+## T-20261221-H53 · 章节习题抬头 OCR 变体：粗体+空格的「习 题」与「练习题」读不到（待用户重启 DSH 手测）
+
+- 用户可见：卓里奇《数学分析》第二卷第十九章《渐近展开式》的章节习题从 §1 的 8 题恢复为两组 25 题（习题一 8 题，习题二即 §2 拉普拉斯方法 17 题）；《概率论》第六章的三组「练习题」也读出 16 题（6/5/5）。旧 source/index 在重启后按 `PARSER_VERSION 11` 自动重建，不需要重新 OCR，也不用手工补题。
+- 原因：OCR 把 c19 §2 的习题抬头写成 `**习 题**`（粗体包住且字间有空格）。`parseLine` 原先先在原串上做「习 题→习题」规范化，再去 Markdown 装饰，`matchLabel` 看到的仍是带星号的标签，整块没有进入 exerciseMode。另一个变体是《概率论》用「练习题」作抬头，旧规则只认「习题」，整组也不会进索引。真实 OCR 离线重解析：旧 8 题／0 题，修后 25 题／16 题。
+- 修法：`src/host/chapter-source.js` 的 `parseLine` 先 `stripDecoration(text)`，再折叠「习 题」并去掉标签尾部的 `*`/`_`；习题块入口接受「练习题」；`PARSER_VERSION 10→11`。无 schema、路由、locale、renderer 或 OCR 流程变化。
+- 验证：`node test/chapter-source.test.mjs` **164/164** exit 0（新增粗体+空格习题标题的组归属/题号/sectionId 断言，及「练习题」两组断言）；`node --check src/host/chapter-source.js` exit 0；真实 c19 OCR 只读重解析：`exr=25`，`习题一:s-1:8 | 习题二:s-2:17`；真实概率论 c06 OCR 只读重解析：`exr=16`，`习题一:s-6.1:6 | 习题二:s-6.2:5 | 习题三:s-6.3:5`。未跑全量，未重启 DSH。
+- 风险/未覆盖：没有手动改写真实书库 source/index，等重启后按 parser 11 自动重建；§2 中夹在题间的小标题（如「高维情形的拉普拉斯方法.」）仍会粘在上一题题干末尾，属于另行记录的小噪声，本轮未改。
+- CHANGELOG 草稿：修复部分章节的整组习题读不到的问题：当 OCR 把「习题」写成粗体、字间加空格，或教材写作「练习题」时，解析器现在仍能识别并纳入章节习题。卓里奇第十九章恢复 §2 的 17 题，概率论第六章也读出三组 16 题。
+
+## T-20261221-H54 · 答疑新增「章节问题概括」回答类型（overview，待用户重启 DSH 手测）
+
+- 用户可见：在答疑里问「这一章大概是讲什么的」「本章主要问题是什么／为什么值得研究」时，不再落到普通单点短答或备考长文，而得到专属的「章节问题概括」：第一段复述读者实际问的这句话；第二段另起写明整章主要问题；再说明前置知识能走到哪、为什么不够、本章新问题与方法、以及习题所要求的学完能力。不弹「确认要我讲一大堆吗」，也不会自动续细节；普通短答和「系统复习整章」的备考路径不变。
+- 入口/实现：`src/host/intent.js` 的 `intentPrompt` 新增 `{"kind":"overview"}`，`parseIntentReply` 接受它；`src/client/features/chat/intent.js` 新增 `OVERVIEW_INTENT`、`isOverviewIntent`、`chatOverviewCue`，`classifyChatIntent` 可返回 `overview`（Host 的 overview 判定优先于本地「梳理」长文 cue；断网或分类失败时用窄的本地 overview 措辞兜底）；`src/client/features/chat/pane.js` 新增 `CHAPTER_OVERVIEW_HINT`，`promptWithFenceReminder(...,{overview:true})` 用 overview 契约替换本轮短答提醒并关闭随机风格提示；`sendDraft` 先分类，overview 直接发，exercise/longform 仍进原 guard；`client.js` 重建。
+- 契约：`/pdfdesk/intent` 的 `kind` 新增合法值 `overview`，原 `exercise`/`longform`/`other` 不变（老客户端收到未知值是 `other`，fail-open）；无新路由/端点/locale 键/localStorage/schema。没有改 session seed 的 `qaContract`，旧会话也由每轮隐藏的 overview 契约生效。
+- 验证（定向，未跑全量、未调用真实模型、未起浏览器）：`node test/intent.test.mjs` **64/64**；`node test/chat-guard.test.mjs` **63 checks**；`node test/chat-pane.test.mjs` **432 checks**；`node test/client-build.test.mjs` **16**；`node scripts/arch-snapshot.mjs` snapshot ok（routes=149 source=modules prefix=3 zh=en=1830 localStorage=54 endpoints=125）；`node --check` 改动源文件与 `client.js`/`index.js` exit 0；`node scripts/build-client.mjs --out client.js` 成功（3,180.0 KB，SHA-256 `A51DBCA3C2068B94B4F50F57D3408700CFB60B82705341C126FF5C44C574F1E5`）；`node scripts/build-host-ui.mjs` 成功（沙箱内 esbuild EPERM，按原规则一次 wider 重跑成功）。
+- 风险/未覆盖：`overview` 仍靠 Host 的极短模型判断；它是否稳定把「这一章讲什么」判 overview、把「系统复习整章」判 longform，要重启后手测。若模型对「梳理一下这一章」返回 overview 会走概览，返回 longform/离线时仍走原备考路径（原长文 cue 未改）。overview 的隐藏契约要求优先于 qaContract 的单链/极短字数，概念标注与 `pdfdesk-card` 围栏沿用旧 seed；真实回答形态需手测。需重启 DSH 加载 Host 与 client。
+- CHANGELOG 草稿：答疑里问「这一章大概讲什么、为什么研究」时，现在会直接得到一段清楚的章节问题概括：先说这一章要回答的主要问题，再说明前置知识能到哪、本章新在哪里，以及习题希望学完能做什么；不会再被当成一个知识点的短答或备考长文。

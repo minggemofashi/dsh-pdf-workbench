@@ -43,7 +43,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 10
+export const PARSER_VERSION = 11
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -963,9 +963,14 @@ function parseLine(state, raw, page) {
   const text = heading === null ? raw : heading[2].trim()
   if (text === '') return
   // OCR often prints Chinese labels with a space between the glyphs (卓里奇
-  // c18 §1: `习 题`). The label shapes below are the same word; only the
-  // heading read sees the normalised copy (the stored statement keeps raw text).
-  const labelText = text.replace(/^习[ \t\u3000]{1,3}题/u, '习题')
+  // c18 §1: `习 题`) and may wrap the heading in emphasis (`**习 题**`, c19
+  // §2). Strip decoration first: otherwise the opening `**` hides the label,
+  // the whole exercise block is read as prose and every item disappears.
+  // Only the heading read sees the normalised copy (statements keep raw text).
+  const labelText = stripDecoration(text)
+    .replace(/^习[ \t\u3000]{1,3}题/u, '习题')
+    .replace(/^(习题)[*_]+/u, '$1')
+    .replace(/[\s*_]+$/u, '')
 
   // 1. A section: `§x.y` with or without a heading marker, or `## x.y title`.
   //    Since parser v2 a bare `x.y title` line counts too: OCR prints the
@@ -1048,7 +1053,7 @@ function parseLine(state, raw, page) {
   }
 
   // 5. A heading that is not a section: an exercise block, or the chapter title.
-  if (/^习题/u.test(labelText)) {
+  if (/^(?:练习题|习题)/u.test(labelText)) {
     startExerciseBlock(state)
     return
   }

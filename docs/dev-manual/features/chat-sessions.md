@@ -1,6 +1,6 @@
 # 功能卡 · 章节聊天、答疑、会话与前缀
 
-- **状态**：2026-12-20；v2.1 FLUX 版式 + 官方语音；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-14](../cases/CB-14-note-generation-and-recovery.md)
+- **状态**：2026-12-21 H54 后；v2.1 FLUX 版式 + 官方语音 + 章节问题概括（overview）；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-14](../cases/CB-14-note-generation-and-recovery.md)
 - **先看入口**：[功能实现路径](../feature-paths.md)
 
 ## 1. 当前能力 / 正确用户效果
@@ -15,6 +15,7 @@
 - **疑问与引用**：PDF 疑问框“加入聊天”仅在**同章且已在显示答疑槽的聊天页打开**时加入未发送草稿（`QUESTION_INJECT_EVENT`）；不新建会话/不切槽/不自动发送；文本选区引用同理（`payload.excerpt`，见 [PDF 阅读](pdf-reading.md)）；右键“加入聊天”是另一条输入框气泡路径。答疑回答里的 `pdfdesk-card` 围栏字段公式按 `$…$` 渲染，旧裸变量显示层保守补齐不改存储。
 - **答疑收入笔记**：回答下有「收入笔记」才可整理（见 [笔记](notes.md)），先重读 notebook：已有目标卡直接 `add-block` 零模型；无卡先确认约 token 后启动隐藏 `absorb` 任务；模型没定位时可本地识别/有界确认后 `locate`，仍不行由用户选已有卡片直插；不把整段回答无差别倒进笔记；写后笔记页事件/缓存失效刷新。
 - **概念画像 / 懂了吗**：`concept_mark` 记概念（会了/看过但虚/没学过），✔/?/× 写账本，下一轮从实际水平开始；标错可撤销。有阅读工具包才可读正文/框选；`pdf_page` 等工具可见性按 Agent 授权（见 [通用会话](general-chat.md) 的授权教训）。
+- **章节问题概括（H54）**：答疑里问「这一章大概是讲什么的」「主要问题是什么／为什么研究」时，`/pdfdesk/intent` 返回 `overview`，不进「确认要我讲一大堆吗」也不落普通短答；直接按本轮 `CHAPTER_OVERVIEW_HINT` 作答：第一段只复述读者实际问的这句话，第二段另起写整章主要问题，再比较前置知识走到哪和本章新问题，最后用本章习题说明学完能做什么。Host 的 `overview` 判定优先于本地「梳理」长文 cue；分类失败用窄的 `chatOverviewCue` 兜底；普通短答和「系统复习整章」的备考长文路径不变。旧会话和新建会话都靠本轮隐藏契约生效，未改 `qaContract`。
 
 ## 2. 主要实现路径
 
@@ -25,6 +26,7 @@
 | 共享前缀 / 分支 | `features/chat/prefix.js` `useChatPrefix`/`chatPrefixPhase/Action`（聊天页与准备页唯一 hook）；Host `routes/chapter.js` `POST /pdfdesk/base-session`、`GET /pdfdesk/chapter-prefix`；`base-session.js`/`chapter-sessions.js`（隐藏 Agent、brief、分支、清单）；`fresh:true` 才是另起 |
 | 卡片 / 答案 / 收入 | `features/chat/{card,solutions,act-queue}.js`；`src/host/answer-card.js`（解析/校验/生成待写卡，不直写）；`packages/math-figure` 无关；`routes/notes.js` notebook/answer-card；`note-task.js` `absorb` 是唯一模型补卡路径 |
 | 语音/草稿 | `features/chat/voice-input.js`（包装 DSH 官方语音）；`draft-store.js`（每章草稿） |
+| 意图 / 章节问题概括 | Host `src/host/intent.js`（`intentPrompt`/`parseIntentReply` 的 `overview`）；client `features/chat/intent.js`（`classifyChatIntent`/`chatOverviewCue`）；`features/chat/pane.js`（`CHAPTER_OVERVIEW_HINT`、`promptWithFenceReminder(...,{overview:true})`、`sendDraft` 先分类）；`client.js` 是构建产物 |
 
 ## 3. 数据/契约要点
 
@@ -41,7 +43,8 @@
 - 旧前缀与 OCR 追加不匹配 → v2.1.1 anchor 续用（`prefix-append-renewal.test.mjs` 251 checks）。
 - 章节 `general/extract/guide` 旧槽与通用会话混淆 → 只用 `CHAT_SLOTS` 的 `qa/exercise`；`features` 文档旧的“多模式”不要照搬。
 - 语音/草稿/输入框：不能自动发送/覆盖草稿/重复插入；用 `chat-voice` 等测试 + 用户手测（官方语音就绪依赖 DSH 设置，headless 难覆盖）。
+- 章节问题概括（H54）：`overview` 必须和「普通短答」「longform 备考串讲」三分；Host overview 不能输给本地 `chatLongformCue` 的「梳理一下这一章」，而真正 longform 仍要进确认气泡。它用单轮隐藏契约替换短答提醒（不新增 marker，仍由 `stripFenceReminder` 剥掉）；不要把「你问的是……」写成你替读者编的技术问题，概要要求见 `test/chat-pane.test.mjs` 的 H54 段。
 
 ## 5. 测试与验证
 
-`chat-act-queue`, `chat-card`, `chat-draft`, `chat-guard`, `chat-last-session`, `chat-longform`, `chat-message`, `chat-pane`, `chat-prefix`, `chat-question-inject`, `chat-session-groups`, `chat-slots`, `chat-status-bar`, `chat-voice`, `branch-brief`, `session-record`, `session-modes`, `prefix-append-renewal`(251), `textbook-ask`, `agent-tool-visibility` 等。真实模型/真实语音/真实 DSH 重载不是单测能证明的，最终需手测。
+`chat-act-queue`, `chat-card`, `chat-draft`, `chat-guard`, `chat-last-session`, `chat-longform`, `chat-message`, `chat-pane`, `chat-prefix`, `chat-question-inject`, `chat-session-groups`, `chat-slots`, `chat-status-bar`, `chat-voice`, `intent`, `branch-brief`, `session-record`, `session-modes`, `prefix-append-renewal`(251), `textbook-ask`, `agent-tool-visibility` 等。真实模型/真实语音/真实 DSH 重载不是单测能证明的，最终需手测。

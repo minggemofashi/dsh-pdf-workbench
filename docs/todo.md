@@ -2640,3 +2640,17 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：新增 `src/host/homework-scaffold.js`（`homeworkAnchorsOf`、`homeworkScaffoldNameOf`、parse/read/merge、`homeworkStepsForStorage`）。本地地址 `hw-<16hex>` 取归一化 `::: stmt` 正文（+ 同文重复序号）的 SHA-256 前 16 位；拆解写 `<stem>.homework.json`（format 1，`items:[{address,mode,steps,updatedAt}]`），不碰 canonical index / `.addresses.json` / `.scaffold.json` / md。`exercise-bank.js` 加细粒度 `capabilities`（默认保持旧 `readOnly` 语义）；`bankScriptFor(true)` 只为作业页派生 `homework:true` act 标记与 `address` 视图恢复，共享 `BANK_SCRIPT` 原样（canonical 版本仍 14）。`routes/artifacts.js` 无地址分支读作业 sidecar、传 `homework:true` + capabilities，`HTML_RENDERER_VERSION 34→35`；`.html.meta.json` 可选 `homework` 身份参与缓存判定。`routes/notes.js` `/exercise-scaffold-task` 新增可选 `homework:true` 目标分支 → 同一任务服务 → `writeHomeworkScaffoldResult`（按地址+mode 合并、进程内串行）；`address-bridge.js` / `reader.js` 传并纳入 `sameTarget`；`exercise-scaffold-task.js` 可选回传 `homework:true`；`client.js` 重建 3,176.8 KB。
 - 验证（定向）：`homework-scaffold` 18、`artifact-html` 130、`chapter-exercise-route` 50、`act-bridge` 82、`exercise-scaffold-task` 24、`exercise-bank` 60、`chapter-exercise-bank` 33、`chrome-autohide` 95、`client-build` 16、`node --check`、`build-client`/`build-host-ui` 全 0；真实 homework13 只读纯渲染（`check-real-h52.mjs`，未写真实库）4 题 → 4×同/按/自动、4 个问 AI、12 个请求按钮、0 生成/笔记按钮；另有此前已跑 `workspace-split` 361、`zoom-gesture` 72、`html-view` 14、`client-modules` 9、`arch-snapshot`、`check-routes`、`shelf-tree` 68。**未跑全量、未做无头浏览器点击、未调用真实模型**。
 - 风险/未覆盖：需用户重启 DSH 后手测真实作业页（请求→过程窗→完成刷新保留原题原 tab→重启重开仍在）；真实模型是否返回正确的 `hw-…` address 卡尚未真实验证（同一 `scaffoldFromAnswer` + 同一任务服务）；题干改写即新地址，旧 sidecar 条目不自动清理；跨进程并发写未覆盖。H44–H50 PDF 记录与 CB-32 保留未动。
+
+## T-20261221-H53 · 章节习题抬头 OCR 变体（粗体+空格「习 题」与「练习题」读不到）
+
+- 状态：**已改 + 真实 OCR 只读重解析通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 原因：`parseLine` 先在原串折叠「习 题」再去装饰，`**习 题**` 匹配不到；概率论第六章用「练习题」抬头，旧规则只认「习题」。
+- 修法：先 `stripDecoration` 再规范化并去掉标签尾部 `*`/`_`；习题块入口接受「练习题」；`PARSER_VERSION 10→11`。无 schema/路由/locale/renderer 变更。
+- 验证：`chapter-source` **164/164**；`node --check`；真实 c19 OCR：`exr=25`、`习题一:s-1:8 | 习题二:s-2:17`；真实概率论 c06 OCR：`exr=16`、`习题一:s-6.1:6 | 习题二:s-6.2:5 | 习题三:s-6.3:5`。未跑全量。
+
+## T-20261221-H54 · 答疑新增「章节问题概括」回答类型（overview）
+
+- 状态：**已改 + 定向测试与构建通过；待用户重启 DSH 后手测真实回答**；本地提交、未升版/未 push。
+- 用户口径（已确认五份样稿）：第一段只复述「这一章大概在讲什么」；第二段另起说整章主要问题；再比较前置知识已走到哪和本章的新问题，最后用本章习题说明作者希望学完能做什么；不写成备考长文。
+- 入口：`src/host/intent.js` 加 `overview` 判定；`src/client/features/chat/intent.js` 加 `OVERVIEW_INTENT`/`chatOverviewCue`；`src/client/features/chat/pane.js` 加 `CHAPTER_OVERVIEW_HINT` 与 `promptWithFenceReminder` 的 overview 分支，`sendDraft` 先分类后组 prompt；`client.js` 重建 3,180.0 KB。
+- 验证：`intent` 64/64、`chat-guard` 63、`chat-pane` 432、`client-build` 16、`arch-snapshot` ok、`node --check`、build-client/build-host-ui 成功。未跑全量、未调真实模型。

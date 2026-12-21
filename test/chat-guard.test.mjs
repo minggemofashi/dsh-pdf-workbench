@@ -22,11 +22,14 @@
 import {
   INTENT_TIMEOUT_MS,
   LONGFORM_INTENT,
+  OVERVIEW_INTENT,
   chatLongformCue,
+  chatOverviewCue,
   classifyChatIntent,
   intentBody,
   isExerciseIntent,
   isLongformIntent,
+  isOverviewIntent,
 } from '../src/client/features/chat/intent.js'
 import {
   chatAutoSessionWanted,
@@ -61,6 +64,10 @@ ok('only the exact longform verdict is a long form',
   isLongformIntent('longform') === true && isLongformIntent(LONGFORM_INTENT) === true
   && isLongformIntent('exercise') === false && isLongformIntent('Longform') === false
   && isLongformIntent(undefined) === false)
+ok('only the exact overview verdict is a chapter overview',
+  isOverviewIntent('overview') === true && isOverviewIntent(OVERVIEW_INTENT) === true
+  && isOverviewIntent('longform') === false && isOverviewIntent('Overview') === false
+  && isOverviewIntent(undefined) === false)
 ok('the body trims the sentence and reads a non-string as empty',
   intentBody('  1.1 节第 3 题  ').text === '1.1 节第 3 题'
   && intentBody(undefined).text === '' && intentBody(42).text === '')
@@ -98,6 +105,29 @@ function transport(payload, options = {}) {
   ok('an unknown verdict is `other`', await classifyChatIntent('这题呢', { request: third.send }) === 'other')
   const nested = transport({ ok: true, kind: 'exercise', extra: { kind: 'other' } })
   ok('only the top-level kind counts', await classifyChatIntent('这题呢', { request: nested.send }) === 'exercise')
+
+  const overview = transport({ ok: true, kind: 'overview' })
+  ok('an overview reply is `overview`',
+    await classifyChatIntent('这一章大概是讲什么的？', { request: overview.send }) === 'overview')
+  ok('a Host overview verdict wins over the local 梳理 long-form cue',
+    await classifyChatIntent('帮我梳理一下这一章', { request: overview.send }) === 'overview')
+  for (const sentence of [
+    '这一章大概是讲什么的？',
+    '这一章主要问题是什么？',
+    '本章为什么要研究这些？',
+    '这一节大概在讲什么？',
+  ]) {
+    ok(`the overview cue is recognised: ${sentence}`, chatOverviewCue(sentence) === true, sentence)
+  }
+  for (const sentence of [
+    '准备考试，帮我复习整章',
+    '这个定理为什么成立？',
+    '这一章的第 3 题怎么证？',
+    '',
+  ]) {
+    ok(`a review request or single-point question is not an overview cue: ${sentence}`,
+      chatOverviewCue(sentence) === false, sentence)
+  }
 }
 {
   const offline = transport(null, { throws: true, message: 'offline' })
@@ -143,6 +173,8 @@ function transport(payload, options = {}) {
   const offline = transport(null, { throws: true })
   ok('the local cue still asks when the classifier is offline',
     await classifyChatIntent('我要一篇整章复习长文', { request: offline.send }) === 'longform')
+  ok('the local overview cue still classifies an overview when the classifier is offline',
+    await classifyChatIntent('这一章大概是讲什么的？', { request: offline.send }) === 'overview')
   ok('an ordinary question stays other when the classifier is offline',
     await classifyChatIntent('什么是子集？', { request: offline.send }) === 'other')
   ok('an ordinary short follow-up after a long form stays other',

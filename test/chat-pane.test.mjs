@@ -66,6 +66,7 @@ import {
   FENCE_REMINDER_END,
   FENCE_REMINDER_START,
   FENCE_REMINDER_TEXT,
+  CHAPTER_OVERVIEW_HINT,
   QA_STYLE_HINT_PREFIX,
   QA_STYLE_HINTS,
   openAttachmentPage,
@@ -764,10 +765,40 @@ ok('different rng draws select different whitelisted hints inside the block',
     && noSalt.split(FENCE_REMINDER_START).length - 1 === 1
     && stripFenceReminder(noSalt) === '问题',
     noSalt.slice(-320))
-  ok('the send path exempts only the longform outline turn from the random hint',
-    /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,\s*\{\s*vary: opts\.longform !== 'outline'\s*\},?\s*\)/u.test(earlyPaneText)
-    && /const promptText = internal\s*\?\s*text\s*:\s*\(opts\.longform === 'outline' \? longformOutlinePrompt\(ordinaryPrompt\) : ordinaryPrompt\)/u.test(earlyPaneText),
+  ok('the send path suppresses the random hint for longform outline and overview turns',
+    /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,\s*\{\s*vary: opts\.longform !== 'outline' && !overviewTurn,\s*overview: overviewTurn\s*\},?\s*\)/u.test(earlyPaneText)
+    && /const promptText = internal\s*\?\s*text\s*:\s*\(opts\.longform === 'outline' \? longformOutlinePrompt\(ordinaryPrompt\) : ordinaryPrompt\)/u.test(earlyPaneText)
+    && /overviewTurn = kind === OVERVIEW_INTENT/u.test(earlyPaneText),
     earlyPaneText.slice(earlyPaneText.indexOf('const ordinaryPrompt = promptWithFenceReminder'), earlyPaneText.indexOf('const ordinaryPrompt = promptWithFenceReminder') + 460))
+}
+
+/* -------------------------- chapter-problem overview (12-21) -- */
+// The reader asks “这一章大概是讲什么” — not a point question and not a review
+// long form. The overview contract is a one-turn replacement: it lifts the
+// single-chain/length limits, restores the real question to 「你问的是」 and
+// keeps the lead, plain voice and final card fence.
+{
+  const overviewPrompt = promptWithFenceReminder('这一章大概是讲什么的？', 'qa', { overview: true, rng: () => 0 })
+  ok('an overview qa turn carries the chapter-overview contract alone',
+    overviewPrompt.split(FENCE_REMINDER_START).length - 1 === 1
+    && overviewPrompt.includes(`${FENCE_REMINDER_START}\n${CHAPTER_OVERVIEW_HINT}\n${FENCE_REMINDER_END}`)
+    && !overviewPrompt.includes(QA_STYLE_HINT_PREFIX)
+    && !overviewPrompt.includes('只写一条链')
+    && stripFenceReminder(overviewPrompt) === '这一章大概是讲什么的？', overviewPrompt.slice(0, 500))
+  ok('the overview contract asks for the real reader question and a separate main-problem paragraph',
+    CHAPTER_OVERVIEW_HINT.includes('复述读者实际问的这句话')
+    && CHAPTER_OVERVIEW_HINT.includes('不要把本章的技术问题改写成「你问的是」')
+    && CHAPTER_OVERVIEW_HINT.includes('第二段另起')
+    && CHAPTER_OVERVIEW_HINT.includes('这一章的主要问题是'), CHAPTER_OVERVIEW_HINT.slice(0, 400))
+  ok('the overview contract compares prior knowledge with this chapter instead of history',
+    CHAPTER_OVERVIEW_HINT.includes('前置知识已经能走到哪一步')
+    && CHAPTER_OVERVIEW_HINT.includes('不是历史上谁先做过')
+    && CHAPTER_OVERVIEW_HINT.includes('不要解释积分、导数这类已经学过的常识')
+    && CHAPTER_OVERVIEW_HINT.includes('不要用未解释的本章术语')
+    && CHAPTER_OVERVIEW_HINT.includes('本章习题')
+    && CHAPTER_OVERVIEW_HINT.includes('pdfdesk-card'), CHAPTER_OVERVIEW_HINT.slice(400, 1000))
+  ok('a non-qa slot ignores even the overview flag',
+    promptWithFenceReminder('问题', 'exercise', { overview: true }) === '问题')
 }
 
 /* ----------------------------------------------------------- locale -- */
@@ -1095,7 +1126,7 @@ ok('the target list merges the chapter products',
 ok('the pane sends the target-aware prompt text',
   /chatPromptText\(text, target\)/u.test(paneText) && /text: promptText/u.test(paneText))
 ok('a qa send appends the fence reminder to the prompt it actually sends',
-  /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,\s*\{\s*vary: opts\.longform !== 'outline'\s*\},?\s*\)/u.test(paneText)
+  /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,\s*\{\s*vary: opts\.longform !== 'outline' && !overviewTurn,\s*overview: overviewTurn\s*\},?\s*\)/u.test(paneText)
   && /FENCE_REMINDER !== true \|\| slot !== QA_SLOT/u.test(paneText))
 ok('the sent prompt is stripped of the reminder before it becomes a bubble',
   /stripFenceReminder\(stripAttachmentContext\(raw\)\)/u.test(paneText))

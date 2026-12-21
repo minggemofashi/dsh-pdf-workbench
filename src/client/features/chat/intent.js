@@ -1,6 +1,7 @@
 /**
- * Chat intent: is this 答疑 sentence an exercise to solve, or a request for a
- * whole-chapter exam-review long form?
+ * Chat intent: is this 答疑 sentence an exercise to solve, a request for a
+ * whole-chapter problem overview, or a request for a whole-chapter exam-review
+ * long form?
  *
  * boss 2026-12-12 22:1x: 答疑 is a Q&A conversation, not a solver. Before a
  * 答疑 draft becomes a turn the pane asks the Host's one-shot classifier
@@ -46,6 +47,9 @@ import { request } from '../../shared/api.js'
     /** The verdict for a whole-chapter exam-review long form. */
     const LONGFORM_INTENT = 'longform'
 
+    /** The verdict for a whole-chapter "what is it about / why study it" overview. */
+    const OVERVIEW_INTENT = 'overview'
+
     /**
      * Whether a Host verdict asks for an exercise to be solved.
      * @param {*} kind - the `kind` of a successful `/intent` reply.
@@ -62,6 +66,15 @@ import { request } from '../../shared/api.js'
      */
     function isLongformIntent(kind) {
       return kind === LONGFORM_INTENT
+    }
+
+    /**
+     * Whether a Host verdict asks for the chapter's problem overview.
+     * @param {*} kind - the `kind` of a successful `/intent` reply.
+     * @returns {boolean} true only for the exact `overview` verdict.
+     */
+    function isOverviewIntent(kind) {
+      return kind === OVERVIEW_INTENT
     }
 
     /**
@@ -95,6 +108,24 @@ import { request } from '../../shared/api.js'
     }
 
     /**
+     * Narrow wording that asks for the chapter's main problem rather than a
+     * detailed review. Used only when the classifier is unavailable or says
+     * `other`, so a network failure does not turn “这一章讲什么” back into a
+     * one-point short answer. A real `longform` verdict or cue keeps priority.
+     * @param {unknown} text - the reader's draft.
+     * @returns {boolean} true when the sentence asks for a chapter overview.
+     */
+    function chatOverviewCue(text) {
+      const sentence = typeof text === 'string' ? text.trim() : ''
+      if (sentence === '') return false
+      const chapter = '(?:这一章|这一节|这章|本章|本节|这一部分|整章)'
+      return [
+        new RegExp(`${chapter}.{0,12}(?:讲|说|谈|研究).{0,4}什么`, 'u'),
+        new RegExp(`${chapter}.{0,12}(?:主要问题|核心问题|中心问题|要解决.{0,4}问题|为什么(?:要)?(?:研究|学)|有什么用|有什么意义)`, 'u'),
+      ].some(pattern => pattern.test(sentence))
+    }
+
+    /**
      * The body of one classification call. The Host refuses an empty sentence
      * (400) and counts UTF-8 bytes (413), so the caller trims first; a
      * non-string reads as empty instead of throwing.
@@ -115,7 +146,7 @@ import { request } from '../../shared/api.js'
      * @param {unknown} text - the draft about to be sent.
      * @param {{ request?: Function, timeoutMs?: number }} [options] - transport
      *   overrides for tests; production passes nothing.
-     * @returns {Promise<'exercise' | 'longform' | 'other'>} the verdict, `other` on any doubt.
+     * @returns {Promise<'exercise' | 'overview' | 'longform' | 'other'>} the verdict, `other` on any doubt.
      */
     async function classifyChatIntent(text, options) {
       const body = intentBody(text)
@@ -125,16 +156,21 @@ import { request } from '../../shared/api.js'
       const timeoutMs = typeof settings.timeoutMs === 'number' && settings.timeoutMs > 0
         ? settings.timeoutMs
         : INTENT_TIMEOUT_MS
+      const fallback = () => {
+        if (chatLongformCue(body.text)) return LONGFORM_INTENT
+        return chatOverviewCue(body.text) ? OVERVIEW_INTENT : 'other'
+      }
       try {
         const payload = await send(body, timeoutMs)
         if (payload === null || typeof payload !== 'object' || payload.ok !== true) {
-          return chatLongformCue(body.text) ? LONGFORM_INTENT : 'other'
+          return fallback()
         }
         if (isExerciseIntent(payload.kind)) return EXERCISE_INTENT
+        if (isOverviewIntent(payload.kind)) return OVERVIEW_INTENT
         if (isLongformIntent(payload.kind) || chatLongformCue(body.text)) return LONGFORM_INTENT
-        return 'other'
+        return chatOverviewCue(body.text) ? OVERVIEW_INTENT : 'other'
       } catch {
-        return chatLongformCue(body.text) ? LONGFORM_INTENT : 'other'
+        return fallback()
       }
     }
 
@@ -143,10 +179,13 @@ export {
   INTENT_TIMEOUT_MS,
   EXERCISE_INTENT,
   LONGFORM_INTENT,
+  OVERVIEW_INTENT,
   chatLongformCue,
+  chatOverviewCue,
   classifyChatIntent,
   intentBody,
   isExerciseIntent,
   isLongformIntent,
+  isOverviewIntent,
   postIntent,
 }

@@ -114,15 +114,17 @@ function makeServices(options = {}) {
   const prompt = intentPrompt('1.1 节第 3 题怎么证明？')
   ok('the prompt is one string and carries the sentence',
     typeof prompt === 'string' && prompt.includes('句子：1.1 节第 3 题怎么证明？'), prompt)
-  ok('the prompt names all three answers and forbids extra text',
+  ok('the prompt names all four answers and forbids extra text',
     prompt.includes('{"kind":"exercise"}') && prompt.includes('{"kind":"longform"}')
-    && prompt.includes('{"kind":"other"}')
+    && prompt.includes('{"kind":"other"}') && prompt.includes('{"kind":"overview"}')
     && prompt.includes('不要解释') && prompt.includes('不要代码块'), prompt)
   ok('the prompt is a short template, not a contract dump',
     Buffer.byteLength(intentPrompt('a'.repeat(INTENT_TEXT_MAX_BYTES)), 'utf8') <= INTENT_TEXT_MAX_BYTES + 800,
     Buffer.byteLength(intentPrompt('a'.repeat(INTENT_TEXT_MAX_BYTES)), 'utf8'))
   ok('the prompt separates an exam-review long form from a single-point question',
     prompt.includes('备考') && prompt.includes('整章') && prompt.includes('只问一个点'), prompt)
+  ok('the prompt separates a chapter problem overview from an exam-review long form',
+    prompt.includes('主要问题是什么') && prompt.includes('为什么值得研究') && prompt.includes('{"kind":"overview"}'), prompt)
   ok('a non-string prompt sentence is treated as empty',
     intentPrompt(undefined).includes('句子：'), intentPrompt(undefined))
 }
@@ -133,6 +135,7 @@ function makeServices(options = {}) {
   ok('plain JSON exercise parses', parseIntentReply('{"kind":"exercise"}') === 'exercise')
   ok('plain JSON other parses', parseIntentReply('{"kind":"other"}') === 'other')
   ok('plain JSON longform parses', parseIntentReply('{"kind":"longform"}') === 'longform')
+  ok('plain JSON overview parses', parseIntentReply('{"kind":"overview"}') === 'overview')
   ok('a fenced longform parses',
     parseIntentReply('```json\n{"kind":"longform"}\n```') === 'longform')
   ok('a case variant of longform falls back to other', parseIntentReply('{"kind":"LongForm"}') === 'other')
@@ -198,6 +201,11 @@ function makeServices(options = {}) {
     longformResult.ok === true && longformResult.kind === 'longform', longformResult)
   ok('the longform reply is archived and disposed like any other short turn',
     longform.state.archived.length === 1 && longform.state.disposed.length === 1)
+
+  const overview = makeServices({ reply: '{"kind":"overview"}' })
+  const overviewResult = await classifyIntent('这一章大概是讲什么的？', { services: overview.services })
+  ok('an overview reply answers { ok, kind: overview }',
+    overviewResult.ok === true && overviewResult.kind === 'overview', overviewResult)
 
   const fenced = makeServices({ reply: '```json\n{"kind":"exercise"}\n```' })
   const fencedResult = await classifyIntent('求 2.3 题', { services: fenced.services })
