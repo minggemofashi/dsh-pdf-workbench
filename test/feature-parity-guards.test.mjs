@@ -66,7 +66,7 @@ ok('startScaffoldTask accepts canonical section targets without a legacy Markdow
   reader.includes("const section = typeof payload.section === 'string' ? payload.section : ''")
   && reader.includes("if (name === '' && section === '')")
   && reader.includes("...(section === '' ? {} : { section })")
-  && reader.includes('section, book: payload.bookId'))
+  && reader.includes('section, homework, book: payload.bookId'))
 ok('reopen and regenerate are distinct: running task reopens, finished task can start a new run',
   reader.includes('const active = existing !== null && (existing.state === \'starting\' || existing.state === \'running\')')
   && reader.includes('const reopen = sameTarget && (payload.regenerate !== true || active)')

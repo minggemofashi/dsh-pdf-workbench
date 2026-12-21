@@ -592,35 +592,87 @@ try {
 /* ============================================== chat pane write-solutions == */
 const panePath = new URL('../src/client/features/chat/pane.js', import.meta.url)
 const paneText = readFileSync(panePath, 'utf8')
-ok('writeSolutions still posts the old exercise-page request with its exact payload/timeout literal',
+ok('postExerciseSolutions still posts the old exercise-page request with its exact payload/timeout literal',
   /const legacyWrite = request\('POST', 'exercise-page', payload, 60000\)\.then\(/u.test(paneText)
   && /const payload = \{[\s\S]{0,160}action: 'solutions',[\s\S]{0,240}address: target\.address,[\s\S]{0,160}text: body,/u.test(paneText)
   && /if \(Array\.isArray\(catalog\) && catalog\.length > 0\) payload\.catalog = catalog/u.test(paneText))
-ok('writeSolutions posts the same payload to the canonical chapter-exercises/answers route',
+ok('postExerciseSolutions posts the same payload to the canonical chapter-exercises/answers route',
   /const canonicalWrite = request\('POST', 'chapter-exercises\/answers', payload, 60000\)\.then\(/u.test(paneText))
 ok('the two legs settle independently and the success/refresh block runs when either landed',
-  /void Promise\.all\(\[legacyWrite, canonicalWrite\]\)\.then\(\(\[legacyOk, canonicalOk\]\) => \{/u.test(paneText)
-  && /if \(!legacyOk && !canonicalOk\) return/u.test(paneText)
+  /return Promise\.all\(\[legacyWrite, canonicalWrite\]\)\.then\(\(\[legacyOk, canonicalOk\]\) => \{/u.test(paneText)
+  && /if \(!legacyOk && !canonicalOk\) return false/u.test(paneText)
   && /markNoteWritten\(target\.bookId, target\.code\)[\s\S]{0,320}props\.onArtifactWritten\(\)[\s\S]{0,240}props\.loadArtifacts\(target\.bookId, target\.code, true\)/u.test(paneText)
   && /new CustomEvent\(CHAPTER_EXERCISES_CHANGED_EVENT, \{/u.test(paneText))
 ok('each leg keeps its own warning prefix; the old warning text is unchanged',
   /\[pdfdesk:exercise-solve\] the solutions write failed: \$\{errorTextOf\(reason\)\}/u.test(paneText)
   && /\[pdfdesk:chapter-answers\] the canonical solutions write failed: \$\{errorTextOf\(reason\)\}/u.test(paneText))
 
-/* Extract the real writeSolutions callback and run it against a fake request:
-   a behavioural seam for the two-leg settlement (not only string matching). */
-const fnOpen = 'const writeSolutions = useCallback((target, body, catalog) => {'
-const fnClose = '}, [markNoteWritten, props.bookId, props.code, props.onArtifactWritten, props.loadArtifacts])'
-const fnStart = paneText.indexOf(fnOpen)
-const fnEnd = paneText.indexOf(fnClose, fnStart)
-ok('the real writeSolutions callback can be extracted from the pane source for the behaviour check',
-  fnStart >= 0 && fnEnd > fnStart)
-if (fnStart >= 0 && fnEnd > fnStart) {
-  const fnBody = paneText.slice(fnStart + fnOpen.length, fnEnd)
-  const factory = new Function(
-    'request', 'errorTextOf', 'mounted', 'props', 'setSolutionsMiss', 'markNoteWritten',
-    'CHAPTER_EXERCISES_CHANGED_EVENT', 'window', 'CustomEvent', 'console',
-    `return (target, body, catalog) => {${fnBody}\n}`,
+/**
+ * Inner text of the first `{...}` block at or after `from`, skipping string
+ * literals and comments so a brace in text cannot close it early.
+ * @param {string} text - source text.
+ * @param {number} from - search start.
+ * @returns {{ body: string, end: number } | null} inner text and end offset.
+ */
+function balancedBlock(text, from) {
+  const open = text.indexOf('{', from)
+  if (open < 0) return null
+  let depth = 0
+  let index = open
+  while (index < text.length) {
+    const char = text[index]
+    const next = text[index + 1]
+    if (char === '/' && next === '/') {
+      index = text.indexOf('\n', index + 2)
+      if (index < 0) return null
+      continue
+    }
+    if (char === '/' && next === '*') {
+      index = text.indexOf('*/', index + 2)
+      if (index < 0) return null
+      index += 2
+      continue
+    }
+    if (char === '\'' || char === '"' || char === '`') {
+      const quote = char
+      index += 1
+      while (index < text.length) {
+        if (text[index] === '\\') index += 2
+        else if (text[index] === quote) {
+          index += 1
+          break
+        } else index += 1
+      }
+      continue
+    }
+    if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return { body: text.slice(open + 1, index), end: index + 1 }
+    }
+    index += 1
+  }
+  return null
+}
+
+/* Extract the real postExerciseSolutions helper and writeSolutions callback
+   and run them against a fake request: a behavioural seam for the two-leg
+   settlement (not only string matching). */
+const postStart = paneText.indexOf('function postExerciseSolutions(')
+const postBlock = postStart < 0 ? null : balancedBlock(paneText, postStart)
+const fnStart = paneText.indexOf('const writeSolutions = useCallback(')
+const fnArrow = fnStart < 0 ? -1 : paneText.indexOf('=>', fnStart)
+const fnBlock = fnArrow < 0 ? null : balancedBlock(paneText, fnArrow)
+ok('the real postExerciseSolutions helper and writeSolutions callback can be extracted from the pane source for the behaviour check',
+  postStart >= 0 && postBlock !== null && fnStart >= 0 && fnBlock !== null)
+if (postStart >= 0 && postBlock !== null && fnStart >= 0 && fnBlock !== null) {
+  const makePostExerciseSolutions = new Function(
+    'request', 'errorTextOf', 'CHAPTER_EXERCISES_CHANGED_EVENT', 'window', 'CustomEvent', 'console',
+    `return (${paneText.slice(postStart, postBlock.end)})`,
+  )
+  const makeWriteSolutions = new Function(
+    'postExerciseSolutions', 'mounted', 'props', 'setSolutionsMiss', 'markNoteWritten',
+    `return (target, body, catalog) => {${fnBlock.body}\n}`,
   )
   const unhandled = []
   const onUnhandled = reason => { unhandled.push(reason) }
@@ -656,17 +708,20 @@ if (fnStart >= 0 && fnEnd > fnStart) {
       onArtifactWritten: () => { artifacts.push(true) },
       loadArtifacts: (...args) => { loads.push(args) },
     }
-    const write = factory(
+    const postExerciseSolutions = makePostExerciseSolutions(
       request,
       reason => String(reason !== null && reason !== undefined && reason.message !== undefined ? reason.message : reason),
-      { current: mounted },
-      props,
-      updater => { miss = updater(miss) },
-      (...args) => { notes.push(args) },
       'pdfdesk:chapter-exercises-changed',
       { dispatchEvent: event => { events.push(event); return true } },
       class CustomEventStub { constructor(type, init) { this.type = type; this.detail = init === undefined ? undefined : init.detail } },
       { warn: message => { warns.push(String(message)) } },
+    )
+    const write = makeWriteSolutions(
+      postExerciseSolutions,
+      { current: mounted },
+      props,
+      updater => { miss = updater(miss) },
+      (...args) => { notes.push(args) },
     )
     write(TARGET, FENCE, catalog)
     return { calls, events, warns, notes, artifacts, loads, miss: () => miss }
@@ -732,8 +787,14 @@ if (fnStart >= 0 && fnEnd > fnStart) {
 
   const unmounted = runWrite({ mounted: false })
   await flush()
-  ok('an unmounted pane still writes but dispatches nothing',
-    unmounted.calls.length === 2 && unmounted.events.length === 0 && unmounted.notes.length === 0 && unmounted.loads.length === 0)
+  ok('an unmounted pane still writes and broadcasts the change, but skips its own refresh',
+    unmounted.calls.length === 2
+    && unmounted.events.length === 1
+    && unmounted.events[0].type === 'pdfdesk:chapter-exercises-changed'
+    && JSON.stringify(unmounted.events[0].detail) === JSON.stringify({ bookId: BOOK, code: CODE })
+    && unmounted.notes.length === 0 && unmounted.artifacts.length === 0
+    && unmounted.loads.length === 0 && unmounted.miss().size === 2,
+    { calls: unmounted.calls.length, events: unmounted.events.length, notes: unmounted.notes.length, loads: unmounted.loads.length })
 
   ok('no leg left an unhandled rejection in any of the five outcomes', unhandled.length === 0,
     unhandled.map(reason => String(reason)))
