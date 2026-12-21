@@ -2774,3 +2774,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 当前 c05 数据：官方 `writeChapterQuiz` 写入 12 answers + 12 meta，题号严格映射（5.1.1–5.5.1）；分组合计 习题一 2/5、习题二 0/5、习题三 4/6、习题四 5/5、习题五 1/14；重建复跑保留。备份 `E:\插件开发\.dsh-scratch\h69-c05-index-before-1797868738666.json`。独立 HTML 保留。
 - 验证：seed-exercise-addresses 23；chapter-source-route 48；chapter-source 174；chat-card 340；chat-act-queue 66；article-exercise-default 57；note-task 382；prefix-append-renewal 27；ocr-prefix 39；branch-brief 94；client-build 16；build-client exit0（3207.5 KB）；node --check 关键文件 0。真实 c05 index/rebuilt/只读 render 验证；未真机。
 - 风险：旧 c05 chat 有旧合同/无地址索引，需「另起」；跨组写回依赖模型新回答带围栏及地址；章节索引 OCR 门控失败则只 warn；极长索引 cap 未改。
+
+## T-20261222-H70 · 习题地址索引截断，c04 后半章被判“未见于索引”（已修，待重启/新会话手测）
+
+- 状态：**已修并完成真实 c04 只读验证；本地提交未 push；需重启 DSH 并另起/新开习题会话验收**。未调用真实模型/OCR。
+- 证据：c04 source/index 有 57 题、6 组，4.6 复习题 1–33 与六个点名地址都在；旧 `exerciseAddressIndex` 输出 4152 字，只列 39 条明细（到 4.6 第 15 题）+6 个题组标题，尾部错误说“上面只列 45 题、其余题没有地址”。该次 canonical answers=17（含 6 题，更新时间 2026-12-21T16:13:10–11Z）；6 个地址是模型最终按规律补出，不能依赖。
+- 修复：`base-session.js::exerciseAddressIndex` 保留 200 条/4000 字题面明细预算，但截断后按组追加 `【仅地址补全】` 的“题号=地址”补全；抬头说明以补全区为准，补全区声明这些题都在书里、不得说未见于索引；尾句计数只算明细行，地址完整。纯 Host 改动，无 schema/路由/客户端/渲染器版本变化。
+- 验证：真实 c04 重跑输出 4550 字、57 个地址全在（六个点名地址全中）；`seed-exercise-addresses` **27**、`chapter-source-route` 48/48、`prefix-append-renewal` 27/27、`note-task` 382/382、`node --check` exit0。未调用模型/OCR、未真机。
+- 风险：旧 c04 chat 系统段仍是截断文本，需「另起」；补全区无独立总量上限（极端长章会增加上下文）；c04 17 个答案已在索引中，本次无需重做。既有日志门禁、canonical 答案保护不变。

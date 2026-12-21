@@ -88,12 +88,12 @@ export function scanSectionText(brief, map) {
 }
 
 /** 习题地址索引的抬头：模型只从这里逐字复制地址，不猜。 */
-const EXERCISE_INDEX_HEAD = '习题地址索引（本章 source 里的练习题；解答书内已有题时，把对应题号行的地址逐字复制进 pdfdesk-solutions 的 <!-- 地址：thm-exr-… -->；只有明确要 HTML 习题页时才写进 article_pdf 的 addresses。拿不准或索引里没有的题传空字符串 "", 不要猜、不要编；地址只影响 HTML 锚点）：'
+const EXERCISE_INDEX_HEAD = '习题地址索引（本章 source 里的练习题；解答书内已有题时，把对应题号行的地址逐字复制进 pdfdesk-solutions 的 <!-- 地址：thm-exr-… -->；只有明确要 HTML 习题页时才写进 article_pdf 的 addresses。题面明细被截断时，以【仅地址补全】的「题号=地址」为准；拿不准或索引里没有的题传空字符串 "", 不要猜、不要编；地址只影响 HTML 锚点）：'
 
-/** 索引最多列多少题。 */
+/** 索引最多给多少题写带题面的明细行；其余题仍会进入仅地址补全。 */
 const EXERCISE_INDEX_ITEMS = 200
 
-/** 索引正文最多多少字符（不含抬头；习题多时宁可截断也不挤掉章节正文）。 */
+/** 带题面明细最多多少字符（不含抬头与仅地址补全；习题多时先截掉题面，不挤掉章节正文）。 */
 const EXERCISE_INDEX_CHARS = 4000
 
 /**
@@ -118,9 +118,13 @@ function exerciseIndexLine(theorem) {
  * entries that `sourceIds` can resolve, in source order; a record without a
  * resolvable `exr` row yields '' so the seed never points at an address the
  * tool will reject.
- * The index is not chapter text — it is capped (200 rows / 4000 chars) and says
- * so when truncated, because a whole chapter's exercises would otherwise push
- * the real text out of the section the model reads.
+ * The index is not chapter text — its *detail* rows (with a short statement)
+ * are capped at 200 rows / 4000 chars so a whole chapter's exercises cannot
+ * push the real text out of the section the model reads. Once that detail
+ * budget stops, every remaining exercise still gets a compact `题号=地址`
+ * completion line, because an address omitted here looks to the model like a
+ * book question that does not exist (c04's review questions
+ * 17, 18, 21, 23, 30 and 33 were real but fell beyond the 4000-char detail cap).
  * @param {object | null} source - a `ChapterSource` record (or anything).
  * @returns {string} the index text, or '' when the chapter has no usable `exr` row.
  */
@@ -143,33 +147,68 @@ export function exerciseAddressIndex(source) {
       .filter(part => typeof part === 'string' && part.trim() !== '')
       .join(' ')
     const key = `${group.sectionId}|${group.label}`
+    const label = `${group.label}${detail === '' ? '' : ` · ${detail}`}`
     for (const address of group.addresses) groupOfAddress.set(address, {
       key,
-      heading: `【题组】${group.label}${detail === '' ? '' : ` · ${detail}`}`,
+      label,
+      heading: `【题组】${label}`,
     })
   }
   const lines = []
   let chars = 0
+  let detailCount = 0
   const emittedGroups = new Set()
+  const omitted = []
+  let detailStopped = false
   for (const row of rows) {
-    if (lines.length >= EXERCISE_INDEX_ITEMS) break
-    const group = groupOfAddress.get(row.id) ?? null
-    if (group !== null && !emittedGroups.has(group.key)) {
-      if (chars + group.heading.length + 1 > EXERCISE_INDEX_CHARS) break
-      lines.push(group.heading)
-      emittedGroups.add(group.key)
-      chars += group.heading.length + 1
+    if (detailStopped || detailCount >= EXERCISE_INDEX_ITEMS) {
+      detailStopped = true
+      omitted.push(row)
+      continue
     }
+    const group = groupOfAddress.get(row.id) ?? null
+    const needsHeading = group !== null && !emittedGroups.has(group.key)
+    const heading = needsHeading ? group.heading : ''
     const line = exerciseIndexLine(row)
-    if (chars + line.length + 1 > EXERCISE_INDEX_CHARS) break
+    const addition = (heading === '' ? 0 : heading.length + 1) + line.length + 1
+    if (chars + addition > EXERCISE_INDEX_CHARS) {
+      detailStopped = true
+      omitted.push(row)
+      continue
+    }
+    if (needsHeading) {
+      lines.push(heading)
+      emittedGroups.add(group.key)
+    }
     lines.push(line)
-    chars += line.length + 1
+    chars += addition
+    detailCount += 1
   }
-  if (lines.length === 0) return ''
-  const tail = rows.length > lines.length
-    ? `（索引共 ${rows.length} 题，上面只列 ${lines.length} 题；其余题没有地址，addresses 对应位置传空字符串）`
+  if (detailCount === 0) return ''
+  const overflow = []
+  if (omitted.length > 0) {
+    overflow.push('【仅地址补全】上面题面明细被截断，但以下题都在书里、也都有地址，不得说它们“未见于习题地址索引”；以下按题组给出剩余题的「题号=地址」，这些地址同样完整、可直接复制：')
+    /** @type {Map<string, { label: string, pairs: string[] }>} */
+    const byGroup = new Map()
+    for (const row of omitted) {
+      const group = groupOfAddress.get(row.id) ?? null
+      const key = group === null ? '' : group.key
+      let bucket = byGroup.get(key)
+      if (bucket === undefined) {
+        bucket = { label: group === null ? '未分组' : group.label, pairs: [] }
+        byGroup.set(key, bucket)
+      }
+      const number = typeof row.number === 'string' && row.number.trim() !== '' ? row.number.trim() : '?'
+      bucket.pairs.push(`${number}=${row.id}`)
+    }
+    for (const bucket of byGroup.values()) {
+      overflow.push(`- ${bucket.label}：${bucket.pairs.join('；')}`)
+    }
+  }
+  const tail = omitted.length > 0
+    ? `（索引共 ${rows.length} 题：上面题面明细 ${detailCount} 题，剩余 ${omitted.length} 题只列地址（见【仅地址补全】）；全部 ${rows.length} 个地址都已给出，不要猜。）`
     : null
-  return [EXERCISE_INDEX_HEAD, ...lines, ...(tail === null ? [] : [tail])].join('\n')
+  return [EXERCISE_INDEX_HEAD, ...lines, ...overflow, ...(tail === null ? [] : [tail])].join('\n')
 }
 
 /**

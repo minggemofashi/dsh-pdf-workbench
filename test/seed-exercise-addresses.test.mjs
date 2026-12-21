@@ -89,12 +89,24 @@ ok('an unresolvable id (empty) is not listed and does not count', !index.include
 
 const many = Array.from({ length: 205 }, (_, i) => exercise(String(i + 1), `thm-exr-${i + 1}`, i + 1, `题 ${i + 1}`))
 const capped = exerciseAddressIndex(source(many))
-const cappedLines = capped.split('\n').filter(line => line.startsWith('- '))
-ok('a long exercise list is capped below the full count', cappedLines.length < 205, cappedLines.length)
-ok('a capped index says how many exercises it has and that it stopped',
-  capped.includes('索引共 205 题') && capped.includes('只列') && capped.includes('空字符串'), capped.slice(-200))
-ok('the body stays within the compactness budget',
-  cappedLines.join('\n').length <= 4000, cappedLines.join('\n').length)
+const cappedDetails = capped.split('\n').filter(line => /^- \d+ · /u.test(line))
+ok('a long exercise list caps only the detail rows, not the addresses',
+  cappedDetails.length < 205 && capped.includes('【仅地址补全】') && capped.includes('全部 205 个地址都已给出'),
+  capped.slice(-260))
+ok('the truncated index count counts detail rows rather than group headings',
+  capped.includes(`上面题面明细 ${cappedDetails.length} 题`), capped.slice(-260))
+ok('the cap no longer claims the omitted exercises have no addresses',
+  !capped.includes('其余题没有地址'), capped.slice(-260))
+ok('a capped index tells the model the completion is still in the book',
+  capped.includes('不得说它们“未见于习题地址索引”'), capped.slice(-400))
+const addressTokens = new Set(capped.split(/[\s·；：=（）]+/u).filter(token => token.startsWith('thm-exr-')))
+ok('every omitted exercise still has its exact address in the compact completion',
+  many.every(row => addressTokens.has(row.id)),
+  many.filter(row => !addressTokens.has(row.id)).slice(0, 3))
+ok('the compact completion keeps the owning group label',
+  capped.includes('- 习题一 · 18.1 第一节：'), capped.split('\n').slice(-3))
+ok('the detailed rows stay within the compactness budget',
+  cappedDetails.join('\n').length <= 4000, cappedDetails.join('\n').length)
 
 // `chapter.js` appends the index after the chapter text / scan map; both
 // compositions must keep it at the tail (below the 120k chapter-text clip the
