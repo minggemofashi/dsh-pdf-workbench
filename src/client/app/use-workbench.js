@@ -456,6 +456,7 @@ import { setSettingsHandler } from './settings-request.js'
           bookId: next.bookId,
           activeChapter: next.activeChapter,
           expandedByBook: next.expandedByBook,
+          lastReadByBook: next.lastReadByBook,
           reader: shown === null || next.view !== 'book' ? null : {
             bookId: shown.bookId,
             code: shown.code,
@@ -525,6 +526,7 @@ import { setSettingsHandler } from './settings-request.js'
                 bookId: current.bookId,
                 activeChapter: current.activeChapter,
                 expandedByBook: current.expandedByBook,
+                lastReadByBook: current.lastReadByBook,
                 reader: shown === null || current.view !== 'book' ? null : {
                   bookId: shown.bookId,
                   code: shown.code,
@@ -544,9 +546,35 @@ import { setSettingsHandler } from './settings-request.js'
       }, [])
 
       const commit = useCallback(next => {
-        setWork(next)
-        save(next)
+        // Several breadcrumb/row verbs deliberately commit only the navigation
+        // fields. Keep the per-book reading memory attached to every such
+        // transition instead of requiring each caller to repeat it.
+        const current = workRef.current
+        const full = next.lastReadByBook === undefined
+          && current !== null && current.lastReadByBook !== null && current.lastReadByBook !== undefined
+          ? { ...next, lastReadByBook: current.lastReadByBook }
+          : next
+        setWork(full)
+        save(full)
       }, [save])
+
+      // Remember the chapter whose actual PDF was opened, per book. Merely
+      // expanding a chapter row or selecting it does not write this map; it is
+      // driven only by the reader state, including opens from note jumps/tabs.
+      // A produced PDF opened beside the chapter carries a non-empty `name`
+      // and must not replace the book's last-read chapter.
+      useEffect(() => {
+        if (reader === null || typeof reader !== 'object' || reader.name !== '') return
+        const current = workRef.current
+        const bookId = typeof reader.bookId === 'string' ? reader.bookId : ''
+        const code = typeof reader.code === 'string' ? reader.code : ''
+        if (current === null || bookId === '' || code === '') return
+        const previous = current.lastReadByBook !== null && typeof current.lastReadByBook === 'object'
+          ? current.lastReadByBook
+          : {}
+        if (previous[bookId] === code) return
+        commit({ ...current, lastReadByBook: { ...previous, [bookId]: code } })
+      }, [reader, commit])
 
       // Refresh must not re-read a state the debounce has not written yet.
       const flushSave = useCallback(() => {
@@ -1328,7 +1356,13 @@ import { setSettingsHandler } from './settings-request.js'
           if (node !== undefined) node.focus()
           return
         }
-        if (work !== null && work.view === 'book' && typeof work.activeChapter === 'string') {
+        const hasLastRead = work !== null && work.bookId !== null
+          && work.lastReadByBook !== null && work.lastReadByBook !== undefined
+          && typeof work.lastReadByBook[work.bookId] === 'string'
+        // BookSheet owns the locate/highlight when a last-read record exists;
+        // its effects run before this parent effect, so falling back to the
+        // older activeChapter here would scroll away from the recorded chapter.
+        if (work !== null && work.view === 'book' && !hasLastRead && typeof work.activeChapter === 'string') {
           const node = chapterRefs.current.get(work.activeChapter)
           if (node !== undefined) node.scrollIntoView({ block: 'center' })
         }
@@ -1484,6 +1518,10 @@ import { setSettingsHandler } from './settings-request.js'
       } else if (book !== null) {
         body = h(BookSheet, {
           book,
+          lastReadChapter: work !== null && work.lastReadByBook !== null && work.lastReadByBook !== undefined
+            && typeof work.lastReadByBook[book.id] === 'string'
+            ? work.lastReadByBook[book.id]
+            : '',
           figureAddon,
           expanded,
           headingRef,

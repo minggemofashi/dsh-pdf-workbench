@@ -6,13 +6,17 @@
  */
 
 import { ChapterEntries } from '../artifacts/artifacts.js'
+import { annotIcon } from '../reader/icons.js'
 import { readStoredPage } from '../reader/state.js'
 import { request } from '../../shared/api.js'
 import { bookPageTotal } from '../../shared/books.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
 import { format, translate } from '../../shared/locale.js'
-import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { ALL_MODES } from '../../shared/session-modes.js'
+
+    /** Pin glyph for the book header's locate-last-read button. */
+    const LOCATE_LAST_READ_ICON = 'M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z M12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z'
 
     /**
      * Count the sessions grouped under one chapter.
@@ -277,7 +281,11 @@ import { ALL_MODES } from '../../shared/session-modes.js'
         count === 0 ? '' : format('sessionsCount', { n: count }),
         files === 0 ? '' : format(filesMore ? 'filesCountPlus' : 'filesCount', { n: files }),
       ].filter(Boolean).join(' · ')
-      return h('li', { className: 'md-chapter', 'data-open': open ? 'true' : undefined },
+      return h('li', {
+        className: 'md-chapter',
+        'data-open': open ? 'true' : undefined,
+        'data-located': props.located === true ? 'true' : undefined,
+      },
         h(KitButton, {
           type: 'button',
           className: 'md-row',
@@ -420,7 +428,7 @@ import { ALL_MODES } from '../../shared/session-modes.js'
 
     /**
      * One book's chapter list.
-     * @param {{ book: object, expanded: string[], sessionIndex: object, artifacts: object, counts: object, caches: object, onLoadCache: Function, onRebuildCache: Function, creatingKey: string, creatingMode: string, createError: object | null, onClickRow: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onCopyPath: Function, registerChapterRef: Function, registerFileRef: Function, headingRef?: object, onSplit?: Function, onArtifactSession?: Function, onTraceProducts?: Function, canRender?: boolean, onEnvRequired?: Function, allowNonPdfDelete?: boolean, onOpenQuestion?: Function, sessionAvailable?: boolean, onArchiveSession?: Function, onDigest?: Function, onRenderArtifact?: Function, onTrashArtifact?: Function, onRevealArtifact?: Function, onPrint?: Function, renaming?: { bookId: string, code: string } | null, onImport?: Function, onUnlink?: Function, onStartRename?: Function, onRenameInput?: Function, onCommitRename?: Function, onCancelRename?: Function, figureAddon?: boolean }} props - book, expanded codes, session and artifact state, handlers; `headingRef` focuses the sheet title, `onSplit` splits a whole-file book, `sessionAvailable`/`allowNonPdfDelete`/`canRender` are the environment flags, `figureAddon` is the optional math-figure gate, and `renaming` is the chapter whose inline rename box is open.
+     * @param {{ book: object, expanded: string[], sessionIndex: object, artifacts: object, counts: object, caches: object, onLoadCache: Function, onRebuildCache: Function, creatingKey: string, creatingMode: string, createError: object | null, onClickRow: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onOpenNotebook?: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onCopyPath: Function, registerChapterRef: Function, registerFileRef: Function, headingRef?: object, onSplit?: Function, onArtifactSession?: Function, onTraceProducts?: Function, canRender?: boolean, onEnvRequired?: Function, allowNonPdfDelete?: boolean, onOpenQuestion?: Function, sessionAvailable?: boolean, onArchiveSession?: Function, onDigest?: Function, onRenderArtifact?: Function, onTrashArtifact?: Function, onRevealArtifact?: Function, onPrint?: Function, renaming?: { bookId: string, code: string } | null, onImport?: Function, onUnlink?: Function, onStartRename?: Function, onRenameInput?: Function, onCommitRename?: Function, onCancelRename?: Function, lastReadChapter?: string, figureAddon?: boolean }} props - book, expanded codes, session and artifact state, handlers; `headingRef` focuses the sheet title, `onSplit` splits a whole-file book, `sessionAvailable`/`allowNonPdfDelete`/`canRender` are the environment flags, `lastReadChapter` is the persisted chapter opened last in the reader, `figureAddon` is the optional math-figure gate, and `renaming` is the chapter whose inline rename box is open.
      * @returns {import('react').ReactElement} the book sheet.
      */
     function BookSheet(props) {
@@ -429,12 +437,58 @@ import { ALL_MODES } from '../../shared/session-modes.js'
       // Read once: the `typeof` guard below narrows this const, not a
       // `props.onSplit` read inside the button's click closure.
       const onSplit = props.onSplit
+      const lastReadCode = typeof props.lastReadChapter === 'string' ? props.lastReadChapter : ''
+      const lastReadIndex = lastReadCode === '' ? -1 : chapters.findIndex(chapter => chapter.code === lastReadCode)
+      const canLocate = lastReadIndex >= 0
       // A 300-chapter book used to mount every row (with its observers) at once.
       // Render a window and grow it when the sentinel comes near the viewport.
       const WINDOW = 40
-      const [visible, setVisible] = useState(WINDOW)
+      const [visible, setVisible] = useState(() => Math.max(WINDOW, lastReadIndex + 1))
       const sentinel = useRef(null)
-      useEffect(() => { setVisible(WINDOW) }, [book.id])
+      const rowNodes = useRef(new Map())
+      const pendingLocate = useRef('')
+      const locateTimer = useRef(null)
+      const [located, setLocated] = useState('')
+      const [locateTick, setLocateTick] = useState(0)
+      const registerRow = useCallback((code, node) => {
+        if (node === null) rowNodes.current.delete(code)
+        else rowNodes.current.set(code, node)
+        if (typeof props.registerChapterRef === 'function') props.registerChapterRef(code, node)
+      }, [props.registerChapterRef])
+      useEffect(() => () => {
+        if (locateTimer.current !== null) {
+          clearTimeout(locateTimer.current)
+          locateTimer.current = null
+        }
+      }, [])
+      // Entering the sheet restores the last actually-opened chapter, including
+      // a chapter beyond the first render window. Changing the highlight timer
+      // never re-centres the list by itself.
+      useEffect(() => {
+        if (locateTimer.current !== null) {
+          clearTimeout(locateTimer.current)
+          locateTimer.current = null
+        }
+        setVisible(Math.max(WINDOW, lastReadIndex + 1))
+        setLocated('')
+        pendingLocate.current = lastReadIndex >= 0 ? lastReadCode : ''
+        if (lastReadIndex >= 0) setLocateTick(value => value + 1)
+      }, [book.id])
+      useEffect(() => {
+        const code = pendingLocate.current
+        if (code === '') return
+        const node = rowNodes.current.get(code)
+        if (node === undefined || node === null) return
+        pendingLocate.current = ''
+        if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'center', inline: 'nearest' })
+        if (typeof node.focus === 'function') node.focus({ preventScroll: true })
+        setLocated(code)
+        if (locateTimer.current !== null) clearTimeout(locateTimer.current)
+        locateTimer.current = setTimeout(() => {
+          locateTimer.current = null
+          setLocated(previous => previous === code ? '' : previous)
+        }, 1200)
+      }, [visible, locateTick, book.id])
       useEffect(() => {
         const node = sentinel.current
         if (node === null || typeof IntersectionObserver !== 'function' || visible >= chapters.length) return undefined
@@ -448,6 +502,15 @@ import { ALL_MODES } from '../../shared/session-modes.js'
       }, [visible, chapters.length, book.id])
       const shown = chapters.slice(0, visible)
       const pageTotal = bookPageTotal(book)
+      const locateLabel = canLocate
+        ? format('bookLocateLastRead')
+        : lastReadCode === '' ? format('bookLocateEmpty') : format('bookLocateStale')
+      const requestLocate = () => {
+        if (!canLocate) return
+        if (lastReadIndex >= visible) setVisible(lastReadIndex + 1)
+        pendingLocate.current = lastReadCode
+        setLocateTick(value => value + 1)
+      }
       const errorForChapter = chapter => props.createError !== null
         && props.createError.bookId === book.id
         && props.createError.code === chapter.code
@@ -455,7 +518,16 @@ import { ALL_MODES } from '../../shared/session-modes.js'
         : null
       return h('div', { className: 'md-book' },
         h('div', { className: 'md-book-head' },
-          h('h2', { className: 'md-book-title', tabIndex: -1, ref: props.headingRef }, book.title),
+          h('div', { className: 'md-book-heading' },
+            h('h2', { className: 'md-book-title', tabIndex: -1, ref: props.headingRef }, book.title),
+            h('button', {
+              type: 'button',
+              className: 'md-book-locate',
+              title: locateLabel,
+              'aria-label': locateLabel,
+              disabled: !canLocate,
+              onClick: requestLocate,
+            }, annotIcon(LOCATE_LAST_READ_ICON, 16))),
           h('div', { className: 'md-book-meta' },
             book.author === '' ? null : h('span', { className: 'md-book-author' }, book.author),
             h('span', { className: 'md-book-count' }, format('chapters', { n: chapters.length })),
@@ -498,6 +570,7 @@ import { ALL_MODES } from '../../shared/session-modes.js'
                 available: props.sessionAvailable,
                 onClick: props.onClickRow,
                 onOpenPdf: props.onOpenPdf,
+                located: located === chapter.code,
                 onNewSession: props.onNewSession,
                 onOpenSession: props.onOpenSession,
                 onOpenNotebook: props.onOpenNotebook,
@@ -524,7 +597,7 @@ import { ALL_MODES } from '../../shared/session-modes.js'
                 onRenameInput: props.onRenameInput,
                 onCommitRename: props.onCommitRename,
                 onCancelRename: props.onCancelRename,
-                registerRef: props.registerChapterRef,
+                registerRef: registerRow,
                 registerFileRef: props.registerFileRef,
               })
             }),

@@ -150,6 +150,9 @@ export function idsInStore(name, value) {
     if (value.expandedByBook !== null && typeof value.expandedByBook === 'object') {
       for (const id of Object.keys(value.expandedByBook)) ids.add(id)
     }
+    if (value.lastReadByBook !== null && typeof value.lastReadByBook === 'object') {
+      for (const id of Object.keys(value.lastReadByBook)) ids.add(id)
+    }
     return [...ids].filter(id => typeof id === 'string' && id !== '')
   }
   if (name === 'links.json') {
@@ -224,10 +227,21 @@ export function rewriteStore(name, value, mapping) {
     if (reader !== null && typeof reader === 'object' && reader.bookId !== value.reader.bookId) changed += 1
     const bookId = mapId(value.bookId)
     if (bookId !== value.bookId) changed += 1
+    const lastReadByBook = {}
+    if (value.lastReadByBook !== null && typeof value.lastReadByBook === 'object') {
+      for (const [key, code] of Object.entries(value.lastReadByBook)) {
+        const nextKey = mapId(key)
+        if (nextKey !== key) changed += 1
+        lastReadByBook[nextKey] = code
+      }
+    }
     next = {
       ...value,
       bookId,
       expandedByBook: expanded,
+      ...(value.lastReadByBook !== null && typeof value.lastReadByBook === 'object'
+        ? { lastReadByBook }
+        : {}),
       reader,
     }
   } else if (name === 'links.json') {

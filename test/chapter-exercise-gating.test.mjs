@@ -264,7 +264,7 @@ const client = read('client.js')
 ok('use-workbench computes the one figureAddon gate and hands it to BookSheet',
   /import \{ figureAddonAvailable, useAddons \} from '\.\.\/features\/settings\/addons\.js'/u.test(workbench)
   && /const figureAddon = figureAddonAvailable\(addons\)/u.test(workbench)
-  && /h\(BookSheet, \{\s*book,\s*figureAddon,/u.test(workbench))
+  && /h\(BookSheet, \{\s*book,[\s\S]{0,420}?figureAddon,/u.test(workbench))
 ok('BookSheet forwards figureAddon to ChapterRow and ChapterRow to ChapterEntries',
   (diagnostics.match(/figureAddon: props\.figureAddon === true/gu) ?? []).length === 2)
 ok('the reader resolves canonical note links to the reserved tab and keeps legacy solve acts on the picker path',

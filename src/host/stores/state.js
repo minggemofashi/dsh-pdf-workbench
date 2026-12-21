@@ -7,7 +7,8 @@
  * debounced by the caller; this module is tolerant of a damaged file.
  *
  * Schema: `version: 4`, atomic write (temp file + rename), a damaged or missing
- * file reads as `defaultState()`.
+ * file reads as `defaultState()`. `lastReadByBook` is an additive optional map
+ * of book id → last chapter code whose PDF was actually opened in the reader.
  *
  * @module dsh-pdf-workbench/stores/state
  */
@@ -60,6 +61,7 @@ const MODES = new Set(['single', 'continuous'])
  * @property {unknown} [bookId] - the open book.
  * @property {unknown} [activeChapter] - the chapter in the reader.
  * @property {unknown} [expandedByBook] - expanded chapter codes per book.
+ * @property {unknown} [lastReadByBook] - last actually opened chapter code per book.
  * @property {StoredReader} [reader] - the reading position.
  * @property {unknown} [updatedAt] - epoch ms of the last write.
  */
@@ -72,6 +74,7 @@ const MODES = new Set(['single', 'continuous'])
  * @property {string | null} bookId - the open book.
  * @property {string | null} activeChapter - the chapter in the reader.
  * @property {Record<string, string[]>} expandedByBook - expanded chapter codes per book.
+ * @property {Record<string, string>} lastReadByBook - last actually opened chapter per book.
  * @property {Reader | null} reader - the reading position.
  * @property {number} updatedAt - epoch ms of the last write.
  */
@@ -108,6 +111,7 @@ export function defaultState() {
     bookId: null,
     activeChapter: null,
     expandedByBook: {},
+    lastReadByBook: {},
     reader: null,
     updatedAt: 0,
   }
@@ -137,6 +141,17 @@ export function sanitizeState(value) {
     if (list.length > 0) expandedByBook[key] = list
     if (Object.keys(expandedByBook).length >= MAX_BOOKS) break
   }
+  /** @type {Record<string, string>} */
+  const lastReadByBook = {}
+  const rawReads = source.lastReadByBook !== null && typeof source.lastReadByBook === 'object'
+    ? source.lastReadByBook
+    : {}
+  for (const [key, code] of Object.entries(rawReads)) {
+    if (typeof key !== 'string' || key === '' || key.length > 200) continue
+    if (typeof code !== 'string' || !SAFE_CODE.test(code)) continue
+    lastReadByBook[key] = code
+    if (Object.keys(lastReadByBook).length >= MAX_BOOKS) break
+  }
   const updatedAt = typeof source.updatedAt === 'number' && Number.isFinite(source.updatedAt) ? source.updatedAt : 0
   return {
     version: STATE_VERSION,
@@ -144,6 +159,7 @@ export function sanitizeState(value) {
     bookId: view === 'book' ? bookId : null,
     activeChapter: view === 'book' ? activeChapter : null,
     expandedByBook,
+    lastReadByBook,
     reader: view === 'book' ? sanitizeReader(source.reader) : null,
     updatedAt,
   }

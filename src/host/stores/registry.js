@@ -20,7 +20,7 @@
 /** Every durable store, in directory order. */
 export const STORES = /** @type {StoreEntry[]} */ ([
   { id: 'shelves', module: './shelves.js', scope: 'plugin', format: 'version 1: { libraries: { <id>: { hidden, shelves, main } } }' },
-  { id: 'state', module: './state.js', scope: 'plugin', format: 'version 4: { view, bookId, activeChapter, expandedByBook, reader, updatedAt }' },
+  { id: 'state', module: './state.js', scope: 'plugin', format: 'version 4: { view, bookId, activeChapter, expandedByBook, lastReadByBook, reader, updatedAt }' },
   { id: 'pending', module: './pending.js', scope: 'plugin', format: 'version 1: { entries: { <sessionId>: { title, bookId, code, mode, createdAt } } }' },
   { id: 'general', module: './general.js', scope: 'plugin', format: 'version 2: { entries: { <sessionId>: { workspaceId, cwd, createdAt, startedAt, trashedAt } } }' },
   { id: 'generalAttachments', module: './general-attachments.js', scope: 'plugin', format: 'files under the chosen root/<sessionId>/ (default general/attachments/) plus hidden .pdfdesk-question-html.json generated-HTML ownership manifest' },

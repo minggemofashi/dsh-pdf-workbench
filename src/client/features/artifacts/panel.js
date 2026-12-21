@@ -490,6 +490,14 @@ import { LAYOUT_SINGLE, chapterLayout, closeDocumentTabActions, dispatchWorkspac
           for (const [id, codes] of Object.entries(rawMap)) {
             if (Array.isArray(codes)) expandedByBook[id] = codes.filter(code => typeof code === 'string')
           }
+          const lastReadByBook = {}
+          const rawReads = stored.lastReadByBook !== null && stored.lastReadByBook !== undefined
+            && typeof stored.lastReadByBook === 'object' ? stored.lastReadByBook : {}
+          for (const [id, code] of Object.entries(rawReads)) {
+            if (typeof id === 'string' && id !== '' && typeof code === 'string' && /^[\w-]{1,16}$/u.test(code)) {
+              lastReadByBook[id] = code
+            }
+          }
           const known = typeof stored.bookId === 'string' && books.some(book => book.id === stored.bookId)
           const libraryId = data.library !== null && typeof data.library === 'object' && typeof data.library.id === 'string' ? data.library.id : ''
           const storedWorkspace = readStoredWorkspace(libraryId)
@@ -566,6 +574,7 @@ import { LAYOUT_SINGLE, chapterLayout, closeDocumentTabActions, dispatchWorkspac
               : null,
             activeChapter: typeof stored.activeChapter === 'string' ? stored.activeChapter : null,
             expandedByBook,
+            lastReadByBook,
           })
           setPending(data.pending !== null && typeof data.pending === 'object' ? data.pending : {})
           setLinks(data.links !== null && typeof data.links === 'object' ? data.links : {})

@@ -1,6 +1,6 @@
 # 功能卡 · 书库、书架、导入拆分、备份与书身份
 
-- **状态**：2026-12-20；覆盖 `docs/changes/v1.7.0` 以来的书身份/备份修复与平台调研。
+- **状态**：2026-12-21（H59）；覆盖书页上次阅读定位、书身份/备份修复与平台调研。
 - **先看入口**：[功能实现路径](../feature-paths.md)；事故卡 [CB-15](../cases/CB-15-book-identity-and-migrations.md) / [CB-16](../cases/CB-16-library-import-backup-gaps.md)
 
 ## 1. 用户能做什么 / 正确效果
@@ -13,6 +13,9 @@
   - 外部改名修复读 `缓存/重命名记录/*.json` 账本，只在“旧 id 已不在、新 id 现在存在、候选唯一”时改四个 store（shelves/state/links/pending）及 `.pdfdesk/{questions,bookmarks,attachments,cache,exercises}/<旧id>`、`产物/<旧id>`；改前备份 `~/.dsh/pdfdesk/backup/book-ids-<时间>/`；**不迁 blanks/translation/concepts/notebook/source/products/cover**，旧会话标题不变——不要宣称完整改名。
   - 工作台内完整改名（`book-rename.js`）覆盖面更大：预览→备份→失败逆序回滚→写账本，覆盖批注/白纸/疑问/书签/附件/翻译/缓存/产物/习题/概念/封面/索引与 stores；仍不支持非 `_cNN` 书和 DSH 会话标题。
 - 书架树规则唯一权威在 Host 的 `src/host/domain/shelf-tree.js`（`normalizedGroups/assertAcyclic/addChild/moveBooks/removeShelf/subtreeBooks/dedupeAncestorBooks`），`stores/shelves.js` 的 `sanitizeGroups()` 保存时修复父不存在/自引用/成环/链深>60；后代去重保留最深，保存前备份重复数据。客户端 `features/shelf/view.js` 只做展示/乐观更新；保存后必须采用 Host `POST /pdfdesk/shelves` 的答复。
+- 书页上次阅读定位（H59，用户确认）：`BookSheet` 的标题行右侧有 32px 发丝描边内联 SVG 定位按钮；进入书页与点击按钮都把最近一次**实际打开过 PDF 的章节**滚到视野中间、聚焦章节行并短暂高亮 1.2 秒，不展开章节、不打开 PDF、不改页码。无记录禁用并提示「还没有阅读记录」，记录指向已不存在的章节则禁用并提示已不在本书中。
+  - 数据：`state.json` 保持 version 4，新增可选 `lastReadByBook: Record<bookId, chapterCode>`（旧状态无该字段读成 `{}`；不改 `.pdfdesk/` 原始资料）。只有 `use-workbench.js` 的 `reader` 状态出现且 `reader.name === ''`（原章 PDF，含译本视图；旁边单独打开的生产 PDF 不算）才按 `reader.bookId` 写 `reader.code`；展开/选择章节行不算。`commit` 的局部导航必须保留该 map，`persist` 与 pagehide flush 都发送；`artifacts/panel.js` 从 bootstrap 还原；`host/book-ids.js` 的发现与重写也要迁移它的 key。无旧史可追溯，更新后首次实际打开才建立记录。
+  - 定位：`diagnostics.js::BookSheet` 按 `lastReadChapter` 查章节；目标在 40 行渲染窗口之外时先扩窗再定位。自动定位只在进入/切换书页时发起，高亮计时不反复抢滚动；父层 `activeChapter` 回退只在没有 `lastReadByBook` 记录时运行，以免抢回旧章。验证：`test/book-last-read.test.mjs` 23/23、真实 React + 主题 CSS 的无头 Edge 夹具 `.dsh-scratch/book-locate/` 13/13（9/60 行，明暗，自动/手动/无记录/失效记录，不展开不打开）。
 
 ### 导入、拆分
 

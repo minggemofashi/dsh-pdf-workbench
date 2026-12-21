@@ -2684,3 +2684,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修法：`ensureBranchSession` 在两种新分支 `agents.create` 前绑定 pending（失败清理），路由传 pending/临时标题；`pane.js` 每次求解经 `exerciseActNeedsFreshSession` 判新开并用 `{fresh:true,wait:true}`，`createCreateQueue` 串行创建；`createChatSession` fresh 至少续2；离屏 `awaySolutionWrites` retain 隐藏求解会话，收 durable fence 后共用 `postExerciseSolutions` 双写并广播；无新路由/事件/schema/模型调用。
 - 验证：新增 `branch-pending-binding` **6/6**、`exercise-parallel-sessions` **18/18**；`chat-pane`432、`chat-act-queue`63、`chat-prefix`56、`branch-brief`94、`fork-parent-source`7、`session-pending-tools`5、`workspace-split`361、`chat-chapter`86、`note-preparation`12、`client-build`16、`client-modules`9、`hook-bindings`33、`arch-snapshot`/`check-routes`、README lint、dev-manual 10/10、`build-client` 3,193.2 KB、`build-host-ui` 全 exit0。未重启 DSH/未重跑真实模型。
 - 风险/未覆盖：并行会话同时消耗模型额度；真实桌面手测两个题组各自生成及后台写回。离屏写回只扩 `exercise-solution`，缺围栏保留返回后手动收入；无新回答的异常中止 watcher 可能保留 retain 到返回。旧日志/旧会话不改写。
+
+## T-20261221-H59 · 书页定位上次阅读章节（待用户重启 DSH 手测）
+
+- 状态：**已改 + 定向单测/构建/真实 React 浏览器夹具通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。用户确认行为「按建议做」：只定位滚动聚焦并短暂高亮，不展开不打开 PDF/不改页。
+- 入口：Host `stores/state.js`/`stores/registry.js`/`book-ids.js` 增可选 `lastReadByBook` 并支持书 id 修复；Client `use-workbench.js` 从真实 reader 打开记录、三条持久化路径发送、局部 commit 保留；`artifacts/panel.js` 还原，`env/diagnostics.js` BookSheet/ChapterRow 自动与按钮定位，`theme.js` 同主题 token 的 32px 发丝框 SVG 按钮/行高亮，`locale.js` 中英 3 键，重建 `client.js` 3,199.7 KB / host-ui；无新路由/事件/localStorage 键，`state.json` version 4 兼容，arch 快照有意更新 locale 键。
+- 验证：新增 `book-last-read` 23/23、`stores`139、`chapter-exercise-gating`29、`breadcrumb-persist`18、`theme-scope`17、`book-rename`33、`client-build`16、`client-modules`9、arch-snapshot/check-routes/语法全 0；无头 Edge 真实组件夹具 13/13，覆盖明暗、自动/手动点击、60 行窗外目标、原展开保持、无记录/失效禁用、不打开不展开，截图仓库外 `.dsh-scratch/book-locate/`。未跑全量、未调真实模型/OCR、未重启真实 DSH。
+- 风险/未覆盖：需重启 DSH 后手测；旧版本未存 per-book last-read，不能从 activeChapter/expandedByBook 伪造，更新后打开一次章 PDF 才建立记录；离开阅读器留在原书页不自动再定位（可点按钮）；按书 id 记忆，外部改名走既有书 id 修复（map key 已覆盖）。
