@@ -2736,3 +2736,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 数据：只读对照 `缓存\_heads\*-01/02.png` 确认原书 c01–c07 写有“第X章”；修正 `缓存\_heads\概率论习题集-map.json`、`马克思主义基本原理【数字版】-map.json`（备份 `.bak-1797852666315` / `.bak-1797852666319`），重新 apply/rename 后两本书章表与 18 个分片 PDF 名包含 `第一章_`…`第七章_`；c00/c99/c08 保持原样。官方重命名记录保留。
 - 验证：`split-toolkit.test.mjs` **14/14**（新增真实 map fixture：保留中文章号、`第X章_` 幂等、后记原样）；`py_compile` 0；两本书真实 apply/rename exit0/ok true，文件名与章表复核一致。其余相关守门待最终复跑。
 - 风险：工具不凭 code 猜章号；纯扫描书仍依赖模型读图按角色卡填写。历史其它书需逐本核对，不自动批量补。
+
+## T-20261221-H66 · 扫描章建前缀报“基础会话没有读取章节文件”（已修，待重启 DSH 手测）
+
+- 状态：**根因已定位（OCR 质量门不走 OCR 文字，回退 pdf_page 时隐藏 base 授权缺失），代码/测试已修；本地提交未 push；需重启 DSH 后在 c06 点重试验收**。未修改 OCR/PDF，未调用真实模型。
+- 入口：`base-session.js::ensureBaseSession` 新增 `forgetChapter`/`toolVisibilityChanged` 两个可选回调；扫描回退在 `pending.put` 后、`followup` 前依次清负缓存并等待工具可见性刷新；`routes/chapter.js` 从既有 services 传入。`test/ocr-prefix.test.mjs` fixture 记录生命周期。
+- 证据：c06 OCR `coverage=0.75, needsReview=[2]` 不满足 `ocrQualityUsable`，应走 `baseScanPrompt` + `pdf_page`；两个隐藏 base 日志无真实 tool call 且无 `tool/result`，模型把工具调用输出成文本，导致 `!opened`。`ensureBaseSession` 在 agents.create 后才 pending.put，`agent/created` 时 `chapterCached` 把“无章节”负结果缓存 60s；以后没有 forget/refresh。restrictBaseTools 白名单不等于授予 scoped tool。
+- 验证：`ocr-prefix.test.mjs` **39/39**（新增 put→forget→refresh→followup 的顺序与 id 断言）；待跑 `chapter-prefix` 等相关测试。未调用真实模型/OCR；未真机重试。
+- 风险：需重启 DSH 加载 Host 修改，在 c06 点重试；若仍无 pdf_page 则继续查 scoped registry/preset。c06 的 OCR 仍低于质量门，本次修复后走页图回退是预期，不是重复 OCR。

@@ -358,6 +358,8 @@ export function sumSessionUsage(events) {
  *   scan?: boolean, pdfPath?: string, pageCount?: number,
  *   ocrText?: string,
  *   pending?: { put: Function, remove: Function },
+ *   forgetChapter?: (sessionId: string) => void,
+ *   toolVisibilityChanged?: (sessionId: string) => Promise<void>,
  *   atSeqOf: (boundary: object) => number,
  *   ocrAppendAnchor?: { bytes: number, sha256: string } | null,
  * }} options - the services, the chapter identity and the model the base runs on.
@@ -461,6 +463,13 @@ export async function ensureBaseSession(options) {
       mode: 'qa',
     })
     boundPending = true
+    // The Agent was created before its temporary chapter binding existed, so
+    // its visibility pass cached "no chapter" and withheld pdf_page. Drop that
+    // negative answer, then publish the new grant before asking the model to
+    // read the pages; otherwise the hidden base has no pdf_page to call and
+    // fails with "基础会话没有读取章节文件".
+    if (typeof options.forgetChapter === 'function') options.forgetChapter(id)
+    if (typeof options.toolVisibilityChanged === 'function') await options.toolVisibilityChanged(id)
   }
   try {
     agent.followup(options.createMessage(prompt))

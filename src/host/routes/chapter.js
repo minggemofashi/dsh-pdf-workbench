@@ -544,6 +544,8 @@ export function createChapterRoutes(context) {
             pdfPath: source,
             pageCount: text.pageCount,
             pending,
+            forgetChapter: services.forgetChapter,
+            toolVisibilityChanged: services.toolVisibilityChanged,
             bookTitle,
             chapterTitle,
             agentOptions,

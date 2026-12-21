@@ -292,3 +292,12 @@
 - 验证：`python -m py_compile tools/book_intake.py` 0；`test/split-toolkit.test.mjs` 新增真实 `--map` fixture（`第一章 模型与现实`→`第一章_模型与现实`、已有 `第二章_数论` 幂等、`后记` 原样）**14/14**；真实两本书 apply/rename exit0，磁盘与章表复核通过。其余相关守门随本轮复跑；未跑全量、未调用 OCR/模型、未整本拆章。
 - 风险/未覆盖：无法从纯扫描图自动证明章号；工具只规范化已写出的 label。若模型看漏原书章号，仍可能只写章名；已更新角色卡硬规则，需下一次扫描书真机验收。历史其它书若用旧 map 生成，需逐本看图后重跑，不自动批量补。
 - CHANGELOG 草稿：修复扫描书的章表与拆片文件名丢掉原书“第X章”前缀的问题，章名现在会完整保留原书章号并统一命名。
+
+## T-20261221-H66 · 扫描章建前缀报“基础会话没有读取章节文件”（已定位/已修，待重启手测）
+
+- 用户现场：截图显示《概率论习题集》第六章「收敛性质」PDF 已打开，点「建立前缀与 OCR」红字 `建立前缀失败：基础会话没有读取章节文件`。
+- 只读定位：该章 `ocr.json/ocr.md` 已存在，但 `quality.text=ocr, coverage=0.75, needsReview=[2]` 未过 `ocrQualityUsable`（<80%）；因此前缀走 `scanOcrText` 为空的页图回退（正确，不是 OCR 丢失），`baseScanPrompt` 要模型用 `pdf_page` 读4页。20:01:06 与20:01:37 两个隐藏 base 日志均只有一次完成回合：没有真实 `tool/call`，模型把 `pdf_page` 当纯文本输出，无 `tool/result`，故 `ensureBaseSession` 判 `!opened`。根因：`ensureBaseSession` 先 `agents.create`，创建时 `chapterCached` 在临时 `pending` 写入前缓存“无章节”负结果60s；之后才 `pending.put`，未清缓存、未刷新 per-Agent 工具可见性。`restrictBaseTools(['pdf_page'])` 只是白名单，scoped registry 没授予 pdf_page。
+- 修复：`base-session.js::ensureBaseSession` 新增可选 `forgetChapter`/`toolVisibilityChanged`，扫描回退在 `pending.put` 后、`agent.followup` 前 `forgetChapter(id)` + `await toolVisibilityChanged(id)`；`routes/chapter.js` 将既有 `services.forgetChapter`（清除 locator 负缓存）与 `services.toolVisibilityChanged`（index refreshAll）传入。OCR 文字路径不写 pending/不 refresh，错误/归档/清理逻辑不变。无新服务/路由/存储键/事件。
+- 验证：`test/ocr-prefix.test.mjs` 增加回调注入与严格生命周期断言 `put → forget → refresh → followup`、回调 session id 等于该隐藏 base id；**39/39** exit0。现有 `needsReview` 不允许→回退页图测试通过。另跑 `chapter-prefix`/`prefix-append-renewal`/`agent-tool-visibility` 与守门待收尾。未调用真实模型/OCR（费用规则），未修改 c06 的 OCR/PDF，未在真实 UI 重试。
+- 风险/未覆盖：必须重启 DSH 加载 Host 修改，然后在 c06 点重试验收：应新建隐藏 base，授予 `pdf_page` 后读4页生成 sessions.json/scanText 并放行。c06 现有 OCR 仍过不了质量门，重试会继续合法的页图回退，不是重复收费 OCR；要直接用该 OCR 需用户明确允许低质量 OCR（现有 allow 流程），本轮不改门禁。若重启后仍无工具，继续查 DSH scoped registry/preset。
+- CHANGELOG 草稿：修复扫描章建立共享前缀时，隐藏基础会话没有收到 `pdf_page` 授权导致的“基础会话没有读取章节文件”失败。

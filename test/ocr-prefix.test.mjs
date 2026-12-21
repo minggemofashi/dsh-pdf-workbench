@@ -184,6 +184,9 @@ const state = {
   createdIds: [],
   events: [],
   disposed: 0,
+  lifecycle: [],
+  refreshCalls: [],
+  forgotCalls: [],
 }
 
 /** A fresh run state for one route call. */
@@ -195,6 +198,9 @@ function reset(events) {
   state.createdIds.length = 0
   state.events = events
   state.disposed = 0
+  state.lifecycle.length = 0
+  state.refreshCalls.length = 0
+  state.forgotCalls.length = 0
 }
 
 /** An OCR answer with only the required fields `loadOcr` reads, plus the gate's quality block. */
@@ -246,7 +252,7 @@ const services = {
       return {
         agent: {
           session: { id: options.sessionId },
-          followup: message => { state.prompts.push(message) },
+          followup: message => { state.prompts.push(message); state.lifecycle.push('followup') },
           whenIdle: async () => undefined,
         },
         dispose: async () => { state.disposed += 1 },
@@ -261,6 +267,8 @@ const services = {
   },
   workspace: { archiveSession: async id => { state.archived.push(id) } },
   agentOptions: () => ({ provider: 'test-provider', model: 'test-model' }),
+  forgetChapter: id => { state.forgotCalls.push(id); state.lifecycle.push('forget') },
+  toolVisibilityChanged: async id => { state.refreshCalls.push(id); state.lifecycle.push('refresh') },
 }
 
 const routes = createChapterRoutes({
@@ -274,8 +282,8 @@ const routes = createChapterRoutes({
   // The text layer is empty for every fixture chapter → every one is a scan.
   toolOutput: async () => JSON.stringify({ pages: [{ page: 1, text: '' }], chars: 0 }),
   pending: {
-    put: async (id, entry) => { state.pendingCalls.push(['put', id, entry]) },
-    remove: async id => { state.pendingCalls.push(['remove', id]) },
+    put: async (id, entry) => { state.pendingCalls.push(['put', id, entry]); state.lifecycle.push('put') },
+    remove: async id => { state.pendingCalls.push(['remove', id]); state.lifecycle.push('remove') },
   },
 })
 const baseRoute = routes.find(item => item.path === '/pdfdesk/base-session')
@@ -336,6 +344,14 @@ try {
   ok('needsReview without an allowance: the chapter is bound for the read turn',
     state.pendingCalls.some(call => call[0] === 'put') && state.pendingCalls.some(call => call[0] === 'remove'),
     state.pendingCalls)
+  ok('needsReview fallback refreshes the chapter tool grant after binding and before the model turn',
+    state.lifecycle.indexOf('put') >= 0
+    && state.lifecycle.indexOf('put') < state.lifecycle.indexOf('forget')
+    && state.lifecycle.indexOf('forget') < state.lifecycle.indexOf('refresh')
+    && state.lifecycle.indexOf('refresh') < state.lifecycle.indexOf('followup')
+    && state.forgotCalls.length === 1 && state.refreshCalls.length === 1
+    && state.forgotCalls[0] === state.createdIds[0] && state.refreshCalls[0] === state.createdIds[0],
+    { lifecycle: state.lifecycle, forgotCalls: state.forgotCalls, refreshCalls: state.refreshCalls, createdIds: state.createdIds })
   const reviewManifest = await readChapterSessions(libraryDir, BOOK, 'c02')
   ok('needsReview without an allowance: fallback still stores scan + scanText',
     reviewManifest !== null && reviewManifest.scan === true && reviewManifest.scanText === MAP, reviewManifest)
