@@ -2,7 +2,7 @@
 
 > **执行者：ci**。本文是发布细节的体系入口；`docs/RELEASE.md` 是 2026-11-24 实测的详细 runbook（含历史坑）。两者冲突时，先停下请用户确认，不自行选一个执行。
 >
-> **当前状态（2026-12-22）：仓库已加入 `.github/workflows/release.yml`；正式版由 push `v*` tag 触发 GitHub Actions，经 npm Trusted Publishing 发布。** npm 侧还需按 §9 做一次性 Trusted Publisher 配置；首次配置成功前，§5–§6 的手动流程仍是兜底。不要因为 workflow 存在就假设 npm 侧已启用。
+> **当前状态（2026-12-22）：仓库已加入并推送 `.github/workflows/release.yml`；npm 侧 Trusted Publisher 已由用户按 §9 一次性配置，等待 `v2.2.1` 首次发布验证。** 正式版由 push `v*` tag 触发 GitHub Actions，经 npm Trusted Publishing 发布。首发布验证前，§5–§6 的手动流程仍是兜底。
 >
 > **发布类型（2026-12-21 用户固化）**：每次收到「更新 / 发布」后，CI 先问用户 **「这次是 demo 还是正式版？」**。日常更新走 **demo → GitHub Pre-release**（§2A）；只有用户明确选正式版，才进入 §2–§8 的全量发布，并先问用户本次版本号。
 
