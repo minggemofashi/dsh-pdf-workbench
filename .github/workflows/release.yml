@@ -15,7 +15,7 @@ permissions:
 jobs:
   publish:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Check out the release tag
         uses: actions/checkout@v6
@@ -163,10 +163,12 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          for ($attempt = 1; $attempt -le 30; $attempt++) {
+          # npm may accept the publish and still take minutes before the
+          # registry exposes the version. Budget 30 minutes for that window.
+          for ($attempt = 1; $attempt -le 180; $attempt++) {
             node -e "fetch('https://registry.npmjs.org/dsh-pdf-workbench/' + process.env.VERSION).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
             if ($LASTEXITCODE -eq 0) { exit 0 }
-            Start-Sleep -Seconds 5
+            Start-Sleep -Seconds 10
           }
           throw "npm did not expose version $env:VERSION"
 
