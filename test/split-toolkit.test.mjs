@@ -107,6 +107,7 @@ try {
     await mkdir(join(planLib, '缓存'))
     await writeFile(join(bookDir, 'test_p001-002.pdf'), 'not a real pdf: plan must not reach PDF parsing here', 'utf8')
     await writeFile(join(bookDir, 'test_p003-004.pdf'), 'not a real pdf either', 'utf8')
+    await writeFile(join(bookDir, 'test_p005-006.pdf'), 'not a real pdf for a map-only fixture', 'utf8')
     const plan = spawnSync(python, [join(repo, 'tools', 'book_intake.py'), '--plan', '--library', planLib, '--json'], {
       encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
     })
@@ -126,6 +127,27 @@ try {
       singleReport !== null && typeof singleReport.book === 'string' && singleReport.book !== ''
       && !single.stdout.includes('whole_candidates() takes 1 positional argument'),
       { status: single.status, stderr: single.stderr, stdout: single.stdout })
+
+    const chapterMap = join(planLib, 'chapter-map.json')
+    await writeFile(chapterMap, JSON.stringify({
+      book: '测试书',
+      chapters: [
+        { from: 1, to: 2, code: 'c01', label: '第一章 模型与现实' },
+        { from: 3, to: 4, code: 'c02', label: '第二章_数论' },
+        { from: 5, to: 6, code: 'c99', label: '后记' },
+      ],
+    }), 'utf8')
+    const mapped = spawnSync(python, [join(repo, 'tools', 'book_intake.py'), bookDir, '--map', chapterMap, '--library', planLib, '--json'], {
+      encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    })
+    let mappedReport = null
+    try { mappedReport = JSON.parse(mapped.stdout) } catch { /* reported below */ }
+    ok('map labels keep the source’s chapter ordinal and normalize it consistently',
+      mappedReport !== null
+      && mappedReport.chapters?.[0]?.label === '第一章_模型与现实'
+      && mappedReport.chapters?.[1]?.label === '第二章_数论'
+      && mappedReport.chapters?.[2]?.label === '后记',
+      { status: mapped.status, stderr: mapped.stderr, stdout: mapped.stdout, report: mappedReport })
   }
 } finally {
   await rm(root, { recursive: true, force: true })

@@ -609,7 +609,7 @@ def join_label(*parts):
 def chapter_label(title):
     """书签标题 → 与既有章表一致的 label：第一章_整除理论 / 附录1_自然数。"""
     text = re.sub(r"\s+", " ", str(title or "")).strip()
-    match = re.match(r"^第\s*([一二三四五六七八九十\d]+)\s*章[\s、．.:：]*(.*)$", text)
+    match = re.match(r"^第\s*([一二三四五六七八九十\d]+)\s*章[\s、．.:：_]*(.*)$", text)
     if match:
         return join_label("第%s章" % match.group(1), label_part(match.group(2), ""))
     match = re.match(r"^([一二三四五六七八九十]{1,3})\s*、\s*(.*)$", text)
@@ -2452,6 +2452,15 @@ def main(argv=None):
             return 3
         chapters = spec.get("chapters") if isinstance(spec, dict) else None
         chapters = chapters if isinstance(chapters, list) else []
+        # A map written from a scan must keep the original chapter caption,
+        # including its ordinal (`第一章 概率空间...`). Normalize that caption
+        # through the same helper as bookmark titles so its `_` form matches
+        # every existing chapter table and file name.
+        chapters = [
+            {**row, "label": chapter_label(row.get("label"))}
+            if isinstance(row, dict) and isinstance(row.get("label"), str) else row
+            for row in chapters
+        ]
         book_id = clean_book_id(spec.get("book") or book_dir.name)
         # 扫描件是模型看封面读出来的：map 里带了作者就收下。
         map_author = str(spec.get("author") or args.author or "").strip()

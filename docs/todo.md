@@ -2728,3 +2728,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 发现/修复：① 相对 positional/`--map`/`--whole` 之前按会话 cwd 校验后却把原相对串交给 Python；Host 子进程 cwd 不是会话 cwd，可能解析到别处。现在传给 Python 的一律是 realpath 后的绝对路径，并固定 child cwd=当前书库真实路径。② 书库归属改为 canonical realpath exact match；同一 cwd 匹配多个登记库拒绝；在当前库与其他全部登记库的 root/`fragmentDir` 真目标中取最长归属，嵌套/共享/重复登记 fail closed；不取全局 `libraries.active()`。③ 两个并发拆书会话测试各自只拿自己的 `--library`；其他已登记库、嵌套库、共享路径、多登记、非拆书会话均拒绝。`validateSplitArgs` 和 `runBookIntake` 签名新增可选第4参数/cwd（向后兼容）。
 - 验证：`test/split-tool.test.mjs` **19/19**；真实两库 `libraries.json` 下用新工具只读 `--plan --json` exit0/failed0/writeProblems0、`--doctor --json` exit0/ok true；`node --check src/host/split-tool.js` 0；相关测试与文档守门待最终复跑。未改动旧章节工具的全局 active library 依赖（独立遗留风险，需另开执行单元）。
 - 风险/未覆盖：工具只保证物理路径属于当前会话登记的库，不保证语义上“选对书”；同库内仍靠 role/用户确认。Host 进程权限非 OS 沙箱，逻辑隔离依赖严格白名单。需重启 DSH + 新拆书会话手测。
+
+## T-20261221-H65 · 扫描书 map/章表/文件名丢失原书“第X章”（已完成，待用户验收）
+
+- 状态：**已修角色卡 + map label 规范化；两本已生成的受影响书已按对照图改正并重跑官方改名，核验通过；本地提交未 push**。未改 PDF 内容、未跑整本拆章。
+- 入口：`tools/split-role.md` map 示例/硬规则保留原书章号；`tools/book_intake.py::chapter_label` 允许 `第X章_` 幂等分隔，`--map` 读取时统一做 `chapter_label(row["label"])`；`tools/README.md` 同步。`pdfdesk_split` 无需改接口。
+- 数据：只读对照 `缓存\_heads\*-01/02.png` 确认原书 c01–c07 写有“第X章”；修正 `缓存\_heads\概率论习题集-map.json`、`马克思主义基本原理【数字版】-map.json`（备份 `.bak-1797852666315` / `.bak-1797852666319`），重新 apply/rename 后两本书章表与 18 个分片 PDF 名包含 `第一章_`…`第七章_`；c00/c99/c08 保持原样。官方重命名记录保留。
+- 验证：`split-toolkit.test.mjs` **14/14**（新增真实 map fixture：保留中文章号、`第X章_` 幂等、后记原样）；`py_compile` 0；两本书真实 apply/rename exit0/ok true，文件名与章表复核一致。其余相关守门待最终复跑。
+- 风险：工具不凭 code 猜章号；纯扫描书仍依赖模型读图按角色卡填写。历史其它书需逐本核对，不自动批量补。
