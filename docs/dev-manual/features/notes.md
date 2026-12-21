@@ -1,6 +1,6 @@
 # 功能卡 · 笔记（准备、生成、阅读、恢复、反思）
 
-- **状态**：2026-12-21 H56 后；相关事故 [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-15](../cases/CB-15-book-identity-and-migrations.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-25](../cases/CB-25-ocr-empty-page-ink-audit.md) / [CB-27](../cases/CB-27-note-task-tools-hidden-and-stray-cua.md) / [CB-37](../cases/CB-37-note-bare-latex-and-plain-math.md)
+- **状态**：2026-12-21 H57 后；相关事故 [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-15](../cases/CB-15-book-identity-and-migrations.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-25](../cases/CB-25-ocr-empty-page-ink-audit.md) / [CB-27](../cases/CB-27-note-task-tools-hidden-and-stray-cua.md) / [CB-37](../cases/CB-37-note-bare-latex-and-plain-math.md)
 - **先看入口**：[功能实现路径](../feature-paths.md) · [HTML 产物](html-artifacts.md) · [聊天与答疑](chat-sessions.md)
 
 ## 1. 用户可见能力与正确效果
@@ -11,6 +11,7 @@
 - 无笔记点「生成笔记」：共享前缀/OCR 已就绪时打开按索引的零令牌骨架；未就绪时进入 `NotePreparation` 准备页（与聊天/空习题共用 `useChatPrefix`、`create('prefix','qa')`，准备流程末步文案「提取原文为卡片」）。
 - 按节生成：用户点「发现并填充本节卡片」（H34 前文案「生成本节」）才启动模型任务；只读本节 source/OCR，定义发现只扫本节（旧整章缓存可复用）；扫描章先过 OCR 门（可显式 `accept` 放行，缺页可能不完整）；PPT/讲义按 `18-1`/`第一讲` 等标题成节，无标题每 12 页成节，并按要点组写要点卡。
 - **OCR 缺页入口（H27/H28）**：OCR 空文本但页身有墨迹的页会进 `quality.needsReview`；即使该章已有 source/笔记（`prepared.code='no-ocr'`、投影非空），`/note-html` 也取 `ocrGateReport` 并保留 `re-ocr` pageAction「重新识别这 N 页」。既有笔记照常显示，不再只在空白笔记页才出现按钮；`allow-ocr` 仍只在空投影拒绝分支。
+- **原生文字层损坏与空态（H57 / [CB-38](../cases/CB-38-damaged-native-text-and-empty-chapter-layout.md)）**：`chapter-text.js::textQualityOf` 在既有 PUA 之外，把 C0/C1 控制符（不含空白）与 U+FFFD 占比 >0.5% 判为 `low`；`textLayerDamagedOf` 先于扫描/长度规则，正常缓存 ≤0.02% 控制符。`note-task.js::chooseNoteText` 对缓存文字非空且损坏返回 `no-ocr` 并说明「原生文字层已损坏」，不再误称普通扫描；`/note-html` 沿同一拒绝显示不可用说明。`/chapter-exercises` 只要 `prepared.code==='no-ocr'` 就渲染缺口页，即使没有 OCR sidecar/report；无 report 时读缓存文字用 `textLayerDamagedOf` 区分原生损坏和空白扫描，前者给 `data-cx-open-note-prep`「准备笔记：建立前缀与 OCR」，不再回退旧索引/误显空习题。≤860px 的 `.cx-empty-state` 回到文档流，缺口/空态页脚不再叫用户点不存在的星系。`CHAPTER_BANK_RENDERER_VERSION 15→16`。
 - **OCR 被标待复核不毁旧笔记（H29）**：读者刷新会走 `/chapter-source`；扫描章 `text.md` 只有占位页时，若已有当前 parser 的 OCR source 且 blocked OCR markdown 仍在，回退只返回内存 text source、**不覆盖磁盘 OCR source**。否则 22 张笔记卡地址丢失成「未归类」、封面/阅读壳消失，canonical 索引也会被重算成 0 组（CB-25）。真实 c02 已重建 source 9节/124条/54 exr（含回补的 1 条段落定义）、index 7组54题，22/22 张卡地址匹配。
 - **页面操作在阅读壳中前置（H31）**：`renderMarkdownHtml` 的 `pageAction`（如 `re-ocr`）在 `noteReaderOn` 时放入正文前，经 `decorateNoteReader` 进入 `.pdfdesk-reader-preamble`，显示在首个节标题上方；原先接在 body 末会藏到最后一节 §2.8 底部。客户端 `noteHtmlCache` 按 `book|code|view` 缓存；Host 数据/渲染改动后需重启 DSH 清缓存（或换未缓存 view 仅能取到一种视图），`Ctrl+R`/F5 在 Electron 中不一定生效。
 - **OCR 缺页按钮文案（H32）**：`re-ocr` 不放裸「重新识别第 N 页」；单页「OCR 不完整，重新识别未识别的第 N 页」，多页「OCR 不完整，重新识别未识别的 N 页（第 2、4、5 页）」（前 6 页+等）。原因/对象写在按钮 label 里，空笔记说明页和已有笔记阅读壳一致。

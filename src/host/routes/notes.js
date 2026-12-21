@@ -19,6 +19,7 @@ import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
+import { readChapterText, textLayerDamagedOf } from '../chapter-text.js'
 import { catalogNameOf, mergeCatalog, normalizeCatalogItem, readCatalog } from '../exercise-catalog.js'
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { exerciseProductsOf } from '../exercise-legacy.js'
@@ -2589,34 +2590,44 @@ export function createNoteRoutes(context) {
                 pdfSource = ''
               }
             }
-            const report = await ocrGateReport(
+            let report = await ocrGateReport(
               library.libraryDir,
               match.book.id,
               match.chapter.code,
               options?.ocrVault ?? null,
               pdfSource,
             )
-            if (report !== null) {
-              const ocrService = options !== null && options !== undefined
-                && options.ocr !== null && typeof options.ocr === 'object'
-                ? options.ocr
-                : null
-              const ocrJob = ocrService !== null && typeof ocrService.status === 'function'
-                ? ocrService.status(match.book.id, match.chapter.code)
-                : null
-              const noticeHtml = await renderChapterExerciseHtml({ groups: [], questions: [] }, {
-                book: match.book.id,
-                code: match.chapter.code,
-                bookTitle: typeof match.book.title === 'string' ? match.book.title : '',
-                chapterTitle: typeof match.chapter.title === 'string' ? match.chapter.title : '',
-                theme,
-                assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
-                ocrBlocked: report,
-                ocrBusy: ocrJob !== null && ocrJob !== undefined && ocrJob.state === 'running',
-              })
-              sendChapterExercisesHtml(response, Buffer.from(noticeHtml, 'utf8'))
-              return
+            // A damaged native text layer with no OCR sidecar has no report
+            // from disk yet. It must still get the blocking notice instead of
+            // falling through to a stale index (or a silently empty atlas).
+            if (report === null) {
+              const nativeText = await readChapterText(library.libraryDir, match.book.id, match.chapter.code).catch(() => null)
+              report = {
+                pages: 0,
+                coverage: 0,
+                review: [],
+                nativeTextBroken: nativeText !== null && textLayerDamagedOf(nativeText),
+              }
             }
+            const ocrService = options !== null && options !== undefined
+              && options.ocr !== null && typeof options.ocr === 'object'
+              ? options.ocr
+              : null
+            const ocrJob = ocrService !== null && typeof ocrService.status === 'function'
+              ? ocrService.status(match.book.id, match.chapter.code)
+              : null
+            const noticeHtml = await renderChapterExerciseHtml({ groups: [], questions: [] }, {
+              book: match.book.id,
+              code: match.chapter.code,
+              bookTitle: typeof match.book.title === 'string' ? match.book.title : '',
+              chapterTitle: typeof match.chapter.title === 'string' ? match.chapter.title : '',
+              theme,
+              assetDir: noteAssetDir(library, match.book.id, match.chapter.code),
+              ocrBlocked: report,
+              ocrBusy: ocrJob !== null && ocrJob !== undefined && ocrJob.state === 'running',
+            })
+            sendChapterExercisesHtml(response, Buffer.from(noticeHtml, 'utf8'))
+            return
           }
           const { index } = await ensureChapterQuizFor(match)
           if (index === null) {

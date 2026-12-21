@@ -1,6 +1,6 @@
 # 功能卡 · HTML 产物、笔记页、题框、打印与导出
 
-- **状态**：2026-12-21 H56 后；`HTML_RENDERER_VERSION=36`、`CHAPTER_BANK_RENDERER_VERSION=15`；相关事故 [CB-04](../cases/CB-04-dark-theme-missing.md) / [CB-07](../cases/CB-07-cache-versions-and-reload.md) / [CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-19](../cases/CB-19-math-figure-data-and-jobs.md) / [CB-22](../cases/CB-22-canonical-exercise-export-name.md) / [CB-31](../cases/CB-31-bare-multiline-latex-environment.md) / [CB-37](../cases/CB-37-note-bare-latex-and-plain-math.md)
+- **状态**：2026-12-21 H57 后；`HTML_RENDERER_VERSION=36`、`CHAPTER_BANK_RENDERER_VERSION=16`；相关事故 [CB-04](../cases/CB-04-dark-theme-missing.md) / [CB-07](../cases/CB-07-cache-versions-and-reload.md) / [CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-19](../cases/CB-19-math-figure-data-and-jobs.md) / [CB-22](../cases/CB-22-canonical-exercise-export-name.md) / [CB-31](../cases/CB-31-bare-multiline-latex-environment.md) / [CB-37](../cases/CB-37-note-bare-latex-and-plain-math.md)
 - **先看入口**：[功能实现路径](../feature-paths.md) · [笔记](notes.md) · [章节习题](exercises.md)
 
 ## 1. 普通 HTML 产物（`.md` 产物 → 自包含 HTML）
@@ -40,7 +40,7 @@
 ## 5. 历史坑与防回归
 
 - 主题：生成 HTML 的根 `<html>` 漏 `data-theme`，外层深色但文档白（[CB-04](../cases/CB-04-dark-theme-missing.md)）；`renderExerciseBankHtml`/`renderChapterExerciseHtml` 根属性；普通 HTML 用 `stampHtmlTheme`/withDocumentTheme。暗色规则只写 `html[data-theme]` 不命中就是根属性断。
-- 缓存：改渲染器/脚本不 bump renderer version，用户仍见旧按钮/旧主题（[CB-07](../cases/CB-07-cache-versions-and-reload.md)）；旧 Host 进程把新 HTML/meta 写回 v20 是历史事故（[CB-20](../cases/CB-20-release-build-contract-drift.md)）。旧产物/生成 HTML 的 `HTML_RENDERER_VERSION=36`、章节 `CHAPTER_BANK_RENDERER_VERSION=15`、`note-html` 无磁盘缓存（但每次现场渲染，改投影改 Host 后重开即可）——三套要分清。`wrapBareMathLines` 要按去掉 `> ` 引用前缀后的正文识别裸公式环境（CB-31/H41 初版只认裸行首，H56/CB-37 补 callout 引用）。
+- 缓存：改渲染器/脚本不 bump renderer version，用户仍见旧按钮/旧主题（[CB-07](../cases/CB-07-cache-versions-and-reload.md)）；旧 Host 进程把新 HTML/meta 写回 v20 是历史事故（[CB-20](../cases/CB-20-release-build-contract-drift.md)）。旧产物/生成 HTML 的 `HTML_RENDERER_VERSION=36`、章节 `CHAPTER_BANK_RENDERER_VERSION=16`（H57 窄屏空态/缺口页，CB-38）、`note-html` 无磁盘缓存（但每次现场渲染，改投影改 Host 后重开即可）——三套要分清。`wrapBareMathLines` 要按去掉 `> ` 引用前缀后的正文识别裸公式环境（CB-31/H41 初版只认裸行首，H56/CB-37 补 callout 引用）。
 - 公式：OCR 丢失多行公式 `$$` 时，旧 `wrapBareMathLines` 只补单行，导致 `\begin{cases}…\end{cases}` 红色源码（[CB-31](../cases/CB-31-bare-multiline-latex-environment.md)）；H41 成对多行裸环境整块包裹，版本已升 32/13。
 - 打印：题干/文字点击被误绑 print；星图首页被打印；打印未展开折叠/答案/隐藏节；控制按钮出现在打印件；测试应查 `@media print` 规则+真实打印样式（`artifact-html.test`、`exercise-bank.test`、`chapter-exercise-bank.test`）。
 - `html:false`/CSP/用户手写 HTML 不可覆盖：安全边界；不为了“更丰富渲染”开 raw HTML/网络资源。

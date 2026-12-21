@@ -17,7 +17,7 @@
 ## 规则
 
 1. **生成 HTML/CSS/JS 改变 → 找到它自己的 renderer version 并 +1**
-   - 章节总览/按节生成物：`src/host/chapter-exercise-home.js` 的 `CHAPTER_BANK_RENDERER_VERSION`（H14 6→7，H15 7→8，H24 8→9）。
+   - 章节总览/按节生成物：`src/host/chapter-exercise-home.js` 的 `CHAPTER_BANK_RENDERER_VERSION`（H14 6→7，H15 7→8，H24 8→9；H56 14→15，H57 15→16）。
    - 普通产物/旧题库页：`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION`（H15 26→27，H24 27→28）。
    - 同时更新 pin 版本的相关测试（`chapter-exercise-bank`、`artifact-html`、`chrome-autohide`）和 `exercise-bank`/`chapter-exercise-route`。
 2. **数据变了靠 hash，不靠手删缓存**：canonical index 的 `chapterQuizHash` 覆盖 questions/answers/meta/scaffolds/theme 等；`chapter-exercise-service.js` 按 `indexHash + theme + renderer + titles` 重建 `chapter.html` 与 `sections/`。旧产物缓存用源/元数据 sidecar stat + renderer。
@@ -34,5 +34,5 @@
 
 ## 当前基线（2026-12-20 H24 后）
 
-- 当前值（H56 后）：`CHAPTER_BANK_RENDERER_VERSION = 15`；`HTML_RENDERER_VERSION = 36`。
+- 当前值（H57 后）：`CHAPTER_BANK_RENDERER_VERSION = 16`；`HTML_RENDERER_VERSION = 36`。
 - `client.js` 3,231,656 B，SHA-256 `A1E275586D6DACD65315F15ABFA82116E2C5FC7B5E466161229F6EA96A0EFA31`（H26 构建；后续改动以 `docs/changes/next.md` 最新为准）。

@@ -62,7 +62,7 @@ const htmlAgain = await renderChapterExerciseHtml({ ...index, generatedAt: '2099
 const htmlDark = await renderChapterExerciseHtml(index, { ...options, theme: 'dark' })
 
 ok('renderer version is bumped for the final architecture and the title is 章节习题',
-  CHAPTER_BANK_RENDERER_VERSION === 15 && CHAPTER_EXERCISES_TITLE === '章节习题')
+  CHAPTER_BANK_RENDERER_VERSION === 16 && CHAPTER_EXERCISES_TITLE === '章节习题')
 ok('the chapter page renders only the approved overview: 7 galaxy links across two pages (5 + 2), no retired inner views',
   (html.match(/class="cx-galaxy"/gu) ?? []).length === 7
   && (html.match(/data-cx-page="[01]"/gu) ?? []).length === 2
@@ -133,6 +133,11 @@ ok('the empty state states the normal workflow explicitly: open PDF → chat →
 ok('the empty exercise page also offers the note preparation entry sharing prefix and OCR',
   emptyGuide.includes('data-cx-open-note-prep') && emptyGuide.includes('准备笔记：建立前缀与 OCR')
   && emptyGuide.includes("action: 'open-note-prep'"))
+ok('below 860px the empty-state card stays in flow with the intro/stat/footer stack instead of floating over them',
+  emptyGuide.includes('@media (max-width: 860px)')
+  && emptyGuide.includes('.pdfdesk-textbook .cx-empty-state { position: relative; left: auto; top: auto; transform: none; margin: 8px auto 0; }'))
+ok('an empty atlas footer does not tell the reader to click a galaxy that does not exist',
+  emptyGuide.includes('先在笔记页建立前缀并 OCR，再回来查看') && !emptyGuide.includes('点击星系进入分节星图'))
 
 const sections = chapterExerciseSectionsOf(index)
 ok('every canonical group has a deterministic old-bank section page target', sections.length === 7

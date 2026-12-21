@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BRANCH_TOOL_ALLOW, CHAPTER_TEXT_LIMIT, PDF_READER_PRESET, baseScanPrompt, branchSetup, chapterComposition, chapterSectionText, ensureBaseSession, ensureBranchSession, scanSectionText } from '../src/host/base-session.js'
-import { formatChapterText, prepareChapterText, textQualityOf } from '../src/host/chapter-text.js'
+import { formatChapterText, prepareChapterText, textLayerDamagedOf, textQualityOf } from '../src/host/chapter-text.js'
 import { createChapterLocator } from '../src/host/page-tool.js'
 
 let checks = 0
@@ -137,6 +137,12 @@ const ctx = () => ({
   ok('normal text is usable', textQualityOf(good, 1) === 'ok', textQualityOf(good, 1))
   const broken = formatChapterText([{ page: 1, text: `${'\uF013'.repeat(60)}abc` }])
   ok('private-use glyphs mark a broken font encoding', textQualityOf(broken, 1) === 'low', textQualityOf(broken, 1))
+  const corruptNative = formatChapterText([{ page: 1, text: '1ÔÙ\nVÇ4•½n\x0f\x1bïÄ3VÇØ¥Ók\x1b/ , ÙSN²~´†‘ÅCþS\x0f\x1bÜ©\nÚk\'\x1bÂñ5Ÿ, •)fŒê½Æ.' }])
+  ok('control-character mojibake marks a damaged native text layer, not a usable chapter',
+    textQualityOf(corruptNative, 1) === 'low' && textLayerDamagedOf(corruptNative) === true
+    && textLayerDamagedOf(good) === false, { quality: textQualityOf(corruptNative, 1), damaged: textLayerDamagedOf(corruptNative) })
+  ok('a scan marker page is low quality without being reported as damaged native text',
+    textLayerDamagedOf(formatChapterText([{ page: 1, text: '' }])) === false)
   const scanned = formatChapterText([{ page: 1, text: '' }, { page: 2, text: '' }])
   ok('mostly empty pages mark a scan', textQualityOf(scanned, 2) === 'low', textQualityOf(scanned, 2))
   const sparse = formatChapterText([{ page: 1, text: '短' }])

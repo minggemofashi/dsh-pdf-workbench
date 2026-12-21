@@ -70,7 +70,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } from './base-session.js'
 import { buildSourceRecord, PARSER_VERSION } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
-import { chapterTextPath, readChapterText, textQualityOf } from './chapter-text.js'
+import { chapterTextPath, readChapterText, textLayerDamagedOf, textQualityOf } from './chapter-text.js'
 import {
   applyDefinitionDiscovery, definitionDiscoveryCacheKey, definitionDiscoveryPrompt, parseDefinitionDiscovery,
 } from './definition-discovery.js'
@@ -796,7 +796,9 @@ async function chooseNoteText(libraryDir, book, code, vault = null, source = '')
     return refuse(409, 'no-source', '这一章还没有可用的文本源：先提取章节文本或完成 OCR')
   }
   if (scan && !ocrUsable) {
-    return refuse(409, 'no-ocr', '这是扫描章：需要先完成 OCR，且识别质量可用（覆盖率 ≥80% 且没有待复核页）')
+    return refuse(409, 'no-ocr', text !== null && textLayerDamagedOf(text)
+      ? '这一章的原生文字层已损坏，直接读出的是乱码而非正文；需要先完成 OCR，且识别质量可用（覆盖率 ≥80% 且没有待复核页）'
+      : '这是扫描章：需要先完成 OCR，且识别质量可用（覆盖率 ≥80% 且没有待复核页）')
   }
   if (ocrUsable && ocr !== null) {
     return { ok: true, provider: 'ocr', text: ocr.markdown, quality: 'ok', mtimeMs: ocr.mtimeMs, scan, needsReview: ocr.needsReview }

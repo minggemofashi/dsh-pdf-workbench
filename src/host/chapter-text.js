@@ -55,6 +55,30 @@ const SCAN_PAGE_MARKER = '（本页无文本，可能是扫描页）'
 
 /** Private-use glyphs are the signature of a broken font encoding, not prose. */
 const PRIVATE_USE = /[\uE000-\uF8FF]/g
+/**
+ * C0/C1 controls other than tab/newline/CR and replacement characters are
+ * never legitimate book prose. Some broken ToUnicode tables map glyphs to
+ * these instead of private-use code points, alongside Latin-1 mojibake.
+ */
+const BROKEN_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]/g
+
+/**
+ * Whether a native text layer looks like a broken font map rather than prose.
+ * Checked before the scan/length rules because such text can be long and pages
+ * are not empty; its control/PUA/replacement glyphs exceed 0.5% of visible
+ * characters. Normal Chinese/English/math chapters in the libraries are below
+ * 0.02% controls and contain no private-use runs.
+ * @param {string} text - the formatted `text.md` content.
+ * @returns {boolean} true when the native text layer is damaged.
+ */
+export function textLayerDamagedOf(text) {
+  if (typeof text !== 'string' || text === '') return false
+  const body = text.replace(/^## 第 \d+ 页$/gm, '').split(SCAN_PAGE_MARKER).join('')
+  const chars = [...body].filter(char => char !== '\n' && char !== '\r')
+  if (chars.length === 0) return false
+  const damaged = (body.match(PRIVATE_USE) ?? []).length + (body.match(BROKEN_CONTROLS) ?? []).length
+  return damaged / chars.length > 0.005
+}
 
 /**
  * Whether the extracted text is usable as model context.
@@ -65,7 +89,8 @@ const PRIVATE_USE = /[\uE000-\uF8FF]/g
  * Feeding that to a branch is worse than no prefix at all. The checks are
  * deliberately cheap and conservative:
  *
- * - more than 0.5% private-use characters → the font's ToUnicode is broken;
+ * - more than 0.5% private-use / control / replacement characters → the
+ *   font's ToUnicode is broken (some maps emit controls instead of PUA);
  * - more than 60% of pages have no text → a scanned chapter with a thin layer;
  * - fewer than 10 characters per page on average → almost no content.
  *
@@ -80,8 +105,7 @@ export function textQualityOf(text, pageCount) {
   const body = text.replace(/^## 第 \d+ 页$/gm, '')
   const total = [...body].filter(char => char !== '\n' && char !== '\r').length
   if (total === 0) return 'low'
-  const privateUse = (body.match(PRIVATE_USE) ?? []).length
-  if (privateUse / total > 0.005) return 'low'
+  if (textLayerDamagedOf(text)) return 'low'
   const pages = Number.isFinite(pageCount) && pageCount > 0 ? pageCount : (text.match(/^## 第 /gm) ?? []).length
   if (pages === 0) return 'low'
   const scanPages = (text.match(new RegExp(`^${SCAN_PAGE_MARKER}$`, 'gm')) ?? []).length

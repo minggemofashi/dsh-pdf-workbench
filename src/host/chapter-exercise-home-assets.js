@@ -34,6 +34,10 @@ html { overscroll-behavior-y: none; }
 @media (max-width: 860px) {
   html { overscroll-behavior-y: none; }
   body.pdfdesk-textbook-body { overflow-y: auto; overscroll-behavior-y: none; }
+  /* Below 860px the hero is in flow and can be shorter than the floating
+     top:57% slot; keep the empty-state card in flow after the stats so it
+     never sits on the intro or the footer. */
+  .pdfdesk-textbook .cx-empty-state { position: relative; left: auto; top: auto; transform: none; margin: 8px auto 0; }
 }
 `
 
