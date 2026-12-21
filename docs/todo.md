@@ -2792,9 +2792,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 验证：`chat-card` 342、`chat-pane` 432、`article-exercise-default` 57、`client-build` 16、`node --check`、build-client/build-host-ui 0；真实 c04 s-4.2 只读 render 能读到补入短标题/摘要。未真机。
 - 风险：旧 c04 chat 的 system prompt 仍是“如要附”，继续旧 chat 解新题可能仍缺元数据，需另起/新开；若模型仍漏，客户端不会伪造星级。未解 40 题按裁定保持待生成。
 
-## T-20261222-H72 · npm 正式版 CI 自动发布（workflow 已加入，待一次性 npm 配置）
+## T-20261222-H72 · npm 正式版 CI 自动发布（workflow 已推 main，待一次性 npm 配置）
 
-- 状态：**workflow、发布说明提取和 build-dist 调整已落盘；本地提交未 push；等待用户把 workflow 推到 GitHub 后做一次性 npm Trusted Publisher 配置，再通过推送 `vX.Y.Z` tag 首次自动发布**。当前代理 `127.0.0.1:7890` 不通，GitHub 不可达；未调用任何模型/OCR。
+- 状态：**workflow、发布说明提取和 build-dist 调整已落盘并已推到 GitHub main（2c7788f）；等待用户完成一次性 npm Trusted Publisher 配置和正式版版本号，再通过推送 `vX.Y.Z` tag 首次自动发布**。本机 Git 配置的 `127.0.0.1:7890` 代理不通，推送时用直连绕过；未调用任何模型/OCR。
 - 方案：GitHub Actions（`.github/workflows/release.yml`，仅 `v*` tag）+ npm Trusted Publishing OIDC；不存 `NPM_TOKEN`，不用 `npm login`/2FA。Node 26.13.1 / npm 11.20，windows-latest；校验 tag/package-lock → 语法/架构/route/dev-manual/全部仓库 test → 提取 CHANGELOG 当前版本说明 → build-dist.ps1 → `npm publish --access public` → 等 public registry → `gh release create`（zip+notes）→ `upload-release-tgz.mjs` 上传 npm tgz。
 - 用户一次性操作：推送 workflow 后，在 npmjs.com 的 `dsh-pdf-workbench` Settings → Trusted Publisher → GitHub Actions 配置 owner/repo、workflow `release.yml`、environment 留空、允许 `npm publish`；或 npm ≥11.15 时做一次 `npm login` 后运行 `npm trust ... --allow-publish`。必须在 2 天内完成首次成功发布。以后用户只需给正式版本号，AI 打 tag/push 即可，Actions 发布 npm 和 GitHub Release。
 - 验证：workflow YAML 用 PyYAML 解析通过；本地校验 tag/package-lock；CHANGELOG 提取脚本在 RUNNER_TEMP 下实际运行；build-dist.ps1 PowerShell Parser 通过。**没用真实 GitHub Actions 跑过，也没有推送/打 tag/发布。** 用户明确同意后 `docs/roles/ci.md` 已同步为自动发布路径；`docs/RELEASE.md` 保留手动兜底。
