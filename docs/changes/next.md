@@ -181,3 +181,11 @@
 - 验证（定向，未跑全量、未调用真实模型、未起浏览器）：`node test/intent.test.mjs` **64/64**；`node test/chat-guard.test.mjs` **63 checks**；`node test/chat-pane.test.mjs` **432 checks**；`node test/client-build.test.mjs` **16**；`node scripts/arch-snapshot.mjs` snapshot ok（routes=149 source=modules prefix=3 zh=en=1830 localStorage=54 endpoints=125）；`node --check` 改动源文件与 `client.js`/`index.js` exit 0；`node scripts/build-client.mjs --out client.js` 成功（3,180.0 KB，SHA-256 `A51DBCA3C2068B94B4F50F57D3408700CFB60B82705341C126FF5C44C574F1E5`）；`node scripts/build-host-ui.mjs` 成功（沙箱内 esbuild EPERM，按原规则一次 wider 重跑成功）。
 - 风险/未覆盖：`overview` 仍靠 Host 的极短模型判断；它是否稳定把「这一章讲什么」判 overview、把「系统复习整章」判 longform，要重启后手测。若模型对「梳理一下这一章」返回 overview 会走概览，返回 longform/离线时仍走原备考路径（原长文 cue 未改）。overview 的隐藏契约要求优先于 qaContract 的单链/极短字数，概念标注与 `pdfdesk-card` 围栏沿用旧 seed；真实回答形态需手测。需重启 DSH 加载 Host 与 client。
 - CHANGELOG 草稿：答疑里问「这一章大概讲什么、为什么研究」时，现在会直接得到一段清楚的章节问题概括：先说这一章要回答的主要问题，再说明前置知识能到哪、本章新在哪里，以及习题希望学完能做什么；不会再被当成一个知识点的短答或备考长文。
+
+## T-20261221-H55 · 答疑长答气泡内加段间细灰线（同一气泡内分缝，不拆气泡）
+
+- 用户可见：答疑助手长答的相邻正文段落之间出现一条细灰线；整段回答仍在同一个气泡内，`你问的是……` 仍按现有方式独立成首气泡。此前已经在聊天记录里的最新第十九章回答也一起按新样式渲染，不用重发或重新生成。
+- 入口：`src/client/features/chat/flux-style.js` 加 `.md-chat-pane.md-flux .md-flux-msg.is-assistant .md-flux-copy > p + p { padding-top: 12px; border-top: 1px solid var(--flux-msg-rule); }`；只用既有 FLUX 主题 token（明暗主题各自取值）。无 DOM、React 状态、props、路由或存储变化；`client.js` 重建 3,180.2 KB，SHA-256 `0BC51B2FE96B5F5E2955D8985C7131184F54C9A975EF07AD127EF3FBBE982C70`。
+- 验证：`node test/flux-chat.test.mjs` **26 checks**（新断言：同气泡相邻段灰线规则存在且使用 `--flux-msg-rule`）；`node test/client-build.test.mjs` **16**；`node --check client.js` exit 0；`node scripts/build-client.mjs --out client.js` 成功。未重启 DSH 真机、未做浏览器截图；旧消息随重新加载/重渲染生效。
+- 风险：只在段落与段落相邻时加线；段间夹着独立公式块、列表或标题时不构成 `p + p`，不加线，本轮不扩样式。需重启/重新加载 DSH 后看真机；已存在消息若界面未重新渲染，刷新或重开该会话即可。
+- CHANGELOG 草稿：答疑长答的段与段之间现在用一条细灰线隔开，仍在一个气泡里；已有的第 19 章回答也直接按新样式显示。

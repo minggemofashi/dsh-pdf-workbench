@@ -596,6 +596,10 @@ body[data-ds-dark-theme] .md-chat-pane.md-flux .md-flux-select option { color: #
   text-wrap: pretty;
 }
 .md-chat-pane.md-flux .md-flux-copy > p { margin: 0; }
+.md-chat-pane.md-flux .md-flux-msg.is-assistant .md-flux-copy > p + p {
+  padding-top: 12px;
+  border-top: 1px solid var(--flux-msg-rule);
+}
 .md-chat-pane.md-flux .md-flux-copy strong {
   color: var(--flux-ink);
   font-weight: 750;

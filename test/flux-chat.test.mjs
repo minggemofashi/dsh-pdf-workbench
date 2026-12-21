@@ -128,6 +128,10 @@ ok('reduced motion collapses animation and transition durations',
 ok('the old chat band, bubbles and 93px alignment are not painted by the FLUX sheet',
   !FLUX_CHAT_CSS.includes('.md-chat-band')
   && !FLUX_CHAT_CSS.includes('.md-flux-bubble {\n  max-width: 78%'))
+ok('consecutive assistant paragraphs stay in one bubble and take a thin rule between them',
+  FLUX_CHAT_CSS.includes('.md-chat-pane.md-flux .md-flux-msg.is-assistant .md-flux-copy > p + p {')
+  && FLUX_CHAT_CSS.includes('padding-top: 12px;')
+  && FLUX_CHAT_CSS.includes('border-top: 1px solid var(--flux-msg-rule);'))
 
 /* --------------------------------------------------------------- header -- */
 ok('chatChapterNumber shows the real digits of the host chapter code',

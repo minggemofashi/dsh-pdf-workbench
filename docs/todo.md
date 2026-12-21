@@ -2654,3 +2654,9 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 用户口径（已确认五份样稿）：第一段只复述「这一章大概在讲什么」；第二段另起说整章主要问题；再比较前置知识已走到哪和本章的新问题，最后用本章习题说明作者希望学完能做什么；不写成备考长文。
 - 入口：`src/host/intent.js` 加 `overview` 判定；`src/client/features/chat/intent.js` 加 `OVERVIEW_INTENT`/`chatOverviewCue`；`src/client/features/chat/pane.js` 加 `CHAPTER_OVERVIEW_HINT` 与 `promptWithFenceReminder` 的 overview 分支，`sendDraft` 先分类后组 prompt；`client.js` 重建 3,180.0 KB。
 - 验证：`intent` 64/64、`chat-guard` 63、`chat-pane` 432、`client-build` 16、`arch-snapshot` ok、`node --check`、build-client/build-host-ui 成功。未跑全量、未调真实模型。
+
+## T-20261221-H55 · 答疑长答气泡内加段间细灰线
+
+- 状态：**已改 + CSS/client-build 检查通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 入口：`src/client/features/chat/flux-style.js` 的 `.md-flux-msg.is-assistant .md-flux-copy > p + p` 用既有 `--flux-msg-rule` 加 1px 上边线和 12px 上内边距；同一个气泡内分段，首段「你问的是」仍独立气泡；无 DOM/状态/接口变化；`client.js` 重建 3,180.2 KB。
+- 验证：`flux-chat` 26、`client-build` 16、`node --check client.js` exit0；未重启 DSH、未做浏览器截图。旧消息重载后自动套用。
