@@ -2,7 +2,7 @@
 
 > **执行者：ci**。本文是发布细节的体系入口；`docs/RELEASE.md` 是 2026-11-24 实测的详细 runbook（含历史坑）。两者冲突时，先停下请用户确认，不自行选一个执行。
 >
-> **当前状态（2026-12-22）：仓库已加入并推送 `.github/workflows/release.yml`；npm 侧 Trusted Publisher 已由用户按 §9 一次性配置，等待 `v2.2.1` 首次发布验证。** 正式版由 push `v*` tag 触发 GitHub Actions，经 npm Trusted Publishing 发布。首发布验证前，§5–§6 的手动流程仍是兜底。
+> **当前状态（2026-12-22）：仓库已加入并推送 `.github/workflows/release.yml`；npm 侧 Trusted Publisher 已由用户按 §9 配置，并在 `v2.2.1` 首次发布中验证通过（npm publish 带 provenance）。该次 workflow 完成全量测试、zip 构建和 npm OIDC 发布；npm registry 首次可见超过 150 秒等待，workflow 在等待步骤失败，GitHub Release 与 npm tgz 已按 §5–§8 的兜底流程由 AI 补全。等待窗口已扩至 30 分钟（后续版本生效），完整自动链路仍待下一版验证。** 正式版由 push `v*` tag 触发 GitHub Actions，经 npm Trusted Publishing 发布。本次发布记录见 [v2.2.1 批次](changes/v2.2.1.md)。
 >
 > **发布类型（2026-12-21 用户固化）**：每次收到「更新 / 发布」后，CI 先问用户 **「这次是 demo 还是正式版？」**。日常更新走 **demo → GitHub Pre-release**（§2A）；只有用户明确选正式版，才进入 §2–§8 的全量发布，并先问用户本次版本号。
 
@@ -182,7 +182,10 @@ tarball: https://github.com/minggemofashi/dsh-pdf-workbench/releases/download/vX
 **正常路径（2026-12-22 起）**：`.github/workflows/release.yml` 只在 push tag `v*` 时运行。用户仍须先明确选正式版并给出本次 `X.Y.Z`；AI 更新版本、`package-lock.json`、`CHANGELOG.md`，提交后创建并推送 `vX.Y.Z` tag。此后不需要人工登录 npm：
 
 - **权限**：工作流使用 `contents: write`（创建 GitHub Release）和 `id-token: write`（npm OIDC）；不存 `NPM_TOKEN`，不跑 npm 登录/2FA。
-- **工作流步骤**：Windows runner → Node 26.13.1 / npm 11.20 / `npm ci` → 校验 tag 与 `package.json` / lockfile 根版本一致 → 语法检查、`arch-snapshot`、`check-routes`、`dev-manual`、全部 `test/*.test.mjs`、检查测试未弄脏 checkout → 从 `CHANGELOG.md` 取该版本发布说明 → `build-dist.ps1` 生成 zip（不把 `.github` 打进 zip）→ `npm publish --access public`（OIDC，npm CLI 需 ≥11.5.1 / Node ≥22.14）→ 等 registry 可见 → `gh release create` 附 zip 和发布说明 → `scripts/upload-release-tgz.mjs` 把 npm 的同一份 tgz 放进 Release。
+- **工作流步骤**：Windows runner → Node 26.13.1 / npm 11.20 / `npm ci` → 安装 Python 3.10、PyMuPDF/Pillow 与 pinned Typst → 校验 tag 与 `package.json` / lockfile 根版本一致 → 语法检查、`arch-snapshot`、`check-routes`、`dev-manual`、全部 `test/*.test.mjs`、检查测试未弄脏 checkout → 从 `CHANGELOG.md` 取该版本发布说明 → `build-dist.ps1` 生成 zip（不把 `.github` 打进 zip）→ `npm publish --access public`（OIDC，npm CLI 需 ≥11.5.1 / Node ≥22.14）→ 等 registry 可见 → `gh release create` 附 zip 和发布说明 → `scripts/upload-release-tgz.mjs` 把 npm 的同一份 tgz 放进 Release。
+- **测试运行时（2026-12-22 起）**：`.gitattributes` 让 checkout 保持 LF；workflow 安装 Python 3.10.11 与 `pymupdf==1.20.2` / `pillow==12.3.0`，并从 `src/host/typst-install.js` 的 pinned URL/SHA 在 PowerShell 7 里直接安装 Typst 0.15.1（测试步骤设 `MATH_DESK_TYPST`）；全量测试步骤把 `TEMP`/`TMP` 设为 `${{ runner.temp }}`。`build-dist.ps1` 必须保持 **UTF-8 BOM + LF**（非中文 Windows PowerShell 5.1 按 ANSI 解析无 BOM 含中文脚本会失败）。npm 包与分发 zip 都排除 `__pycache__` / `*.pyc` / `*.pyo`。
+- **OIDC 与 setup-node**：不要设置 `registry-url`；setup-node v6 会写含占位 `NODE_AUTH_TOKEN` 的 `.npmrc`，干扰 npm 自动探测 GitHub OIDC；v2.2.1 按无 `registry-url` 的配置成功发布。不设置时使用默认 `https://registry.npmjs.org`，发布步骤不传 `NPM_TOKEN`，provenance 由 npm CLI 自动生成。
+- **npm 传播**：`npm publish` 成功后，registry 版本可见可能持续数分钟（v2.2.1 超过 150 秒）。等待循环现为 180 次 × 10 秒（最多 30 分钟），job timeout 60 分钟；等待超时仍按 §10/§9 失败处理，不重跑会撞版本的整条 workflow。
 - **npm 侧一次性配置**（先把 workflow 推到 GitHub；npm 包已存在）。登录 npmjs.com（账号已开 2FA）→ Packages → `dsh-pdf-workbench` → Settings → Trusted Publisher → GitHub Actions：
   - Organization or user：`minggemofashi`
   - Repository：`dsh-pdf-workbench`

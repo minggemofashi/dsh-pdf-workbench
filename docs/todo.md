@@ -2519,7 +2519,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261220-H37 · c06 习题缺失/错号：OCR 缺页门控 + 补识别 + parser v10（待用户重启 DSH 手测）
 
-- 状态：**已修并重建真实 c06 源/索引/HTML，定向测试与无头 Edge 已通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 现场：c06 章节习题只有「习题二」「习题四 *6.3.3」18 题，缺 PDF 第 217 页的「习题6.1」；补 OCR 后还暴露同页页眉把 6.1 并进 6.2、第 2 题吸收 §6.2 正文。
 - 根因：OCR 第 4 页为空且已标 needsReview=8 页，但 `/chapter-exercises` 仍回退旧 stored source/index 且无提示；`#### $^{*}$6.3.3` 未剥行内星号 → phantom `s-p36-1` → 习题四；`EXERCISE_ITEM` 不认 `*5.`；同页顶部运行页眉 `§6.2` 先开分节，题号/分节归属错。
 - 修法：parser v10（同页重复页眉噪声、行内星号深标题折叠、前导星号小题、`startExerciseBlock(number)` 绑定命名分节、exr 可选 `sectionId`）；`sectionForTheorem` 优先 sectionId；习题页 `no-ocr` 返回缺口页和 `data-cx-reocr`（同主题、补识别/自动刷新）；re-ocr 完成广播已有 `CHAPTER_EXERCISES_CHANGED_EVENT`；renderer 10/29。详见 `docs/changes/next.md` H37 与 `CB-29`。
@@ -2529,7 +2529,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261220-H38 · 自动收起稳定布局 + 缩放保页 + 习题恢复滚动（待用户重启 DSH 手测）
 
-- 状态：**已修；定向单测 + 无头 Edge 夹具通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 现场：拖 PDF 滚动条→顶部工具栏反复收展且 PDF 位置改变；放大/缩小→PDF 页码变；切出再回习题→没完全回上次位置；习题视图因自动收起无法下滑、被弹回。
 - 根因：自动收起把顶部 chrome `height:0`/去 padding/去 row-gap，PDF/iframe 高度随收展变化，底部 clamp 被误读成上滑；连续缩放预览改 slot 高度让 `reader.page` 被邻页上报污染，scale effect 再滚错页；`restore-scroll` 只一次套用，KaTeX/题目恢复后高度增长不再追目标。
 - 修法：collapsed 只视觉隐藏（保留布局盒）；zoom 开始/Fit 捕获视口顶页，开始与提交后 `jumpingUntil` 静默重排，scale effect 滚回 anchor；bridge restoreScroll 立即+rAF+80/240ms 重试并带 generation，用户输入/focus 取消；`HTML_RENDERER_VERSION 30`、`CHAPTER_BANK_RENDERER_VERSION 11`。
@@ -2538,21 +2538,21 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261220-H39 · 补修分栏 SidePdfView 直接缩放保页（待用户重启 DSH 手测）
 
-- 状态：**已修并重建 client；定向验证通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户反馈「没修好」+两张分栏截图：左侧 PDF 37/49 → 31/49，右侧仍是章节总览。定位到分栏 PDF 由 `SidePdfView` 渲染，H38 的 `ReaderView` 手势锚点没覆盖它；它直接改 `renderScale`，页高变了 scrollTop 不变，页码倒退。
 - 修法：`side.js` 的 `zoomTo`/`fitToColumn`/`toggleAutoFit`/`toggleFollow` 先 `captureSideZoomAnchor()` 读视口顶边当前页；`renderScale` 变化 effect 在 continuous 时 `scrollToPage(anchor)`；无新契约/缓存版本。
 - 验证：`zoom-gesture` 63、`client-build` 16、`node --check side.js`、`build:client` 全 0；未跑全量，未重启真机手测。
 
 ## T-20261221-H40 · 恢复顶部折叠动画；逐帧滚动补偿避免 PDF 位移（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向验证通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户：H38 只做透明隐藏留出大块空白带、很难看，并把滚动条观感也带坏。撤销该外观方案，恢复高度 0 的 240ms 折叠和原滚动条；不再靠保留空占位。
 - 修法：`theme.js` 恢复原 collapsed 高度/padding/row-gap 折叠规则；`chrome-autohide.js` 在 hidden 切换时逐帧按 stage/iframe rect.top 差值补偿 `scrollTop`/发送 `pdfdesk:inner-scroll-by`，380ms 静默避免回馈；`INNER_SCROLL_SCRIPT` 处理 inner-scroll-by；顶部需 `scrollTop > chrome总高+4` 才允许隐藏，避免 clamp 振荡；`HTML_RENDERER_VERSION 30→31`、`CHAPTER_BANK_RENDERER_VERSION 11→12`。
 - 验证：`chrome-autohide`95、`html-render`569、`zoom-gesture`63、`artifact-html`128、`chapter-exercise-bank`33；真实 fixture 无头 Edge 3/3（折叠高度0/顶部无空带、左栏 paper 视口位置误差≤3px、不反弹）。未跑全量。
 
 ## T-20261221-H41 · 裸多行 `\begin{cases}` 公式显示修复（待用户重启 DSH 手测）
 
-- 状态：**已修，真实 c05 按节页已预热；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 现场：c05 第五章 习题六第 5 题「含参数方程组的参数导数」的初值问题显示成红色原始 `\begin{cases} \dfrac… \end{cases}`。
 - 根因：真实 index/source 的 `thm-exr-5-s5.6.statement` 丢外层 `$$`；`wrapBareMathLines` 只修单行裸公式，没覆盖多行裸环境块。
 - 修法：`html-render.js` 索引扫描成对 `\begin{env}…\end{env}` 纯公式块并整块包 `$$`；不碰含 `$`/反引号/CJK/代码栅栏的块；renderer 版本 32/13 让旧缓存失效。
@@ -2560,7 +2560,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H42 · source store 保留 exr.sectionId（c06 重启后恢复习题一；待用户重启 DSH 手测）
 
-- 状态：**已修，真实 c06 source/index/chapter 已重建；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户最新截图：重启后 c06 回到「02 GROUPS 21 EXERCISES」、只有习题二/三；检查磁盘 source parser10 的 21 条 exr 全部缺 `sectionId`，而当前 parser 能产出 21 条 sectionId。
 - 根因：`stores/source.js` `sanitizeTheorem` 仅保留固定字段，写入/读取时丢弃可选 `sectionId`；H37 当次内存 index 正确，重启后从落盘 source 重建就并回习题二。
 - 修法：`sanitizeTheorem` 保留可选 `sectionId`（trim≤200，缺省不写）；重跑 c06 重建脚本后磁盘 `exr withSection=21`、index `[习题一2,习题二11,习题三8]`、chapter.html 含三个标签。
@@ -2568,14 +2568,14 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H43 · 滚动条拖拽不触发自动收起（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向 Edge 真滚条拖动验证通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户：拖动滚动条时滑块不跟手、位置乱飘。根因 H40 的逐帧 `scrollTop` 补偿也在滚动条拖动时执行，和浏览器按指针设 scrollTop 相互抵消。
 - 修法：`chrome-autohide.js` 只在最近 300ms 有 wheel 时才把直接 stage scroll 当折叠意图；否则只更新 lastTop。`INNER_SCROLL_SCRIPT` 发 `wheel` 标记；`onInnerScroll` 非 wheel 只更新 innerFrames。版本 33/14。
 - 验证：`chrome-autohide`95、`html-render`570、`zoom-gesture`63、`client-build`16、`artifact-html`128、`chapter-exercise-bank`33、`chapter-source`161；Edge `.dsh-scratch/h38c-scrollbar-check.mjs` 真拖条 scrollTop 88→262→438→614→788→964 单调跟手且不收起；`h38b` 滚轮折叠 3/3。
 
 ## T-20261221-H44 · DSH 原生侧边栏收起/展开时 PDF 适应宽度平滑过渡（待用户重启 DSH 手测）
 
-- 状态：**已改 + 独立真实 `PdfViewer` 夹具连续/单页各 PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户：收起 DSH 原生侧边栏时 PDF 页有「抖动」。
 - 根因：阅读区宽度在侧边栏 200ms 动画中逐帧变；`PdfViewer` 等 120ms 后一次 `onRefit` → 旧 raster 尺寸保持不变，结束后一次放大跳变；continuous `props.scale===null` 期间又取 1，重排瞬间会先闪 scale 1。
 - 修法：`view.js` 复用 `applyPageZoom` 做逐帧 CSS 预览，静默后 settle+一次 onRefit；新增 `baseWidth` 让 continuous 的 null 待重排 scale 立即用 fitScale。`reader.js` 在 `onFitStart` 抓顶页并 jumpingUntil。无 DOM/按钮/新 token。
@@ -2583,21 +2583,21 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H45 · 正式重排离屏完成后整帧替换，消除文字闪白（待用户重启 DSH 手测）
 
-- 状态：**已改 + 独立异步渲染夹具连续/单页各 47 帧 `blankFrames=0`；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户：H44 后文字部分还是闪烁。根因是 `paintPageCanvas` 先改可见 canvas width/height 会立即清屏，pdf.js `render.promise` 异步完成前画面空白；连续模式还要排队。
 - 修法：`page.js paintPageCanvas` 改离屏 canvas 渲染，完成后同一任务内设置可见 canvas 尺寸+drawImage 替换；返回 `{promise,cancel}` 兼容单页/连续/通用 PDF 查看器/预热缓存；不改 UI 布局/状态/token。`client.js` 3,166.5KB。
 - 验证：`paint-buffer`4、`zoom-gesture`66、`client-build`16、`paint-density`10、`general-pdf`11、`node --check client.js`、`build:client`/`build:host-ui` 全0；`.dsh-scratch/fit-smooth` 60ms 异步 fake render，连续/单页均 47 帧 `blankFrames=0`、预览 PASS；6 张夹具截图重拍。未跑全量。
 
 ## T-20261221-H46 · 适应宽度动画保持页内精确锚点，重排两段 scale 不回弹（待用户重启 DSH 手测）
 
-- 状态：**已改 + 夹具 top/mid 连续/单页全 PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户：边界和文字仍抖动，不够平滑。根因是 H44 只看顶页页码，预览未补偿页内偏移；连续 `reader.scale` 重排经过 null→numeric 两段 effect，第二次清掉锚点并 `scrollToPage` 跳页顶。
 - 修法：`view.js` 捕获 `stageRect.top+24` 所在页+页内 fraction，传 `onFitStart({anchor})`；每次 gesture/settle 后按真实 box rect 写 scrollTop 固定该点，cancel/settle 还原；`reader.js` 用 `fitResizeAnchor` 保存 payload，continuous 两段 scale 都恢复精确 fraction、numeric 后清掉，复用 scrollJumpTimers；无页内锚点时不滚回页顶。`client.js` 3,170.4KB。
 - 验证：`.dsh-scratch/fit-smooth/verify.mjs`：continuous mid `FIT_SCROLL=1400` anchorDrift **0.57px**（最终 anchorY 24.57）、single mid `FIT_SCROLL=300` **0.47px**（最终 23.6）、top=0 两模式仍 PASS、blankFrames 0；`zoom-gesture` **68/68**、`client-build`16、`node --check client.js`、`build:client`/`build:host-ui` 全0；未跑全量。
 
 ## T-20261221-H47 · 习题/普通分支会话首步就授予 PDF 工具（修 5.9M token/53 步的因；待用户重启 DSH 手测）
 
-- 状态：**已修 + 路由级单测通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户：两道习题解答用了 53 步、5.9M token（97% cache 命中）且很慢。核查真实会话 `aedbe717…`：首步工具表只有 cua/edit/figure_render/read/write，PDF 工具到 step33/启动后 60.687s 才由 tool-addition 加入；前 32 步 cua 探源码使 context 从 11k 涨到 141k，后 21 步重复读 157k–190k，累计 5,856,957。
 - 根因：`chapterCached` 否定缓存 TTL 60s；agent/created 发生在客户端 POST pending 前，缓存 null；`/pdfdesk/pending` 路由只 put，忘了 forgetChapter+refresh（H34 只修了 note-task 自建 pending 路径）。
 - 修法：`routes/sessions.js` 在 `/pending` put 成功后和 `/pending/remove` remove 后调用 `refreshChapterTools`：forgetChapter → await toolVisibilityChanged，再响应；无新契约；纯 Host。
@@ -2605,14 +2605,14 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H48 · 补页首锚点空洞 + 清翻页 landing 定时器（上下闪动；待用户重启 DSH 手测）
 
-- 状态：**已改 + 夹具页首 drift=0、mid PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户：PDF 区还是上下闪动。H46 锚点只在 stageTop+24 落进纸内才建；正常页首该线在页号带（夹具 scrollTop936/pageTop996 → 纸顶视口 y=60）→ anchor null → 预览把页首推 14.43px。另有旧翻页 landing timers 80/240/600/1000ms 没在 fit 预览开始时清除，可能在过渡中把页滚回顶部。
 - 修法：`view.js` capture 页上方取下一张页 fraction0，reference=当前纸顶视口 y；页缝下方取上一页 fraction1 reference=纸底 y；payload 带 reference，keepScrollAnchor/ReaderView 恢复改减 reference（不再固定24）。`fitResizePreview` 非空时先清 scrollJumpTimers。`client.js` 3,171.4KB。
 - 验证：夹具默认页首 scrollTop936 anchor `{page1,fraction0,reference60}` drift **0**（原14.43），continuous mid 0.57px、single mid0.48px，blankFrames0；`zoom-gesture`68、`client-build`16、`build:client`/`build:host-ui`、`node --check` 通过；未跑全量。
 
 ## T-20261221-H49 · fit 预览统一缩放已挂载页+幽灵槽（真实窗口仍上下闪；待重启手测）
 
-- 状态：**已改 + 夹具 PASS；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 真实证据：按用户要求连续抓 99 张（`.dsh-scratch/sidebar-live-capture.json`），H48 下帧14@8038 收起页15页首 → 帧15@8841 页15中段 → 帧16@9609 展开页15页首，证明 settle 前后页面整体跳。
 - 根因：`applyPageZoom` 跳过 anchorTop 以上页；fit 预览沿用，只缩当前及以下；settle 时第3–13页、幽灵槽1–2页等一次性按新 fit 重排，当前页被推几百px，在 fit useEffect 恢复前已绘制。
 - 修法：`page.js applyPageZoom` `allPages:true` 让 fit 预览缩所有已挂载页；`view.js` 同时抓 ghost slot 的 inline minHeight 按 ratio 缩放（cancel 恢复、settle 交给 React）；不传 `allPages` 的普通 zoom 不变。`client.js` 3,172.6KB。
@@ -2620,7 +2620,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H50 · 分栏 SidePdfView 接入主栏 fit 预览（用户澄清真正坏的是分栏 PDF）
 
-- 状态：**已改 + 真实 SidePdfView probe PASS；待重启 DSH 确认**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户澄清：H44–H49 的主栏是好的，问题在另一块（分栏/右侧）PDF 预览；不再继续猜主栏。
 - 证据：真实 SidePdfView+c04 PDF，700↔1040px 200ms 过渡；初接后 settle `scrollTop` 937→1869，anchorY -441.94（drift 465.98px），scrollTop setter 证实是 ContinuousView `padTop` effect 在 next commit 加 +932 盖掉锚点恢复；最终加 rAF/收尾重试与 `fitPadAnchor` 后 drift 0.47–0.48px、bad0。
 - 修法：`side.js` autoFit 时停止每帧 `setStageWidth`，传 `fitMode/onRefit/onFitStart/fitPadAnchor` 给 `PdfViewer`；settle 后一次提交 `stageWidth`+`sideFitCommit` 并用精确 `{page,fraction,reference}` 锚点（immediate+rAF+80/240/600/1000ms）恢复，取消旧 jumpTimers。`view.js` 可选 `fitPadAnchor`：settle 后把 padTop 变化交给同一锚点而非 raw delta（仅 Side 传，主栏不变）。普通手动 zoom 仍走原 `captureSideZoomAnchor`/`scrollToPage`。
@@ -2628,14 +2628,14 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H51 · 附件作业的 AI 解答启用新版习题星图样式（H44–H50 PDF 记录不删）
 
-- 状态：**已改 + 定向测试/真实数据渲染 PASS；待重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 现场：`session-b1aaa31a…`（`[卓里奇数分二 c19] 习题（续 2）`）01:26 用户发「看到附件作业13，解答一下」；模型按旧 `exerciseContract` 写 `习题十三 解答.md` + `article_pdf handout`，生成 `产物/.../习题十三 解答.html`。无 `.addresses.json`、stem 不在 c19 的两个 canonical 组里，`renderArtifactHtml` 落到 `renderMarkdownHtml` 旧 handout（renderer33）；不是 canonical 缓存，也不是 SidePdfView。
 - 修法：`routes/artifacts.js` 识别无地址且每节 stmt/prf 完整的作业解答，用局部 `hw-N` 展示锚点仍调用 `renderExerciseBankHtml(... readOnly:true)`，`kind:'bank'`；`exercise-bank.js` 新增 `readOnly` 隐藏所有需真实地址的动作，只留解答 tab/星图/单题/显示解答/打印导出。`HTML_RENDERER_VERSION 33→34`；canonical 默认不变（仍14）。
 - 验证：`artifact-html`129（含无地址作业新断言）、`exercise-bank`60、`chapter-exercise-bank`33、`chrome-autohide`95；真实 c19 md 渲染4行星4题0后端动作；无头 Edge 进题展开真实 `prf` 成功。未跑全量、未改 client.js。
 
 ## T-20261221-H52 · 无地址 AI 作业补齐三种拆解 +「问 AI 这道题」（题干指纹 + 独立作业 sidecar）
 
-- 状态：**已改 + 最小定向验证通过；待用户验收（重启 DSH 手测）**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户确认（2026-12-21）：范围 = 三种拆解 +「问 AI 这道题」，不接「在笔记中查看」「生成解答」；选“题干指纹 + 独立作业 sidecar”；交互沿用现有题库；确认是新需求并同步手册。交接新增“少测试 / 不主动调用真实模型 / 不做浏览器矩阵”约束后，取消真实模型验证，未跑全量。
 - 修法：新增 `src/host/homework-scaffold.js`（`homeworkAnchorsOf`、`homeworkScaffoldNameOf`、parse/read/merge、`homeworkStepsForStorage`）。本地地址 `hw-<16hex>` 取归一化 `::: stmt` 正文（+ 同文重复序号）的 SHA-256 前 16 位；拆解写 `<stem>.homework.json`（format 1，`items:[{address,mode,steps,updatedAt}]`），不碰 canonical index / `.addresses.json` / `.scaffold.json` / md。`exercise-bank.js` 加细粒度 `capabilities`（默认保持旧 `readOnly` 语义）；`bankScriptFor(true)` 只为作业页派生 `homework:true` act 标记与 `address` 视图恢复，共享 `BANK_SCRIPT` 原样（canonical 版本仍 14）。`routes/artifacts.js` 无地址分支读作业 sidecar、传 `homework:true` + capabilities，`HTML_RENDERER_VERSION 34→35`；`.html.meta.json` 可选 `homework` 身份参与缓存判定。`routes/notes.js` `/exercise-scaffold-task` 新增可选 `homework:true` 目标分支 → 同一任务服务 → `writeHomeworkScaffoldResult`（按地址+mode 合并、进程内串行）；`address-bridge.js` / `reader.js` 传并纳入 `sameTarget`；`exercise-scaffold-task.js` 可选回传 `homework:true`；`client.js` 重建 3,176.8 KB。
 - 验证（定向）：`homework-scaffold` 18、`artifact-html` 130、`chapter-exercise-route` 50、`act-bridge` 82、`exercise-scaffold-task` 24、`exercise-bank` 60、`chapter-exercise-bank` 33、`chrome-autohide` 95、`client-build` 16、`node --check`、`build-client`/`build-host-ui` 全 0；真实 homework13 只读纯渲染（`check-real-h52.mjs`，未写真实库）4 题 → 4×同/按/自动、4 个问 AI、12 个请求按钮、0 生成/笔记按钮；另有此前已跑 `workspace-split` 361、`zoom-gesture` 72、`html-view` 14、`client-modules` 9、`arch-snapshot`、`check-routes`、`shelf-tree` 68。**未跑全量、未做无头浏览器点击、未调用真实模型**。
@@ -2643,27 +2643,27 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H53 · 章节习题抬头 OCR 变体（粗体+空格「习 题」与「练习题」读不到）
 
-- 状态：**已改 + 真实 OCR 只读重解析通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 原因：`parseLine` 先在原串折叠「习 题」再去装饰，`**习 题**` 匹配不到；概率论第六章用「练习题」抬头，旧规则只认「习题」。
 - 修法：先 `stripDecoration` 再规范化并去掉标签尾部 `*`/`_`；习题块入口接受「练习题」；`PARSER_VERSION 10→11`。无 schema/路由/locale/renderer 变更。
 - 验证：`chapter-source` **164/164**；`node --check`；真实 c19 OCR：`exr=25`、`习题一:s-1:8 | 习题二:s-2:17`；真实概率论 c06 OCR：`exr=16`、`习题一:s-6.1:6 | 习题二:s-6.2:5 | 习题三:s-6.3:5`。未跑全量。
 
 ## T-20261221-H54 · 答疑新增「章节问题概括」回答类型（overview）
 
-- 状态：**已改 + 定向测试与构建通过；待用户重启 DSH 后手测真实回答**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户口径（已确认五份样稿）：第一段只复述「这一章大概在讲什么」；第二段另起说整章主要问题；再比较前置知识已走到哪和本章的新问题，最后用本章习题说明作者希望学完能做什么；不写成备考长文。
 - 入口：`src/host/intent.js` 加 `overview` 判定；`src/client/features/chat/intent.js` 加 `OVERVIEW_INTENT`/`chatOverviewCue`；`src/client/features/chat/pane.js` 加 `CHAPTER_OVERVIEW_HINT` 与 `promptWithFenceReminder` 的 overview 分支，`sendDraft` 先分类后组 prompt；`client.js` 重建 3,180.0 KB。
 - 验证：`intent` 64/64、`chat-guard` 63、`chat-pane` 432、`client-build` 16、`arch-snapshot` ok、`node --check`、build-client/build-host-ui 成功。未跑全量、未调真实模型。
 
 ## T-20261221-H55 · 答疑长答气泡内加段间细灰线
 
-- 状态：**已改 + CSS/client-build 检查通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`src/client/features/chat/flux-style.js` 的 `.md-flux-msg.is-assistant .md-flux-copy > p + p` 用既有 `--flux-msg-rule` 加 1px 上边线和 12px 上内边距；同一个气泡内分段，首段「你问的是」仍独立气泡；无 DOM/状态/接口变化；`client.js` 重建 3,180.2 KB。
 - 验证：`flux-chat` 26、`client-build` 16、`node --check client.js` exit0；未重启 DSH、未做浏览器截图。旧消息重载后自动套用。
 
 ## T-20261221-H56 · 分栏顶端召回/滚轮边界 + 笔记裸 LaTeX 与裸数学统一修复（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向单测/构建/真实浏览器夹具通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户确认：2026-12-21 用户报告分栏 PDF 下滑工具栏反复收展（右笔记栏轻微滚动可稳定复现）、分栏上滑应到顶才展开、连续分栏滚轮不能进预留空白（只能手形拖动）、笔记公式裸排版/阶乘/变量不显示为 LaTeX；并在提出旧手册“向上滚即召回”冲突后回复“继续吧”，确认按新规则同步实现、手册与 README（单栏即时召回保留，分栏到顶才召回）。
 - 入口/修法：`src/client/app/chrome-autohide.js` 加 `splitHold`/`isSplitView`/`stageTopInset`/`stagesAwayNow`，分栏收起后不被补偿 clamp 误展开，只有真实上滑到逻辑顶才清 latch；`src/client/app/theme.js` 给标签行 `overflow-y:hidden`；`src/host/html-render.js` 的 `INNER_SCROLL_SCRIPT` 上报 iframe 已顶的向上滚轮意图；`src/client/features/reader/view.js` 连续模式 stage `wheel` 以 `topPad` 与 `scrollHeight-bottomPad-clientHeight` 夹边界（手形 `scrollDrag` 直接写不改），导出纯函数 `clampContinuousWheelScroll`；`html-render.js::wrapBareMathLines` 去引用前缀识别整块裸环境；`note-projection.js::wrapBareQaMath` 扩展为受保护扫描并覆盖 guide-card 原文/字段/例子/结论，`plainMathToTex` 修 `\ln`、`^()`/`_()` 分组、阶乘/全角感叹号、顶层逗号列表；`HTML_RENDERER_VERSION 35→36`、`CHAPTER_BANK_RENDERER_VERSION 14→15`，`client.js` 重建 3,185.4 KB，`build-host-ui` 重建。
 - 验证：`chrome-autohide`97、`continuous-wheel-bounds`7、`qa-card-math`36、`html-render`571、`note-projection`343、`definition-guide-completeness`18、`note-html`127、`note-reader`65、`artifact-html`130、`chapter-exercise-bank`33、`chapter-exercise-route`50、`client-build`16、`client-modules`9、`zoom-gesture`72、`side-jump`14、`reader-continuous-scroll`9、`workspace-split`361、`hook-bindings`33、`arch-snapshot` ok、`check-routes` ok、`node --check` client/index/host 全 0。真实无头 Edge：`probe-split-note-recall` 3/3、`probe-split-recall` 6/6、`probe-wheel-bounds` 6/6、既有 `h38b`3/3、`h38c` PASS；真实 c19 只读投影+HTML 渲染 607 KaTeX、47 display、0 error，实拍 `h56-note-qa.png`/`h56-note-aligned.png`；未跑全量、未调用真实模型/OCR、未重启真机 DSH。
@@ -2671,7 +2671,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H57 · 损坏原生文字层提示 + 章节习题空态窄屏重叠（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向单测/构建/真实只读数据与无头 Edge 复现通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 用户报告：截图《概率论习题集》c07 原生文字层读成乱码但未提示，章节习题只显示「本章暂无习题」且分栏空态卡文字重叠。
 - 修法：`chapter-text.js` 新增控制符/U+FFFD/PUA >0.5% 的 `textLayerDamagedOf` 供 `textQualityOf` 与 `chooseNoteText` 拒绝原生损坏层；`/chapter-exercises` 对任意 `prepared.code==='no-ocr'` 必出缺口页（无 OCR report 也拦，区分原生损坏与空白扫描）；`chapter-exercise-home.js` 原生损坏说明与既有准备按钮、真实页脚；`chapter-exercise-home-assets.js` ≤860px 空态卡入流；`CHAPTER_BANK_RENDERER_VERSION 15→16`，README/手册卡同步。无新路由/事件/schema/OCR 调用。
 - 验证：`native-text-quality-gate` 7/7、`branch-brief` 94、`chapter-exercise-ocr-gate` 4/4、`chapter-exercise-bank` 35、`chapter-exercise-route` 50、`note-html` 127/127，修改源 `node --check`、`build-host-ui`、README lint 全 exit 0；真实 c07 只读判定 `low/damaged`，预览返回 `no-ocr` 并说明原生层损坏；无头 Edge 604×680 旧 CSS 复现重叠，新两页各 12 项几何检查 PASS。未跑全量、未调用真实模型/OCR、未重启真实 DSH。
@@ -2679,7 +2679,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H58 · 多题组求解独立习题会话 + 分支首问绑定 + 离屏回写（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向单测/构建/真实日志只读诊断通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。用户已确认按“两处一起修”实施。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 现场：真实 exercise 会话 `session-89ba4e18-2117-44ca-8f5a-115fc8e2ec3a` c07 习题二 2、3 题首问 16:00:26 即发，step1 只有通用工具，step9（+65s）才获 PDF 工具，24 次调用全是 cua 翻旧源码；第二问 16:00:49 只是 `next-turn` 插队，全程仅 1 次 turn/start，16:03:16 用户中止，无解答。
 - 修法：`ensureBranchSession` 在两种新分支 `agents.create` 前绑定 pending（失败清理），路由传 pending/临时标题；`pane.js` 每次求解经 `exerciseActNeedsFreshSession` 判新开并用 `{fresh:true,wait:true}`，`createCreateQueue` 串行创建；`createChatSession` fresh 至少续2；离屏 `awaySolutionWrites` retain 隐藏求解会话，收 durable fence 后共用 `postExerciseSolutions` 双写并广播；无新路由/事件/schema/模型调用。
 - 验证：新增 `branch-pending-binding` **6/6**、`exercise-parallel-sessions` **18/18**；`chat-pane`432、`chat-act-queue`63、`chat-prefix`56、`branch-brief`94、`fork-parent-source`7、`session-pending-tools`5、`workspace-split`361、`chat-chapter`86、`note-preparation`12、`client-build`16、`client-modules`9、`hook-bindings`33、`arch-snapshot`/`check-routes`、README lint、dev-manual 10/10、`build-client` 3,193.2 KB、`build-host-ui` 全 exit0。未重启 DSH/未重跑真实模型。
@@ -2687,21 +2687,21 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H59 · 书页定位上次阅读章节（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向单测/构建/真实 React 浏览器夹具通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。用户确认行为「按建议做」：只定位滚动聚焦并短暂高亮，不展开不打开 PDF/不改页。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：Host `stores/state.js`/`stores/registry.js`/`book-ids.js` 增可选 `lastReadByBook` 并支持书 id 修复；Client `use-workbench.js` 从真实 reader 打开记录、三条持久化路径发送、局部 commit 保留；`artifacts/panel.js` 还原，`env/diagnostics.js` BookSheet/ChapterRow 自动与按钮定位，`theme.js` 同主题 token 的 32px 发丝框 SVG 按钮/行高亮，`locale.js` 中英 3 键，重建 `client.js` 3,199.7 KB / host-ui；无新路由/事件/localStorage 键，`state.json` version 4 兼容，arch 快照有意更新 locale 键。
 - 验证：新增 `book-last-read` 23/23、`stores`139、`chapter-exercise-gating`29、`breadcrumb-persist`18、`theme-scope`17、`book-rename`33、`client-build`16、`client-modules`9、arch-snapshot/check-routes/语法全 0；无头 Edge 真实组件夹具 13/13，覆盖明暗、自动/手动点击、60 行窗外目标、原展开保持、无记录/失效禁用、不打开不展开，截图仓库外 `.dsh-scratch/book-locate/`。未跑全量、未调真实模型/OCR、未重启真实 DSH。
 - 风险/未覆盖：需重启 DSH 后手测；旧版本未存 per-book last-read，不能从 activeChapter/expandedByBook 伪造，更新后打开一次章 PDF 才建立记录；离开阅读器留在原书页不自动再定位（可点按钮）；按书 id 记忆，外部改名走既有书 id 修复（map key 已覆盖）。
 
 ## T-20261221-H60 · 重复/带名习题抬头与「复习题」节解析修复（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向解析/路由/渲染/构建测试与真实缓存只读、无头 Edge 渲染通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。用户报告 c07 又缺 7.4、7.6 并要求同类一起修。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`src/host/chapter-source.js` 新增 `compactExerciseLabel`/`isExerciseBlockHeading`/`isExerciseSectionTitle`/`sameNumberedSectionHeading`，调整 `isHeaderCandidate`、`buildLines`、`startSection`、`parseLine`；`PARSER_VERSION 11→12`。无新路由/事件/schema/locale/客户端逻辑，旧 source/index 下次读取自动重建，不写真实库。
 - 验证：新增 c07 同形重复/复习题节、10 种带名抬头、页眉溢出归属、测试卷/习题课反向保护后 `chapter-source` **171/171**；`chapter-source-route`48、`chapter-exercise-route`50、`chapter-exercise-bank`35、`chapter-exercise-gating`29、`note-task`382、`note-html`127、arch/check-routes/build 全 0；37 份缓存 OCR 旧/新内存对照仅 5 份《概率论》章节改善：c07 4组19→6组38（习题四7.4六题、习题六7.6十三题），c05 5→21（5/5/6/5），c01 19→25，c02 同21/ c03同18纠正错归节；真实 c07 内存生成 canonical 总览/按节 HTML 并用无头 Edge 核对 6组38题、s7.4六题/s7.6十三题。未跑全量、未调真实模型/OCR、未重启真实 DSH。
 - 风险/未覆盖：重启后旧 source/index 自动按 parser12 重建，需手测 c07 及《概率论》c01/c02/c03/c05；本轮不动真实 `.pdfdesk` 缓存。带名词表限中文教材常见形式；独立「测试题/单元测试题」卷/大纲合集（c90）与「习题课」不自动抽题；英文 Exercises 节及无同页真实标题可消歧的无编号溢出抬头不在范围。
 
 ## T-20261221-H61 · 拆书预检改用持久工具包，工作区只授权当前书库（待用户重启 DSH 手测）
 
-- 状态：**已改 + 定向测试/真实 doctor 通过；待用户重启 DSH 后从新拆书会话手测**；本地提交、未升版/未 push。用户质疑拆书不应获取书库外目录，确认修复方向。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`src/host/toolkit.js` 新增 `TOOLKIT_WRAPPERS` 每次安装按用户生成 `py.cmd`/`node.cmd`（持久工具包优先）；`tools/book_intake.py::doctor` 只探当前库 `分片/整本/缓存`，不把只读 `书库` 当写点，路径与 `linked/via/error` 分字段；`tools/split-role.md` 收紧范围，README/功能卡/CB-41 同步。仓库与真实书库工具同步；未发布。
 - 本机配置：`~\.dsh\storages\workspace.json` 以备份+原子写仅新增 `D:\各种课本\大学数学电子课本\拆分后常用课本`（当前库 `分片` 真实目标），父目录未登记；该条需重启 DSH 载入。真实 doctor exit0：PyMuPDF1.24.14、pypdf7.2.0、Pillow10.4.0、只写分片/整本/缓存全 OK。未启动拆分。
 - 验证：新增 `split-toolkit` **10/10**，`split-role` **9/9**、`arch-snapshot`/`check-routes`/JS及Python语法全 0；真实 doctor 复跑 exit0；未跑全量、未重启 DSH、未用 computer use（用户禁用）、未在受限拆书会话复测。
@@ -2709,7 +2709,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H62 · 撤销“为拆书新建工作区”的错误方案；修复 whole_candidates 重名覆盖（已由 H63 接管写入权限）
 
-- 状态：**重名 bug 已修并真实复现通过；错误工作区条目已从存储撤销；物理写入由 H63 Host 工具解决，不再等待数据目录迁移或临时完全权限**。未开跑、本地提交（未 push）、未用 computer use。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`tools/book_intake.py` 第二份 `whole_candidates(library)` 改名 `pending_whole_books`，更新 `batch_report()` 与 `--pending`；doctor 尾句去掉“新建工作区”。`tools/split-role.md` 明确额外工作区/额外可写根不能扩大已有会话，只报告物理目录越界；README/功能卡/CB-41 加 H62 更正，新增 CB-42。
 - 证据：18:40 拆书会话已加载额外 workspace 仍 `write 分片` MISS（PyMuPDF OK），证明新工作区无用；DSH `workspace-write` 只覆盖当前会话 root+temp，Windows 下 `additionalWritableRoots` 不授予子进程。`workspace.json` 中额外条目已移除，备份 `workspace.json.bak-1797850131596-remove-extra-workspace`；当前进程需重启才更新 UI 内存列表。
 - 验证：真实 `--plan --json` before books0/failed2 → after books2/failed0；单本 `--json` 不再 TypeError；`split-toolkit` **13/13**（新增 AST 重名、plan、单本回归）、`split-role` **9/9**、`arch-snapshot`/`check-routes`/`dev-manual`/README lint/语法全 0。真实受限 doctor 现有 PyMuPDF OK 但 `write 分片` 仍 MISS。
@@ -2717,21 +2717,21 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H63 · 拆书 book_intake 调用改走 Host 侧 `pdfdesk_split`（待用户重启手测）
 
-- 状态：**已改 + 单元/真实 Host 只读验证通过；本地提交、未升版/未 push；待重启 DSH 后新开拆书会话手测工具可见性与实际 --run**。不新建工作区、不搬目录、不改 ACL、不切完全权限；未执行拆章。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`src/host/split-tool.js`（新）提供 `pdfdesk_split`：仅拆书会话（复用 `createSplitRoleSection`），按 session cwd 解析当前登记书库，自动 `--library`；仅允许当前库根/分片真实目标内路径，拒绝 `--library` 和库外 `--map/--whole`/positional/未知 flag；Host 进程执行 `book_intake.py`，15min 超时，返回 exitCode/stdout/stderr/truncated。`src/host/tools.js` 与 `index.js` 注册该工具（冻结工具列表新增一项）；`src/client/shared/locale.js` zh/en `splitPrompt` 值与 `tools/split-role.md` 改用工具并重建 `client.js`。
 - 验证：`split-tool` **13/13**（路径/参数/权限/保留 exit2/真实 runner）、`tools` **16**、`split-toolkit` 13、`split-role` 9、`client-build` 16、`arch-snapshot`/`check-routes`/语法全 0。真实 Host 工具对当前书库只读跑 doctor exit0、plan books2/failed0、writeProblems=[]。未跑全量、未调用模型/OCR、未拆章。
 - 风险/未覆盖：需重启 DSH 并新开拆书会话；`appliesToSplit` 在首条用户消息后刷新，工具是否在首轮模型工具表出现待真机手测；Host 工具是正常用户权限而非沙箱，防止越权依赖会话判定和参数白名单；15min 超时。
 
 ## T-20261221-H64 · 审核 `pdfdesk_split` 串库风险并加固路径/cwd/登记库匹配（待用户验收）
 
-- 状态：**审核发现并修复 2 个真实串库缺口；本地提交、未 push；待重启 DSH 后真机复测**。未开跑拆章。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 发现/修复：① 相对 positional/`--map`/`--whole` 之前按会话 cwd 校验后却把原相对串交给 Python；Host 子进程 cwd 不是会话 cwd，可能解析到别处。现在传给 Python 的一律是 realpath 后的绝对路径，并固定 child cwd=当前书库真实路径。② 书库归属改为 canonical realpath exact match；同一 cwd 匹配多个登记库拒绝；在当前库与其他全部登记库的 root/`fragmentDir` 真目标中取最长归属，嵌套/共享/重复登记 fail closed；不取全局 `libraries.active()`。③ 两个并发拆书会话测试各自只拿自己的 `--library`；其他已登记库、嵌套库、共享路径、多登记、非拆书会话均拒绝。`validateSplitArgs` 和 `runBookIntake` 签名新增可选第4参数/cwd（向后兼容）。
 - 验证：`test/split-tool.test.mjs` **19/19**；真实两库 `libraries.json` 下用新工具只读 `--plan --json` exit0/failed0/writeProblems0、`--doctor --json` exit0/ok true；`node --check src/host/split-tool.js` 0；相关测试与文档守门待最终复跑。未改动旧章节工具的全局 active library 依赖（独立遗留风险，需另开执行单元）。
 - 风险/未覆盖：工具只保证物理路径属于当前会话登记的库，不保证语义上“选对书”；同库内仍靠 role/用户确认。Host 进程权限非 OS 沙箱，逻辑隔离依赖严格白名单。需重启 DSH + 新拆书会话手测。
 
 ## T-20261221-H65 · 扫描书 map/章表/文件名丢失原书“第X章”（已完成，待用户验收）
 
-- 状态：**已修角色卡 + map label 规范化；两本已生成的受影响书已按对照图改正并重跑官方改名，核验通过；本地提交未 push**。未改 PDF 内容、未跑整本拆章。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`tools/split-role.md` map 示例/硬规则保留原书章号；`tools/book_intake.py::chapter_label` 允许 `第X章_` 幂等分隔，`--map` 读取时统一做 `chapter_label(row["label"])`；`tools/README.md` 同步。`pdfdesk_split` 无需改接口。
 - 数据：只读对照 `缓存\_heads\*-01/02.png` 确认原书 c01–c07 写有“第X章”；修正 `缓存\_heads\概率论习题集-map.json`、`马克思主义基本原理【数字版】-map.json`（备份 `.bak-1797852666315` / `.bak-1797852666319`），重新 apply/rename 后两本书章表与 18 个分片 PDF 名包含 `第一章_`…`第七章_`；c00/c99/c08 保持原样。官方重命名记录保留。
 - 验证：`split-toolkit.test.mjs` **14/14**（新增真实 map fixture：保留中文章号、`第X章_` 幂等、后记原样）；`py_compile` 0；两本书真实 apply/rename exit0/ok true，文件名与章表复核一致。其余相关守门待最终复跑。
@@ -2739,7 +2739,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H66 · 扫描章建前缀报“基础会话没有读取章节文件”（已修，待重启 DSH 手测）
 
-- 状态：**根因已定位（OCR 质量门不走 OCR 文字，回退 pdf_page 时隐藏 base 授权缺失），代码/测试已修；本地提交未 push；需重启 DSH 后在 c06 点重试验收**。未修改 OCR/PDF，未调用真实模型。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`base-session.js::ensureBaseSession` 新增 `forgetChapter`/`toolVisibilityChanged` 两个可选回调；扫描回退在 `pending.put` 后、`followup` 前依次清负缓存并等待工具可见性刷新；`routes/chapter.js` 从既有 services 传入。`test/ocr-prefix.test.mjs` fixture 记录生命周期。
 - 证据：c06 OCR `coverage=0.75, needsReview=[2]` 不满足 `ocrQualityUsable`，应走 `baseScanPrompt` + `pdf_page`；两个隐藏 base 日志无真实 tool call 且无 `tool/result`，模型把工具调用输出成文本，导致 `!opened`。`ensureBaseSession` 在 agents.create 后才 pending.put，`agent/created` 时 `chapterCached` 把“无章节”负结果缓存 60s；以后没有 forget/refresh。restrictBaseTools 白名单不等于授予 scoped tool。
 - 验证：`ocr-prefix.test.mjs` **39/39**（新增 put→forget→refresh→followup 的顺序与 id 断言）；待跑 `chapter-prefix` 等相关测试。未调用真实模型/OCR；未真机重试。
@@ -2747,7 +2747,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H67 · 章首练习题被并入 6.1，章节习题少一组（已修，待重启 DSH 手测）
 
-- 状态：**已修 parser + 标签层并完成只读真实数据验证；本地提交未 push；需重启 DSH 后打开 c06 章节习题验收**。未改真实 source/index/OCR/PDF，未调用模型。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 入口：`chapter-source.js` parser 12→13；`OPENING_EXERCISE_SECTION_ID='s-opening-exercises'`。`startExerciseBlock` 在“尚无任何 section 且习题抬头不带节号”时先建无编号合成节（标题保留印刷抬头），将该组习题 `exerciseSection` 绑定它；`startSection` 接受可选 idHint，普通无编号节仍 s-pN-n。`note-projection.js::skeletonExerciseLabelOf` 对该合成节命名「章首练习」，不重排 6.1→习题一、6.2→习题二、6.3→习题三；`exercise-page.js::exerciseLabelFromStem` 支持章首练习 stem。无 schema/路由/存储键/客户端改动。
 - 证据：真实 c06 OCR 正常，原 index 3 组37题、s-6.1 有11题；OCR 4段两组共6+5+6+20。真实只读重解析官方 buildChapterQuizIndex 得 4组37题：章首练习6 /习题一5 /习题二6 /习题三20；前6题 sectionId=s-opening-exercises，后5题 s-6.1。
 - 验证：chapter-source 174/174、exercise-page 125、exercise-quiz 101、note-projection 343/343、chapter-exercise-bank 35、chapter-exercise-route 50、chapter-source-route 48/48；node --check 0；提交前补跑路由/架构/文档守门。未全量、未真机、未重 OCR。
@@ -2755,7 +2755,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261221-H68 · 只选第 5 题却生成“章首练习的 5 题”（已修，待重启 DSH 手测）
 
-- 状态：**已修客户端解题首句/元数据范围措辞并重建 client.js；本地提交未 push；需重启 DSH 重新选题验收**。未调用真实模型。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 根因：`exerciseSolveAskLine` 的 `<组名>的 <题号> 题` 对「章首练习的 5 题」产生“五道题”歧义；真实会话 reasoning 确认模型解了 1–5，而地址行只有 `thm-exr-5`。`pdfdesk-exercise-meta` 的“覆盖整组全部地址”未说明不是解题范围。
 - 修复：`src/client/features/chat/pane.js` 有 scope 统一写 `<组名>的第 <题号列表> 题`，单题「章首练习的第 5 题」；done 同源。元数据行增加“这些地址只用于星图元数据，不是本次解题范围；只解「地址」行列出的题”。元数据仍覆盖整组。注释同步。重建 `client.js`（3199.7 KB）。
 - 验证：`chat-action` **73**（新增单题 thm-exr-5 + group 1..6 夹具，检查首句/地址/done/无歧义/元数据范围）；`chat-act-queue` **63**；`exercise-bank` **60**；`client-build` **16**；build exit0。`npm run build:client` 被本机 PowerShell 执行策略拒绝，改用 `node scripts/build-client.mjs --out client.js`。未真实模型/真机。
@@ -2763,7 +2763,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261222-H69 · 自由聊天解书本题另起独立 HTML、未写回章节习题（已修，c05 已补，待重启手测）
 
-- 状态：**已按用户确认方案落地（默认写回章节习题 + 当前 c05 一起补进）；本地提交未 push；需重启 DSH 并另起/新开习题会话验收**。未调用真实模型/OCR。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 证据：c05 canonical 修复前 5 组/35 题/answers=0/meta=0；12 道题地址本来就在。自由聊天没有 picker 的 `exercises/group`，旧合同默认 HTML；习题分支 23:30 早于习题页 23:33，缺地址索引；一次 12 题跨 4 组。
 - 代码：
   - `locale.js` zh/en `exerciseContract` 新增优先分流（书内已有题用 `pdfdesk-solutions`，地址从索引逐字复制，不写 HTML；元数据不迫使多解题；优先于默认 HTML 输出；明确要 HTML/【来自笔记 · 习题】例外）。
@@ -2777,7 +2777,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261222-H70 · 习题地址索引截断，c04 后半章被判“未见于索引”（已修，待重启/新会话手测）
 
-- 状态：**已修并完成真实 c04 只读验证；本地提交未 push；需重启 DSH 并另起/新开习题会话验收**。未调用真实模型/OCR。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 证据：c04 source/index 有 57 题、6 组，4.6 复习题 1–33 与六个点名地址都在；旧 `exerciseAddressIndex` 输出 4152 字，只列 39 条明细（到 4.6 第 15 题）+6 个题组标题，尾部错误说“上面只列 45 题、其余题没有地址”。该次 canonical answers=17（含 6 题，更新时间 2026-12-21T16:13:10–11Z）；6 个地址是模型最终按规律补出，不能依赖。
 - 修复：`base-session.js::exerciseAddressIndex` 保留 200 条/4000 字题面明细预算，但截断后按组追加 `【仅地址补全】` 的“题号=地址”补全；抬头说明以补全区为准，补全区声明这些题都在书里、不得说未见于索引；尾句计数只算明细行，地址完整。纯 Host 改动，无 schema/路由/客户端/渲染器版本变化。
 - 验证：真实 c04 重跑输出 4550 字、57 个地址全在（六个点名地址全中）；`seed-exercise-addresses` **27**、`chapter-source-route` 48/48、`prefix-append-renewal` 27/27、`note-task` 382/382、`node --check` exit0。未调用模型/OCR、未真机。
@@ -2785,7 +2785,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261222-H71 · 自由聊天解题后没有星级和题目信息（已修，c04 已补 17 题，待重启手测）
 
-- 状态：**已修并补 c04 已解 17 题 metadata；本地提交未 push；需重启 DSH 并另起/新开习题会话验收**。未调用真实模型/OCR。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 证据：c04 修复前 `answers=17 / meta=0`；会话最终 assistant 消息含 `pdfdesk-solutions`、无 `pdfdesk-exercise-meta`。H69 的 free-chat 合同写“如要附”，picker 才强制元数据。`exercise-bank.js` 无元数据时显示“暂无星级/题目信息待生成”。
 - 用户裁定：以后 free-chat 仍只覆盖本次实际解答的地址（不复用整组）；当前只补 c04 本次已解 17 题，未解 40 题保持待生成。
 - 修复：`locale.js` 中/英 `exerciseContract` 改为自由聊天必出 `pdfdesk-exercise-meta`，每个已解地址一项（shortTitle≤20、stars 1–5、tags 1–3 且单个≤12、不写摘要）；picker 的“这次元数据要覆盖整组的全部地址”清单仍优先。`chat-card` 342 新增两条断言。重建 client.js 3208.7 KB 与 host-ui。c04 用官方 `writeChapterQuiz` 补 17 条，备份 `E:\插件开发\.dsh-scratch\h71-c04-index-before-1797870871204.json`，现 answers=17/meta=17，17/17 已解都有 shortTitle/stars/tags/summary；未解 40 题无 meta。
@@ -2794,7 +2794,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261222-H72 · npm 正式版 CI 自动发布（workflow 已推 main，待一次性 npm 配置）
 
-- 状态：**workflow、发布说明提取和 build-dist 调整已落盘并已推到 GitHub main（2c7788f）；等待用户完成一次性 npm Trusted Publisher 配置和正式版版本号，再通过推送 `vX.Y.Z` tag 首次自动发布**。本机 Git 配置的 `127.0.0.1:7890` 代理不通，推送时用直连绕过；未调用任何模型/OCR。
+- 状态：**完成（v2.2.1 正式版，用户 2026-12-22 验收；证据见 [v2.2.1 批次](changes/v2.2.1.md)）**
 - 方案：GitHub Actions（`.github/workflows/release.yml`，仅 `v*` tag）+ npm Trusted Publishing OIDC；不存 `NPM_TOKEN`，不用 `npm login`/2FA。Node 26.13.1 / npm 11.20，windows-latest；校验 tag/package-lock → 语法/架构/route/dev-manual/全部仓库 test → 提取 CHANGELOG 当前版本说明 → build-dist.ps1 → `npm publish --access public` → 等 public registry → `gh release create`（zip+notes）→ `upload-release-tgz.mjs` 上传 npm tgz。
 - 用户一次性操作：推送 workflow 后，在 npmjs.com 的 `dsh-pdf-workbench` Settings → Trusted Publisher → GitHub Actions 配置 owner/repo、workflow `release.yml`、environment 留空、允许 `npm publish`；或 npm ≥11.15 时做一次 `npm login` 后运行 `npm trust ... --allow-publish`。必须在 2 天内完成首次成功发布。以后用户只需给正式版本号，AI 打 tag/push 即可，Actions 发布 npm 和 GitHub Release。
 - 验证：workflow YAML 用 PyYAML 解析通过；本地校验 tag/package-lock；CHANGELOG 提取脚本在 RUNNER_TEMP 下实际运行；build-dist.ps1 PowerShell Parser 通过。**没用真实 GitHub Actions 跑过，也没有推送/打 tag/发布。** 用户明确同意后 `docs/roles/ci.md` 已同步为自动发布路径；`docs/RELEASE.md` 保留手动兜底。
