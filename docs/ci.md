@@ -3,16 +3,20 @@
 > **执行者：ci**。本文是发布细节的体系入口；`docs/RELEASE.md` 是 2026-11-24 实测的详细 runbook（含历史坑）。两者冲突时，先停下请用户确认，不自行选一个执行。
 >
 > **当前状态（2026-11-25）：仓库没有 `.github/workflows`，发布仍由 ci 在本地手动执行；Trusted Publishing 尚未启用。** 不要因为读了本文就假设 CI 已经在跑。
+>
+> **发布类型（2026-12-21 用户固化）**：每次收到「更新 / 发布」后，CI 先问用户 **「这次是 demo 还是正式版？」**。日常更新走 **demo → GitHub Pre-release**（§2A）；只有用户明确选正式版，才进入 §2–§8 的全量发布，并先问用户本次版本号。
 
 ## 1. 启动门禁
 
-发布不是日常提交的一部分。必须同时满足：
+> **先问类型（每次）**：收到「更新 / 发布」后，CI 必须先问用户「这次是 demo 还是正式版？」并记下回答，不能沿用上次。**demo** 走 §2A 的 GitHub-only 流程，不要求下面的正式版门禁；**正式版**才适用下面的全量门禁，并在动手前问本次版本号（§2）。
+
+以下为**正式版全量发布**的启动门禁。发布不是日常提交的一部分，必须同时满足：
 
 - 用户明确说「发布 / 发版 / 更新 / 推送」；
 - programmer 的任务结果与证据齐全：diff 范围、根因、验证命令与退出码、未覆盖项；
 - 用户已手测通过，或明确表示接受当前结果（把原话记进发布记录）；
 - 发布规模已按本文第 2 节归类；
-- **ci 已在更新前向用户询问并取得本次版本号（X.Y.Z）**，用户给定值优先，不自选；
+- **正式版：ci 已在更新前向用户询问并取得本次版本号（X.Y.Z）**，用户给定值优先，不自选；demo 不用正式版本号（§2A）；
 - major 已由用户/队长更新 `docs/features.md` 与 README；没有更新就停，不能假装有专职盘点角色。
 
 缺一项就停，交回用户/队长；ci 不补测试、不补自查、不代替 programmer 修代码。
@@ -26,7 +30,7 @@
 
 ## 2. 版本号与发布规模
 
-**先问用户**：CI 在开始任何版本更新前，必须先问用户「本次版本号是多少？」，得到明确的 X.Y.Z 答复后才可动手；不得自行决定、沿用旧版本或按下面语义推断。下表只用于解释与一致性核对，不替代用户指定。
+**先问用户（仅正式版）**：确认是正式版后，CI 在开始任何版本更新前，必须先问用户「本次版本号是多少？」，得到明确的 X.Y.Z 答复后才可动手；不得自行决定、沿用旧版本或按下面语义推断。下表只用于解释与一致性核对，不替代用户指定。**demo 不用正式版本号**（tag 见 §2A）。
 
 | 规模 | 语义 | 版本 bump | 额外要求 |
 | --- | --- | --- | --- |
@@ -44,7 +48,25 @@
 - 分发包 `dsh-pdf-workbench-X.Y.Z.zip`；
 - README 中若写死了版本，必须同步。
 
-## 3. 发布前验证
+## 2A. Demo Pre-release（GitHub-only，日常更新）
+
+- **先确认类型**：收到「更新 / 发布」后先问用户「这次是 demo 还是正式版？」；答 demo 才走本节，不能把 demo 当正式版发到 npm/市场。
+- **只发 GitHub**：push `main` + 新 tag `demo-YYYYMMDD-<7位短sha>`（日期按 Asia/Shanghai 构建当天，短 sha 取 `git rev-parse --short=7 HEAD`）→ GitHub **Pre-release**，只附 demo zip 与简短说明。**每次 demo 用新 tag**，不覆盖旧 demo；`prerelease=true` 让它不进入 Releases 的 Latest。
+- **不改正式版本**：不改 `package.json` / `package-lock.json` 版本，不创建 `vX.Y.Z` tag，不写 `CHANGELOG.md` 正式条目，不归档或清空 `docs/changes/next.md`，不改 `docs/todo.md` 的完成状态；不发 npm、不改市场 tarball、不跑 `upload-release-tgz.mjs`。`next.md` 留给正式版继续累积。
+- **构建**：工作树须干净且当前 HEAD 已提交；在仓库根目录：
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\build-dist.ps1 -Version "demo-YYYYMMDD-<7位短sha>"
+  # → ..\dist\dsh-pdf-workbench-demo-YYYYMMDD-<7位短sha>.zip
+  ```
+
+  `-Version` 只改分发目录与 zip 名，不改 `package.json` 的正式版本号；脚本自带分发清理、本机路径泄漏检查与 client 语法校验。构建失败就停止，不发布半成品。
+- **推送与创建 Pre-release**：`git push origin main` 后 `git push origin demo-YYYYMMDD-<7位短sha>`；用 GitHub API 创建 Release：`tag_name` 为该 demo tag，`draft=false`、**`prerelease=true`**，只上传 `dsh-pdf-workbench-demo-YYYYMMDD-<7位短sha>.zip`（不上传 tgz）。标题写 `demo-YYYYMMDD-<7位短sha>`；正文先写「**Demo / 预发布，不是正式版；仅供试用，npm 与插件市场不会更新**」，再放本次简短说明（可从 `docs/changes/next.md` 最新待发布条目提炼）与已知问题/未验证项。
+- **复核**：GitHub Pre-release 存在且 `prerelease=true`；tag 指向当前 HEAD；demo zip 可下载；`package.json` 版本未变，npm/市场未动，`next.md` 未归档，没有新的正式 `vX.Y.Z` tag。向用户回报 demo Release URL、tag、zip 和仍待手测/未覆盖项。
+
+## 3. 发布前验证（正式版全量）
+
+以下 §3–§8 为正式版全量流程；demo 只按 §2A 构建、发布与复核。
 
 在仓库根目录：
 
@@ -177,7 +199,8 @@ tarball: https://github.com/minggemofashi/dsh-pdf-workbench/releases/download/vX
 
 ## 11. 不要做
 
-- 不在用户没明确要求时升版本、打 tag、push、发 Release、发 npm 或改市场条目。
+- 不在用户没明确要求时发布（demo 或正式版都一样）；没问清发布类型时也不发布。
+- 不跳过每次先问「demo 还是正式版」；正式版不自选版本号；demo 不得升正式版本号、用 `vX.Y.Z` tag、写正式 CHANGELOG、归档 `next.md`、发 npm/改市场或上传 tgz；demo 必须 `prerelease=true` 且只附 demo zip。
 - 不从脏工作目录发布 npm。
 - 不把 2FA 码、密码、token 写进对话、日志或仓库。
 - 不在构建失败时改业务代码“修好构建”。
