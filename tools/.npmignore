@@ -1,0 +1,4 @@
+# Test-generated Python bytecode caches contain local paths.
+__pycache__/
+*.pyc
+*.pyo

@@ -30,6 +30,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install Python test dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check --no-input --no-progress "pymupdf==1.20.2" "pillow==12.3.0"
+          if ($LASTEXITCODE -ne 0) { throw 'Python test dependency installation failed' }
+
+      - name: Install Typst test runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --input-type=module -e "import('./src/host/typst-install.js').then(async (m) => { const result = await m.installTypst(); console.log('typst ' + result.version + ' ' + result.path); }).catch((error) => { console.error(error.message); process.exit(1); })"
+          if ($LASTEXITCODE -ne 0) { throw 'Typst test runtime installation failed' }
+
       - name: Verify tag, package version, and lockfile
         id: release
         shell: pwsh
@@ -68,6 +87,10 @@ jobs:
 
       - name: Run all repository tests
         shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          PYTHONDONTWRITEBYTECODE: '1'
         run: |
           $failed = [System.Collections.Generic.List[string]]::new()
           Get-ChildItem test -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object {
