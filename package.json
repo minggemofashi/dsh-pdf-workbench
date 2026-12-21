@@ -67,7 +67,9 @@
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
     "clsx": "^2.1.1",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
   },
   "dsh": {
     "bundle": {
