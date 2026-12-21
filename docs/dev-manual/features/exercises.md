@@ -1,6 +1,6 @@
 # 功能卡 · 章节习题（总览、按节、单题、写回、打印）
 
-- **状态**：2026-12-21 H53 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试、H51 无地址作业解答的只读星图样式、H52 无地址作业的题干指纹本地地址 / 三种拆解 / 问 AI、H53 兼容粗体+空格的「习 题」和「练习题」抬头（parser 11）在此文档统一描述。
+- **状态**：2026-12-21 H60 后；H14 深色适配、H15 拆解对齐、H22 `＋ → 章节习题`、H24 canonical 按节页导出 PDF、H37 OCR 缺页门控/补识别与习题分组解析、H38 自动收起稳定布局/习题滚动重试、H51 无地址作业解答的只读星图样式、H52 无地址作业的题干指纹本地地址 / 三种拆解 / 问 AI、H53 兼容粗体+空格的「习 题」和「练习题」抬头、H60 修复重复/带名习题抬头与「复习题」节（parser 12）在此文档统一描述。
 - **先看入口**：[功能实现路径](../feature-paths.md)；详细拆解链看 [拆解任务](scaffold-task.md)。
 
 ## 两条数据来源（最重要）
@@ -24,7 +24,7 @@ B. 章级 canonical（章总览 + 自动生成的按节页）
    pageStem 为空；bank-data 带 canonicalSolve:true / canonicalSectionId / canonicalExercises；回写 index.json。
 ```
 
-**规则**：题库界面与脚本只有一套（`exercise-bank.js` + `exercise-bank-assets.js`）；动作必须两条来源都跑通，或明确说明该动作只支持哪一条。不要把 canonical 当 legacy 去找 `产物/` Markdown。章节习题源遵守与笔记相同的 OCR 质量门：`prepared.code==='no-ocr'` 时不渲染旧索引，改显示 OCR 缺口说明与缺页数；源解析用习题抬头印刷的节号绑定所属分节（`exr.sectionId` 可选字段），不按页眉猜。`PARSER_VERSION 11`（H53，[CB-34](../cases/CB-34-ocr-exercise-heading-variants.md)）先去掉 Markdown 装饰再归一化被 OCR 拆开的「习 题」，并接受粗体包住的抬头与「练习题」；否则 `**习 题**` 和「练习题」两整组都不会进入 `exr`。
+**规则**：题库界面与脚本只有一套（`exercise-bank.js` + `exercise-bank-assets.js`）；动作必须两条来源都跑通，或明确说明该动作只支持哪一条。不要把 canonical 当 legacy 去找 `产物/` Markdown。章节习题源遵守与笔记相同的 OCR 质量门：`prepared.code==='no-ocr'` 时不渲染旧索引，改显示 OCR 缺口说明与缺页数；源解析用习题抬头印刷的节号绑定所属分节（`exr.sectionId` 可选字段），不按页眉猜。`PARSER_VERSION 12`（H60，[CB-40](../cases/CB-40-exercise-heading-noise-and-review-sections.md)）在 H53（[CB-34](../cases/CB-34-ocr-exercise-heading-variants.md)）的去装饰/合并「习 题」基础上：习题抬头（`compactExerciseLabel` / `isExerciseBlockHeading`）不再被当页眉噪声删掉，且接受「复习题 / 思考题 / 总习题 / 综合练习题 / 课后练习 / 期末复习题」等带名形式；节标题本身以这些词结尾（如「7.6 第七章复习题」）会在 `startSection` 后直接进入习题模式；页顶带 `§` 的下一节页眉若同页下方出现同一编号标题（忽略 `§`/空格），`sameNumberedSectionHeading` 只把页顶副本判为噪声，上一节溢出的练习题仍归上一节。独立「单元测试题/测试题」卷和「习题课」标题不自动当习题列表（避免把考试大纲编号当题）。真实 37 份缓存 OCR 中 5 份《概率论》章节按 v12 改善，c07 从 4 组 19 题恢复为 6 组 38 题。
 
 **每次「生成解答」独立新会话，离屏也回写（H58 / [CB-39](../cases/CB-39-parallel-exercise-solves-and-missing-first-tools.md)）**：同一个习题会话只承接第一份求解；已有历史、正在跑、正在发送或已有排队求解时，新提交用 `prefix.create('session', exerciseSlot, { fresh:true, wait:true })` 排在上一个自动创建之后，等独立分支 id 返回再发送。`exerciseActNeedsFreshSession` 决定是否新开，`useChatPrefix` 的串行队列不丢显式请求；`pane.js` 离开运行中的会话时由 `createAwaySolutionWriteController` retain 并等其新 durable 回答，有 `pdfdesk-solutions` 围栏即 `postExerciseSolutions` 双写并广播 `CHAPTER_EXERCISES_CHANGED_EVENT`，无围栏留给返回后的「收入习题页」。不会再向正在执行的旧会话 `queue` 第二轮。Host `/base-session` 的新分支在 `agents.create` 前绑定 chapter pending，所以首问即使早到也第一步就有 `article_pdf`/`pdf_text`，不会先用 cua 翻 60 秒目录。需重启 Host + 客户端。
 

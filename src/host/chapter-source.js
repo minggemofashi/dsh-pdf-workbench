@@ -43,7 +43,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 11
+export const PARSER_VERSION = 12
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -174,6 +174,19 @@ const EN_STEP = /^step\s+\d{1,3}\s*[:：.、]?\s*(.*)$/iu
 const EXERCISE_ITEM = /^([*]?)\s*(\d{1,2})\s*([*]?)\s*[.、)）](?!\d)\s*(\S.*)$/u
 
 /**
+ * A printed exercise-collection heading, after spaces/decoration are removed.
+ * Besides the established `习题` / `练习题`, textbooks also title these blocks
+ * `复习题`, `思考题`, `总习题`, `综合练习题`, `课后练习` and the like. The
+ * optional short suffix names a numbered run (`总习题一`). Test-paper titles
+ * are deliberately not here: an exam/syllabus bundle can list many numbered
+ * outline items that are not textbook exercises (real `卓里奇数分二 c90`).
+ */
+const EXERCISE_HEADING = /^(?:(?:总|综合|单元|课后|课堂|复习|思考|讨论|作业|期末|期中|阶段)*(?:练习题|习题|复习题|思考题|作业题|讨论题|自测题|综合题|练习)|(?:练习与思考|思考与练习|习题与思考|思考与探究)题?)(?:[一二三四五六七八九十百零〇0-9A-Za-z]{1,8})?$/u
+
+/** A section title ending in an exercise-collection noun (`第七章复习题`). */
+const EXERCISE_TITLE_END = /(?:练习题|习题|复习题|思考题|作业题|讨论题|自测题|综合题|练习)$/u
+
+/**
  * A numbered run-in definition heading, the shape 卓里奇's Chinese translation
  * prints a concept in instead of a `定义 N` label (c17 §1, p1):
  * `1. 含参变量的积分的概念. 含参变量的积分是形如 …`.
@@ -204,6 +217,7 @@ const DIVIDER = /^(?:[-*_]{3,}|\$\$)$/u
 function isHeaderCandidate(text) {
   if (text === '' || text.length > 40) return false
   if (/^[#§$*]/u.test(text)) return false
+  if (isExerciseBlockHeading(text)) return false
   if (CN_LABEL.test(text) || EN_LABEL.test(text) || PROOF_LABEL.test(text)) return false
   if (PAREN_STEP.test(text) || CN_STEP.test(text) || EN_STEP.test(text)) return false
   return true
@@ -334,8 +348,14 @@ function buildLines(pages, marked) {
       // it as the heading opens the section before the previous exercise block
       // ends. Only the exact repeated text is dropped, never another heading.
       const repeatsBelow = top && text !== ''
-        && page.lines.slice(lineIndex + 1).some(later => later.trim() === text)
-      const noise = marked && top && (isNoiseLine(text, repeated) || repeatsBelow)
+        && page.lines.slice(lineIndex + 1).some(later => {
+          const laterText = later.trim()
+          return laterText === text || sameNumberedSectionHeading(text, laterText)
+        })
+      // A generic exercise heading (`练习题`) legitimately repeats below on
+      // the same page when another section starts; it is not a running header.
+      const structural = isExerciseBlockHeading(text)
+      const noise = marked && top && !structural && (isNoiseLine(text, repeated) || repeatsBelow)
       lines.push({ text, page: page.n, noise })
     }
   }
@@ -349,6 +369,63 @@ function buildLines(pages, marked) {
  */
 function stripDecoration(line) {
   return String(line).replace(/^[\s#*_>]+/u, '').replace(/\s+$/u, '')
+}
+
+/**
+ * Whether a page-top line and a lower line print the same numbered section
+ * heading, ignoring a dropped `§` sign or OCR spacing. The upper copy is the
+ * running header, not the section start: `§5.3 多元特征函数` at the top of a
+ * page can precede the previous section's spill-over exercises, while the
+ * same `5.3 多元特征函数` lower down is where the new section actually starts.
+ * @param {string} top - the page-top line.
+ * @param {string} lower - a later line on the same page.
+ * @returns {boolean} true when both are the same numbered section heading.
+ */
+function sameNumberedSectionHeading(top, lower) {
+  const compact = line => stripDecoration(String(line))
+    .replace(/^§\s*/u, '')
+    .replace(/[\s\u3000]+/gu, '')
+    .replace(/[*_]+$/u, '')
+  const left = compact(top)
+  if (!/^\d+(?:\.\d+)+/u.test(left)) return false
+  return left === compact(lower)
+}
+
+/**
+ * The comparable form of a short exercise heading: no Markdown decoration,
+ * OCR spacing, or trailing emphasis. Statements keep their raw spacing.
+ * @param {string} line - a heading line.
+ * @returns {string} the compact heading.
+ */
+function compactExerciseLabel(line) {
+  return stripDecoration(String(line))
+    .replace(/[\s\u3000]+/gu, '')
+    .replace(/[*_]+$/u, '')
+}
+
+/**
+ * Whether a line opens an exercise run. Keep the historical permissive
+ * `习题…` prefix (it also carries `习题一` and `习题 6.1`) and add the named
+ * collection headings that used to be read as prose.
+ * @param {string} line - a line without its page marker.
+ * @returns {boolean} true for an exercise-block heading.
+ */
+function isExerciseBlockHeading(line) {
+  const compact = compactExerciseLabel(line)
+  if (compact === '') return false
+  return /^(?:练习题|习题)/u.test(compact) || EXERCISE_HEADING.test(compact)
+}
+
+/**
+ * Whether a section's printed title itself names an exercise collection, so
+ * its numbered items follow without a second `练习题` heading (`第七章复习题`).
+ * @param {string} title - the cleaned section title.
+ * @returns {boolean} true when the title should open exercise mode.
+ */
+function isExerciseSectionTitle(title) {
+  const compact = compactExerciseLabel(title)
+  if (compact === '' || compact.length > 40) return false
+  return EXERCISE_HEADING.test(compact) || EXERCISE_TITLE_END.test(compact)
 }
 
 /**
@@ -712,6 +789,14 @@ function startSection(state, number, title, page) {
   const section = { id, number: cleanNumber, title: cleanTitled, page, order: state.sections.length }
   state.sections.push(section)
   state.section = section
+  // Review chapters often print `7.6 第七章复习题` directly above item 1. with
+  // no separate exercise label. Open the block with the section so those
+  // numbered problems are not lost as top-level prose.
+  if (isExerciseSectionTitle(cleanTitled)) {
+    state.exerciseMode = true
+    state.exerciseSection = section
+    state.lastTheorem = null
+  }
 }
 
 /**
@@ -1053,7 +1138,7 @@ function parseLine(state, raw, page) {
   }
 
   // 5. A heading that is not a section: an exercise block, or the chapter title.
-  if (/^(?:练习题|习题)/u.test(labelText)) {
+  if (isExerciseBlockHeading(text)) {
     startExerciseBlock(state)
     return
   }

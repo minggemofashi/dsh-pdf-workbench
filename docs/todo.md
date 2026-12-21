@@ -2691,3 +2691,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：Host `stores/state.js`/`stores/registry.js`/`book-ids.js` 增可选 `lastReadByBook` 并支持书 id 修复；Client `use-workbench.js` 从真实 reader 打开记录、三条持久化路径发送、局部 commit 保留；`artifacts/panel.js` 还原，`env/diagnostics.js` BookSheet/ChapterRow 自动与按钮定位，`theme.js` 同主题 token 的 32px 发丝框 SVG 按钮/行高亮，`locale.js` 中英 3 键，重建 `client.js` 3,199.7 KB / host-ui；无新路由/事件/localStorage 键，`state.json` version 4 兼容，arch 快照有意更新 locale 键。
 - 验证：新增 `book-last-read` 23/23、`stores`139、`chapter-exercise-gating`29、`breadcrumb-persist`18、`theme-scope`17、`book-rename`33、`client-build`16、`client-modules`9、arch-snapshot/check-routes/语法全 0；无头 Edge 真实组件夹具 13/13，覆盖明暗、自动/手动点击、60 行窗外目标、原展开保持、无记录/失效禁用、不打开不展开，截图仓库外 `.dsh-scratch/book-locate/`。未跑全量、未调真实模型/OCR、未重启真实 DSH。
 - 风险/未覆盖：需重启 DSH 后手测；旧版本未存 per-book last-read，不能从 activeChapter/expandedByBook 伪造，更新后打开一次章 PDF 才建立记录；离开阅读器留在原书页不自动再定位（可点按钮）；按书 id 记忆，外部改名走既有书 id 修复（map key 已覆盖）。
+
+## T-20261221-H60 · 重复/带名习题抬头与「复习题」节解析修复（待用户重启 DSH 手测）
+
+- 状态：**已改 + 定向解析/路由/渲染/构建测试与真实缓存只读、无头 Edge 渲染通过；待用户重启 DSH 手测**；本地提交、未升版/未 push。用户报告 c07 又缺 7.4、7.6 并要求同类一起修。
+- 入口：`src/host/chapter-source.js` 新增 `compactExerciseLabel`/`isExerciseBlockHeading`/`isExerciseSectionTitle`/`sameNumberedSectionHeading`，调整 `isHeaderCandidate`、`buildLines`、`startSection`、`parseLine`；`PARSER_VERSION 11→12`。无新路由/事件/schema/locale/客户端逻辑，旧 source/index 下次读取自动重建，不写真实库。
+- 验证：新增 c07 同形重复/复习题节、10 种带名抬头、页眉溢出归属、测试卷/习题课反向保护后 `chapter-source` **171/171**；`chapter-source-route`48、`chapter-exercise-route`50、`chapter-exercise-bank`35、`chapter-exercise-gating`29、`note-task`382、`note-html`127、arch/check-routes/build 全 0；37 份缓存 OCR 旧/新内存对照仅 5 份《概率论》章节改善：c07 4组19→6组38（习题四7.4六题、习题六7.6十三题），c05 5→21（5/5/6/5），c01 19→25，c02 同21/ c03同18纠正错归节；真实 c07 内存生成 canonical 总览/按节 HTML 并用无头 Edge 核对 6组38题、s7.4六题/s7.6十三题。未跑全量、未调真实模型/OCR、未重启真实 DSH。
+- 风险/未覆盖：重启后旧 source/index 自动按 parser12 重建，需手测 c07 及《概率论》c01/c02/c03/c05；本轮不动真实 `.pdfdesk` 缓存。带名词表限中文教材常见形式；独立「测试题/单元测试题」卷/大纲合集（c90）与「习题课」不自动抽题；英文 Exercises 节及无同页真实标题可消歧的无编号溢出抬头不在范围。

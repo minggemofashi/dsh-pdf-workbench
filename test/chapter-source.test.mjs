@@ -415,7 +415,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [11, PARSER_VERSION])
+  [enOcr.parserVersion, PARSER_VERSION], [12, PARSER_VERSION])
 
 /* --------------------------- parser v4: one printed section, one entry -- */
 // The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed
@@ -564,6 +564,95 @@ const practiceExercises = parseChapterSource({ text: PRACTICE_EXERCISES, provide
 same('parser v11: a 练习题 heading opens an exercise block under its section',
   exerciseGroupsOf(practiceExercises).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
   [['习题一', 's-1', ['1', '2']], ['习题二', 's-2', ['1']]])
+
+/* ---------- parser v12: repeated/named headings and implicit review -------- */
+// 概率论习题集 c07 prints `练习题` in the top four lines of more than one page
+// and twice on the same page (7.4 and 7.5). The old running-header detector
+// treated the first copy as furniture and lost all of 7.4's six problems.
+// 7.6 is titled `第七章复习题` and prints items directly below it without a
+// separate `练习题` line; old code read those items as plain prose.
+const REPEATED_AND_REVIEW_EXERCISES = [
+  '## 第 1 页', '',
+  '## §7.1 大数定律', '',
+  '练习题', '',
+  '1. 第一组第一题.', '2. 第一组第二题.', '',
+  '## 第 2 页', '',
+  '7.4 独立非同分布序列*', '',
+  '练习题', '',
+  '1. 第四组第一题.', '2. 第四组第二题.', '',
+  '7.5 卡方独立性检验*', '',
+  '练习题', '',
+  '1. 第五组第一题.', '',
+  '7.6 第七章复习题', '',
+  '1. 第六组第一题.', '2. 第六组第二题.', '3. 第六组第三题.', '',
+].join('\n')
+const repeatedAndReview = parseChapterSource({ text: REPEATED_AND_REVIEW_EXERCISES, provider: 'ocr' })
+same('parser v12: repeated 练习题 headings are structure, not running headers, and a 复习题 section opens its own run',
+  exerciseGroupsOf(repeatedAndReview).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
+  [['习题一', 's-7.1', ['1', '2']], ['习题四', 's-7.4', ['1', '2']],
+    ['习题五', 's-7.5', ['1']], ['习题六', 's-7.6', ['1', '2', '3']]])
+same('parser v12: every item under the repeated and review headings is an exr bound to its section',
+  repeatedAndReview.theorems.filter(theorem => theorem.kind === 'exr').map(theorem => [theorem.number, theorem.sectionId, theorem.statement]),
+  [['1', 's-7.1', '第一组第一题.'], ['2', 's-7.1', '第一组第二题.'],
+    ['1', 's-7.4', '第四组第一题.'], ['2', 's-7.4', '第四组第二题.'],
+    ['1', 's-7.5', '第五组第一题.'], ['1', 's-7.6', '第六组第一题.'],
+    ['2', 's-7.6', '第六组第二题.'], ['3', 's-7.6', '第六组第三题.']])
+
+// Other books use named collection headings, sometimes with OCR spaces or
+// bold wrappers. Each should open the current section's exercise block.
+const NAMED_EXERCISE_HEADINGS = [
+  '复习题', '思考题', '总习题', '综合练习题', '课后练习', '练习与思考题',
+  '期末复习题', '讨论题', '自测题', '**复 习 题**',
+]
+const NAMED_EXERCISES = ['## 第 1 页', '']
+for (const [index, heading] of NAMED_EXERCISE_HEADINGS.entries()) {
+  NAMED_EXERCISES.push(`## §${index + 1}.1 第${index + 1}节`, '', heading, '', `1. 第${index + 1}组题目.`, '')
+}
+const namedExercises = parseChapterSource({ text: NAMED_EXERCISES.join('\n'), provider: 'ocr' })
+same('parser v12: named review/thinking/total/practice headings all open exercise runs',
+  exerciseGroupsOf(namedExercises).map(group => [group.sectionId, group.problems.map(problem => problem.statement)]),
+  NAMED_EXERCISE_HEADINGS.map((_, index) => [`s-${index + 1}.1`, [`第${index + 1}组题目.`]]))
+
+// A running header printed before the previous section's spill-over exercises
+// can differ from the real heading lower on the same page only by `§`/spacing.
+// It is still the next section's header: the exercises belong to the previous
+// section, and the lower numbered heading opens the next one.
+const RUNNING_BEFORE_SPILLOVER = [
+  '## 第 1 页', '',
+  '## §5.1 第一节', '',
+  '正文.', '',
+  '## 第 2 页', '',
+  '§5.3 多元特征函数', '',
+  '143', '',
+  '练习题', '',
+  '1. 上一节溢出的第一题.', '2. 上一节溢出的第二题.', '',
+  '5.3 多元特征函数', '',
+  '5.3.1 小节', '',
+  '正文.', '',
+].join('\n')
+const spillover = parseChapterSource({ text: RUNNING_BEFORE_SPILLOVER, provider: 'ocr' })
+same('parser v12: section-like running headers with a dropped § do not steal the previous section’s exercises',
+  exerciseGroupsOf(spillover).map(group => [group.label, group.sectionId, group.problems.map(problem => problem.number)]),
+  [['习题一', 's-5.1', ['1', '2']]])
+same('parser v12: the lower real numbered heading still opens section 5.3 after the spill-over run',
+  spillover.sections.map(section => [section.id, section.title]),
+  [['s-5.1', '第一节'], ['s-5.3', '多元特征函数']])
+
+// Standalone assessment papers are not uniformly exercise lists (they can
+// also contain exam outlines). Keep the conservative exclusion explicit.
+const ASSESSMENT_TITLE = parseChapterSource({
+  text: ['## 第 1 页', '', '# 单元测试题', '', '说明文字.', '', '1. 单元测试第一题.', ''].join('\n'),
+  provider: 'ocr',
+})
+same('parser v12: an assessment-paper title is not mistaken for an exercise list',
+  [ASSESSMENT_TITLE.sections.map(section => section.title), ASSESSMENT_TITLE.theorems.filter(theorem => theorem.kind === 'exr').length],
+  [['单元测试题'], 0])
+const LECTURE_TITLE = parseChapterSource({
+  text: ['## 第 1 页', '', '## 5.1 习题课', '', '下面讨论练习题中的错误.', '1. 普通编号正文.', ''].join('\n'),
+  provider: 'ocr',
+})
+same('parser v12: a 习题课 lesson title is not treated as an exercise collection',
+  LECTURE_TITLE.theorems.filter(theorem => theorem.kind === 'exr').length, 0)
 
 /* ---------- parser v7: numbered run-in concept definitions (c17 §1) -------- */
 // 卓里奇《数学分析》第二卷 c17 §1 (p1) prints its definition as a numbered
