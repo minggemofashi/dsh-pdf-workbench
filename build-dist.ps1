@@ -1,4 +1,4 @@
-# 构建可分发的插件包：复制插件目录到 ../dist/dsh-pdf-workbench-<version>/，
+﻿# 构建可分发的插件包：复制插件目录到 ../dist/dsh-pdf-workbench-<version>/，
 # 换成分发用的中性 cordis.patch.yml，再压成 zip。
 # 用法：powershell -ExecutionPolicy Bypass -File .\build-dist.ps1
 param([string]$Version = '')
