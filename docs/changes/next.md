@@ -251,7 +251,7 @@
 - 风险/未覆盖：当前 DSH 进程的 workspaceRegistry 是启动时内存快照，不会自动读入我们随后原子写的窄工作区；必须重启后才生效。重启后从新开的拆书会话重跑 `--doctor` 验收，如仍报写分片 MISS 再核对工作区列表是否含 `拆分后常用课本`（不要再加父目录）。其他用户需安装含 H61 的版本并在新开拆书会话时生成 wrapper；若未装阅读工具包，PyMuPDF 仍会真实 MISS，应先在 设置→环境 安装。`书库` 作为只读来源仍可被 Python 读取同名整本（按当前库书名匹配）；本修复取消写要求/暴露父目录授权，不改变来源读取能力。自定义工具包根靠 `MATH_DESK_PYTHON` 覆盖。
 - CHANGELOG 草稿：修复拆书预检在 DSH 更新后反复误报 PyMuPDF 没装的问题，拆书工具现在始终使用插件持久安装的 Python；预检只检查当前书库自己的分片、整本和缓存，不再要求用户开放整个教材来源目录。预检给出的路径可直接复制，不再带误导的链接后缀。
 
-## T-20261221-H62 · 撤销“为拆书新建工作区”的错误方案；修复 whole_candidates 重名覆盖（待用户选择权限/布局）
+## T-20261221-H62 · 撤销“为拆书新建工作区”的错误方案；修复 whole_candidates 重名覆盖（已由 H63 接管写入权限）
 
 - 用户可见/反馈：用户收到拆书会话两个阻塞：doctor 要新加 `D:\各种课本\大学数学电子课本\拆分后常用课本` 工作区；`--plan` 与单本 `--json` 都报 `TypeError: whole_candidates() takes 1 positional argument but 3 were given`。用户明确指出“只读写书库内的书，怎么会需要为书库新建一个工作区？荒谬”。**禁止再要求为拆书新建工作区**。
 - 核实：18:40 新拆书会话（`7c721ae8`）日志显示 PyMuPDF1.24.14 已 OK、`write 分片` 仍 Errno13；此时 H61 新增的第6个 workspace 条目已重启载入，证明额外 workspace 不给当前会话扩权。DSH source：`dsh-fs-sandbox`/`dsh-sandbox-policy` 的 `workspace-write` 只允许当前会话 root+私有 temp；`additionalWritableRoots` 在 Windows 只给 harness 文件工具，**不给 PowerShell/子进程**。该库 `分片` junction 的真实目标在会话 root 外；`书库` 只是只读来源。逻辑范围（只当前库）与物理沙箱边界是两层，新建工作区既无必要也不生效。
@@ -261,3 +261,14 @@
 - 验证：新增 AST 顶层函数重名检查、真实 `--plan` 最小 fixture、单本 `--json` 回归；`test/split-toolkit.test.mjs` **13/13**、`split-role` **9/9**、`arch-snapshot` ok、`check-routes` ok、`dev-manual` **10/10**、README lint 0、`python -m py_compile tools/book_intake.py`/`node --check` 全 exit0。真实 doctor 仍会显示 `write 分片` MISS；这是物理权限阻塞，不是 PyMuPDF 或代码回归。未跑全量、未开跑拆章、未动 PDF。
 - 风险/未覆盖/待用户裁决：推荐将真实分片目录 46 个书目录（615 份 PDF）同盘移入书库 `分片`，原外部路径可留反向 junction 兼容其它引用；这会移动用户文件、须明确同意并检查其它引用，未执行。临时替代：用户把拆书会话切「完全权限」重跑；这不会新建工作区但放宽 DSH 沙箱。长期可考虑 Host 侧受控工具执行拆书写操作（新接口、仅拆书会话可见、只限当前库），需单独立项，不在本轮。不要以新工作区/手改 ACL 绕过。
 - CHANGELOG 草稿：修复拆书工具在单本分析/批量试算时报 `whole_candidates` 参数错误的问题；拆书预检不再要求为书库另建工作区，会如实指出书库的物理目录是否位于当前会话工作区之外。
+
+## T-20261221-H63 · 拆书 book_intake 调用改走 Host 侧 `pdfdesk_split`（不加工作区/不搬目录/不放宽整个会话）
+
+- 用户可见变化：拆书会话首条 prompt 和 `tools/split-role.md` 不再让模型通过 PowerShell 直接跑 `book_intake.py`，而是调用新模型工具 `pdfdesk_split`；该工具在插件 Host 进程执行同一个 `book_intake.py`，自动带上当前会话书库作为 `--library`。因此当前库 `分片` 是指向会话工作区外的 junction 也能正常 doctor/写入，不再需要新建工作区、搬 615 份 PDF、改 ACL 或把会话切完全权限。旧拆书会话需新开，重启 DSH 后生效。
+- 入口（受保护工具契约，用户已确认）：新增 `src/host/split-tool.js` 并导出 `SPLIT_TOOL_NAME='pdfdesk_split'`、`validateSplitArgs`、`runBookIntake`、`createPdfdeskSplitTool`；`src/host/tools.js::TOOLS` 追加该名称；`index.js` 从 `createSplitRoleSection` 复用拆书会话判定，`splitSessionOf` 从 live `agents.get(id).session` 取会话，`appliesToSplit` 只给“cwd 在登记书库 + 首条用户消息为拆书 prompt”的会话授权，构造并加入 `created` Map。工具在 `execute` 里再次校验 `applies`，从 session cwd 解析当前登记书库（不取全局 active library），强制 `--library`，校验参数/路径。
+- 边界：只接受 `args: string[]`（≤64 项，≤2000 字符），只允许 `book_intake.py` 现有 flag；`--library`/`--library=` 直接拒绝；positional、`--map`、`--whole` 必须在当前库根或 `fragmentDir` 真实目标内且存在；拒绝未知 flag、缺值、多 positional、库外路径。只跑 `config.toolsDir/book_intake.py`，不提供通用 shell/write；Host 用 `pythonCandidates()`（持久工具包优先），15分钟超时、16MB buffer、stdout/stderr/exitCode 原样（exit2 不吞 stdout），最多保留各500k字符并标 `truncated`。工具输出 schema `ok/exitCode/stdout/stderr/timedOut/truncated`；错误由 DSH 工具错误展示。
+- 文案/契约同步：`src/client/shared/locale.js` 中 zh/en `splitPrompt` 值改为调用 `pdfdesk_split`（key/层级/占位符不变），重建 `client.js`；`tools/split-role.md` 保留原四步/看图/拆卷/拆章流程，只把全部 `book_intake.py` 命令例子改成 `pdfdesk_split {"args":[...]}` 并注明不要直跑 py.cmd/不要传 `--library`；README/功能卡/common-bugs/CB-42 与 `feature-paths` 同步。无新 HTTP 路由、存储键、事件、locale key、package 字段；`TOOLS` 冻结列表按确认新增一项。
+- 验证：`test/split-tool.test.mjs` **13/13**（强制当前库、允许书目录/整本/map、拒绝 `--library`/库外路径/未知 flag/双 positional、只拆书会话执行、只从 cwd 找库、保留 exit2/stdout）；`test/tools.test.mjs` **16 checks**（expected 顺序新增 `pdfdesk_split`）；`test/split-toolkit.test.mjs` 13/13、`split-role` 9/9、`client-build` 16、`arch-snapshot` ok、`check-routes` ok、`node --check index.js/src/host/split-tool.js/locale.js` 全 0。实际用新 Host 工具对真实书库只读调用：`--doctor --json` exit0、`--plan --json` books2/failed0，`write 分片` OK（写入探针已清理）。未跑全量、未调真实模型/OCR、未跑 `--run --apply` 拆章、未改任何 PDF。
+- 风险/未覆盖：需重启 DSH 并新开拆书会话才加载新工具、首条 prompt 和 role 卡；模型工具在首条用户消息后由既有 `createAgentToolVisibility` 刷新，尚未在真实 UI 手测 `pdfdesk_split` 是否出现在某条新拆书会话的工具表并成功调用。Host 工具具有插件进程的用户权限，范围靠“仅拆书会话 + 当前会话书库 + 参数/路径白名单”保证，不是操作系统沙箱；不要把它当通用任意文件执行接口。15min 超时对超大整批可能只得到截断/超时，按单本/分批重跑。`--map` 由模型写入书库缓存（在会话工作区允许）后传给 Host 工具；若 map 在库外会被拒绝。
+- 已撤回项：H61/H62 额外工作区已从 workspace 存储移除；本机目录未移动、未改 ACL、未切拆书会话权限。之前 `workspace.json.bak-...-remove-extra-workspace` 与 H61 备份保留。
+- CHANGELOG 草稿：拆书会话现在通过专用工具在宿主进程执行整理脚本；它能写入当前书库自己的分片/整本/缓存，不需要为书库新建工作区、搬动教材或放宽会话权限。批量试算的 `whole_candidates` 参数错误也已修复。

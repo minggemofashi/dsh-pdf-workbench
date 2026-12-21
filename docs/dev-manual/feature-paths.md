@@ -16,7 +16,7 @@
 | 功能（用户入口 / 应达到的效果） | 主实现路径（简版） | 实现细节 |
 | --- | --- | --- |
 | **书库与书架**：多书库、主/自定义书架、封面/隐藏/回收站、整本与分片、去掉改名后书身份修复 | `src/host/libraries.js`、`stores/shelves.js`、`routes/bootstrap.js`、`features/shelf/**`；书 id 由目录/stem/hash 决定 | [书库、导入与备份](features/library-import-backup.md) |
-| **导入 / 拆分 / 备份迁移**：导入 PDF/包，按页/按 N 页/书签拆分，整机包/书库包/PDF 包，设置→数据 | `routes/imports.js`、`routes/backup.js`、`split-job.js`、`book-ids.js`、`book-rename.js`、`tools/book_intake.py`；三套包白名单不同 | 同上 |
+| **导入 / 拆分 / 备份迁移**：导入 PDF/包，按页/按 N 页/书签拆分，整机包/书库包/PDF 包，设置→数据 | `routes/imports.js`、`routes/backup.js`、`split-job.js`、`book-ids.js`、`book-rename.js`、`split-tool.js`、`tools/book_intake.py`；三套包白名单不同 | 同上 |
 | **PDF 阅读**：单页/连续、缩放适应、页码/历史、索引抽屉/书签/本地搜索、选择文字、自动收起顶部、反色 | `features/reader/{view,page,paint-queue,index-drawer,text-select,panel,side}.js`、`chapter-data.js`、`routes/reader-search.js`、`app/chrome-autohide.js` | [PDF 阅读](features/pdf-reading.md) |
 | **标注 / 疑问 / 白纸**：笔/荧光笔/橡皮/文本/形状/复制层级撤销、疑问框、白纸无限画布/多张/导入导出 PNG | `features/ink/**`、`settings/ink-style.js`、`features/questions/**`、`features/blanks/**`、`routes/{annotations,questions,blanks}.js` | [标注与白纸](features/annotations-blanks.md) |
 | **翻译**：框选(块对齐)、覆盖(实验)、双语分栏；按页缓存/断点/共享指纹复用/Typst 重排 | `routes/translation.js`、`translate-job.js`、`translation-pages.js`、`tools/md2typst.py`/`md2overlay_typst.py`、`features/translation/**` | [翻译与 OCR](features/translation-ocr.md) |

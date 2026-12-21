@@ -39,6 +39,7 @@ import { createArticleTool } from './src/host/article-tool.js'
 import { createConceptTool } from './src/host/concept-tool.js'
 import { createGeneralAttachmentTool } from './src/host/general-attachment-tool.js'
 import { createGeneralLibraryTool } from './src/host/general-library-tool.js'
+import { createPdfdeskSplitTool } from './src/host/split-tool.js'
 import { AgentGrantRegistry, createAgentToolVisibility } from './src/host/agent-tool-visibility.js'
 import { generalModelCapabilities as probeGeneralModelCapabilities } from './src/host/general-model-capabilities.js'
 import { createNoteCardTool } from './src/host/note-card-tool.js'
@@ -227,12 +228,23 @@ export async function apply(ctx, rawConfig) {
 
   // 拆书角色：随插件分发的 `tools/split-role.md`，只注入到开在书库目录里的会话。
   // 这样拆分会话的身份跟着插件走（任何机器一致），会话里不用再粘一大段提示词。
+  const splitRoleSection = createSplitRoleSection({ toolsDir: config.toolsDir, librariesPath: config.librariesPath })
+  const splitSessionOf = sessionId => {
+    const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+    const agent = agents !== undefined && agents !== null && typeof agents.get === 'function'
+      ? agents.get(sessionId) : undefined
+    return agent?.session ?? agent ?? null
+  }
+  const appliesToSplit = async sessionId => {
+    const session = splitSessionOf(sessionId)
+    return session !== null && splitRoleSection({ session }) !== ''
+  }
   const systemPrompt = ctx.get('systemPrompt')
   if (systemPrompt !== undefined && systemPrompt !== null && typeof systemPrompt.section === 'function') {
     systemPrompt.section({
       name: 'pdfdesk-split-role',
       order: 12,
-      text: createSplitRoleSection({ toolsDir: config.toolsDir, librariesPath: config.librariesPath }),
+      text: splitRoleSection,
     })
   }
 
@@ -1034,6 +1046,16 @@ const generalLibraryTool = createGeneralLibraryTool({
     submit: (sessionId, args) => submitNoteCards(sessionId, args),
     applies: sessionId => noteTaskAcceptsCards(sessionId),
   })
+  // Split sessions may need to write the library's real `分片` directory, which
+  // can be a junction outside their DSH workspace. The Host process performs
+  // the write for the current library; no extra workspace or broader session
+  // permission is needed. Visible only to a split-role session.
+  const splitTool = createPdfdeskSplitTool({
+    config,
+    libraries,
+    applies: appliesToSplit,
+    sessionOf: splitSessionOf,
+  })
   /**
    * The host tool registry. `register` returns the Cordis disposer this plugin
    * hands to `ctx.effect`; the offline shim types it as `void`, so the contract
@@ -1055,6 +1077,7 @@ const generalLibraryTool = createGeneralLibraryTool({
       [noteCardTool.name, noteCardTool],
       [generalLibraryTool.name, generalLibraryTool],
       [generalAttachmentTool.name, generalAttachmentTool],
+      [splitTool.name, splitTool],
     ])
     const tools = TOOLS.map(entry => {
       const tool = created.get(entry.name)

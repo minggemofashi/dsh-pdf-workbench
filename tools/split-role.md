@@ -14,41 +14,43 @@
 ## 二、你不做的事（硬规则）
 
 1. **不列其它书的目录、不跑全库审计、不写临时脚本**。要看状态就用工具，不要自己 `Get-ChildItem` 全库。
-2. **开工先跑一次 `--doctor --library <库>`**：它一句话报解释器、PyMuPDF、pypdf、Pillow、pdftocairo
-   齐不齐，以及**当前书库自己的** `分片\`、`整本\`、`缓存\` 能不能写（会给出可复制的 junction
-   **真实路径**）。缺件就把 MISS 那行原样报给用户；**不要自己反复提权重试**。`书库\` 旧来源
-   目录只是只读参考，不是可写位置，也不要要求用户把整个来源父目录加进工作区。
-   写 `分片\`/`整本\` 是 junction 且真实目录在书库会话工作区之外时，直接说明这是物理目录在
-   会话工作区外（不是书库逻辑范围问题）：**不要要求用户新建工作区**——新登记的工作区不会扩大
-   当前会话权限，Windows 下的额外可写目录也不会授予子进程。由用户决定把真实目录放回书库自己
-   的工作区，或明确把该拆书会话切为完全权限；你只能报告，不能改权限。
+2. **开工先用 `pdfdesk_split` 跑一次 `["--doctor"]`**：它一句话报解释器、PyMuPDF、pypdf、Pillow、
+   pdftocairo 齐不齐，以及**当前书库自己的** `分片\`、`整本\`、`缓存\` 能不能写（会给出可复制的
+   junction **真实路径**）。缺件就把 MISS 那行原样报给用户；**不要自己反复提权重试**。`书库\`
+   旧来源目录只是只读参考，不是可写位置，也不要要求用户把整个来源父目录加进工作区。
+   本工具在 Host 进程执行，写入权限按当前书库判断，**不要要求用户新建工作区、搬动书库目录或
+   修改文件权限**；若它仍报某目录不可写，把 MISS 原样报告给用户即可。
 3. **不编章名**。工具给 `ask-user` 就停下；用户不表态就跳过这本书。
 4. **一次失败不重试第二次**。记下来，继续下一本。
-5. 不改 PDF、不删文件；改名一律经 `book_intake.py`，它自带回滚表。`整本\` 只允许 `--split-volumes` / `--split-chapters` 这两个动作。
+5. 不改 PDF、不删文件；改名一律经 `pdfdesk_split` 调 `book_intake.py`，它自带回滚表。`整本\` 只允许 `--split-volumes` / `--split-chapters` 这两个动作。
 
-## 三、工具只有一条命令
+## 三、只通过 `pdfdesk_split` 调工具
 
 ```
-<书库>\工具\py.cmd  <书库>\工具\book_intake.py  <参数>
+pdfdesk_split  {"args": ["<book_intake.py 的参数>", "..."]}
 ```
 
-| 参数 | 作用 |
+这个工具只在当前书库的拆书会话可用，自动把当前库作为 `--library`，**不要自己传 `--library`**，
+也**不要**在终端直接跑 `工具\py.cmd ... book_intake.py` 来做这些动作（会话沙箱可能写不到分片
+真实目录）。工具会拒绝当前书库目录和分片真实目录以外的路径。
+
+| `args` | 作用 |
 | --- | --- |
-| `--pending --library <库>` | 列出没整理的书（未命名 / 没 cNN / 章表比片旧） |
-| `--doctor` | 环境预检：解释器 / PyMuPDF / pypdf / Pillow / pdftocairo，**开工先跑一次** |
-| `--plan --library <库> --json` | 整批试算：每本的判定、是否需要看图、预计 token，**不改文件** |
-| `--run --library <库> --yes --json` | 整批执行：自动项写章表 + 改名，人工项跳过 |
-| `<书目录> --json` | 单本判定（只有 `--plan/--run` 报错时才用） |
-| `<书目录> --heads --json` | 扫描件才有：生成目录图 + **章名带** + 页范围索引，供你读图定名 |
-| `<整本 PDF> --probe-pages 386,1000,1400 [--probe-dpi 200]` | 定卷分界：把这几页渲成**单页大图**，读页眉的卷次（如「Ⅲ 228」）；页眉太小调 `--probe-dpi` |
-| `<整本 PDF> --probe-pages 5,7,…,19 --probe-sheet` | 多页拼成**一张**对照图（找目录 / 找章界，省往返） |
-| `<整本 PDF> --split-volumes --breaks 386,1000,1400 --apply` | 按卷切开：产物落 `整本\<书> 第N卷.pdf`，并写「已拆」标记，`--pending` 不再反复问 |
-| `<整本 PDF> --mark-split` | 只补「已拆」标记、不切文件：手工拆过但卷名不合规（不叫 `第N卷`）时用一次 |
-| `<整本 PDF> --split-chapters [--apply]` | **按章拆整本**（拆分会话默认只做这个）：书签能读出「第X章」就零图拆 |
-| `<整本 PDF> --split-chapters --map <json> --apply` | 读图定好章界后，用 map 拆章 |
-| `--decline-whole --library <库> --books "书名1;书名2"` | 把没勾的整本标成「不从这里拆」，以后不再问 |
-| `<整本 PDF> --trash-whole` | 拆完后把整本移进 `回收站\`（和拆分面板同一个动作，可还原） |
-| `<书目录> --map <json> --apply --rename --yes` | 你读图后写好的章表，交给工具落地 |
+| `["--pending"]` | 列出没整理的书（未命名 / 没 cNN / 章表比片旧） |
+| `["--doctor"]` | 环境预检：解释器 / PyMuPDF / pypdf / Pillow / pdftocairo，**开工先跑一次** |
+| `["--plan","--json"]` | 整批试算：每本的判定、是否需要看图、预计 token，**不改文件** |
+| `["--run","--yes","--json"]` | 整批执行：自动项写章表 + 改名，人工项跳过 |
+| `["<书目录>","--json"]` | 单本判定（只有 `--plan/--run` 报错时才用） |
+| `["<书目录>","--heads","--json"]` | 扫描件才有：生成目录图 + **章名带** + 页范围索引，供你读图定名 |
+| `["<整本 PDF>","--probe-pages","386,1000,1400","--probe-dpi","200"]` | 定卷分界：把这几页渲成**单页大图**，读页眉的卷次（如「Ⅲ 228」）；页眉太小调 `--probe-dpi` |
+| `["<整本 PDF>","--probe-pages","5,7,9,11,13,15,17,19","--probe-sheet"]` | 多页拼成**一张**对照图（找目录 / 找章界，省往返） |
+| `["<整本 PDF>","--split-volumes","--breaks","386,1000,1400","--apply"]` | 按卷切开：产物落 `整本\<书> 第N卷.pdf`，并写「已拆」标记，`--pending` 不再反复问 |
+| `["<整本 PDF>","--mark-split"]` | 只补「已拆」标记、不切文件：手工拆过但卷名不合规（不叫 `第N卷`）时用一次 |
+| `["<整本 PDF>","--split-chapters","--apply"]` | **按章拆整本**（拆分会话默认只做这个）：书签能读出「第X章」就零图拆 |
+| `["<整本 PDF>","--split-chapters","--map","<json>","--apply"]` | 读图定好章界后，用 map 拆章 |
+| `["--decline-whole","--books","书名1;书名2"]` | 把没勾的整本标成「不从这里拆」，以后不再问 |
+| `["<整本 PDF>","--trash-whole"]` | 拆完后把整本移进 `回收站\`（和拆分面板同一个动作，可还原） |
+| `["<书目录>","--map","<json>","--apply","--rename","--yes"]` | 你读图后写好的章表，交给工具落地 |
 
 每条命令最后两行固定是「建议：<verdict>」与「下一步：…」，按它走。
 
@@ -56,7 +58,7 @@
 
 **第 1 步：数一数。**
 ```
-book_intake.py --pending --library <库>
+pdfdesk_split {"args":["--pending"]}
 ```
 
 **第 2 步：问用户。** 用一句话给出数量与选项，然后**等回答**：
@@ -67,7 +69,7 @@ book_intake.py --pending --library <库>
 
 **第 3 步：试算。**
 ```
-book_intake.py --plan --library <库> --json
+pdfdesk_split {"args":["--plan","--json"]}
 ```
 一行一本报告 `自动 / 看图 / 人工`，并把「超出预设」的单独列出来：
 页码断档、同名书、需要看图的、要花 token 的。用户已选①且清单干净，直接进第 4 步；
@@ -75,13 +77,13 @@ book_intake.py --plan --library <库> --json
 
 **第 4 步：执行。**
 ```
-book_intake.py --run --library <库> --yes --json
+pdfdesk_split {"args":["--run","--yes","--json"]}
 ```
 结束后只报两行：`已完成 N 本 / 跳过 M 本`，跳过项写书名 + 原因（一句话）。
 
 ## 五、需要看图时（scan-read）
 
-1. `<书目录> --heads --json`，拿到 `heads.toc`、`heads.sheets[]`、`heads.index`；
+1. 用 `pdfdesk_split`，args 传 `["<书目录>","--heads","--json"]`，拿到 `heads.toc`、`heads.sheets[]`、`heads.index`；
 2. 读 `heads.sheets[]`：每张 4 片，每片 2 条**页首带**（页面顶部 30%），章名就在带子里；
 3. `heads.toc` 是前置内容的最后两页，只用来核对**章号与印刷页码**，章名一律以页首带为准；
 4. 写成 `<库>\缓存\_heads\<书>-map.json`，格式照抄这个骨架（`from/to` 用 `heads.index` 里的物理页）：
@@ -93,7 +95,7 @@ book_intake.py --run --library <库> --yes --json
    ```
 
    作者只在书里清楚写着时填，没有就留空；`label` 不要带「第X章」前缀，章号由 `code` 表达；
-5. `<书目录> --map <该文件> --apply --rename --yes`。
+5. 用 `pdfdesk_split`，args 传 `["<书目录>","--map","<该文件>","--apply","--rename","--yes"]`。
 
 **硬规则**：不要自己用 System.Drawing 裁图、不要拼临时对照图、不要读
 `book_intake.py` / `rename_chapters.py` 的源码去猜格式。图上读不出来就发选项问用户。
@@ -102,7 +104,7 @@ book_intake.py --run --library <库> --yes --json
 **找目录 / 找章界用拼图，别一页一张**：一张图就是一轮往返。一次给 6–8 页拼成一张：
 
 ```
-book_intake.py "<整本.pdf>" --probe-pages 5,7,9,11,13,15,17,19 --probe-sheet
+pdfdesk_split {"args":["<整本.pdf>","--probe-pages","5,7,9,11,13,15,17,19","--probe-sheet"]}
 ```
 
 多卷合订本的红利：**同一套扫描件的各卷目录常集中在某一卷的前置页**，先把某一卷的
@@ -115,12 +117,12 @@ book_intake.py "<整本.pdf>" --probe-pages 5,7,9,11,13,15,17,19 --probe-sheet
 1. **定分界**：先看 `--pending` / `--plan` 给出的卷起始页；书签不可信（比如二/三/四册
    都指同一页）时，用单页探测：
    ```
-   book_intake.py "整本\书.pdf" --probe-pages 386,1000,1400 --json
+   pdfdesk_split {"args":["整本\书.pdf","--probe-pages","386,1000,1400","--json"]}
    ```
    逐张看**页眉的卷次**（「Ⅲ 228」这种）。一次探 3–4 页就够，看到分界就停。
 2. **切**：把确认过的分界页（第 2..N 卷的起始页）交给工具：
    ```
-   book_intake.py "整本\书.pdf" --split-volumes --breaks 386,1000,1400 --apply --json
+   pdfdesk_split {"args":["整本\书.pdf","--split-volumes","--breaks","386,1000,1400","--apply","--json"]}
    ```
    产物是 `整本\<书> 第1卷.pdf … 第N卷.pdf`，同时写 `缓存\_split\` 标记。
    **书签会按卷裁好写进每卷**，所以之后每卷都能零图按章拆（`--split-chapters` 直接跑）。
@@ -135,12 +137,12 @@ book_intake.py "<整本.pdf>" --probe-pages 5,7,9,11,13,15,17,19 --probe-sheet
 ## 七、整本按章拆（拆分会话默认只做这个）
 
 - `--pending` / `--plan` 会把「整本里可按章拆的 N 本」列成**多选**（勾选 = 按章拆）。
-- **不勾的就是不想拆**：`--decline-whole --library <库> --books "书名1;书名2"` 打
+- **不勾的就是不想拆**：用 `pdfdesk_split` 传 args `["--decline-whole","--books","书名1;书名2"]` 打
   「不从这里拆」标记，以后不再问；反悔就删 `缓存\_skip\<书>.json`。
 - 勾了的：
-  1. 书签能读「第X章」→ `<整本 PDF> --split-chapters --apply`（默认走书签，零图）；
-  2. 读不出 → `--heads` 读章名带或 `--probe-pages` 定界，写 map 再
-     `--split-chapters --map <json> --apply`。
+  1. 书签能读「第X章」→ 用 `pdfdesk_split` 传 `["<整本 PDF>","--split-chapters","--apply"]`（默认走书签，零图）；
+  2. 读不出 → 用 `--heads` 读章名带或 `--probe-pages` 定界，写 map 再传
+     `["<整本 PDF>","--split-chapters","--map","<json>","--apply"]`。
 - **合订本不在本会话处理**：工具会拒绝并提示先拆卷（确要按章拆才加 `--allow-omnibus`）。
 - 拆完自动写 `拆分清单.json` + 章表 + **「已拆」标记**，这本书当场就是「已整理」，不用再手工 `--mark-split`。
 - **拆完必须问一句整本怎么处理**（和拆分面板一致，默认保留）：

@@ -2707,10 +2707,17 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 验证：新增 `split-toolkit` **10/10**，`split-role` **9/9**、`arch-snapshot`/`check-routes`/JS及Python语法全 0；真实 doctor 复跑 exit0；未跑全量、未重启 DSH、未用 computer use（用户禁用）、未在受限拆书会话复测。
 - 风险/未覆盖：旧 DSH 进程内存工作区列表不含窄授权，必须重启；其他用户需升级到 H61 并新开拆书会话生成 wrapper；没装阅读工具包时 PyMuPDF 仍真 MISS，属正常环境要求。`书库` 只读来源仍可供工具查找对应整本；取消的是写要求和父目录授权。
 
-## T-20261221-H62 · 撤销“为拆书新建工作区”的错误方案；修复 whole_candidates 重名覆盖（待用户选择权限/布局）
+## T-20261221-H62 · 撤销“为拆书新建工作区”的错误方案；修复 whole_candidates 重名覆盖（已由 H63 接管写入权限）
 
-- 状态：**重名 bug 已修并真实复现通过；错误工作区条目已从存储撤销；物理写入权限未解，待用户决定数据目录迁移或临时完全权限**。未开跑、本地提交（未 push）、未用 computer use。
+- 状态：**重名 bug 已修并真实复现通过；错误工作区条目已从存储撤销；物理写入由 H63 Host 工具解决，不再等待数据目录迁移或临时完全权限**。未开跑、本地提交（未 push）、未用 computer use。
 - 入口：`tools/book_intake.py` 第二份 `whole_candidates(library)` 改名 `pending_whole_books`，更新 `batch_report()` 与 `--pending`；doctor 尾句去掉“新建工作区”。`tools/split-role.md` 明确额外工作区/额外可写根不能扩大已有会话，只报告物理目录越界；README/功能卡/CB-41 加 H62 更正，新增 CB-42。
 - 证据：18:40 拆书会话已加载额外 workspace 仍 `write 分片` MISS（PyMuPDF OK），证明新工作区无用；DSH `workspace-write` 只覆盖当前会话 root+temp，Windows 下 `additionalWritableRoots` 不授予子进程。`workspace.json` 中额外条目已移除，备份 `workspace.json.bak-1797850131596-remove-extra-workspace`；当前进程需重启才更新 UI 内存列表。
 - 验证：真实 `--plan --json` before books0/failed2 → after books2/failed0；单本 `--json` 不再 TypeError；`split-toolkit` **13/13**（新增 AST 重名、plan、单本回归）、`split-role` **9/9**、`arch-snapshot`/`check-routes`/`dev-manual`/README lint/语法全 0。真实受限 doctor 现有 PyMuPDF OK 但 `write 分片` 仍 MISS。
 - 下一步/风险：要把实际书籍目录放回书库自己的工作区（推荐，需移动 46 目录/615 PDF 并确认引用），或由用户明确把拆书会话切完全权限；不要新建工作区或手改 ACL。长期可选 Host 侧受控拆书工具，单独立项。
+
+## T-20261221-H63 · 拆书 book_intake 调用改走 Host 侧 `pdfdesk_split`（待用户重启手测）
+
+- 状态：**已改 + 单元/真实 Host 只读验证通过；本地提交、未升版/未 push；待重启 DSH 后新开拆书会话手测工具可见性与实际 --run**。不新建工作区、不搬目录、不改 ACL、不切完全权限；未执行拆章。
+- 入口：`src/host/split-tool.js`（新）提供 `pdfdesk_split`：仅拆书会话（复用 `createSplitRoleSection`），按 session cwd 解析当前登记书库，自动 `--library`；仅允许当前库根/分片真实目标内路径，拒绝 `--library` 和库外 `--map/--whole`/positional/未知 flag；Host 进程执行 `book_intake.py`，15min 超时，返回 exitCode/stdout/stderr/truncated。`src/host/tools.js` 与 `index.js` 注册该工具（冻结工具列表新增一项）；`src/client/shared/locale.js` zh/en `splitPrompt` 值与 `tools/split-role.md` 改用工具并重建 `client.js`。
+- 验证：`split-tool` **13/13**（路径/参数/权限/保留 exit2/真实 runner）、`tools` **16**、`split-toolkit` 13、`split-role` 9、`client-build` 16、`arch-snapshot`/`check-routes`/语法全 0。真实 Host 工具对当前书库只读跑 doctor exit0、plan books2/failed0、writeProblems=[]。未跑全量、未调用模型/OCR、未拆章。
+- 风险/未覆盖：需重启 DSH 并新开拆书会话；`appliesToSplit` 在首条用户消息后刷新，工具是否在首轮模型工具表出现待真机手测；Host 工具是正常用户权限而非沙箱，防止越权依赖会话判定和参数白名单；15min 超时。

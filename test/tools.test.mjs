@@ -17,6 +17,7 @@ import { GENERAL_ATTACHMENT_TOOL_NAME } from '../src/host/general-attachment-too
 import { GENERAL_LIBRARY_TOOL_NAME } from '../src/host/general-library-tool.js'
 import { NOTE_CARD_TOOL_NAME } from '../src/host/note-card-tool.js'
 import { PAGE_TOOL_NAME } from '../src/host/page-tool.js'
+import { SPLIT_TOOL_NAME } from '../src/host/split-tool.js'
 import { createTextTools, FIND_TOOL_NAME, INDEX_TOOL_NAME, TEXT_TOOL_NAME } from '../src/host/text-tool.js'
 import { TOOLS, TOOL_NAMES } from '../src/host/tools.js'
 
@@ -35,7 +36,7 @@ function ok(name, condition, detail) {
 }
 
 /** The names and order `host-test` prints, frozen as the model-facing contract. */
-const EXPECTED = ['pdf_page', 'pdf_text', 'pdf_find', 'chapter_index', 'article_pdf', 'concept_mark', 'note_cards_put', 'general_library_read', 'general_attachment_read']
+const EXPECTED = ['pdf_page', 'pdf_text', 'pdf_find', 'chapter_index', 'article_pdf', 'concept_mark', 'note_cards_put', 'general_library_read', 'general_attachment_read', 'pdfdesk_split']
 
 ok('the registry is a frozen, non-empty list',
   Array.isArray(TOOLS) && TOOLS.length > 0 && Object.isFrozen(TOOLS) && TOOLS.every(Object.isFrozen))
@@ -53,7 +54,8 @@ ok('the table uses each module\'s own name constant',
   && TOOL_NAMES[5] === CONCEPT_TOOL_NAME
   && TOOL_NAMES[6] === NOTE_CARD_TOOL_NAME
   && TOOL_NAMES[7] === GENERAL_LIBRARY_TOOL_NAME
-  && TOOL_NAMES[8] === GENERAL_ATTACHMENT_TOOL_NAME)
+  && TOOL_NAMES[8] === GENERAL_ATTACHMENT_TOOL_NAME
+  && TOOL_NAMES[9] === SPLIT_TOOL_NAME)
 
 // Each definition still carries its own `applies` predicate. The official
 // AgentToolRegistry adapter reads it per Agent; DSH 0.3's single-argument

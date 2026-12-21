@@ -1,6 +1,6 @@
-# CB-42 · 拆书为何不需要再建工作区；`whole_candidates` 被覆盖导致 `--plan`/单本 `--json` 崩（H62）
+# CB-42 · 拆书不需要再建工作区；`whole_candidates` 被覆盖；改由 Host 工具执行（H62/H63）
 
-- **状态**：`whole_candidates` 覆盖已修并验证；多余工作区已从存储撤销。**拆书写入权限未解**，需用户选择把真实分片目录放回书库工作区，或把该拆书会话切完全权限；未开跑。**待用户确认数据布局/权限方式。**
+- **状态**：H62 的 `whole_candidates` 覆盖已修；H63 新增 `pdfdesk_split` 后，真实书库 Host 侧 doctor exit0、`--plan` failed=0；不再需要新建工作区、搬目录或切完全权限。**待重启 DSH 后从新拆书会话手测模型工具可见性与实际拆书。**
 - **关联**：[CB-41](CB-41-split-doctor-runtime-and-workspace-scope.md) · [书库与导入拆分](../features/library-import-backup.md) · [设置、环境](../features/settings-environment.md)
 
 ## 现场
@@ -35,8 +35,11 @@
 - `test/split-toolkit.test.mjs` 新增 AST 顶层重名函数检查、真实 `--plan` 最小库（2 个伪 PDF，验证到达三参数查找器且不再 TypeError）、单本 `--json` 回归；现 **13/13**；`node --check src/host/toolkit.js`、`index.js`、`python -m py_compile tools/book_intake.py`、`split-role` 9/9、`arch-snapshot`、`check-routes`、`dev-manual`、README lint 均 0（本轮 README 也有 H62 说明）。真实 doctor 的 PyMuPDF 仍为 1.24.14 OK，但 `write 分片` 在受限拆书会话中仍 MISS，尚未验证写成功。
 - 撤权备份：`~\.dsh\storages\workspace.json.bak-1797850131596-remove-extra-workspace`（H61 原备份 `.bak-1797849280603-before-scoped-fragment` 也保留）。真实书库未移动/改名任何 PDF，没有开跑 `--run`/`--apply`。
 
-## 待用户裁决/下一步
+## H63：由 Host 侧 `pdfdesk_split` 执行（用户确认采用，不搬目录/不改权限）
 
-- **推荐**：将真实分片目录（当前 `拆分后常用课本` 的 46 个书目录）移入书库工作区 `D:\长期文件\数学文件拆分稿\分片`，原外部路径可保留为指向新位置的反向 junction 以兼容其它引用；迁移前需确认同盘移动、是否有其它程序写这个外部目录、以及书库侧 ACL/索引可见性。这会移动 615 份 PDF，属数据迁移，须用户明确同意后做，未执行。
-- **临时替代**：把拆书会话权限切为「完全权限」重跑 doctor；这是会话级放宽，不会创建新工作区，但 DSH 不再以目录级沙箱挡住写入，角色卡逻辑仍需靠 agent 自觉。只建议用户明确同意时用。
-- 不要把工作区登记当成扩权办法；不要手改 ACL/写 SID 绕过沙箱。若用户选择 Host 侧工具方案，需单独立项（新接口、只在拆书会话可见、仅限当前库）。
+- **用户裁决**：拒绝迁移真实目录的方案（“1 也太粗糙，书库本来就是工作区”），要求另寻办法且不新增工作区。最终确认实现前述 Host 侧工具方案。
+- **入口**：`src/host/split-tool.js` 新增 `createPdfdeskSplitTool` / `SPLIT_TOOL_NAME='pdfdesk_split'`；`src/host/tools.js` 注册冻结名；`index.js` 从 `createSplitRoleSection` 取得同一判定，`splitSessionOf` 从 live Agent 取 session、`appliesToSplit` 只放行符合 cwd/library + 首条拆书 prompt 的会话，然后把工具注入 `TOOLS` 的创建表。客户端拆书首条 prompt（`src/client/shared/locale.js` zh/en 值）也改成调用该工具；`client.js` 重建。
+- **执行边界**：工具只接受 `args: string[]`。`--library` 由 Host 自动设为当前会话所属书库，模型传入即拒绝；只接受当前书库根或 `fragmentDir` junction 真实目标的已存在路径，拒绝库外 positional/`--map`/`--whole`、未知参数、多 positional。它不提供通用 shell/file API，只调用 `config.toolsDir/book_intake.py`；Python 用 `pythonCandidates()`（持久阅读工具包优先），15 分钟上限、stdout/stderr 和退出码原样返回，exit2 不吞 stdout，超长标 truncated。工具只在 `appliesToSplit` 为 true 的拆书会话可见/可执行，读取当前会话 cwd 对应的登记书库，不采用全局 active library。
+- **语义对齐**：书库仍以既有 `数学文件拆分稿` workspace 打开，cwd 不变；写也仍只落在当前库的 `分片/整本/缓存`，不新增工作区、不移动 PDF、不改变 ACL、不把会话切完全权限。拆书流程里的 `book_intake.py` 命令（doctor/pending/plan/run/map/heads/probe/拆卷/拆章）统一走 `pdfdesk_split`；读图、普通 `read` 等仍由会话工具完成，`工具\split-role.md` 已同步。
+- **验证**：`test/split-tool.test.mjs` **13/13**（自动注入 library、合法书目录/整本/map、拒绝 `--library`/库外路径/未知参数/多 positional、只在拆书会话执行、不从 active library 兜底、保留 exit2/stdout、真实默认 Host runner 执行 `book_intake.py --pending --json`）；`test/tools.test.mjs` **16 checks**（冻结列表新增 `pdfdesk_split`）、`split-role` 9、`split-toolkit` 13、`arch-snapshot`/`check-routes`、`client-build` 16、`node --check` 全 0。对本机真实书库用新工具（Host 无沙箱写入）跑 `--doctor --json` exit0、`--plan --json` books2/failed0、`writeProblems=[]`；此前受限会话同一 doctor 的 `write 分片` MISS 不再阻塞本工具。`README`/功能卡/本卡同步；未跑全量、未开跑 `--run/--apply`、未修改 PDF。
+- **风险/未覆盖**：工具需重启 DSH 并新开拆书会话才会加载；模型工具可见性依赖 `createAgentToolVisibility` 在首条用户消息后刷新（用了与角色卡相同的 `createSplitRoleSection` 判定），还没在真实 UI 手测首轮工具出现。工具是 Host 侧执行，具有插件进程对当前用户可写文件的权限，安全边界依靠会话判定 + 参数/路径白名单；没有给通用 shell 或任意库。15 分钟超时可截断长批次，失败仍可由模型分批重跑。没有迁移 `分片` junction，未改 ACL/工作区；其他用户只需升级插件并按 role 卡用 `pdfdesk_split`，旧拆书会话需新开。
