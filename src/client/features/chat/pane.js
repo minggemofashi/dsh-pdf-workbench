@@ -915,7 +915,7 @@ import {
      * answers live inside the fence, which the bubble strips. `done` is that
      * first line's text, built from the same group/number line the request
      * opens with.
-     * @param {string} done - the declared first line (`习题一的 1、3 题已做完：`).
+     * @param {string} done - the declared first line (`习题一的第 1、3 题已做完：`).
      * @param {string[]} [addresses] - the whole group's addresses; when present
      *   the answer also returns one structured metadata fence for every one of
      *   them, not only the solved subset (2026-12-16). Old queued acts without
@@ -933,7 +933,8 @@ import {
           + '数组项只能是 {"address":"thm-exr-…","shortTitle":"短标题","stars":3,"tags":["题型","方法"]}；'
           + 'shortTitle 用不超过 20 个汉字、stars 是 1–5 的整数（1 易、5 难）、tags 是 1–3 个题型标签（每个不超过 12 字）。'
           + '不要写摘要字段，摘要由页面脚本生成；不要漏题或编造列表外的地址。'
-          + `这次要覆盖整组的全部地址：${metaAddresses.join('、')}。\n`
+          + `这次元数据要覆盖整组的全部地址：${metaAddresses.join('、')}。`
+          + '这些地址只用于星图元数据，不是本次解题范围；只解「地址」行列出的题。\n'
       return '要求：只解上面这些题，其它题不要动。对话里只写短答：'
         + `第一行先写「${done}」；下面每题单独一段、只写一句话，只概括这一题在问什么（不写结论，不写答案要点）；不要写 ## 标题、推导或完整解答。`
         + '完整解答只放在最后一段 ```pdfdesk-solutions 围栏里（围栏不会显示在对话里）：'
@@ -965,7 +966,7 @@ import {
     }
 
     /**
-     * The first line of one 习题 solving request: `帮我解答一下习题一的 1、3 题`.
+     * The first line of one 习题 solving request: `帮我解答一下习题一的第 1、3 题`.
      *
      * The group name is the note row's own label (`习题一`); without one the
      * sentence speaks about 本章习题. A list picks the printed numbers in the
@@ -984,7 +985,7 @@ import {
         const number = exerciseNumberOf(address)
         return number === '' ? String(index + 1) : number
       })
-      return `${EXERCISE_SOLVE_ASK}${name}的 ${numbers.join('、')} 题`
+      return `${EXERCISE_SOLVE_ASK}${name}的第 ${numbers.join('、')} 题`
     }
 
     /**
@@ -1022,7 +1023,7 @@ import {
      * 2026-12-14 (T-111): `exercise-solve` builds the solving request instead —
      * the picked problems of one group, one `##` each and a trailing
      * `pdfdesk-solutions` fence. Its first line is a real sentence
-     * (`帮我解答一下习题一的 1、3 题`) because this request is painted, not
+     * (`帮我解答一下习题一的第 1、3 题`) because this request is painted, not
      * hidden; the invisible marker still rides in front of it so a reopened
      * session can recognise the turn.
      *
@@ -1146,7 +1147,7 @@ import {
      * treatment (''), which also tells the caller to drop them.
      *
      * 2026-12-14 (T-111): a 习题 solving request is painted as its own first
-     * line (`帮我解答一下习题一的 1、3 题`) — that sentence was written for the
+     * line (`帮我解答一下习题一的第 1、3 题`) — that sentence was written for the
      * reader, so it is shown verbatim, and the rest of the prompt (addresses,
      * requirement) stays hidden. Both families are recognised behind the same
      * marker, so a reopened session paints old and new turns alike.

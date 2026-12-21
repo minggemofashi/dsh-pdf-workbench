@@ -2752,3 +2752,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 证据：真实 c06 OCR 正常，原 index 3 组37题、s-6.1 有11题；OCR 4段两组共6+5+6+20。真实只读重解析官方 buildChapterQuizIndex 得 4组37题：章首练习6 /习题一5 /习题二6 /习题三20；前6题 sectionId=s-opening-exercises，后5题 s-6.1。
 - 验证：chapter-source 174/174、exercise-page 125、exercise-quiz 101、note-projection 343/343、chapter-exercise-bank 35、chapter-exercise-route 50、chapter-source-route 48/48；node --check 0；提交前补跑路由/架构/文档守门。未全量、未真机、未重 OCR。
 - 风险：重启后 c06 应显示 04 GROUPS / 37 EXERCISES，首组「章首练习」；需顺带看笔记页/按节页对合成节显示是否正常。带节号但尚无节的 `习题 6.1` 不走此规则，避免误挂。
+
+## T-20261221-H68 · 只选第 5 题却生成“章首练习的 5 题”（已修，待重启 DSH 手测）
+
+- 状态：**已修客户端解题首句/元数据范围措辞并重建 client.js；本地提交未 push；需重启 DSH 重新选题验收**。未调用真实模型。
+- 根因：`exerciseSolveAskLine` 的 `<组名>的 <题号> 题` 对「章首练习的 5 题」产生“五道题”歧义；真实会话 reasoning 确认模型解了 1–5，而地址行只有 `thm-exr-5`。`pdfdesk-exercise-meta` 的“覆盖整组全部地址”未说明不是解题范围。
+- 修复：`src/client/features/chat/pane.js` 有 scope 统一写 `<组名>的第 <题号列表> 题`，单题「章首练习的第 5 题」；done 同源。元数据行增加“这些地址只用于星图元数据，不是本次解题范围；只解「地址」行列出的题”。元数据仍覆盖整组。注释同步。重建 `client.js`（3199.7 KB）。
+- 验证：`chat-action` **73**（新增单题 thm-exr-5 + group 1..6 夹具，检查首句/地址/done/无歧义/元数据范围）；`chat-act-queue` **63**；`exercise-bank` **60**；`client-build` **16**；build exit0。`npm run build:client` 被本机 PowerShell 执行策略拒绝，改用 `node scripts/build-client.mjs --out client.js`。未真实模型/真机。
+- 风险：需重启 DSH 重新选第5题；旧请求不重写。该项不解决“聊天自由请求创建独立 HTML 而非写回章节习题”，另案。

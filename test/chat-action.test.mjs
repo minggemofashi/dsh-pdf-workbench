@@ -262,10 +262,10 @@ ok('exercise-solve is its own kind, never the 习题产出 family',
   && JSON.stringify(htmlActKindOf('exercise-ask', 'thm-exr-1')) === '{"kind":"exercise-product","mode":""}',
   htmlActKindOf('exercise-solve', 'thm-exr-1'))
 ok('the solving request opens with the sentence the reader reads',
-  solveText.startsWith('\u2063帮我解答一下习题一的 1、3 题\n'), JSON.stringify(solveText.slice(0, 40)))
+  solveText.startsWith('\u2063帮我解答一下习题一的第 1、3 题\n'), JSON.stringify(solveText.slice(0, 40)))
 ok('the solving request quotes the addresses and the short-answer requirement',
   solveText.includes('\n地址：thm-exr-1, thm-exr-3\n要求：只解上面这些题，其它题不要动。对话里只写短答：')
-  && solveText.includes('第一行先写「习题一的 1、3 题已做完：」')
+  && solveText.includes('第一行先写「习题一的第 1、3 题已做完：」')
   && solveText.includes('下面每题单独一段、只写一句话，只概括这一题在问什么（不写结论，不写答案要点）')
   && solveText.includes('每题前只写 <!-- 地址：<地址> --> 一行。'),
   JSON.stringify(solveText.slice(-260)))
@@ -291,16 +291,16 @@ ok('the solving request never asks for a product or a 拆解',
   && !solveText.includes('拆法：') && !solveText.includes('五格难度星标'))
 ok('the numbers come from the addresses, in the act\'s own order',
   htmlActRequest({ ...solveAct, exercises: 'thm-exr-7,thm-exr-2' })
-    .startsWith('\u2063帮我解答一下习题一的 7、2 题\n')
+    .startsWith('\u2063帮我解答一下习题一的第 7、2 题\n')
   && htmlActRequest({ ...solveAct, address: 'ex-a', exercises: 'ex-a,ex-b' })
-    .startsWith('\u2063帮我解答一下习题一的 1、2 题\n'))
+    .startsWith('\u2063帮我解答一下习题一的第 1、2 题\n'))
 ok('a request with no picked list stays one sentence, with no dangling 的 题',
   htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1', text: '习题一' }).split('\n')[0]
     === '\u2063帮我解答一下习题一'
   && htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1' }).split('\n')[0]
     === '\u2063帮我解答一下本章习题')
 ok('the visible label of a solving request is exactly its first line',
-  injectedRequestLabel(solveText) === '帮我解答一下习题一的 1、3 题'
+  injectedRequestLabel(solveText) === '帮我解答一下习题一的第 1、3 题'
   && injectedRequestLabel(htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1' }))
     === '帮我解答一下本章习题')
 ok('an old 习题 request keeps its short 解答 label, a 拆解 request stays hidden',
@@ -308,6 +308,16 @@ ok('an old 习题 request keeps its short 解答 label, a 拆解 request stays h
   && injectedRequestLabel(`\u2063【来自笔记 · 习题】\n地址：thm-exr-8\n范围：只做「习题一」这一组习题，共 7 题…`) === '解答习题一'
   && injectedRequestLabel('\u2063【来自笔记 · 拆解】\n地址：thm-exr-3\n拆法：自动\n原题：…') === ''
   && injectedRequestLabel('普通消息') === '')
+ok('a single selected question says 第 5 题, never 5 题 that could mean five problems',
+  (() => {
+    const one = htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-5', text: '章首练习', exercises: 'thm-exr-5', group: 'thm-exr-1,thm-exr-2,thm-exr-3,thm-exr-4,thm-exr-5,thm-exr-6' })
+    return one.startsWith('\u2063帮我解答一下章首练习的第 5 题\n地址：thm-exr-5\n')
+      && one.includes('第一行先写「章首练习的第 5 题已做完：」')
+      && !one.includes('章首练习的 5 题')
+      && one.includes('这些地址只用于星图元数据，不是本次解题范围；只解「地址」行列出的题。')
+      && one.includes('这次元数据要覆盖整组的全部地址：thm-exr-1、thm-exr-2、thm-exr-3、thm-exr-4、thm-exr-5、thm-exr-6。')
+  })(),
+  htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-5', text: '章首练习', exercises: 'thm-exr-5', group: 'thm-exr-1,thm-exr-2,thm-exr-3,thm-exr-4,thm-exr-5,thm-exr-6' }).slice(0, 500))
 
 /* ------------------------------------------------------- write signature -- */
 const block = { type: 'qa', fields: { position: 'p1', stuck: 's', answer: 'a', check: 'c' } }

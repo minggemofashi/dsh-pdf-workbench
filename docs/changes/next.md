@@ -310,3 +310,12 @@
 - 验证：chapter-source **174/174**；exercise-page **125**；exercise-quiz **101**；note-projection **343/343**；chapter-exercise-bank **35**；chapter-exercise-route **50**；chapter-source-route **48/48**；node --check parser/projection/exercise-page exit0。真实 c06 OCR 只读重解析与官方 buildChapterQuizIndex：**4 groups / 37 questions** = 章首练习(s-opening-exercises, 6) / 习题一(s-6.1,5) / 习题二(s-6.2,6) / 习题三(s-6.3,20)。未写真实缓存/未重 OCR/未调用模型/未跑全量；未在真实 UI 手测。
 - 风险/未覆盖：需重启 DSH 载入 Host 新解析器，再打开 c06 章节习题；旧 index 自动重建，应显示 `04 GROUPS / 37 EXERCISES`，首组为「章首练习」。合成节会进入 source section 列表，尚未真机核对笔记页/按节页完整显示；只改“章首、尚无任何 section、无书印节号”的习题抬头，不扩到 `习题 6.1` 这类带号但尚未建节的场景。历史其它书同样受益但未逐本重跑。
 - CHANGELOG 草稿：修复章首无编号“练习题”被并入第一节、章节习题总览少一组的问题；现在章首练习题独立显示为「章首练习」，原有分节习题编号不变。
+
+## T-20261221-H68 · 只选第 5 题却生成“章首练习的 5 题”，模型解成前五题（已修，待重启手测）
+
+- 用户现场：在“章首练习”只选第5题，请求首句为「帮我解答一下章首练习的 5 题」，地址行只有 `thm-exr-5`，但模型解了前五题并交付 HTML。真实会话 `session-46dc6ef4-…` 的 reasoning 明确把“5题”误读成 1–5 题；地址行/groups 均未选错。
+- 根因：`pane.js::exerciseSolveAskLine` 对任何 scope 都写 `<组名>的 <题号> 题`，`章首练习的 5 题` 在中文里可读成“五道题”，单题选择尤其危险；`done` 首句复用同一串，进一步强化。末尾“覆盖整组的全部地址”本来只约束 `pdfdesk-exercise-meta`，但没说明“不是解题范围”，也会让模型把整组当成要解的题。
+- 修复（只改客户端 prompt builder，重建 `client.js`）：有 scope 一律写 `帮我解答一下<组名>的第 <题号列表> 题`；单题「章首练习的第 5 题」，多题「习题一的第 1、3 题」；done 派生为「章首练习的第 5 题已做完：」。元数据行改为「这次元数据要覆盖整组的全部地址：…。这些地址只用于星图元数据，不是本次解题范围；只解「地址」行列出的题。」元数据仍覆盖整组，不丢要求；无新路由/schema/存储键/事件/工具。相关函数注释同步。
+- 验证：`node scripts/build-client.mjs --out client.js` exit0（3199.7 KB）；`client-build` 16；`chat-action` **73**（新增单题 thm-exr-5 + group 1..6 夹具，断言首句/地址行/done/无歧义+元数据范围句）；`chat-act-queue` **63**；`exercise-bank` **60**；三测试均 exit0。`npm run build:client` 因 PowerShell 禁止 npm.ps1 未执行（改用 Node 入口，非构建失败）。未调用真实模型/OCR/真机点击。
+- 风险/未覆盖：需重启 DSH 加载新 `client.js`，重新选章首第 5 题验证。旧聊天已提交的请求不会重写。本单元不处理“自由聊天解书本题另起独立 HTML 而非写回章节习题”，那是另一个路由/产品行为问题，另行确认方案。
+- CHANGELOG 草稿：修复只选某一道题却被读成“若干道题”的歧义——解题请求现在明确写“第 5 题”，并说明整组地址只用于星图元数据，不代表本次解题范围。

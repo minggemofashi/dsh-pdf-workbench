@@ -163,8 +163,8 @@ ok('the same selection again keeps the waiting act',
   }) === otherPick)
 const solveRequest = htmlActRequest(pickedAct)
 ok('a 习题 solving request opens with the sentence the reader reads, then the addresses',
-  solveRequest.startsWith('\u2063帮我解答一下习题一的 1、3 题\n地址：thm-exr-1, thm-exr-3\n要求：')
-  && solveRequest.includes('第一行先写「习题一的 1、3 题已做完：」')
+  solveRequest.startsWith('\u2063帮我解答一下习题一的第 1、3 题\n地址：thm-exr-1, thm-exr-3\n要求：')
+  && solveRequest.includes('第一行先写「习题一的第 1、3 题已做完：」')
   && solveRequest.includes('只概括这一题在问什么（不写结论，不写答案要点）')
   && solveRequest.includes('pdfdesk-solutions 围栏')
   && solveRequest.includes('<!-- 地址：<地址> -->')
@@ -182,7 +182,7 @@ ok('the scope list is quoted in the order the act named it',
   htmlActRequest({
     action: 'exercise-solve', address: 'thm-exr-1', text: '习题一',
     exercises: 'thm-exr-3,thm-exr-1',
-  }).startsWith('\u2063帮我解答一下习题一的 3、1 题\n地址：thm-exr-3, thm-exr-1\n'))
+  }).startsWith('\u2063帮我解答一下习题一的第 3、1 题\n地址：thm-exr-3, thm-exr-1\n'))
 ok('a request whose act named no problems still reads as one sentence',
   htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1', text: '习题一' })
     .startsWith('\u2063帮我解答一下习题一\n地址：thm-exr-1\n要求：'))

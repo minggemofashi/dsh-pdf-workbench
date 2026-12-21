@@ -535,7 +535,8 @@ const solvePrompt = htmlActRequest({
   group: 'thm-exr-1,thm-exr-2,thm-exr-3', link: '书 第一章 习题一 解答',
 })
 ok('a solving prompt asks for one metadata fence covering the whole group, including unsolved picks',
-  solvePrompt.includes('pdfdesk-exercise-meta') && solvePrompt.includes('这次要覆盖整组的全部地址：thm-exr-1、thm-exr-2、thm-exr-3。')
+  solvePrompt.includes('pdfdesk-exercise-meta') && solvePrompt.includes('这次元数据要覆盖整组的全部地址：thm-exr-1、thm-exr-2、thm-exr-3。')
+  && solvePrompt.includes('这些地址只用于星图元数据，不是本次解题范围；只解「地址」行列出的题。')
   && solvePrompt.includes('只解上面这些题') && solvePrompt.includes('thm-exr-2') && solvePrompt.includes('不要写摘要字段')
   && solvePrompt.includes('stars 是 1–5 的整数') && solvePrompt.includes('tags 是 1–3 个题型标签'))
 ok('the picker act carries the full group as an additive field; old calls keep their old shape',
