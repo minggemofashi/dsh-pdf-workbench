@@ -272,3 +272,13 @@
 - 风险/未覆盖：需重启 DSH 并新开拆书会话才加载新工具、首条 prompt 和 role 卡；模型工具在首条用户消息后由既有 `createAgentToolVisibility` 刷新，尚未在真实 UI 手测 `pdfdesk_split` 是否出现在某条新拆书会话的工具表并成功调用。Host 工具具有插件进程的用户权限，范围靠“仅拆书会话 + 当前会话书库 + 参数/路径白名单”保证，不是操作系统沙箱；不要把它当通用任意文件执行接口。15min 超时对超大整批可能只得到截断/超时，按单本/分批重跑。`--map` 由模型写入书库缓存（在会话工作区允许）后传给 Host 工具；若 map 在库外会被拒绝。
 - 已撤回项：H61/H62 额外工作区已从 workspace 存储移除；本机目录未移动、未改 ACL、未切拆书会话权限。之前 `workspace.json.bak-...-remove-extra-workspace` 与 H61 备份保留。
 - CHANGELOG 草稿：拆书会话现在通过专用工具在宿主进程执行整理脚本；它能写入当前书库自己的分片/整本/缓存，不需要为书库新建工作区、搬动教材或放宽会话权限。批量试算的 `whole_candidates` 参数错误也已修复。
+
+## T-20261221-H64 · 审核 `pdfdesk_split` 的串库风险：绝对路径、子进程 cwd、嵌套/共享书库失败关闭
+
+- 用户反馈：“检查一下工具会不会窜，以前窜了好几次了”。本轮只审新增的 `pdfdesk_split`（及其可见性/路径边界），没有扩展修改旧章节工具（那些仍按全局 active library 解析，另属旧账）。
+- 发现并修掉的真实缺口（不是假想）：
+  1. `validateSplitArgs` 的相对路径按 `sessionCwd` 校验，但第一版把**原始相对字符串**传给 Python。`runBookIntake` 的 `execFile` 没有指定 cwd，Python 实际按 Host 进程 cwd 解析，可能打开另一书库/目录同名路径。修法：positional、`--map`、`--whole` 一律返回已经 realpath 验证过的**绝对路径**给子进程；`runBookIntake` 同时把 Python child 的 cwd 固定为当前会话书库的真实目录，双保险。
+  2. `sessionLibrary` 初版只做大小写无关的原样路径 exact match；两个登记项若因 symlink/alias 指向同一 canonical dir，可能选到第一个（串库）；若其他书库嵌在当前书库根里，当前库的 root containment 会把它的书误当当前库数据。修法：会话 cwd 与登记库都 realpath 后匹配；匹配到多个登记库直接拒绝；路径归属在当前库和其他已登记库（含各自 fragmentDir 真实目标）的全部根里取最长匹配，若最长赢家不是当前库或有并列共享则 fail closed。当前库本身嵌套在另一个更大登记库下仍按更具体的当前库放行；并行两库互不影响。
+- 验证：`test/split-tool.test.mjs` 从 13 条增至 **19/19**：相对 positional/`--map`/`--whole` 传给 run 的已是绝对路径；子进程 cwd 等于当前库；拒绝 `--library`、库外/另一库路径、嵌套在当前根内的其他库、共享目录/重复登记；拒绝非拆书会话；不从全局 active library 兜底；并发两个拆书会话各拿自己的 library、不交叉；默认真实 Host runner 仍能跑 `book_intake.py --pending --json`。用当前两书库的 `libraries.json` 通过新工具只读跑 `--plan --json` exit0/books1/failed0/writeProblems0（此时待办 1 本）、`--doctor --json` exit0/ok true。未开跑 `--run/--apply`。
+- 仍存在的边界：新工具不调用 `libraries.active()`，也不受切换活动书库影响；但宿主进程具有当前用户权限，工具不是 OS 沙箱，只有“拆书会话 + 当前会话登记库 + 所有入参路径 canonical 归属校验 + 固定 cwd”的逻辑约束。它不能阻止同一库内由模型指定错误书（工具只校验路径属于当前库，不保证书写语义）；需要靠 role 的“只处理当前待办”与用户确认。旧章节工具有 active library 依赖，可能独立酿成串库，本轮未改，需另开执行单元。
+- CHANGELOG 草稿：加固拆书工具的书库隔离：按会话书库解析并传递绝对路径，固定执行目录；其他书库、嵌套/共享目录和非拆书会话都会被拒绝。

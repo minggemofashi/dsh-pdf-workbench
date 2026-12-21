@@ -49,10 +49,6 @@ function samePath(left, right) {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
-function normalizeDir(path) {
-  return String(path ?? '').replace(/[\\/]+$/u, '')
-}
-
 function isInside(root, target) {
   const rel = relative(root, target)
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
@@ -81,24 +77,45 @@ function boundedText(value, flag) {
  * @param {unknown} input - the model's args array.
  * @param {{libraryDir: string, fragmentDir: string}} library - the session's library.
  * @param {string} sessionCwd - the split session's cwd for relative paths.
+ * @param {Array<{libraryDir: string, fragmentDir: string}>} [otherLibraries] - other registered libraries
  * @returns {string[]} the validated arguments for book_intake.py.
  */
-export function validateSplitArgs(input, library, sessionCwd) {
+export function validateSplitArgs(input, library, sessionCwd, otherLibraries = []) {
   if (!Array.isArray(input) || input.length === 0 || input.length > MAX_ARGS) {
     throw new Error(`args 必须是非空数组（最多 ${MAX_ARGS} 项）。`)
   }
   const roots = [canonicalExisting(library.libraryDir), canonicalExisting(library.fragmentDir)]
     .filter(path => path !== null)
   if (roots.length === 0) throw new Error('当前书库目录不存在。')
+  const owners = [
+    ...roots.map(root => ({ root, current: true })),
+    ...otherLibraries.flatMap(entry => [
+      canonicalExisting(entry.libraryDir),
+      canonicalExisting(entry.fragmentDir),
+    ]).filter(path => path !== null).map(root => ({ root, current: false })),
+  ]
+  const belongsHere = real => {
+    const matching = owners.filter(owner => isInside(owner.root, real))
+    if (matching.length === 0) return false
+    const longest = Math.max(...matching.map(owner => owner.root.length))
+    const ownersAtLongest = matching.filter(owner => owner.root.length === longest)
+    // Nested libraries, shared targets, or duplicate registrations are
+    // ambiguous. Fail closed instead of silently operating on the other one.
+    return ownersAtLongest.every(owner => owner.current)
+  }
   const canonicalArg = (value, flag) => {
     const text = boundedText(value, flag)
     const absolute = isAbsolute(text) ? text : resolve(sessionCwd, text)
     const real = canonicalExisting(absolute)
     if (real === null) throw new Error(`${flag} 指向不存在的路径：${text}`)
-    if (!roots.some(root => isInside(root, real))) {
+    if (!belongsHere(real)) {
       throw new Error(`${flag} 只能指向当前书库目录或它的分片目录：${text}`)
     }
-    return text
+    // The Python process runs with the Host's cwd, not this session's cwd.
+    // Passing the original relative spelling would make the validated path
+    // and the path Python opens differ. Always hand Python the canonical
+    // absolute path that was actually checked.
+    return real
   }
 
   const args = []
@@ -131,10 +148,10 @@ export function validateSplitArgs(input, library, sessionCwd) {
       continue
     }
     if (token.startsWith('-')) throw new Error(`不支持的参数：${token}`)
-    canonicalArg(token, '书目录/整本 PDF')
+    const target = canonicalArg(token, '书目录/整本 PDF')
     positional += 1
     if (positional > 1) throw new Error('一次只能给一个书目录或整本 PDF。')
-    args.push(token)
+    args.push(target)
   }
   return [...args, '--library', library.libraryDir]
 }
@@ -147,9 +164,10 @@ export function validateSplitArgs(input, library, sessionCwd) {
  * @param {string} script - absolute path to book_intake.py.
  * @param {string[]} args - validated CLI arguments.
  * @param {number} [timeoutMs] - maximum run time.
+ * @param {string} [cwd] - child working directory; defaults to the Host cwd.
  * @returns {Promise<{exitCode: number, stdout: string, stderr: string, timedOut: boolean}>} the result.
  */
-export function runBookIntake(script, args, timeoutMs = RUN_TIMEOUT_MS) {
+export function runBookIntake(script, args, timeoutMs = RUN_TIMEOUT_MS, cwd = undefined) {
   const pythons = pythonCandidates()
   return new Promise((resolvePromise, reject) => {
     let lastFailure = null
@@ -161,7 +179,7 @@ export function runBookIntake(script, args, timeoutMs = RUN_TIMEOUT_MS) {
       execFile(
         pythons[index],
         [script, ...args],
-        { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: pythonEnv() },
+        { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: pythonEnv(), ...(cwd === undefined ? {} : { cwd }) },
         (error, stdout, stderr) => {
           if (error !== null && error.code === 'ENOENT') {
             next(index + 1)
@@ -187,13 +205,13 @@ export function runBookIntake(script, args, timeoutMs = RUN_TIMEOUT_MS) {
  *   libraries: {list: () => Promise<{items: Array<{libraryDir: string, fragmentDir: string, id?: string, name?: string}>}>},
  *   applies: (sessionId: string) => boolean | Promise<boolean>,
  *   sessionOf: (sessionId: string) => {header?: {cwd?: string}} | null,
- *   run?: (args: string[]) => Promise<{exitCode: number, stdout: string, stderr: string, timedOut?: boolean}>,
+ *   run?: (args: string[], cwd: string) => Promise<{exitCode: number, stdout: string, stderr: string, timedOut?: boolean}>,
  * }} deps - Host services and test seam.
  * @returns {object} the DSH tool definition.
  */
 export function createPdfdeskSplitTool(deps) {
   const { config, libraries, applies, sessionOf } = deps
-  const run = deps.run ?? (args => runBookIntake(join(config.toolsDir, 'book_intake.py'), args))
+  const run = deps.run ?? ((args, cwd) => runBookIntake(join(config.toolsDir, 'book_intake.py'), args, RUN_TIMEOUT_MS, cwd))
 
   async function sessionLibrary(sessionId) {
     if (typeof sessionId !== 'string' || sessionId === '') throw new Error('没有可用的会话身份。')
@@ -204,18 +222,25 @@ export function createPdfdeskSplitTool(deps) {
     if (cwd === '') throw new Error('当前拆书会话没有工作区目录。')
     const listed = await libraries.list()
     const entries = Array.isArray(listed?.items) ? listed.items : []
-    const library = entries.find(entry => samePath(normalizeDir(entry.libraryDir), normalizeDir(cwd)))
-    if (library === undefined) throw new Error('当前拆书会话不属于一个已登记的书库。')
-    return { library, cwd }
+    const cwdReal = canonicalExisting(cwd)
+    const matching = entries.filter(entry => {
+      const entryReal = canonicalExisting(entry.libraryDir)
+      return cwdReal !== null && entryReal !== null && samePath(entryReal, cwdReal)
+    })
+    if (matching.length === 0) throw new Error('当前拆书会话不属于一个已登记的书库。')
+    if (matching.length > 1) throw new Error('当前拆书会话匹配到多个登记书库，已拒绝以避免串库。')
+    const library = matching[0]
+    const otherLibraries = entries.filter(entry => entry !== library)
+    return { library, cwd: cwdReal, otherLibraries }
   }
 
   async function execute(input, exec) {
     const record = input !== null && typeof input === 'object' && !Array.isArray(input) ? input : {}
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined && typeof exec.agent.id === 'string'
       ? exec.agent.id : ''
-    const { library, cwd } = await sessionLibrary(sessionId)
-    const args = validateSplitArgs(record.args, library, cwd)
-    const raw = await run(args)
+    const { library, cwd, otherLibraries } = await sessionLibrary(sessionId)
+    const args = validateSplitArgs(record.args, library, cwd, otherLibraries)
+    const raw = await run(args, cwd)
     const stdout = String(raw?.stdout ?? '')
     const stderr = String(raw?.stderr ?? '')
     const truncated = stdout.length > MAX_OUTPUT_CHARS || stderr.length > MAX_OUTPUT_CHARS

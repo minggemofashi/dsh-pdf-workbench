@@ -2721,3 +2721,10 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 入口：`src/host/split-tool.js`（新）提供 `pdfdesk_split`：仅拆书会话（复用 `createSplitRoleSection`），按 session cwd 解析当前登记书库，自动 `--library`；仅允许当前库根/分片真实目标内路径，拒绝 `--library` 和库外 `--map/--whole`/positional/未知 flag；Host 进程执行 `book_intake.py`，15min 超时，返回 exitCode/stdout/stderr/truncated。`src/host/tools.js` 与 `index.js` 注册该工具（冻结工具列表新增一项）；`src/client/shared/locale.js` zh/en `splitPrompt` 值与 `tools/split-role.md` 改用工具并重建 `client.js`。
 - 验证：`split-tool` **13/13**（路径/参数/权限/保留 exit2/真实 runner）、`tools` **16**、`split-toolkit` 13、`split-role` 9、`client-build` 16、`arch-snapshot`/`check-routes`/语法全 0。真实 Host 工具对当前书库只读跑 doctor exit0、plan books2/failed0、writeProblems=[]。未跑全量、未调用模型/OCR、未拆章。
 - 风险/未覆盖：需重启 DSH 并新开拆书会话；`appliesToSplit` 在首条用户消息后刷新，工具是否在首轮模型工具表出现待真机手测；Host 工具是正常用户权限而非沙箱，防止越权依赖会话判定和参数白名单；15min 超时。
+
+## T-20261221-H64 · 审核 `pdfdesk_split` 串库风险并加固路径/cwd/登记库匹配（待用户验收）
+
+- 状态：**审核发现并修复 2 个真实串库缺口；本地提交、未 push；待重启 DSH 后真机复测**。未开跑拆章。
+- 发现/修复：① 相对 positional/`--map`/`--whole` 之前按会话 cwd 校验后却把原相对串交给 Python；Host 子进程 cwd 不是会话 cwd，可能解析到别处。现在传给 Python 的一律是 realpath 后的绝对路径，并固定 child cwd=当前书库真实路径。② 书库归属改为 canonical realpath exact match；同一 cwd 匹配多个登记库拒绝；在当前库与其他全部登记库的 root/`fragmentDir` 真目标中取最长归属，嵌套/共享/重复登记 fail closed；不取全局 `libraries.active()`。③ 两个并发拆书会话测试各自只拿自己的 `--library`；其他已登记库、嵌套库、共享路径、多登记、非拆书会话均拒绝。`validateSplitArgs` 和 `runBookIntake` 签名新增可选第4参数/cwd（向后兼容）。
+- 验证：`test/split-tool.test.mjs` **19/19**；真实两库 `libraries.json` 下用新工具只读 `--plan --json` exit0/failed0/writeProblems0、`--doctor --json` exit0/ok true；`node --check src/host/split-tool.js` 0；相关测试与文档守门待最终复跑。未改动旧章节工具的全局 active library 依赖（独立遗留风险，需另开执行单元）。
+- 风险/未覆盖：工具只保证物理路径属于当前会话登记的库，不保证语义上“选对书”；同库内仍靠 role/用户确认。Host 进程权限非 OS 沙箱，逻辑隔离依赖严格白名单。需重启 DSH + 新拆书会话手测。
