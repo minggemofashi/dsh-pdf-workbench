@@ -25,7 +25,7 @@
 | **通用会话**：独立书架入口、原生 DSH chat、附件库、只读书库工具、问题 HTML/PDF 导出 | `features/general/**`、`GeneralPane`、`routes/general.js`、`general-store.js`、`general-document-html.js`、`cordis.patch.yml` preset 副本 | [通用会话](features/general-chat.md) |
 | **笔记**：先准备（共享前缀/OCR）→零令牌骨架→按节生成；首屏/按节/连读/搜索；草稿恢复/复盘/我的感悟 | `features/notes/**`、`note-task.js`、`routes/notes.js`（notebook/note-task/note-html）、`note-projection.js`、`note-reader.js` | [笔记](features/notes.md) |
 | **HTML 产物与打印**：普通 md→自包含 html（meta/版本/安全）、笔记保存页、题框/公式/callout、浏览器打印/Chromium 导出 | `src/host/html-render.js`、`note-html`、`routes/artifacts.js`（`HTML_RENDERER_VERSION=36`）、`features/workspace/html-view.js`、`routes` print | [HTML 产物](features/html-artifacts.md) |
-| **章节习题**：章节页按钮、主栏 `＋` 菜单和分栏 pane `＋` 菜单都能打开（H22，主栏单栏 / 分栏留在该 pane）；总览→按节星图/单题页，旧 legacy 产物与章级 canonical 两轨；解答、问 AI、同逻辑/按逻辑/自动、打印/导出 | `chapter-exercise-home.js`、`exercise-quiz.js`、`exercise-bank.js` + `exercise-bank-assets.js`、`routes/{notes,artifacts}.js`、`features/exercise/**`；`chapterOpenActions`/`TabAddMenu`/`PaneAddMenu`；canonical 索引/缓存与 legacy sidecar | [章节习题](features/exercises.md) / [拆解任务](features/scaffold-task.md) |
+| **章节习题**：章节页按钮、主栏 `＋` 菜单和分栏 pane `＋` 菜单都能打开（H22，主栏单栏 / 分栏留在该 pane）；总览→按节星图/单题页，旧 legacy 产物与章级 canonical 两轨；解答、问 AI、同逻辑/按逻辑/自动、打印/导出；AI 批量 `pdfdesk_exercise_batch`（H82：plan/run/check，按题单给每题组开独立会话并核对 canonical 写回） | `chapter-exercise-home.js`、`exercise-quiz.js`、`exercise-bank.js` + `exercise-bank-assets.js`、`routes/{notes,artifacts}.js`、`features/exercise/**`；`chapterOpenActions`/`TabAddMenu`/`PaneAddMenu`；canonical 索引/缓存与 legacy sidecar；`exercise-batch-tool.js` + `exercise-answer-merge.js` | [章节习题](features/exercises.md) / [拆解任务](features/scaffold-task.md) |
 | **数学配图（可选）**：figure_render、旧插图工作台（逻辑图/交换图/图库/插卡）、旧导图数据、`usedIn` 删除恢复 | `packages/math-figure/**`、`features/notes` figure 块投影、notebook/figures 路由、旧 `.pdfdesk/illustrations/` | [数学配图](features/math-figures.md) |
 | **思维导图（可选，新版）**：整章 bundle、Atlas/链/内图、搜索、图层、问 AI、编辑撤销、导出、C 聚焦/A 轨道、专注/全屏；**聚焦图谱左目录可收起；滚轮上下/Shift 左右/Ctrl 指针锚局部缩放，+/-/0/F 生效** | `packages/math-figure/src/mindmap/{service,html,html-client,html-studio-client}.js` + CSS；`AddonTabStage`/provider 注册；`.pdfdesk/mindmaps/.../bundle.json` | [思维导图](features/mindmap.md) |
 | **工作区外壳/主题**：单栏/分栏、页签、HTML/笔记/导图 iframe 舞台、主题 data-*、PDF rail 隐藏、隐藏式顶栏 | `features/workspace/{split,layout,tabs,addon-registry,address-bridge,html-view}.js`、`app/panes/reader.js`、`app/theme.js`、`shared/theme.js` | [阅读器与工作台](features/reading-workspace.md) |
@@ -56,6 +56,7 @@
 - **布局/主题**：自包含 iframe 根 `data-theme`；共享主题不写死；明暗/窄宽正常；**PDF 工具条只属于 PDF 舞台**，不能盖在 HTML/导图/白纸上。
 - **控件有可见效果**：放大阅读是应用内真实全屏、专注隐藏顶栏并有退出钮（Esc）；导图聚焦图谱目录可收起/展开且按钮可命中；滚轮上下、Shift+滚轮左右、Ctrl+滚轮以指针为锚缩放，`+/-/0/F` 与方向键在新 studio 画布生效。
 - **付费链路不重复扣费**：OCR/翻译/模型只由用户发起；缓存命中先于调用；结果 durable、失败可续而不自动再付费；清理/备份保留付费内容。
+- **AI 批量解题（H82）**：普通/标准 AI 与章节 AI 可调用 `pdfdesk_exercise_batch`；`plan`/`check` 只读且零模型，`run` 只对可用题组各开独立新会话、只解 canonical 未答题并跳过/不覆盖已有答案与元数据，写回后重读核验；基础通用会话保持只读，工具自建题解会话不再看到该工具。**2026-12-23 真实标准 AI 会话验证通过**：plan 25 组/101 题=5 组 24 题 runnable、13 组 40 题 skip、7 组（c01/c02）blocked；5 组 24 题/5 会话写回并最终 check 全部 ok；c03 索引/页由 run 补建。c01/c02+B、数学正确性、浏览器并发与超时/取消未覆盖。详见 [章节习题](features/exercises.md)。
 - **异步/身份安全**：loading/暂无不等同删除；无库可启动；书 id/章 code/页指纹/题地址/文档 key 各按契约；未知/错配诚实提示。
 - **打印/导出不因外观失效**：按钮集合不变；打印白底黑字/展开/隐藏正确；屏幕 HTML 与打印版 PDF/系统打印三条通道分清。
 

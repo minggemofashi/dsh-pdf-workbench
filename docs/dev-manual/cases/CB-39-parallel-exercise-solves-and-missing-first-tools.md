@@ -37,3 +37,4 @@
 - 离屏写回只覆盖 `exercise-solution`（本次有围栏的求解）；`scaffold`/`exercise-product` 切走后仍沿既有 `pendingAnswerWrites` 在返回旧会话时结算，未扩范围。若后台求解没有围栏，watcher 保留待写目标并在返回后显示「收入习题页」；若会话异常中止且无新 durable 回答，watcher 的 retain 可能保留到返回/离开页面，不写盘。
 - 串行的是**会话创建**，不是题解模型本身；每个新会话的首问在其 id 返回后立即独立发送。若 Host 自身无法创建分支/前缀缺失，`prefix.create` 仍返回空并清 armed，错误不会悄悄降级排旧会话；需重试/看既有错误提示。
 - 首问前的 pending 仍是临时标题（Host 写 `[book code] mode`，浏览器正式登记覆盖成中文 `习题`）；正常流程很快覆盖，未改 pending 文件结构。
+- **H82 补充（AI 批量桥）**：`pdfdesk_exercise_batch` 的 `run` 对每个题组固定 `fresh:true`，不经过客户端 `exerciseActNeedsFreshSession` / `reusableBlankSessions`；同一题组在工具内合并、跨调用在途拒绝，同章 `sessions.json` 创建与 canonical 写回按章串行；工具自建会话用创建前保留 id + Agent 级 `tools.restrict({deny})` 排除，避免递归开新批次。它不改浏览器按钮、题解提示或 H58 的串行创建队列；细节见 [章节习题](../features/exercises.md) 与 `docs/changes/next.md` H82。**2026-12-23 DSH 完整重启后的真实标准 AI 会话已验证 plan/run/check**：5 组 24 题/5 个独立会话写回并核验通过，c01/c02 仍按未准备阻塞；残余（c01/c02+B、数学正确性、浏览器并发、超时/取消）见 [章节习题](../features/exercises.md)。

@@ -40,6 +40,9 @@ import { createConceptTool } from './src/host/concept-tool.js'
 import { createGeneralAttachmentTool } from './src/host/general-attachment-tool.js'
 import { createGeneralLibraryTool } from './src/host/general-library-tool.js'
 import { createPdfdeskSplitTool } from './src/host/split-tool.js'
+import { createExerciseBatchTool } from './src/host/exercise-batch-tool.js'
+import { createExerciseQuizService } from './src/host/exercise-quiz-service.js'
+import { createChapterExerciseService } from './src/host/chapter-exercise-service.js'
 import { AgentGrantRegistry, createAgentToolVisibility } from './src/host/agent-tool-visibility.js'
 import { generalModelCapabilities as probeGeneralModelCapabilities } from './src/host/general-model-capabilities.js'
 import { createNoteCardTool } from './src/host/note-card-tool.js'
@@ -107,6 +110,10 @@ export async function apply(ctx, rawConfig) {
     indexPath: config.indexPath,
     name: basename(config.libraryDir),
   })
+  // The AI batch bridge and the browser routes share the same per-chapter
+  // exercise index/page services, so their writes cannot interleave.
+  const exerciseQuiz = createExerciseQuizService()
+  const chapterExerciseService = createChapterExerciseService()
   // Companion bundles register generic buttons for the note page through the
   // pdfdesk service. The registry is shared with the route handler below.
   const extensions = createExtensionRegistry()
@@ -875,6 +882,10 @@ export async function apply(ctx, rawConfig) {
       forgetChapter: sessionId => chapters.forgetChapter(sessionId),
     }),
     pending,
+    // Shared with the AI exercise-batch bridge so both writers use the same
+    // per-chapter index/page queues.
+    exerciseQuiz,
+    chapterExerciseService,
     general,
     generalDocuments,
     generalAttachmentSettings,
@@ -1056,6 +1067,31 @@ const generalLibraryTool = createGeneralLibraryTool({
     applies: appliesToSplit,
     sessionOf: splitSessionOf,
   })
+  // The AI-facing bridge to 「生成解答」: a standard conversation or a chapter
+  // conversation may call it, while general chats stay read-only and the
+  // exercise sessions this tool creates are excluded by its own reserved set.
+  const exerciseBatchTool = createExerciseBatchTool({
+    libraries,
+    sessionServices: () => ({
+      agents: ctx.get('agents'),
+      query: ctx.get('sessionQuery'),
+      presets: ctx.get('agentPresets'),
+      workspace: ctx.get('workspaceRegistry'),
+      agentOptions: choice => resolveChoice(choice),
+    }),
+    exerciseQuiz,
+    chapterExerciseService,
+    pending,
+    ocrVault,
+    isGeneralSession: async sessionId => {
+      try {
+        const entry = await general.get(sessionId)
+        return entry !== null && entry !== undefined
+      } catch {
+        return false
+      }
+    },
+  })
   /**
    * The host tool registry. `register` returns the Cordis disposer this plugin
    * hands to `ctx.effect`; the offline shim types it as `void`, so the contract
@@ -1078,6 +1114,7 @@ const generalLibraryTool = createGeneralLibraryTool({
       [generalLibraryTool.name, generalLibraryTool],
       [generalAttachmentTool.name, generalAttachmentTool],
       [splitTool.name, splitTool],
+      [exerciseBatchTool.name, exerciseBatchTool],
     ])
     const tools = TOOLS.map(entry => {
       const tool = created.get(entry.name)

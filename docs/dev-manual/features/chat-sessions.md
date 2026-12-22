@@ -1,6 +1,6 @@
 # 功能卡 · 章节聊天、答疑、会话与前缀
 
-- **状态**：2026-12-21 H58 后；v2.1 FLUX 版式 + 官方语音 + 章节问题概括（overview）+ 独立习题会话/离屏回写；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-39](../cases/CB-39-parallel-exercise-solves-and-missing-first-tools.md) / [CB-50](../cases/CB-50-old-exercise-sessions-reused-when-view-empty.md)
+- **状态**：2026-12-23 H82 真实 AI 会话验证后；v2.1 FLUX 版式 + 官方语音 + 章节问题概括（overview）+ 独立习题会话/离屏回写 + AI 批量解答 Host 工具（普通/章节会话可见，通用会话仍只读）；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-39](../cases/CB-39-parallel-exercise-solves-and-missing-first-tools.md) / [CB-50](../cases/CB-50-old-exercise-sessions-reused-when-view-empty.md)
 - **先看入口**：[功能实现路径](../feature-paths.md)
 
 ## 1. 当前能力 / 正确用户效果
@@ -10,6 +10,7 @@
 - 新建章节会话自动带：书名、章名、PDF、当前页、产物目录、本章附件、概念画像/契约。同章答疑与习题共享只读前缀但各自分支，历史和追问不互污染。模型有 `pdf_page`/`pdf_text`/`pdf_find`/`chapter_index` 等只读工具；页图/框选区可经阅读工具包作无损 WebP 交给视觉模型；扫描章无可用 OCR 时回退页图。
 - **分支工具首步授权（H47→H58 / CB-27 / CB-39）**：新建 branch 的 `agent/created` 可能早于客户端 POST `/pdfdesk/pending`，会命中 `chapterCached` 60s 否定缓存并把 PDF 工具延后（实测 53 步/5.9M token；c07 另有 65 秒后工具才出现）。公共 `/pdfdesk/pending`（put 成功后）与 `/pending/remove`（remove 后）仍先 `forgetChapter(sessionId)` 再 `await toolVisibilityChanged`；H58 再补根因：题解 action 可在 `/base-session` 响应前发首问，所以 `ensureBranchSession` 必须在 `agents.create` 之前 `pending.put(sessionId,...)`（两种新分支路径都绑；create 失败移除），不能等客户端响应后登记。需重启 Host。
 - **每次求解独立会话（H58 / CB-39）**：`exerciseActNeedsFreshSession` 判「有历史消息、running、sending、queued pending request/turn」的 `exercise-product`/`exercise-solution`/`scaffold` 必须新开；只有本页面明确自动/显式新建、仍为空且没有在途求解的习题会话才接第一问（`reusableBlankSessions` 记录，`session.prompt` 被接受即清除；旧会话当前视图为空也新开，见 H81/CB-50）。`useChatPrefix` 的 `create` 走 `createCreateQueue`：普通重复点击 busy 仍丢，显式求解用 `{fresh:true, wait:true}` 排在前一个自动创建之后；`createChatSession` 明确 `fresh` 至少编号 `续 2`，避免首个未标题化分支导致复用。`pane.js` 的离屏回写控制器在可见 pane 离开该 session 时 `retain` 并等新的 durable assistant 消息；`pdfdesk-solutions` 围栏触发一次 `postExerciseSolutions`（legacy+canonical 双写/广播），无围栏保留 `pendingAnswerWrites` 供返回后「收入习题页」。不新增模型调用。
+- **AI 批量解答工具可见性（H82）**：`pdfdesk_exercise_batch` 只对普通/标准 Agent 与章节 Agent 授予；基础通用会话（`preset-chat`）的 allow-list 未改，工具 `applies` 对 general 会话也返回 false。工具 `run` 自己创建的题解会话在创建前保留 id，并在该 Agent 上 `tools.restrict({deny})`，同时在工具 `execute` 再做一次拒绝；不会递归开新批次。2026-12-23 DSH 完整重启后的真实标准 AI 会话已验证该工具可调用并完成 5 组 24 题写回/核对；基础通用会话仍只读、不获得该工具。这些排除是 Host 进程内的；再重启 DSH 后打开旧批量题解会话是否会重新看到该工具仍未实测（需另行验收）。工具细节（plan/run/check、请求契约、canonical 核验）见 [章节习题](exercises.md)。
 - **FLUX 消息与状态**：用户右侧切角块、助手编号（F/0n）、真实产物/答案卡才蓝勾硬阴影；公式/Markdown 安全渲染；只显示真实 `N 轮 M 步`/tok/s/token/缓存命中/上下文用量；输入框含模型选择、官方语音麦克风、发送/取消。
 - **流式稳定**：发送、流式、最终回答是同一轮 keyed 行（`chatTurnRowPlan`/`turn:<...>`），不能因 pending→live→final 重挂导致闪动/跳高；思考折叠只在实际有思考内容时出现；长答按完整段落拆多个助手气泡。
 - **官方语音**（DSH 官方输入）：仅官方语音启用且就绪时显示麦克风；录音条显示实时波形/取消/停止识别；转写文字插入原草稿当前光标，不自动发送；识别期间用户继续编辑草稿不被覆盖（保留待插入并给「插入文字」确认；取消不插入）；插件不存第二套语音设置/默认系统输入设备。章节聊天与通用会话共用实现。
@@ -27,6 +28,7 @@
 | 会话/模型/槽位 | `features/sessions/{record,state,create,host,index}.js`；`shared/session-modes.js`；`features/chat/{act-queue,draft-store,context,voice-input,questions-inbox,request},`；`shared/model-choice`（如需）；`features/chat/pane.js` 内模型选择/发送/重试 |
 | 共享前缀 / 分支 | `features/chat/prefix.js` `useChatPrefix`/`createCreateQueue`/`chatPrefixPhase/Action`（聊天页与准备页唯一 hook；`wait:true` 排队、`fresh:true` 另起）；Host `routes/chapter.js` `POST /pdfdesk/base-session`、`GET /pdfdesk/chapter-prefix`；`base-session.js` 的 `ensureBranchSession` 在 `agents.create` 前绑定 pending；`ensureBaseSession` 的扫描页图回退在 `pending.put` 后、`followup` 前调用 `forgetChapter` + `toolVisibilityChanged`（H66/CB-44，否则隐藏 base 创建时缓存“无章节”结论，`pdf_page` 不给，报“基础会话没有读取章节文件”）；`chapter-sessions.js`（隐藏 Agent、brief、分支、清单） |
 | 卡片 / 答案 / 收入 | `features/chat/{card,solutions,act-queue}.js`；`src/host/answer-card.js`（解析/校验/生成待写卡，不直写）；`packages/math-figure` 无关；`routes/notes.js` notebook/answer-card；`note-task.js` `absorb` 是唯一模型补卡路径 |
+| AI 批量解答工具 | `src/host/exercise-batch-tool.js`（`pdfdesk_exercise_batch`、plan/run/check）；`index.js` 创建/授权，`agent-tool-visibility.js` 按 Agent 授予；`src/host/base-session.js::BRANCH_TOOL_ALLOW` 让章节分支可见；详见 [章节习题](exercises.md) |
 | 语音/草稿 | `features/chat/voice-input.js`（包装 DSH 官方语音）；`draft-store.js`（每章草稿） |
 | 意图 / 章节问题概括 | Host `src/host/intent.js`（`intentPrompt`/`parseIntentReply` 的 `overview`）；client `features/chat/intent.js`（`classifyChatIntent`/`chatOverviewCue`）；`features/chat/pane.js`（`CHAPTER_OVERVIEW_HINT`、`promptWithFenceReminder(...,{overview:true})`、`sendDraft` 先分类）；`client.js` 是构建产物 |
 

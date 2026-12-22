@@ -26,7 +26,7 @@
  *
  * @module dsh-pdf-workbench/exercise-quiz-service
  */
-import { buildChapterQuizIndex, chapterQuizDir, readChapterQuiz, writeChapterQuiz } from './exercise-quiz.js'
+import { buildChapterQuizIndex, chapterQuizDir, preservePreviousExerciseAnswers, readChapterQuiz, writeChapterQuiz } from './exercise-quiz.js'
 import { readLegacyExerciseProducts } from './exercise-legacy.js'
 import { readSource } from './stores/source.js'
 
@@ -109,8 +109,15 @@ export function createExerciseQuizService(options = {}) {
         products: Array.isArray(value.products) ? value.products : null,
       }
       if (source !== undefined) legacyInput.source = source
-      const legacy = await legacyOf(legacyInput)
-      const index = buildChapterQuizIndex({
+      // The browser route adopts legacy products so old answers keep showing.
+      // The AI batch bridge must not silently turn an uncounted legacy answer
+      // into a canonical one before deciding what is still missing; its
+      // explicit `adoptLegacy: false` preserves the stored canonical state and
+      // renders the same source-only index/page.
+      const legacy = value.adoptLegacy === false
+        ? { products: [], unmapped: [], warnings: [] }
+        : await legacyOf(legacyInput)
+      let index = buildChapterQuizIndex({
         book,
         code,
         source: isRecord(source) ? source : null,
@@ -119,6 +126,7 @@ export function createExerciseQuizService(options = {}) {
         previous,
         now: typeof value.now === 'string' && value.now !== '' ? value.now : undefined,
       })
+      if (value.adoptLegacy === false) index = preservePreviousExerciseAnswers(index, previous)
       const written = await writeChapterQuiz({ library: value.library, book, code, index, previous })
       return { ok: true, book, code, path: written.path, hash: written.hash, written: written.written, index }
     } catch (error) {
@@ -196,7 +204,7 @@ export function createExerciseQuizService(options = {}) {
   /**
    * Queue one chapter's index refresh and return when that refresh (including
    * any dirty re-run) has finished. Never rejects.
-   * @param {{ library: object, book: string, code: string, source?: object | null, chosen?: object | null, products?: object[] | null, now?: string }} input - the chapter and what the note page already read.
+   * @param {{ library: object, book: string, code: string, source?: object | null, chosen?: object | null, products?: object[] | null, now?: string, adoptLegacy?: boolean }} input - the chapter and what the note page already read; `adoptLegacy:false` keeps the stored canonical answers but skips legacy product adoption.
    * @returns {Promise<object>} `{ ok: true, book, code, path, hash, written, index }` or `{ ok: false, book, code, error }`.
    */
   function schedule(input) {
@@ -240,7 +248,7 @@ export function createExerciseQuizService(options = {}) {
    * Run (or join the queued run of) one chapter's index refresh and await its
    * result. A thin alias of {@link schedule}: both coalesce per `book|code` and
    * neither rejects.
-   * @param {{ library: object, book: string, code: string, source?: object | null, chosen?: object | null, products?: object[] | null }} input - the chapter.
+   * @param {{ library: object, book: string, code: string, source?: object | null, chosen?: object | null, products?: object[] | null, adoptLegacy?: boolean }} input - the chapter.
    * @returns {Promise<object>} the refresh result.
    */
   function ensure(input) {

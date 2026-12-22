@@ -20,12 +20,13 @@ import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { readChapterText, textLayerDamagedOf } from '../chapter-text.js'
-import { catalogNameOf, mergeCatalog, normalizeCatalogItem, readCatalog } from '../exercise-catalog.js'
+import { catalogNameOf, mergeCatalog, readCatalog } from '../exercise-catalog.js'
+import { mergeCanonicalAnswerState, solutionsFromItems } from '../exercise-answer-merge.js'
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { exerciseProductsOf } from '../exercise-legacy.js'
 import { homeworkAnchorsOf, homeworkScaffoldNameOf, homeworkStepsForStorage, mergeHomeworkScaffold } from '../homework-scaffold.js'
 import { createExerciseQuizService } from '../exercise-quiz-service.js'
-import { CANONICAL_ANSWER_ORIGIN, CANONICAL_SCAFFOLD_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
+import { CANONICAL_SCAFFOLD_ORIGIN, readChapterQuiz, writeChapterQuiz } from '../exercise-quiz.js'
 import { textbookExerciseLink } from '../exercise-textbook-link.js'
 import { createChapterExerciseService } from '../chapter-exercise-service.js'
 import { renderChapterExerciseHtml } from '../chapter-exercise-home.js'
@@ -332,68 +333,6 @@ function mergeExerciseSolutions(stored, adopted, fresh, now) {
     })
   }
   return [...items.values()]
-}
-
-/**
- * One canonical `meta` row (A's index shape) merged with one normalized catalog
- * item of the new answers write (片 G1, 2026-12-19).
- *
- * The canonical index keeps metadata by address with the five fields the bank
- * reads: `{ shortTitle, stars, tags, summary, summaryTemplate }` (no
- * `address`). A fresh item may mention only some of them; a field it did not
- * really give keeps what the row already held, so a title-only refresh never
- * wipes the stars, tags or summary written earlier. A normalized item that
- * carries nothing (`{ address }` alone) changes no row at all.
- *
- * The mystery sentence is the one `normalizeCatalogItem` built from the tags
- * (the model never writes it); it is stored together with its template.
- * @param {unknown} previous - the row already in `index.meta`, if any.
- * @param {{ shortTitle: string, stars: number, tags: string[], summary: string, summaryTemplate: number }} item - one normalized catalog item.
- * @returns {{ shortTitle: string, stars: number, tags: string[], summary: string, summaryTemplate: number } | null} the merged row, or null when nothing was given and no row existed.
- */
-function mergeCanonicalMeta(previous, item) {
-  const base = previous !== null && typeof previous === 'object' ? /** @type {Record<string, unknown>} */ (previous) : {}
-  const previousStars = Number(base.stars)
-  const previousTemplate = Number(base.summaryTemplate)
-  const gave = item.shortTitle !== '' || item.stars > 0 || item.tags.length > 0 || item.summary !== ''
-  if (!gave && (previous === null || previous === undefined)) return null
-  return {
-    shortTitle: item.shortTitle !== '' ? item.shortTitle : (typeof base.shortTitle === 'string' ? base.shortTitle : ''),
-    stars: item.stars > 0 ? item.stars : (Number.isFinite(previousStars) ? previousStars : 0),
-    tags: item.tags.length > 0
-      ? item.tags
-      : (Array.isArray(base.tags) ? base.tags.filter(tag => typeof tag === 'string') : []),
-    summary: item.summary !== '' ? item.summary : (typeof base.summary === 'string' ? base.summary : ''),
-    summaryTemplate: item.summary !== ''
-      ? item.summaryTemplate
-      : (Number.isFinite(previousTemplate) ? previousTemplate : 0),
-  }
-}
-
-/**
- * The answers one request's `items` field carries, read like a fenced answer.
- *
- * A client that already parsed the model's answer may hand the pairs over
- * directly; they go through the same three rules `parseSolutionsAnswer` applies
- * — a valid P4 address, a non-empty body, a repeated address keeping the last
- * body — so both shapes of the request end in the same list.
- * @param {unknown[]} items - the raw field.
- * @returns {Array<{ address: string, body: string }>} the answers, in field order.
- */
-function solutionsFromItems(items) {
-  /** @type {Map<string, string>} */
-  const answers = new Map()
-  for (const entry of items) {
-    if (entry === null || typeof entry !== 'object') continue
-    const record = /** @type {Record<string, unknown>} */ (entry)
-    const address = typeof record.address === 'string' ? record.address.trim() : ''
-    const body = typeof record.body === 'string' ? record.body.trim() : ''
-    if (!isNoteAddress(address) || body === '') continue
-    answers.set(address, body)
-  }
-  const list = []
-  for (const [address, body] of answers) list.push({ address, body })
-  return list
 }
 
 /**
@@ -2773,20 +2712,13 @@ export function createNoteRoutes(context) {
             return
           }
           const now = new Date().toISOString()
-          const answers = { ...index.answers }
-          for (const item of fresh) {
-            answers[item.address] = { body: item.body, updatedAt: now, origin: CANONICAL_ANSWER_ORIGIN }
-          }
-          const meta = { ...index.meta }
-          if (Array.isArray(record.catalog)) {
-            for (const raw of record.catalog) {
-              const item = normalizeCatalogItem(raw)
-              if (item === null || !questionAddresses.has(item.address)) continue
-              const merged = mergeCanonicalMeta(meta[item.address], item)
-              if (merged !== null) meta[item.address] = merged
-            }
-          }
-          const nextIndex = { ...index, answers, meta, generatedAt: now }
+          const nextIndex = mergeCanonicalAnswerState({
+            index,
+            fresh,
+            catalog: record.catalog,
+            questionAddresses,
+            now,
+          })
           const written = await writeChapterQuiz({ library, book, code, index: nextIndex })
           // Serve the rebuilt page from what actually landed on disk (the write
           // is atomic; a read-back mismatch falls back to the in-memory index).

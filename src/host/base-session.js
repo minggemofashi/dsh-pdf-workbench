@@ -722,6 +722,7 @@ export const BRANCH_TOOL_ALLOW = Object.freeze([
   'chapter_index',
   'concept_mark',
   'edit',
+  'pdfdesk_exercise_batch',
   'figure_render',
   'pdf_find',
   'pdf_page',

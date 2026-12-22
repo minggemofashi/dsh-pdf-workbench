@@ -191,6 +191,42 @@ export function chapterQuizHash(index) {
   return sha256(JSON.stringify(quizHashPayload(index)))
 }
 
+/**
+ * Keep every answer already stored in the canonical index when a rebuild
+ * deliberately skips legacy-product adoption.
+ *
+ * `buildChapterQuizIndex` drops previous rows whose `origin` is a legacy
+ * origin (`solutions` / `md`) because the normal browser path re-reads the
+ * legacy sidecars on every rebuild. The AI batch bridge does not want to adopt
+ * arbitrary legacy files, but it must never lose the answers the canonical
+ * index already had. This helper restores those existing rows (and existing
+ * orphan answers) and refreshes the content hash.
+ * @param {object} index - the freshly built index.
+ * @param {object | null} previous - the canonical index read before the rebuild.
+ * @returns {object} the index with previous answers preserved and its hash current.
+ */
+export function preservePreviousExerciseAnswers(index, previous) {
+  if (!isRecord(index) || !isRecord(previous)) return index
+  const questions = new Set((Array.isArray(index.questions) ? index.questions : [])
+    .map(question => question.address)
+    .filter(address => isNoteAddress(address)))
+  const answers = isRecord(index.answers) ? { ...index.answers } : {}
+  for (const [address, value] of Object.entries(isRecord(previous.answers) ? previous.answers : {})) {
+    if (!isNoteAddress(address) || !questions.has(address) || answers[address] !== undefined) continue
+    if (!isRecord(value) || typeof value.body !== 'string' || value.body.trim() === '') continue
+    answers[address] = value
+  }
+  const orphanAnswers = isRecord(index.orphanAnswers) ? { ...index.orphanAnswers } : {}
+  for (const [address, value] of Object.entries(isRecord(previous.orphanAnswers) ? previous.orphanAnswers : {})) {
+    if (!isNoteAddress(address) || questions.has(address) || orphanAnswers[address] !== undefined) continue
+    if (!isRecord(value) || typeof value.body !== 'string' || value.body.trim() === '') continue
+    orphanAnswers[address] = value
+  }
+  const next = { ...index, answers, orphanAnswers }
+  next.hash = chapterQuizHash(next)
+  return next
+}
+
 /* ------------------------------------------------------------- identity -- */
 
 /**
