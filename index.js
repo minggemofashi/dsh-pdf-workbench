@@ -682,8 +682,9 @@ export async function apply(ctx, rawConfig) {
     packagesDir: join(dirname(fileURLToPath(import.meta.url)), 'packages'),
     pluginManager: () => ctx.get('pluginManager'),
   })
-  // Chapter OCR is optional and never automatic: it needs a DeepSeek
-  // credential, and the browser asks before spending anything. The Host
+  // Chapter OCR is optional and never automatic without an explicit user
+  // request: the browser asks before spending anything, and the AI batch
+  // prepare action only runs after the user confirms the whole plan. The Host
   // resolves that credential through the same account the rest of DSH uses, so
   // this plugin stores no key of its own.
   const ocrVault = createOcrVault({
@@ -1078,11 +1079,17 @@ const generalLibraryTool = createGeneralLibraryTool({
       presets: ctx.get('agentPresets'),
       workspace: ctx.get('workspaceRegistry'),
       agentOptions: choice => resolveChoice(choice),
+      forgetChapter: sessionId => chapters.forgetChapter(sessionId),
+      toolVisibilityChanged: refreshToolVisibility,
     }),
     exerciseQuiz,
     chapterExerciseService,
     pending,
     ocrVault,
+    config,
+    toolOutput,
+    ocr,
+    ocrConfigured,
     isGeneralSession: async sessionId => {
       try {
         const entry = await general.get(sessionId)

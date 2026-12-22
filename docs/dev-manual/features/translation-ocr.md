@@ -1,6 +1,6 @@
 # 功能卡 · 翻译与扫描书 OCR
 
-- **状态**：2026-12-20 H27 后；翻译三种视图里覆盖翻译仍为**实验**；OCR 按成功页计费且需用户确认。相关事故：[CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-25](../cases/CB-25-ocr-empty-page-ink-audit.md)
+- **状态**：2026-12-23 H83 后；翻译三种视图里覆盖翻译仍为**实验**；OCR 按成功页计费且需用户明确确认；H83 的 AI 批量 `prepare` 只有在用户确认整份计划后才可调用同一 OCR/新建前缀流程，真实 c01/c02 验证已完成（14 页/0.021 元；2 个共享前缀）。相关事故：[CB-12](../cases/CB-12-translation-cache-and-layout.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-25](../cases/CB-25-ocr-empty-page-ink-audit.md)
 - **先看入口**：[功能实现路径](../feature-paths.md)
 
 ## 用户可见能力与正确效果
@@ -15,7 +15,7 @@
 
 ### 扫描书 OCR（v1.8.0；v2.1.1 重大变更）
 
-- 按章、默认不自动做：首次建立前缀/生成笔记前提示页数与费用（按成功页从 DeepSeek 账号扣）；用户确认才跑。可用文字层正常时跳过 OCR；扫描章无可用 OCR 才提示或页图回退，客户端不猜。
+- 按章、默认不自动做：首次建立前缀/生成笔记前提示页数与费用（按成功页从 DeepSeek 账号扣）；用户确认才跑。可用文字层正常时跳过 OCR；扫描章无可用 OCR 才提示或页图回退，客户端不猜。H83 例外路径：`pdfdesk_exercise_batch` 的 `plan` 只读列出缺页/费用，用户明确确认整份计划后 `prepare` 才调用同一 OCR 服务/质量门/前缀流程；只补缺失页，已备 OCR/前缀/原生文本跳过，失败停止不自动重试；`confirm` 只是调用标记，不是安全边界。2026-12-23 真实 AI 验证按此执行：c01 6/6 + c02 8/8 页，实际 0.021 元、2 个共享前缀；未确认路径不触发付费。
 - **空文本但有内容页（H27）**：OCR 偶尔对真实有文字的页返回 `text:''` + `finish:'stop'`；这种页不触发旧的 `needsReview`，coverage 仍可 ≥80%（c02 32/35=91.4%）→ 静默丢内容（c02 丢「习题一」）。`ocr.js auditOcrEmptyPages` 对 chars=0 且未 flagged 的页用 `pdf_ocr_embed.py ink` 量页身墨迹（40dpi，暗像素<180 占页身采样 ≥1%），有墨迹就并入 `quality.needsReview`（不改 coverage/text/cost/schema，不重新计费）；在 `createOcrService.start`、`loadOcrDurable`、`readOcrCandidate` 直读分支都审；缓存回写 enriched `needsReview`，内嵌包不重写（清缓存后可从 vault 再审计）；工具失败/无 bridge 时退回旧行为。纯白/仅页眉页码的页 <1% 不误报。整页图/极少墨迹的阈值是启发式（见 CB-25）。
 - **习题页同一质量门（H37）**：`/chapter-exercises` 不再在 `prepared.code==='no-ocr'` 时回退旧索引；它渲染同一主题的 OCR 缺口页（`ocrBlocked:{pages,coverage,review}`），列出缺页和 `data-cx-reocr` 补识别入口；点击走既有 `re-ocr`→`/chapter-ocr` 链，完成后广播 `CHAPTER_EXERCISES_CHANGED_EVENT` 刷新打开的习题 iframe。真实 c06 缺第 4 页导致习题 6.1 整体缺失；授权补 8 个 flagged 页后 coverage 1、needsReview []，重建 source/index 得 3 组 21 题（见 CB-29）。**H57/CB-38 补漏**：损坏原生层可能出现 C0/C1 控制符+Latin-1 乱码而非 PUA；`textQualityOf` 将控制符/替换符 >0.5% 也判 `low`。`/chapter-exercises` 对 `no-ocr` 不再要求 `ocrGateReport` 非空才拦，否则没有 OCR sidecar 的损坏章会回退旧索引/显示空习题；现必出原生文字层损坏或 OCR 缺口提示（无 report 由缓存文字判定损坏，空白扫描不误称损坏），按钮复用 `data-cx-open-note-prep` 打开准备页，不自动 OCR。OCR 结果读回的质量门/覆盖率阈值不变。
 - **待复核回退不覆盖旧 OCR source（H29）**：质量门挡住 OCR 后，`/chapter-source` 可能回退到只有占位页的 `text.md`；旧逻辑会把 `writeSource` 写回并覆盖 OCR source，连带丢掉笔记地址/封面样式与 canonical 习题索引。修：`chosen=text && quality=low && blocked OCR markdown 存在 && previousSource.provider==='ocr' && current parser` 时只返回内存 text fallback（`cached:false` 语义不变），不写盘；真实 c02 已恢复 source 9节/124条/54 exr、quiz index 7组/54题，22/22 张卡地址匹配（含回补 1 条段落定义）。见 CB-25。
@@ -36,6 +36,7 @@
 - Typst 空底数/上标、字体 fallback、标题 3 档字号/加粗、`\ell_2` 等公式/排版问题（T-20261219-03 等）→ 渲染修订 bump `TRANSLATED_RENDER_REVISION`，不调用模型；`latex-to-typst.test` 22、`translation-pages` 等。
 - OCR 缓存被清/被备份排除/旧 done 吞错/部分页识别仍整章重传/失败续跑重复计费（T-20261214-125、T-20261218-20 / `231adfb`、OCR-vault）：see [CB-13](../cases/CB-13-ocr-prefix-and-billing.md)，必须保留 durable OCR 内嵌、锚校验、只补缺页、不完整不得 done，`test/ocr-vault.test.mjs`、`ocr-vault-index`、`ocr-route`、`ocr`、`ocr-prefix`、`ocr-translation-source`。
 - 扫描章第一次建前缀会整章按批读、不设页数上限；OCR 质量门/页图回退；旧缓存复用。修改 OCR 触发计费路径先确认「是否需要用户确认/成功页计费」并测不会重复请求。
+- H83 AI 批量准备：`plan` 只读、零模型/OCR；`prepare` 只在用户确认整份计划后调用，复用现有 OCR 服务/质量门/`ensureBaseSession`，只补缺页、等待运行中的 OCR、不重复启动，失败不重试；fake 测试 74 项通过；2026-12-23 DSH 完整重启后真实 AI 验证：plan c01/c02 7 组 preparable/14 页/0.021 元/2 前缀；用户确认后 prepare 成功（c01 6/6 页/0.009 元、c02 8/8 页/0.012 元，2 前缀 created/canonical present/7 runnable）；run 7 个独立会话/37 题 done，最终 check 25 组/101 题 25/25 ok；既有 24+40 题答案无覆盖错误，未选中本组题保持未答（仅题组元数据补齐，既有行为）；无失败/取消/自动重试。基础前缀共 14108 tokens（cacheRead 512）；解题会话 token 未返回，不编造；数学正确性未独立复算。
 
 ## 验证入口
 

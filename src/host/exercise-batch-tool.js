@@ -14,7 +14,8 @@
  *
  * Safety boundaries:
  *   - only the active library (and never a caller-supplied filesystem path);
- *   - no prefix or OCR is created for an unprepared chapter;
+ *   - `plan`/`check`/`run` never create a prefix or OCR; `prepare` can start the
+ *     existing OCR/new-prefix flow only after the user confirms the whole plan;
  *   - existing answers/metadata are skipped and never overwritten;
  *   - every run group is its own fresh session and is serialized per chapter
  *     for the shared-prefix manifest and the canonical index write;
@@ -25,14 +26,15 @@
  * @module dsh-pdf-workbench/exercise-batch-tool
  */
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { resolveChapter } from './artifacts.js'
-import { ensureBranchSession, exerciseAddressIndex, turnEndKind, turnEndMessage } from './base-session.js'
+import { boundarySeq, ensureBaseSession, ensureBranchSession, exerciseAddressIndex, SCAN_OCR_TEXT_LIMIT, turnEndKind, turnEndMessage } from './base-session.js'
+import { scanOcrText } from './chapter-ocr-text.js'
 import { chapterExercisePaths } from './chapter-exercise-service.js'
-import { readChapterText } from './chapter-text.js'
-import { chapterSessionsStale, isPrefixBuilding, readChapterSessions } from './chapter-sessions.js'
+import { chapterTextPath, prepareChapterText, readChapterText, textQualityOf } from './chapter-text.js'
+import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from './chapter-sessions.js'
 import { mergeCanonicalAnswerState } from './exercise-answer-merge.js'
 import { normalizeCatalogItem } from './exercise-catalog.js'
 import { parseSolutionsAnswer } from './exercise-page.js'
@@ -40,7 +42,8 @@ import { buildChapterQuizIndex, chapterQuizHash, preservePreviousExerciseAnswers
 import { loadCatalog } from './index-source.js'
 import { readNotePreviewSource } from './note-task.js'
 import { isNoteAddress } from './note-cards.js'
-import { verifiedOcrAnchor } from './ocr.js'
+import { loadOcr, loadOcrDurable, missingOcrPages, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from './ocr.js'
+import { ocrQualityFlagsReview, ocrQualityUsable } from './ocr-quality.js'
 import { chapterPdfPath } from './pdf-source.js'
 
 /** The registered model-facing tool name. */
@@ -492,6 +495,61 @@ async function pdfIdentityOf(path) {
 }
 
 /**
+ * The chapter's page count from the catalog's range. The splitter writes
+ * `from`/`to` for some books and a `pages` string ("5-10") for others; both are
+ * read-only, so plan can quote OCR pages/cost without spawning PyMuPDF.
+ * @param {object} chapter - the catalog chapter row.
+ * @returns {number} the page count, or 0 when the catalog does not say.
+ */
+function chapterPageCountOf(chapter) {
+  if (!isRecord(chapter)) return 0
+  const from = Number(chapter.from)
+  const to = Number(chapter.to)
+  if (Number.isFinite(from) && Number.isFinite(to) && from > 0 && to >= from) return to - from + 1
+  const pages = typeof chapter.pages === 'string' ? chapter.pages.trim() : ''
+  const range = /^(\d+)\s*[-–—]\s*(\d+)$/u.exec(pages)
+  if (range !== null) {
+    const first = Number(range[1])
+    const last = Number(range[2])
+    if (first > 0 && last >= first) return last - first + 1
+  }
+  const single = /^(\d+)$/u.exec(pages)
+  if (single !== null && Number(single[1]) > 0) return 1
+  return 0
+}
+
+/**
+ * The cached native text state for one chapter, read-only. A `text.md` whose
+ * meta does not match the current PDF is stale and does not count as usable.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ size: number, mtimeMs: number } | null} pdf - current PDF identity.
+ * @returns {Promise<{ state: 'missing' | 'stale' | 'usable' | 'scan', quality: string | null, pageCount: number, chars: number }>} the state.
+ */
+async function cachedTextState(libraryDir, book, code, pdf) {
+  const path = chapterTextPath(libraryDir, book, code)
+  const metaRaw = await readFile(`${path}.meta.json`, 'utf8').catch(() => null)
+  const text = await readChapterText(libraryDir, book, code)
+  let meta = null
+  if (metaRaw !== null) {
+    try {
+      meta = JSON.parse(metaRaw)
+    } catch {
+      meta = null
+    }
+  }
+  const metaPageCount = meta !== null && Number.isFinite(Number(meta.pageCount)) ? Number(meta.pageCount) : 0
+  if (text === null) return { state: 'missing', quality: null, pageCount: metaPageCount, chars: 0 }
+  const pageCount = metaPageCount > 0 ? metaPageCount : (text.match(/^## 第 /gm) ?? []).length
+  if (pdf === null || meta === null || Number(meta.size) !== pdf.size || Number(meta.mtimeMs) !== pdf.mtimeMs) {
+    return { state: 'stale', quality: null, pageCount, chars: text.length }
+  }
+  const quality = meta.quality === 'ok' || meta.quality === 'low' ? meta.quality : textQualityOf(text, pageCount)
+  return { state: quality === 'ok' ? 'usable' : 'scan', quality, pageCount, chars: text.length }
+}
+
+/**
  * Build the batch tool.
  * @param {{
  *   libraries: { active: () => Promise<object | null> },
@@ -501,6 +559,10 @@ async function pdfIdentityOf(path) {
  *   isGeneralSession?: (sessionId: string) => boolean | Promise<boolean>,
  *   pending?: object,
  *   ocrVault?: object | null,
+ *   config?: { toolsDir?: string, dataDir?: string },
+ *   toolOutput?: (script: string, args: string[]) => Promise<string>,
+ *   ocr?: { start: Function, status: Function, cancel?: Function } | null,
+ *   ocrConfigured?: () => Promise<string | null>,
  *   targetTimeoutMs?: number,
  *   pollMs?: number,
  * }} deps - Host services and test seams.
@@ -514,6 +576,23 @@ export function createExerciseBatchTool(deps) {
   const chapterLocks = new Map()
   const targetTimeoutMs = positiveNumber(options.targetTimeoutMs, DEFAULT_TARGET_TIMEOUT_MS)
   const pollMs = positiveNumber(options.pollMs, DEFAULT_POLL_MS)
+  const ocrService = isRecord(options.ocr) ? options.ocr : null
+
+  /** Whether the injected OCR service can start and report a job. */
+  function hasOcrService() {
+    return ocrService !== null && typeof ocrService.start === 'function' && typeof ocrService.status === 'function'
+  }
+
+  /** Whether a DeepSeek OCR credential is configured, without reading it. */
+  async function ocrCredentialState() {
+    if (typeof options.ocrConfigured !== 'function') return 'unknown'
+    try {
+      const kind = await options.ocrConfigured()
+      return kind === undefined || kind === null || kind === '' ? 'missing' : 'available'
+    } catch {
+      return 'unknown'
+    }
+  }
 
   /** Whether one session must not see/use this tool. */
   async function excluded(sessionId) {
@@ -678,7 +757,899 @@ export function createExerciseBatchTool(deps) {
       code,
       message: typeof prepared?.message === 'string' && prepared.message !== ''
         ? prepared.message
-        : '这一章还没有可用的文本/OCR（未准备）',
+        : '这一章还没有可用的文本/OCR（未准备）；用户确认整份计划后可用 prepare 准备',
+    }
+  }
+
+  /** The page list in text form, truncated for error messages. */
+  function pageListText(pages) {
+    const list = Array.isArray(pages) ? pages : []
+    const shown = list.slice(0, 20).join('、')
+    return list.length > 20 ? `${shown} 等 ${list.length} 页` : shown
+  }
+
+  /** Whether the tool can extract a chapter's native text. */
+  function hasTextExtractor() {
+    return isRecord(options.config)
+      && typeof options.config.toolsDir === 'string'
+      && options.config.toolsDir !== ''
+      && typeof options.toolOutput === 'function'
+  }
+
+  /**
+   * Read one chapter's OCR state without writing, hydrating or starting OCR.
+   * `loadOcr` is deliberately the non-durable reader; the prepare action may
+   * use `loadOcrDurable` later when it is allowed to reuse/extend caches.
+   * @param {object} context - the chapter context.
+   * @param {number} pageCount - the catalog page count (0 when unknown).
+   * @param {{ durable?: boolean }} [readOptions] - `durable` allows the existing
+   *   OCR service's free cache/embedded reuse path; plan keeps the raw reader.
+   * @returns {Promise<object>} the read-only OCR facts.
+   */
+  async function readOcrFacts(context, pageCount, readOptions = {}) {
+    const { library, book, chapter, pdf } = context
+    const paths = ocrPaths(library.libraryDir, book.id, chapter.code)
+    let loaded = null
+    let readError = null
+    if (readOptions.durable === true) {
+      try {
+        const durable = await loadOcrDurable(
+          options.ocrVault ?? null,
+          library.libraryDir,
+          book.id,
+          chapter.code,
+          context.pdfPath,
+          pdf,
+        )
+        loaded = durable?.existing ?? null
+      } catch (error) {
+        readError = messageOf(error)
+        loaded = null
+      }
+    } else {
+      loaded = await loadOcr(library.libraryDir, book.id, chapter.code, pdf).catch(() => null)
+    }
+    const sidecar = loaded?.sidecar ?? null
+    const markdown = loaded?.markdown ?? ''
+    const sidecarExists = (await stat(paths.json).catch(() => null))?.isFile() === true
+    const allow = await readOcrAllow(library.libraryDir, book.id, chapter.code).catch(() => null)
+    const allowed = sidecar !== null && allow !== null && ocrAllowFor(allow, sidecar)
+    const qualityUsable = sidecar !== null && (ocrQualityUsable(sidecar.quality) || allowed)
+    const flagsReview = sidecar !== null && !allowed && ocrQualityFlagsReview(sidecar.quality)
+    const missingPages = pageCount > 0
+      ? sidecar !== null
+        ? missingOcrPages(sidecar, pageCount)
+        : Array.from({ length: pageCount }, (_, index) => index + 1)
+      : []
+    let job = null
+    if (hasOcrService()) {
+      try {
+        job = ocrService.status(book.id, chapter.code)
+      } catch {
+        job = null
+      }
+    }
+    return {
+      job,
+      sidecar,
+      markdown,
+      sidecarExists,
+      stale: sidecarExists && sidecar === null,
+      allow,
+      allowed,
+      qualityUsable,
+      flagsReview,
+      missingPages,
+      running: job !== null && job.state === 'running',
+      readError,
+    }
+  }
+
+  /**
+   * Plan's read-only preparation assessment. Never starts OCR, creates a base
+   * session or writes canonical data; it only reports what prepare would do and
+   * what would block it.
+   * @param {object} context - the chapter context.
+   * @returns {Promise<object>} the public preparation plan.
+   */
+  async function inspectPreparation(context) {
+    const { library, book, chapter, pdf } = context
+    const catalogPages = chapterPageCountOf(chapter)
+    const textState = await cachedTextState(library.libraryDir, book.id, chapter.code, pdf)
+    const pageCount = catalogPages > 0 ? catalogPages : textState.pageCount
+    const ocr = await readOcrFacts(context, pageCount)
+    const nativeUsable = textState.state === 'usable'
+    const nativeScan = textState.state === 'scan'
+    const prefixNeeded = context.prefix.state !== 'ready'
+    const indexMissing = context.storedIndex === null
+    const pageMissing = context.pageExists !== true
+    const steps = []
+    let ocrNeeded = false
+    let ocrState = 'not-needed'
+    let quality = ocr.sidecar === null ? (ocr.stale ? 'stale' : 'missing') : 'unknown'
+    let missingPages = []
+    let estimatedPages = 0
+    let assumption = ''
+
+    if (!nativeUsable) {
+      if (ocr.sidecar !== null && ocr.qualityUsable) {
+        if (ocr.missingPages.length === 0) {
+          ocrState = 'ready'
+          quality = ocr.allowed ? 'allowed' : 'usable'
+        } else {
+          ocrNeeded = true
+          ocrState = 'partial'
+          quality = ocr.allowed ? 'allowed' : 'usable'
+          missingPages = [...ocr.missingPages]
+          estimatedPages = missingPages.length
+        }
+      } else if (ocr.sidecar !== null && ocr.flagsReview) {
+        ocrNeeded = true
+        ocrState = 'blocked'
+        quality = 'needs-review'
+        missingPages = [...ocr.missingPages]
+      } else if (ocr.sidecar !== null && ocr.missingPages.length === 0) {
+        ocrNeeded = true
+        ocrState = 'blocked'
+        quality = 'low-coverage'
+      } else if (ocr.sidecar !== null) {
+        ocrNeeded = true
+        ocrState = 'partial'
+        quality = 'incomplete'
+        missingPages = [...ocr.missingPages]
+        estimatedPages = missingPages.length
+      } else {
+        ocrNeeded = true
+        ocrState = pageCount > 0 ? 'missing' : 'unknown-pages'
+        quality = pageCount > 0 ? (ocr.stale ? 'stale' : 'missing') : 'unknown-pages'
+        if (pageCount > 0) {
+          missingPages = Array.from({ length: pageCount }, (_, index) => index + 1)
+          estimatedPages = pageCount
+        }
+      }
+      if (ocr.running) ocrState = 'running'
+      if (ocrNeeded && !nativeScan) {
+        assumption = '没有已缓存的文本或 OCR；prepare 会先提取原生文本，只有扫描章才需要整章 OCR。'
+      }
+    }
+
+    if (ocrNeeded) steps.push('ocr')
+    if (prefixNeeded) steps.push('prefix')
+    if (indexMissing) steps.push('canonical-index')
+    if (pageMissing) steps.push('canonical-page')
+
+    const blockers = []
+    const addBlocker = (code, message) => {
+      if (!blockers.some(item => item.code === code && item.message === message)) blockers.push({ code, message })
+    }
+    if (pdf === null) addBlocker('missing-pdf', '找不到这一章的 PDF，无法准备共享前缀或 OCR')
+    if (context.prefix.state === 'building') addBlocker('prefix-building', '这一章的共享前缀正在建立中，稍后再试')
+    if (ocrNeeded && pageCount === 0) addBlocker('unknown-page-count', '目录里没有这一章的页数，无法估算 OCR 页数与费用')
+    if (ocrNeeded && !hasOcrService()) addBlocker('ocr-service-unavailable', '宿主没有可用的 OCR 服务，无法准备')
+    if (ocrNeeded && pageCount > 0) {
+      const cap = chapter.whole === true ? OCR_MAX_WHOLE_PAGES : OCR_MAX_PAGES
+      if (pageCount > cap) {
+        addBlocker('too-many-pages', `这一章有 ${pageCount} 页，超过单次 OCR 上限 ${cap} 页；请先拆分后再准备`)
+      }
+    }
+    if (ocrNeeded && ocrState === 'blocked') {
+      const coverage = Number(ocr.sidecar?.quality?.coverage)
+      const detail = ocr.flagsReview
+        ? `有页面被标记需复核：${pageListText(ocr.sidecar?.quality?.needsReview)}`
+        : `覆盖率 ${Number.isFinite(coverage) ? `${Math.round(coverage * 100)}%` : '未知'} 低于质量门`
+      addBlocker('ocr-quality-failed', `现有 OCR 未通过质量门（${detail}）；prepare 不会自动重做或追加付费`)
+    }
+    if (ocrNeeded && !nativeUsable) {
+      const services = sessionServices()
+      if (services.ok !== true) addBlocker(services.code, services.message)
+      else {
+        if (modelOf(services.services) === null) addBlocker('no-model', '没有可用的默认模型，无法新建共享前缀')
+        if (!isRecord(services.services.workspace) || typeof services.services.workspace.archiveSession !== 'function') {
+          addBlocker('archive-unavailable', '会话归档服务不可用，不能新建隐藏前缀会话')
+        }
+      }
+    } else if (prefixNeeded) {
+      const services = sessionServices()
+      if (services.ok !== true) addBlocker(services.code, services.message)
+      else {
+        if (modelOf(services.services) === null) addBlocker('no-model', '没有可用的默认模型，无法新建共享前缀')
+        if (!isRecord(services.services.workspace) || typeof services.services.workspace.archiveSession !== 'function') {
+          addBlocker('archive-unavailable', '会话归档服务不可用，不能新建隐藏前缀会话')
+        }
+      }
+    }
+    if ((ocrNeeded || prefixNeeded) && !hasTextExtractor()) {
+      addBlocker('text-extractor-unavailable', '文本提取工具尚未就绪，无法准备这一章')
+    }
+    if (steps.length > 0
+      && (!isRecord(options.exerciseQuiz) || typeof options.exerciseQuiz.ensure !== 'function'
+        || !isRecord(options.chapterExerciseService) || typeof options.chapterExerciseService.ensure !== 'function')) {
+      addBlocker('exercise-service-unavailable', '章节习题服务尚未就绪')
+    }
+
+    let credential = 'unknown'
+    if (ocrNeeded && !ocr.running && ocrState !== 'blocked' && hasOcrService()) {
+      credential = await ocrCredentialState()
+      if (credential === 'missing') {
+        addBlocker('ocr-credential-missing', '没有可用的 DeepSeek OCR 凭据；prepare 不会启动 OCR')
+      }
+    }
+
+    const possible = blockers.length === 0
+    const state = !possible
+      ? 'blocked'
+      : steps.includes('ocr') || steps.includes('prefix')
+        ? 'available'
+        : steps.length > 0 ? 'canonical-only' : 'noop'
+    const estimatedCny = ocrNeeded && estimatedPages > 0
+      ? Number((estimatedPages * OCR_CNY_PER_PAGE).toFixed(4))
+      : null
+    return {
+      state,
+      possible,
+      steps,
+      blockers,
+      ocr: {
+        state: ocrState,
+        needed: ocrNeeded,
+        pages: pageCount > 0 ? pageCount : null,
+        missingPages,
+        estimatedPages,
+        estimatedCny,
+        quality,
+        running: ocr.running,
+        credential,
+        allowed: ocr.allowed,
+        sidecar: ocr.sidecarExists ? (ocr.stale ? 'stale' : 'present') : 'missing',
+        ...(assumption === '' ? {} : { assumption }),
+      },
+      prefix: {
+        state: context.prefix.state,
+        needed: prefixNeeded,
+        baseSession: prefixNeeded ? 'needed' : 'reuse',
+      },
+      canonical: {
+        index: indexMissing ? 'missing' : 'present',
+        page: pageMissing ? 'missing' : 'present',
+        willBuild: possible && (ocrNeeded || prefixNeeded || indexMissing || pageMissing),
+      },
+    }
+  }
+
+  /** Re-stat the chapter PDF after OCR may have embedded its layer. */
+  async function refreshPdfIdentity(context) {
+    const pdf = await pdfIdentityOf(context.pdfPath)
+    context.pdf = pdf
+    return pdf
+  }
+
+  /** A readable quality-gate failure for one OCR sidecar. */
+  function ocrQualityProblem(facts) {
+    const coverage = Number(facts.sidecar?.quality?.coverage)
+    const detail = facts.flagsReview
+      ? `有页面被标记需复核：${pageListText(facts.sidecar?.quality?.needsReview)}`
+      : `覆盖率 ${Number.isFinite(coverage) ? `${Math.round(coverage * 100)}%` : '未知'} 低于质量门`
+    return `现有 OCR 未通过质量门（${detail}）；prepare 不会自动重做或追加付费`
+  }
+
+  /**
+   * Decide whether the current OCR facts need a new recognition. `blocked`
+   * means a quality gate failure or an unknown page count: prepare must stop
+   * instead of spending more.
+   * @param {object} facts - from `readOcrFacts`.
+   * @param {number} pageCount - chapter pages.
+   * @returns {object} the decision.
+   */
+  function ocrDecision(facts, pageCount) {
+    if (pageCount <= 0) {
+      return {
+        needed: true,
+        blocked: { code: 'unknown-page-count', message: '无法确定这一章的页数，不能启动 OCR' },
+        missingPages: [],
+        quality: 'unknown-pages',
+      }
+    }
+    if (facts.readError !== null) {
+      return {
+        needed: false,
+        blocked: { code: 'ocr-read-failed', message: `读取现有 OCR 结果失败：${facts.readError}` },
+        missingPages: facts.missingPages,
+        quality: 'read-failed',
+      }
+    }
+    if (facts.sidecar === null) {
+      return {
+        needed: true,
+        missingPages: Array.from({ length: pageCount }, (_, index) => index + 1),
+        quality: facts.stale ? 'stale' : 'missing',
+      }
+    }
+    if (facts.flagsReview) {
+      return {
+        needed: true,
+        blocked: { code: 'ocr-quality-failed', message: ocrQualityProblem(facts) },
+        missingPages: facts.missingPages,
+        quality: 'needs-review',
+      }
+    }
+    if (facts.qualityUsable && facts.missingPages.length === 0) {
+      return { needed: false, missingPages: [], quality: facts.allowed ? 'allowed' : 'usable', reason: 'ocr-ready' }
+    }
+    if (facts.qualityUsable) {
+      return { needed: true, missingPages: facts.missingPages, quality: facts.allowed ? 'allowed' : 'usable' }
+    }
+    if (facts.missingPages.length === 0) {
+      return {
+        needed: true,
+        blocked: { code: 'ocr-quality-failed', message: ocrQualityProblem(facts) },
+        missingPages: [],
+        quality: 'low-coverage',
+      }
+    }
+    return { needed: true, missingPages: facts.missingPages, quality: 'incomplete' }
+  }
+
+  /** Wait for one in-memory OCR job without starting a second one. */
+  async function waitForOcrJob(bookId, code, startedHere, signal) {
+    const deadline = Date.now() + targetTimeoutMs
+    for (;;) {
+      if (signal !== undefined && signal !== null && signal.aborted === true) {
+        if (startedHere) {
+          try { ocrService.cancel?.(bookId, code) } catch { /* best effort */ }
+        }
+        return { ok: false, code: 'cancelled', message: 'OCR 等待已取消' }
+      }
+      let snapshot = null
+      try {
+        snapshot = ocrService.status(bookId, code)
+      } catch (error) {
+        return { ok: false, code: 'ocr-status-failed', message: `查询 OCR 状态失败：${messageOf(error)}` }
+      }
+      if (!isRecord(snapshot)) {
+        return { ok: false, code: 'ocr-status-failed', message: 'OCR 服务没有返回状态' }
+      }
+      if (snapshot.state !== 'running') return { ok: true, snapshot }
+      if (Date.now() > deadline) {
+        if (startedHere) {
+          try { ocrService.cancel?.(bookId, code) } catch { /* best effort */ }
+        }
+        return {
+          ok: false,
+          code: 'ocr-timeout',
+          message: `等待 OCR 完成超时（${Math.round(targetTimeoutMs / 1000)} 秒）`,
+          snapshot,
+        }
+      }
+      await sleep(pollMs, signal)
+    }
+  }
+
+  /**
+   * Make a scanned chapter's OCR ready for the base prefix. It waits for an
+   * already-running job, starts one only when a job is needed and no job is
+   * active, and stops on a quality/credential/limit failure without retrying.
+   * @param {object} context - the chapter context (may get a new PDF identity).
+   * @param {object} text - the result of `prepareChapterText`.
+   * @param {AbortSignal | undefined} signal - the tool cancellation signal.
+   * @returns {Promise<object>} `{ ok, pageCount, facts, report }` or a failure.
+   */
+  async function ensureChapterOcr(context, text, signal) {
+    const { library, book, chapter } = context
+    const pageCount = text.pageCount > 0 ? text.pageCount : chapterPageCountOf(chapter)
+    if (pageCount <= 0) {
+      return { ok: false, code: 'unknown-page-count', message: '无法确定这一章的页数，不能启动 OCR' }
+    }
+    let facts = await readOcrFacts(context, pageCount, { durable: true })
+    await refreshPdfIdentity(context)
+    let decision = ocrDecision(facts, pageCount)
+    let report = {
+      needed: decision.needed,
+      pages: pageCount,
+      missingPages: decision.missingPages,
+      quality: decision.quality,
+    }
+
+    if (facts.running && (decision.needed || decision.blocked !== undefined)) {
+      const waited = await waitForOcrJob(book.id, chapter.code, false, signal)
+      if (waited.ok !== true) {
+        return { ok: false, code: waited.code, message: waited.message, ocr: report }
+      }
+      await refreshPdfIdentity(context)
+      facts = await readOcrFacts(context, pageCount, { durable: true })
+      await refreshPdfIdentity(context)
+      decision = ocrDecision(facts, pageCount)
+      if (decision.blocked !== undefined) {
+        return { ok: false, code: decision.blocked.code, message: decision.blocked.message, ocr: report }
+      }
+      if (decision.needed) {
+        return {
+          ok: false,
+          code: 'ocr-incomplete',
+          message: '等待中的 OCR 作业已结束，但仍有页面未完成或质量门未过；prepare 不会自动再启动一轮',
+          ocr: report,
+        }
+      }
+    }
+
+    if (decision.blocked !== undefined) {
+      return { ok: false, code: decision.blocked.code, message: decision.blocked.message, ocr: report }
+    }
+    if (!decision.needed) {
+      return {
+        ok: true,
+        pageCount,
+        facts,
+        report: {
+          needed: false,
+          performed: false,
+          skipped: true,
+          reason: decision.reason ?? 'ocr-ready',
+          pages: pageCount,
+          missingPages: [],
+          quality: decision.quality,
+          recognizedPages: 0,
+          actualCny: 0,
+        },
+      }
+    }
+
+    if (!hasOcrService()) {
+      return { ok: false, code: 'ocr-service-unavailable', message: '宿主没有可用的 OCR 服务，无法准备' }
+    }
+    const cap = chapter.whole === true ? OCR_MAX_WHOLE_PAGES : OCR_MAX_PAGES
+    if (pageCount > cap) {
+      return {
+        ok: false,
+        code: 'too-many-pages',
+        message: `这一章有 ${pageCount} 页，超过单次 OCR 上限 ${cap} 页；请先拆分后再准备`,
+        ocr: report,
+      }
+    }
+    const credential = await ocrCredentialState()
+    if (credential === 'missing') {
+      return { ok: false, code: 'ocr-credential-missing', message: '没有可用的 DeepSeek OCR 凭据；prepare 不会启动 OCR', ocr: report }
+    }
+    const identity = { ...context.pdf, pages: pageCount }
+    let started = null
+    try {
+      started = await ocrService.start({
+        libraryDir: library.libraryDir,
+        book: book.id,
+        code: chapter.code,
+        source: context.pdfPath,
+        pdf: identity,
+        pages: pageCount,
+        whole: chapter.whole === true,
+        force: false,
+      })
+    } catch (error) {
+      const code = isRecord(error) && typeof error.code === 'string' && error.code !== '' ? error.code : 'ocr-start-failed'
+      return { ok: false, code, message: messageOf(error), ocr: report }
+    }
+    if (!isRecord(started)) {
+      return { ok: false, code: 'ocr-start-failed', message: 'OCR 服务没有返回任务', ocr: report }
+    }
+    let final = started
+    if (started.state === 'running') {
+      const waited = await waitForOcrJob(book.id, chapter.code, true, signal)
+      if (waited.ok !== true) {
+        return { ok: false, code: waited.code, message: waited.message, ocr: report }
+      }
+      final = waited.snapshot
+    }
+    await refreshPdfIdentity(context)
+    facts = await readOcrFacts(context, pageCount, { durable: true })
+    await refreshPdfIdentity(context)
+    const completeUsable = facts.qualityUsable && facts.missingPages.length === 0
+    const cached = started.cached === true
+    const runReport = {
+      ...report,
+      needed: true,
+      performed: true,
+      skipped: false,
+      state: final.state,
+      pages: pageCount,
+      missingPages: decision.missingPages,
+      cached,
+      credential,
+      recognizedPages: cached ? 0 : Math.max(0, Number(final.done) || 0),
+      actualCny: cached ? 0 : Math.max(0, Number(final.cny) || 0),
+    }
+    if (final.state === 'error') {
+      if (!(typeof final.embedError === 'string' && final.embedError !== '' && completeUsable)) {
+        return {
+          ok: false,
+          code: 'ocr-failed',
+          message: typeof final.error === 'string' && final.error !== '' ? final.error : 'OCR 失败',
+          ocr: runReport,
+        }
+      }
+    } else if (final.state !== 'done') {
+      return {
+        ok: false,
+        code: final.state === 'cancelled' ? 'cancelled' : 'ocr-failed',
+        message: final.state === 'cancelled' ? 'OCR 已取消' : `OCR 没有完成（${textOf(final.state) || 'unknown'}）`,
+        ocr: runReport,
+      }
+    }
+    if (!completeUsable) {
+      return {
+        ok: false,
+        code: facts.missingPages.length > 0 ? 'ocr-incomplete' : 'ocr-quality-failed',
+        message: facts.missingPages.length > 0
+          ? `OCR 结束后仍有页面缺失：${pageListText(facts.missingPages)}`
+          : ocrQualityProblem(facts),
+        ocr: runReport,
+      }
+    }
+    report = {
+      ...runReport,
+      state: 'done',
+      quality: facts.allowed ? 'allowed' : 'usable',
+      ...(typeof final.embedError === 'string' && final.embedError !== ''
+        ? { warnings: ['OCR 文本已识别，但写回 PDF 内嵌失败；已使用缓存 OCR 文本，本次不重复计费。'] }
+        : {}),
+    }
+    return { ok: true, pageCount, facts, report }
+  }
+
+  /**
+   * Ensure the chapter's hidden shared prefix through the same
+   * `ensureBaseSession` flow the reader's 「新建前缀与 OCR」 route uses.
+   * @param {object} context - the chapter context.
+   * @param {object} text - the result of `prepareChapterText`.
+   * @param {boolean} scan - whether the chapter is a scan.
+   * @param {string} ocrText - usable OCR Markdown, or ''.
+   * @param {object} services - live session services.
+   * @param {object} model - default provider/model.
+   * @returns {Promise<object>} `{ ok, base, pdf }` or a failure.
+   */
+  async function ensureChapterPrefix(context, text, scan, ocrText, services, model) {
+    const { library, book, chapter } = context
+    const pdf = await refreshPdfIdentity(context)
+    if (pdf === null) return { ok: false, code: 'missing-pdf', message: '找不到这一章的 PDF，无法准备共享前缀' }
+    const useOcrMap = scan && typeof ocrText === 'string' && ocrText.trim() !== '' && ocrText.length <= SCAN_OCR_TEXT_LIMIT
+    if (scan && !useOcrMap
+      && (!isRecord(options.pending) || typeof options.pending.put !== 'function')) {
+      return { ok: false, code: 'pending-unavailable', message: '扫描件前缀需要会话意图服务' }
+    }
+    const manifest = await readChapterSessions(library.libraryDir, book.id, chapter.code)
+    let ocrAppendAnchor = null
+    if (manifest !== null && chapterSessionsStale(manifest, pdf)) {
+      ocrAppendAnchor = await verifiedOcrAnchor(options.ocrVault ?? null, context.pdfPath, pdf).catch(() => null)
+    }
+    const cwd = scan
+      ? isRecord(options.config) && typeof options.config.dataDir === 'string' && options.config.dataDir !== ''
+        ? options.config.dataDir
+        : library.libraryDir
+      : library.libraryDir
+    try {
+      const base = await ensureBaseSession({
+        agents: services.agents,
+        workspace: services.workspace,
+        sessionQuery: services.query,
+        presets: services.presets,
+        libraryDir: library.libraryDir,
+        book: book.id,
+        code: chapter.code,
+        cwd,
+        pdf,
+        textPath: text.path,
+        scan,
+        ocrText: useOcrMap ? ocrText : '',
+        ocrAppendAnchor,
+        pdfPath: context.pdfPath,
+        pageCount: text.pageCount,
+        pending: options.pending,
+        forgetChapter: typeof services.forgetChapter === 'function' ? services.forgetChapter : undefined,
+        toolVisibilityChanged: typeof services.toolVisibilityChanged === 'function'
+          ? services.toolVisibilityChanged
+          : undefined,
+        bookTitle: textOf(book.title),
+        chapterTitle: textOf(chapter.title),
+        agentOptions: model,
+        createMessage: value => ({
+          role: 'user',
+          id: `pdfdesk-${randomUUID()}`,
+          content: [{ type: 'text', text: value }],
+          source: { kind: 'user' },
+        }),
+        newId: () => `session-${randomUUID()}`,
+        atSeqOf: boundarySeq,
+      })
+      if (scan && typeof base.mapText === 'string' && base.mapText.trim() === '') {
+        return { ok: false, code: 'scan-map-missing', message: '扫描章的前缀没有写回章节地图，已停止' }
+      }
+      return { ok: true, base, pdf }
+    } catch (error) {
+      const code = isRecord(error) && typeof error.code === 'string' && error.code !== ''
+        ? error.code
+        : 'prefix-create-failed'
+      return { ok: false, code, message: messageOf(error) }
+    }
+  }
+
+  /**
+   * Prepare one chapter: OCR only missing pages, create/reuse the shared
+   * prefix, then build the canonical index/page. It never creates an exercise
+   * branch or writes an answer. A failure stops this chapter immediately.
+   * @param {{ book: object, chapter: object }} match - the resolved chapter.
+   * @param {object} library - active library.
+   * @param {AbortSignal | undefined} signal - cancellation signal.
+   * @returns {Promise<object>} the per-chapter preparation report.
+   */
+  async function prepareOneChapter(match, library, signal) {
+    const { book, chapter } = match
+    return withChapterLock(chapterLockKey(library, book.id, chapter.code), async () => {
+      let context = await loadChapterContext(match, library)
+      const assessment = await inspectPreparation(context)
+      const report = {
+        chapter: { code: textOf(chapter.code), title: textOf(chapter.title) },
+        ok: false,
+        state: assessment.state,
+        blockers: [],
+        warnings: [],
+        ocr: {
+          ...assessment.ocr,
+          performed: false,
+          skipped: true,
+          recognizedPages: 0,
+          actualCny: 0,
+        },
+        prefix: {
+          state: context.prefix.state,
+          needed: assessment.prefix.needed,
+          created: false,
+          reused: context.prefix.state === 'ready',
+          ...(context.manifest?.base?.id ? { sessionId: context.manifest.base.id } : {}),
+        },
+        canonical: {
+          index: context.storedIndex === null ? 'missing' : 'present',
+          page: context.pageExists ? 'present' : 'missing',
+        },
+      }
+      let prefixBuildStarted = false
+      const fail = (code, message, extra = {}) => {
+        report.ok = false
+        report.state = 'failed'
+        if (!report.blockers.some(item => item.code === code && item.message === message)) {
+          report.blockers.push({ code, message })
+        }
+        if (extra.ocr !== undefined) report.ocr = extra.ocr
+        if (extra.prefix !== undefined) report.prefix = extra.prefix
+        return report
+      }
+      try {
+        if (context.pdf === null) {
+          return fail('missing-pdf', '找不到这一章的 PDF，无法准备共享前缀或 OCR')
+        }
+        if (assessment.state === 'blocked') {
+          report.blockers = assessment.blockers.map(item => ({ code: item.code, message: item.message }))
+          return report
+        }
+        if (assessment.state === 'noop') {
+          report.ok = true
+          report.ocr = {
+            ...assessment.ocr,
+            performed: false,
+            skipped: true,
+            reason: assessment.ocr.state === 'ready' ? 'ocr-ready' : 'native-text',
+            recognizedPages: 0,
+            actualCny: 0,
+          }
+          report.prefix = {
+            state: context.prefix.state,
+            needed: false,
+            created: false,
+            reused: true,
+            ...(context.manifest?.base?.id ? { sessionId: context.manifest.base.id } : {}),
+          }
+          report.canonical = { index: 'present', page: 'present' }
+          return report
+        }
+        if (assessment.state === 'canonical-only') {
+          const materialized = await materializeChapterCore(context)
+          if (materialized.ok !== true) return fail(materialized.code, materialized.message)
+          const pagePath = chapterExercisePaths(library, book.id, chapter.code)
+          const pagePresent = pagePath !== null && (await stat(pagePath.html).catch(() => null))?.isFile() === true
+          report.ok = true
+          report.ocr = {
+            ...assessment.ocr,
+            performed: false,
+            skipped: true,
+            reason: assessment.ocr.state === 'ready' ? 'ocr-ready' : 'native-text',
+            recognizedPages: 0,
+            actualCny: 0,
+          }
+          report.prefix = {
+            state: context.prefix.state,
+            needed: false,
+            created: false,
+            reused: true,
+            ...(context.manifest?.base?.id ? { sessionId: context.manifest.base.id } : {}),
+          }
+          report.canonical = { index: 'present', page: pagePresent ? 'present' : 'missing' }
+          report.state = 'done'
+          return report
+        }
+
+        const session = sessionServices()
+        if (session.ok !== true) return fail(session.code, session.message)
+        const services = session.services
+        const model = modelOf(services)
+        if (model === null) return fail('no-model', '没有可用的默认模型，不能新建共享前缀')
+        if (!isRecord(services.workspace) || typeof services.workspace.archiveSession !== 'function') {
+          return fail('archive-unavailable', '会话归档服务不可用，不能新建隐藏前缀会话')
+        }
+        if (!hasTextExtractor()) return fail('text-extractor-unavailable', '文本提取工具尚未就绪，无法准备这一章')
+        const payload = options.config
+        let text
+        try {
+          text = await prepareChapterText({
+            script: join(payload.toolsDir, 'pdf_text.py'),
+            source: context.pdfPath,
+            libraryDir: library.libraryDir,
+            book: book.id,
+            code: chapter.code,
+            pdf: context.pdf,
+            run: (script, args) => options.toolOutput(script, args),
+            allowEmpty: true,
+          })
+        } catch (error) {
+          const code = isRecord(error) && typeof error.code === 'string' && error.code !== ''
+            ? error.code
+            : 'text-extraction-failed'
+          return fail(code, messageOf(error))
+        }
+        const scan = text.quality === 'low'
+        let ocrReport = {
+          needed: false,
+          performed: false,
+          skipped: true,
+          reason: 'native-text',
+          pages: text.pageCount,
+          missingPages: [],
+          quality: text.quality,
+          recognizedPages: 0,
+          actualCny: 0,
+        }
+        if (scan) {
+          const ocrReady = await ensureChapterOcr(context, text, signal)
+          if (ocrReady.ok !== true) {
+            const failedOcr = ocrReady.ocr !== undefined
+              ? { ...ocrReady.ocr, error: { code: ocrReady.code, message: ocrReady.message } }
+              : { ...ocrReport, error: { code: ocrReady.code, message: ocrReady.message } }
+            return fail(ocrReady.code, ocrReady.message, { ocr: failedOcr })
+          }
+          ocrReport = ocrReady.report
+        }
+        report.ocr = ocrReport
+
+        let ocrText = ''
+        let pageImageReason = ''
+        if (scan) {
+          const current = await refreshPdfIdentity(context)
+          if (current === null) return fail('missing-pdf', '找不到这一章的 PDF，无法准备共享前缀', { ocr: ocrReport })
+          ocrText = await scanOcrText(
+            library.libraryDir,
+            book.id,
+            chapter.code,
+            current,
+            options.ocrVault ?? null,
+            context.pdfPath,
+          ).catch(() => '')
+          await refreshPdfIdentity(context)
+          if (ocrText === '') {
+            const pageCount = text.pageCount > 0 ? text.pageCount : chapterPageCountOf(chapter)
+            const facts = await readOcrFacts(context, pageCount, { durable: true })
+            if (facts.readError !== null) {
+              const message = `读取 OCR 结果失败：${facts.readError}`
+              return fail('ocr-read-failed', message, {
+                ocr: { ...ocrReport, error: { code: 'ocr-read-failed', message } },
+              })
+            }
+            const usable = facts.qualityUsable && facts.missingPages.length === 0
+            if (!usable) {
+              const message = ocrQualityProblem(facts)
+              return fail('ocr-quality-failed', message, {
+                ocr: { ...ocrReport, error: { code: 'ocr-quality-failed', message } },
+              })
+            }
+            const long = typeof facts.markdown === 'string' && facts.markdown.trim().length > SCAN_OCR_TEXT_LIMIT
+            pageImageReason = long ? 'ocr-too-long' : 'ocr-text-empty'
+            report.warnings.push(
+              long
+                ? 'OCR 文本超过前缀长度上限，共享前缀改用页图路径（基础会话会产生模型费用）。'
+                : 'OCR 质量可用但没有可用文本，共享前缀改用页图路径（基础会话会产生模型费用）。',
+            )
+          }
+        }
+
+        const needsBase = assessment.prefix.needed || scan
+        if (needsBase) {
+          if (isPrefixBuilding(book.id, chapter.code)) {
+            return fail('prefix-building', '这一章的共享前缀正在建立中，稍后再试', { ocr: ocrReport })
+          }
+          beginPrefixBuild(book.id, chapter.code)
+          prefixBuildStarted = true
+          if (signal !== undefined && signal !== null && signal.aborted === true) {
+            return fail('cancelled', '准备已取消', { ocr: ocrReport })
+          }
+          const prefixed = await ensureChapterPrefix(context, text, scan, ocrText, services, model)
+          if (prefixed.ok !== true) {
+            return fail(prefixed.code, prefixed.message, { ocr: ocrReport })
+          }
+          // The manifest is durable now; stop advertising "building" before
+          // the canonical index/page are materialized from it.
+          if (prefixBuildStarted) {
+            endPrefixBuild(book.id, chapter.code)
+            prefixBuildStarted = false
+          }
+          report.prefix = {
+            state: 'ready',
+            needed: assessment.prefix.needed,
+            created: prefixed.base.created === true,
+            reused: prefixed.base.created !== true,
+            sessionId: prefixed.base.sessionId,
+            ...(isRecord(prefixed.base.usage) ? { usage: prefixed.base.usage } : {}),
+            mode: scan ? (ocrText === '' ? 'page-image' : 'ocr-map') : 'text',
+            ...(pageImageReason === '' ? {} : { pageImageReason }),
+            ...(ocrReport.cached === true ? { cachedOcr: true } : {}),
+          }
+        } else {
+          report.prefix = {
+            state: context.prefix.state,
+            needed: false,
+            created: false,
+            reused: context.prefix.state === 'ready',
+            ...(context.manifest?.base?.id ? { sessionId: context.manifest.base.id } : {}),
+          }
+        }
+
+        if (signal !== undefined && signal !== null && signal.aborted === true) {
+          return fail('cancelled', '准备已取消', { ocr: ocrReport })
+        }
+        context = await loadChapterContext(match, library)
+        if (context.prepared?.ok !== true) {
+          return fail('missing-source', '准备后仍没有可用的章节文本/OCR', { ocr: ocrReport, prefix: report.prefix })
+        }
+        if (context.prefix.state !== 'ready') {
+          return fail('missing-prefix', '准备后仍没有可用的共享前缀', { ocr: ocrReport, prefix: report.prefix })
+        }
+        const materialized = await materializeChapterCore(context)
+        if (materialized.ok !== true) {
+          return fail(materialized.code, materialized.message, { ocr: ocrReport, prefix: report.prefix })
+        }
+        const pagePath = chapterExercisePaths(library, book.id, chapter.code)
+        const pagePresent = pagePath !== null && (await stat(pagePath.html).catch(() => null))?.isFile() === true
+        report.canonical = { index: 'present', page: pagePresent ? 'present' : 'missing' }
+        report.ok = true
+        report.state = 'done'
+        return report
+      } catch (error) {
+        return fail('prepare-failed', messageOf(error))
+      } finally {
+        if (prefixBuildStarted) endPrefixBuild(book.id, chapter.code)
+      }
+    })
+  }
+
+  /** The compact preparation summary attached to one target. */
+  function targetPrepareSummary(prepare) {
+    if (!isRecord(prepare)) return null
+    return {
+      state: prepare.state,
+      possible: prepare.possible,
+      steps: prepare.steps,
+      ocrState: prepare.ocr.state,
+      ocrNeeded: prepare.ocr.needed,
+      ocrPages: prepare.ocr.estimatedPages,
+      estimatedCny: prepare.ocr.estimatedCny,
+      missingPages: prepare.ocr.missingPages,
+      quality: prepare.ocr.quality,
+      prefix: prepare.prefix,
+      canonical: prepare.canonical,
+      blockers: prepare.blockers,
     }
   }
 
@@ -748,9 +1719,9 @@ export function createExerciseBatchTool(deps) {
     if (prefix.state === 'building') {
       blockers.push({ code: 'prefix-building', message: '这一章的共享前缀正在建立中，稍后再试' })
     } else if (prefix.state === 'missing') {
-      blockers.push({ code: 'missing-prefix', message: '这一章还没有共享前缀（未准备）；本工具不会自动新建前缀或 OCR' })
+      blockers.push({ code: 'missing-prefix', message: '这一章还没有共享前缀（未准备）；用户确认整份计划后可用 prepare 准备' })
     } else if (prefix.state === 'stale') {
-      blockers.push({ code: 'missing-prefix', message: '这一章的共享前缀已与当前 PDF 不一致（未准备），请先在阅读器里重建前缀' })
+      blockers.push({ code: 'missing-prefix', message: '这一章的共享前缀已与当前 PDF 不一致（未准备）；用户确认整份计划后可用 prepare 重建' })
     }
     if (prepared?.ok !== true) blockers.push(preparedBlocker(prepared))
     const materials = {
@@ -824,6 +1795,7 @@ export function createExerciseBatchTool(deps) {
       blockers: context.blockers.map(item => ({ code: item.code, message: item.message })),
       warnings,
       materials: context.materials,
+      ...(isRecord(context.prepare) ? { prepare: context.prepare } : {}),
     }
   }
 
@@ -1093,19 +2065,56 @@ export function createExerciseBatchTool(deps) {
     return base
   }
 
+  /** Whether a target is blocked only by the chapter-level blockers prepare can fix. */
+  function selectionBlockersAllFromContext(entry, selection) {
+    if (!isRecord(entry.context) || entry.chapterError !== null) return false
+    const known = new Set(entry.context.blockers.map(item => `${item.code}\u0000${item.message}`))
+    return selection.blockers.every(item => known.has(`${item.code}\u0000${item.message}`))
+  }
+
   /** The plan action. Read-only: no model, OCR, prefix or canonical write. */
   async function planAction(request) {
     const resolved = await resolveRequestTargets(request)
     if (resolved.ok !== true) return { ok: false, action: 'plan', error: resolved.message }
+    for (const context of resolved.contexts.values()) {
+      context.prepare = await inspectPreparation(context)
+    }
     const targets = []
     const warnings = []
     for (const entry of resolved.entries) {
       const selection = resolveEntrySelection(entry)
       const result = targetResult(entry, selection)
+      const prepare = entry.context?.prepare
+      if (isRecord(prepare)) {
+        result.prepare = targetPrepareSummary(prepare)
+        if (result.state === 'blocked' && prepare.state === 'available'
+          && entry.chapterError === null
+          && selectionBlockersAllFromContext(entry, selection)) {
+          result.state = 'preparable'
+        }
+      }
       targets.push(result)
     }
     const chapters = [...resolved.contexts.values()].map(chapterSummary)
     const counts = countStates(targets)
+    const prepareStates = [...resolved.contexts.values()]
+      .map(context => context.prepare)
+      .filter(item => isRecord(item))
+    const prepareSummary = {
+      chapters: prepareStates.length,
+      available: prepareStates.filter(item => item.state === 'available').length,
+      canonicalOnly: prepareStates.filter(item => item.state === 'canonical-only').length,
+      noop: prepareStates.filter(item => item.state === 'noop').length,
+      blocked: prepareStates.filter(item => item.state === 'blocked').length,
+      possible: prepareStates.filter(item => item.possible === true).length,
+      ocrPages: prepareStates.reduce((sum, item) => sum + (item.possible === true ? item.ocr.estimatedPages : 0), 0),
+      estimatedCny: Number(prepareStates.reduce((sum, item) => sum + (item.possible === true ? item.ocr.estimatedCny ?? 0 : 0), 0).toFixed(4)),
+      baseSessions: prepareStates.filter(item => item.possible === true && item.prefix.needed === true).length,
+      note: '预计 OCR 页数/费用按目录页数与缺失页计算；prepare 会先提取原生文本，只有扫描章才 OCR；prepare 会真实调用 OCR/模型，必须先让用户确认整份计划。',
+    }
+    if (prepareStates.some(item => item.state === 'available')) {
+      warnings.push('有章节可通过 prepare 准备（需用户确认整份计划；会真实调用 OCR/模型并可能产生费用）。')
+    }
     return {
       ok: true,
       action: 'plan',
@@ -1113,7 +2122,11 @@ export function createExerciseBatchTool(deps) {
       library: { id: textOf(request.library.id), name: textOf(request.library.name) },
       targets,
       chapters,
-      summary: { ...counts, note: 'plan 只读：不建立前缀/OCR，不写 canonical 索引页；run 会在开始前用已准备数据补齐缺失的 canonical 索引/页。' },
+      summary: {
+        ...counts,
+        prepare: prepareSummary,
+        note: 'plan 只读：不建立前缀/OCR、不建会话、不写 canonical 索引页；缺少前缀/OCR 的可准备章节标为 preparable。run 仍只对已准备题组运行，并会在开始前用已准备数据补齐缺失的 canonical 索引/页。',
+      },
       warnings,
     }
   }
@@ -1168,7 +2181,7 @@ export function createExerciseBatchTool(deps) {
   }
 
   function countStates(targets) {
-    const counts = { total: targets.length, done: 0, runnable: 0, skip: 0, blocked: 0, failed: 0, invalid: 0, ok: 0, missing: 0 }
+    const counts = { total: targets.length, done: 0, runnable: 0, skip: 0, preparable: 0, blocked: 0, failed: 0, invalid: 0, ok: 0, missing: 0 }
     for (const target of targets) {
       if (typeof target.state === 'string' && Object.prototype.hasOwnProperty.call(counts, target.state)) {
         counts[target.state] += 1
@@ -1202,7 +2215,7 @@ export function createExerciseBatchTool(deps) {
    * Materialize the deterministic canonical index and chapter page from the
    * already prepared source. Never starts prefix/OCR.
    */
-  async function materializeChapter(context) {
+  async function materializeChapterCore(context) {
     if (context.prepared?.ok !== true) {
       return { ok: false, code: 'missing-source', message: '这一章还没有可用的文本/OCR，不能补索引/页' }
     }
@@ -1214,41 +2227,45 @@ export function createExerciseBatchTool(deps) {
       return { ok: false, code: 'exercise-service-unavailable', message: '章节习题服务尚未就绪' }
     }
     const { library, book, chapter } = context
-    return withChapterLock(chapterLockKey(library, book.id, chapter.code), async () => {
-      try {
-        const ensured = await options.exerciseQuiz.ensure({
-          library,
-          book: book.id,
-          code: chapter.code,
-          source: context.source,
-          chosen: context.chosen,
-          adoptLegacy: false,
-        })
-        if (!isRecord(ensured) || ensured.ok !== true) {
-          return { ok: false, code: 'exercise-index-build-failed', message: '章节习题索引生成失败' }
-        }
-        const index = await readChapterQuiz({ library, book: book.id, code: chapter.code })
-        if (index === null) {
-          return { ok: false, code: 'exercise-index-build-failed', message: '章节习题索引写入后读不到' }
-        }
-        const rendered = await options.chapterExerciseService.ensure({
-          library,
-          book: book.id,
-          code: chapter.code,
-          index,
-          bookTitle: textOf(book.title),
-          chapterTitle: textOf(chapter.title),
-          theme: 'light',
-          assetDir: noteAssetDir(library, book.id, chapter.code),
-        })
-        if (!isRecord(rendered) || rendered.ok !== true) {
-          return { ok: false, code: 'exercise-page-build-failed', message: '章节习题页生成失败' }
-        }
-        return { ok: true, index }
-      } catch (error) {
-        return { ok: false, code: 'exercise-materialize-failed', message: messageOf(error) }
+    try {
+      const ensured = await options.exerciseQuiz.ensure({
+        library,
+        book: book.id,
+        code: chapter.code,
+        source: context.source,
+        chosen: context.chosen,
+        adoptLegacy: false,
+      })
+      if (!isRecord(ensured) || ensured.ok !== true) {
+        return { ok: false, code: 'exercise-index-build-failed', message: '章节习题索引生成失败' }
       }
-    })
+      const index = await readChapterQuiz({ library, book: book.id, code: chapter.code })
+      if (index === null) {
+        return { ok: false, code: 'exercise-index-build-failed', message: '章节习题索引写入后读不到' }
+      }
+      const rendered = await options.chapterExerciseService.ensure({
+        library,
+        book: book.id,
+        code: chapter.code,
+        index,
+        bookTitle: textOf(book.title),
+        chapterTitle: textOf(chapter.title),
+        theme: 'light',
+        assetDir: noteAssetDir(library, book.id, chapter.code),
+      })
+      if (!isRecord(rendered) || rendered.ok !== true) {
+        return { ok: false, code: 'exercise-page-build-failed', message: '章节习题页生成失败' }
+      }
+      return { ok: true, index }
+    } catch (error) {
+      return { ok: false, code: 'exercise-materialize-failed', message: messageOf(error) }
+    }
+  }
+
+  /** Materialize under the chapter lock. */
+  async function materializeChapter(context) {
+    const { library, book, chapter } = context
+    return withChapterLock(chapterLockKey(library, book.id, chapter.code), () => materializeChapterCore(context))
   }
 
   /**
@@ -1832,6 +2849,66 @@ export function createExerciseBatchTool(deps) {
     }
   }
 
+  /**
+   * The paid preparation action. Callers must have explicit user confirmation
+   * for the whole plan; the `confirm` flag is only an explicit signal to the
+   * model, not an authorization boundary. It prepares only target chapters,
+   * scans only missing OCR pages, and never creates exercise sessions/answers.
+   */
+  async function prepareAction(request, exec) {
+    const signal = exec !== null && exec !== undefined ? exec.signal : undefined
+    const resolved = await resolveRequestTargets(request)
+    if (resolved.ok !== true) return { ok: false, action: 'prepare', error: resolved.message }
+    const contexts = [...resolved.contexts.values()]
+    if (contexts.length === 0) {
+      return { ok: false, action: 'prepare', error: '没有任何可准备的章节（target 的 chapter 无效）', code: 'no-chapter' }
+    }
+    const prepared = []
+    for (const context of contexts) {
+      const result = await prepareOneChapter(context.match, context.library, signal)
+      prepared.push(result)
+      // A paid preparation failure stops the whole action; later chapters are
+      // not attempted (no automatic retry and no additional spend).
+      if (result.ok !== true) break
+    }
+    const after = await planAction(request)
+    const allChaptersOk = prepared.length > 0 && prepared.every(item => item.ok === true)
+    const targetsReady = Array.isArray(after.targets) && after.targets.length > 0
+      && after.targets.every(target => target.state === 'runnable' || target.state === 'skip')
+    const remaining = isRecord(after.summary) && isRecord(after.summary.prepare) ? after.summary.prepare : null
+    const actual = {
+      chapters: prepared.length,
+      ok: prepared.filter(item => item.ok === true).length,
+      failed: prepared.filter(item => item.ok !== true).length,
+      ocr: {
+        pages: prepared.reduce((sum, item) => sum + Math.max(0, Number(item.ocr?.recognizedPages) || 0), 0),
+        actualCny: Number(prepared.reduce((sum, item) => sum + Math.max(0, Number(item.ocr?.actualCny) || 0), 0).toFixed(4)),
+      },
+      baseSessions: {
+        created: prepared.filter(item => item.prefix?.created === true).length,
+        reused: prepared.filter(item => item.prefix?.reused === true).length,
+      },
+      canonicalPages: prepared.filter(item => item.canonical?.page === 'present').length,
+      notAttempted: Math.max(0, contexts.length - prepared.length),
+    }
+    return {
+      ok: allChaptersOk && targetsReady,
+      action: 'prepare',
+      book: { id: textOf(request.book.id), title: textOf(request.book.title) },
+      library: { id: textOf(request.library.id), name: textOf(request.library.name) },
+      prepare: prepared,
+      targets: after.targets,
+      chapters: after.chapters,
+      summary: {
+        ...after.summary,
+        prepare: actual,
+        remainingPlan: remaining,
+        note: 'prepare 只处理目标章节：只识别缺失 OCR 页，复用已备 OCR/前缀；成功后补齐 canonical 索引/页，不创建题解会话、不写答案；失败/超时停止，不自动重试或追加付费。targets/chapters 是 prepare 后的只读 plan 结果，remainingPlan 是仍未执行的准备计划。',
+      },
+      warnings: after.warnings,
+    }
+  }
+
   /** Normalize and validate the request envelope. */
   async function loadRequest(record, action) {
     const rawTargets = record.targets
@@ -1898,8 +2975,8 @@ export function createExerciseBatchTool(deps) {
   async function execute(args, exec) {
     const record = isRecord(args) ? args : {}
     const action = textOf(record.action)
-    if (action !== 'plan' && action !== 'run' && action !== 'check') {
-      return { ok: false, action, error: 'action 只能是 plan、run 或 check', code: 'bad-action' }
+    if (action !== 'plan' && action !== 'prepare' && action !== 'run' && action !== 'check') {
+      return { ok: false, action, error: 'action 只能是 plan、prepare、run 或 check', code: 'bad-action' }
     }
     const caller = exec !== null && exec !== undefined && isRecord(exec.agent) && typeof exec.agent.id === 'string'
       ? exec.agent.id : ''
@@ -1912,6 +2989,14 @@ export function createExerciseBatchTool(deps) {
     if (exec.signal !== undefined && exec.signal !== null && exec.signal.aborted === true) {
       return { ok: false, action, error: '调用已取消', code: 'cancelled' }
     }
+    if (action === 'prepare' && record.confirm !== true) {
+      return {
+        ok: false,
+        action,
+        error: 'prepare 会真实调用 OCR/模型并可能产生费用；请先把 plan 结果（含缺 OCR 页、预计页数与约 CNY）交给用户确认，用户明确确认整份计划后再传 confirm:true。',
+        code: 'confirmation-required',
+      }
+    }
     try {
       const request = await loadRequest(record, action)
       if (request.ok !== true) {
@@ -1919,6 +3004,7 @@ export function createExerciseBatchTool(deps) {
       }
       if (action === 'plan') return await planAction(request)
       if (action === 'check') return await checkAction(request)
+      if (action === 'prepare') return await prepareAction(request, exec)
       return await runAction(request, exec)
     } catch (error) {
       return { ok: false, action, error: messageOf(error), code: 'batch-failed' }
@@ -1927,14 +3013,14 @@ export function createExerciseBatchTool(deps) {
 
   return {
     name: EXERCISE_BATCH_TOOL_NAME,
-    description: '在当前启用的书库里按题单批量处理书内习题（仅当用户明确要求批量生成/核对解答时使用）。先 action=plan 查看每章/题组是否可运行、哪些已答会跳过、缺题/歧义、缺前缀/OCR 等阻塞；action=run 只对可运行题组各开一个独立的新习题会话，等模型完成后解析 pdfdesk-solutions 与 pdfdesk-exercise-meta，把答案和元数据写回 canonical 章节习题索引并重新读取核验；action=check 只读核对指定题的答案和元数据是否存在。book 只接受当前书库中的书名或 id；targets 的 chapter 支持 c03、章号或章名；section 支持节号（3.1）、sectionId 或题组名（习题一/章首练习）；questions 是印刷题号数组，省略表示整组。已有答案默认跳过且绝不覆盖；不会自动新建前缀或 OCR；run 会真实调用模型、可能很慢，失败不自动重试；不会把多个题组混进同一个会话。',
+    description: '在当前启用的书库里按题单批量处理书内习题（仅当用户明确要求批量生成/核对解答时使用）。先 action=plan 只读查看每章/题组是否可运行、哪些已答会跳过、缺题/歧义、缺前缀/OCR、缺 canonical 索引/页；缺少前缀/OCR 但可准备的章节会标为 preparable，并给出缺哪些 OCR 页、预计 OCR 页数与约 CNY、是否需新建共享前缀以及是否需补 canonical 索引/页。action=prepare 会真实调用现有 OCR/新建前缀/模型流程并可能产生费用，只有先把 plan 结果（含 OCR 页数与费用）交给用户、用户明确确认整份计划后才能调用，并传 confirm:true；它只处理目标章节、只识别缺失页、复用已有 OCR/前缀、失败停止且不自动重试，不创建题解会话、不写答案。action=run 只对已准备的可运行题组各开一个独立的新习题会话，等模型完成后解析 pdfdesk-solutions 与 pdfdesk-exercise-meta，把答案和元数据写回 canonical 章节习题索引并重新读取核验；action=check 只读核对指定题的答案和元数据是否存在。book 只接受当前书库中的书名或 id；targets 的 chapter 支持 c03、章号或章名；section 支持节号（3.1）、sectionId 或题组名（习题一/章首练习）；questions 是印刷题号数组，省略表示整组。已有答案默认跳过且绝不覆盖；plan/check/run 不会自动新建前缀或 OCR；基础通用会话保持只读、不能使用本工具；工具自建题解会话不再看到本工具；不会把多个题组混进同一个会话。',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['plan', 'run', 'check'],
-          description: 'plan=只读解析与阻塞报告；run=对可用题组创建独立会话并等待写回核验；check=只读核对答案与元数据。',
+          enum: ['plan', 'prepare', 'run', 'check'],
+          description: 'plan=只读解析与准备计划；prepare=在用户确认后准备目标章节（OCR/前缀/canonical，可能产生费用）；run=对可用题组创建独立会话并等待写回核验；check=只读核对答案与元数据。',
         },
         book: { type: 'string', description: '当前书库中的书名或 book id。' },
         targets: {
@@ -1954,6 +3040,10 @@ export function createExerciseBatchTool(deps) {
             required: ['chapter'],
             additionalProperties: false,
           },
+        },
+        confirm: {
+          type: 'boolean',
+          description: '仅 prepare 使用；必须由用户明确确认整份 plan（含 OCR 页数/费用与模型调用）后设为 true。只是调用方的显式确认标记，不是安全边界。',
         },
         concurrency: { type: 'integer', description: 'run 时最多同时进行的题组数，默认 2，最大 4。' },
       },

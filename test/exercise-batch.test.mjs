@@ -9,9 +9,12 @@
  *     optional legacy-product line) and the prompt contract matches the client
  *     locale;
  *   - chapter/section/printed-number resolution never guesses an address and
- *     reports unprepared chapters as blocked;
+ *     reports unprepared chapters as preparable;
  *   - plan/check are read-only and call no model; plan does not create prefix,
  *     OCR, canonical index or page;
+ *   - prepare (after explicit user confirmation) OCRs only missing pages,
+ *     reuses existing OCR/prefix, builds canonical index/page, is idempotent,
+ *     and stops on OCR/quality/credential/prefix failure without retries;
  *   - run uses fresh per-group sessions, sends only that group's addresses,
  *     writes the canonical index through the shared merge, re-reads it, and
  *     never overwrites existing answers or metadata;
@@ -50,6 +53,7 @@ import {
 import { createChapterExerciseService, chapterExercisePaths } from '../src/host/chapter-exercise-service.js'
 import { createExerciseQuizService } from '../src/host/exercise-quiz-service.js'
 import { chapterQuizHash, readChapterQuiz, writeChapterQuiz } from '../src/host/exercise-quiz.js'
+import { formatOcrMarkdown, missingOcrPages, OCR_CNY_PER_PAGE, OCR_ENGINE, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { TOOL_NAMES } from '../src/host/tools.js'
 
 let checks = 0
@@ -237,9 +241,9 @@ const CHAPTER_PAGES = Array.from({ length: 8 }, (_, index) => ({
 }))
 const BOOK = '测试书'
 const BOOK_FILES = {
-  c01: '测试书_c01_第一章_p1-2.pdf',
-  c02: '测试书_c02_第二章_p3-4.pdf',
-  c03: '测试书_c03_第三章 随机向量_p5-12.pdf',
+  c01: '测试书_c01_第一章_p1-6.pdf',
+  c02: '测试书_c02_第二章_p7-14.pdf',
+  c03: '测试书_c03_第三章 随机向量_p15-22.pdf',
 }
 
 async function makeLibrary() {
@@ -343,6 +347,7 @@ function createFakeHarness({ behavior = ({ prompt }) => defaultAnswer(prompt), c
         if (createDelayMs > 0) await delay(createDelayMs)
         const session = { id: options.sessionId, header: { id: options.sessionId }, events: [] }
         sessions.set(options.sessionId, session)
+        let activeTurn = null
         const records = { restrictions: [], sections: [] }
         const agentCtx = {
           get(name) {
@@ -383,6 +388,9 @@ function createFakeHarness({ behavior = ({ prompt }) => defaultAnswer(prompt), c
             activeTurns += 1
             maxActiveTurns = Math.max(maxActiveTurns, activeTurns)
             append('turn/start', { turn: 1 })
+            if (!prompt.startsWith('\u2063')) {
+              append('tool/result', { turn: 1, step: 1, data: { tool: 'read', result: {} } })
+            }
             const run = async () => {
               try {
                 const result = await behavior({ prompt, sessionId: options.sessionId, message })
@@ -409,9 +417,11 @@ function createFakeHarness({ behavior = ({ prompt }) => defaultAnswer(prompt), c
                 activeTurns -= 1
               }
             }
-            void run()
+            activeTurn = run()
           },
-          whenIdle: async () => {},
+          whenIdle: async () => {
+            if (activeTurn !== null) await activeTurn
+          },
           cancel() { cancelled.push(options.sessionId) },
         }
         live.set(options.sessionId, agent)
@@ -423,6 +433,15 @@ function createFakeHarness({ behavior = ({ prompt }) => defaultAnswer(prompt), c
     },
     get: id => live.get(id),
     list: () => [...live.values()],
+    turnBoundaryOf(value) {
+      const session = value?.session ?? value
+      const events = Array.isArray(session?.events) ? session.events : []
+      const lastEnd = [...events].reverse().find(event => event.type === 'turn/end')
+      return {
+        openTurnStartSeq: null,
+        lastStepBoundary: lastEnd === undefined ? null : { kind: 'end', seq: lastEnd.seq },
+      }
+    },
   }
 
   const query = {
@@ -476,6 +495,17 @@ function makeBatchTool(library, harness, options = {}) {
   const exerciseQuiz = createExerciseQuizService()
   const chapterExerciseService = createChapterExerciseService()
   const generalIds = options.generalIds ?? new Set()
+  const config = options.config ?? {
+    toolsDir: join(library.libraryDir, '.tools'),
+    dataDir: join(library.libraryDir, '.data'),
+  }
+  const toolOutput = options.toolOutput ?? (async () => '{"pages":[],"chars":0}')
+  const ocr = options.ocr ?? {
+    start: async () => ({ state: 'running', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', embedError: '', linkedError: '' }),
+    status: () => ({ state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', embedError: '', linkedError: '' }),
+    cancel: () => ({ state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', embedError: '', linkedError: '' }),
+  }
+  const ocrConfigured = options.ocrConfigured ?? (async () => 'configured')
   const tool = createExerciseBatchTool({
     libraries: { async active() { return library } },
     sessionServices: () => ({
@@ -484,16 +514,196 @@ function makeBatchTool(library, harness, options = {}) {
       presets: harness.presets,
       workspace: harness.workspace,
       agentOptions: () => (options.noModel === true ? null : { provider: 'fake', model: 'fake' }),
+      forgetChapter: () => {},
+      toolVisibilityChanged: async () => {},
     }),
     exerciseQuiz,
     chapterExerciseService,
     isGeneralSession: async id => generalIds.has(id),
     pending: harness.pending,
     ocrVault: null,
+    config,
+    toolOutput,
+    ocr,
+    ocrConfigured,
     targetTimeoutMs: options.targetTimeoutMs ?? 2000,
     pollMs: options.pollMs ?? 5,
   })
-  return { tool, exerciseQuiz, chapterExerciseService, generalIds }
+  return { tool, exerciseQuiz, chapterExerciseService, generalIds, config, toolOutput, ocr, ocrConfigured }
+}
+
+/** One OCR page of a synthetic chapter with a section and two exercises. */
+function preparePageText(code, page) {
+  const chapter = code === 'c01' ? 1 : code === 'c02' ? 2 : 3
+  return [
+    `## ${chapter}.${page} 第 ${page} 节`,
+    '',
+    `定义 ${chapter}.${page} 这是用于测试的章节正文，包含足够长的描述性文字以便通过解析器。`,
+    '',
+    '习题',
+    '',
+    `1. 第 ${chapter}.${page} 节第一题，证明某个命题，题目文本足够长。`,
+    `2. 第 ${chapter}.${page} 节第二题，计算某个结果，题目文本足够长。`,
+  ].join('\n')
+}
+
+/** The PDF identity of one fixture chapter, with the catalog page count. */
+async function fixturePdf(fixture, code) {
+  const path = join(fixture.bookDir, BOOK_FILES[code])
+  const info = await stat(path)
+  const match = /_p(\d+)-(\d+)\.pdf$/u.exec(BOOK_FILES[code])
+  const pages = match === null ? 0 : Number(match[2]) - Number(match[1]) + 1
+  return { size: info.size, mtimeMs: Math.round(info.mtimeMs), pages }
+}
+
+/** Seed a cached OCR sidecar for a fixture chapter. */
+async function seedOcr(fixture, code, pageNumbers, quality, totalPages) {
+  const pdf = await fixturePdf(fixture, code)
+  const pages = pageNumbers.map(page => ({ n: page, text: preparePageText(code, page) }))
+  const sidecar = {
+    version: 1,
+    engine: { id: OCR_ENGINE },
+    pdf: { ...pdf, pages: totalPages ?? pdf.pages },
+    quality,
+    pages,
+    cost: { pages: pages.length, cny: Number((pages.length * OCR_CNY_PER_PAGE).toFixed(6)) },
+  }
+  const paths = ocrPaths(fixture.library.libraryDir, BOOK, code)
+  await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
+}
+
+/** Seed a usable native text layer (so prepare must skip OCR). */
+async function seedNativeText(fixture, code, totalPages) {
+  const pdf = await fixturePdf(fixture, code)
+  const text = Array.from({ length: totalPages }, (_, index) =>
+    `## 第 ${index + 1} 页\n\n${preparePageText(code, index + 1)}`).join('\n\n')
+  const path = join(fixture.library.libraryDir, '.pdfdesk', 'cache', BOOK, code, 'text.md')
+  await put(path, `${text}\n`)
+  await put(`${path}.meta.json`, `${JSON.stringify({
+    size: pdf.size,
+    mtimeMs: pdf.mtimeMs,
+    chars: text.length,
+    pageCount: totalPages,
+    quality: 'ok',
+  }, null, 2)}\n`)
+}
+
+/**
+ * A fake OCR service: it reads what is already on disk, recognises only the
+ * missing pages, writes the same sidecar shape as the real service and reports
+ * the pages/cost of that run. No network or credential is involved.
+ */
+function createFakeOcr({ delayMs = 5, failFor = null } = {}) {
+  const startCalls = []
+  const jobs = new Map()
+  const keyOf = (book, code) => `${book}\u0000${code}`
+  const idle = () => ({
+    state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', embedError: '', linkedError: '',
+  })
+  const snapshot = job => {
+    if (job === undefined) return idle()
+    return {
+      state: job.state,
+      done: job.done,
+      total: job.total,
+      elapsedMs: job.elapsedMs,
+      cny: job.cny,
+      error: job.error,
+      embedError: job.embedError,
+      linkedError: job.linkedError,
+    }
+  }
+  const service = {
+    async start(input) {
+      startCalls.push({ ...input })
+      const key = keyOf(input.book, input.code)
+      const running = jobs.get(key)
+      if (running !== undefined && running.state === 'running') return snapshot(running)
+      const paths = ocrPaths(input.libraryDir, input.book, input.code)
+      let existing = null
+      try {
+        const parsed = JSON.parse(await readFile(paths.json, 'utf8'))
+        if (Array.isArray(parsed?.pages) && parsed.pages.length > 0) existing = parsed
+      } catch {
+        existing = null
+      }
+      const missing = existing === null
+        ? Array.from({ length: input.pages }, (_, index) => index + 1)
+        : missingOcrPages(existing, input.pages)
+      const job = {
+        state: 'running', done: 0, total: missing.length, elapsedMs: 0, cny: 0,
+        error: '', embedError: '', linkedError: '', cancelled: false,
+      }
+      jobs.set(key, job)
+      setTimeout(() => {
+        void (async () => {
+          try {
+            if (job.state !== 'running') return
+            const failure = typeof failFor === 'function' ? failFor(input) : null
+            if (failure) {
+              job.state = 'error'
+              job.error = failure === true ? 'fake OCR failure' : String(failure)
+              return
+            }
+            const byNumber = new Map((existing?.pages ?? []).map(page => [Number(page.n), page]))
+            for (let page = 1; page <= input.pages; page += 1) {
+              if (!byNumber.has(page)) byNumber.set(page, { n: page, text: preparePageText(input.code, page) })
+            }
+            const pages = [...byNumber.keys()].sort((left, right) => left - right).map(page => byNumber.get(page))
+            const cny = Number((missing.length * OCR_CNY_PER_PAGE).toFixed(6))
+            const sidecar = {
+              version: 1,
+              engine: { id: OCR_ENGINE },
+              pdf: { size: input.pdf.size, mtimeMs: input.pdf.mtimeMs, pages: input.pages },
+              quality: { text: 'ocr', coverage: 1, needsReview: [] },
+              pages,
+              cost: { pages: missing.length, cny },
+              job: { elapsedMs: delayMs, pagesPerRequest: input.pages, expectedPages: input.pages },
+            }
+            await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
+            job.state = 'done'
+            job.done = missing.length
+            job.total = missing.length
+            job.elapsedMs = delayMs
+            job.cny = cny
+          } catch (error) {
+            job.state = 'error'
+            job.error = String(error?.message ?? error)
+          }
+        })()
+      }, delayMs)
+      return snapshot(job)
+    },
+    status(book, code) {
+      return snapshot(jobs.get(keyOf(book, code)))
+    },
+    cancel(book, code) {
+      const job = jobs.get(keyOf(book, code))
+      if (job !== undefined && job.state === 'running') {
+        job.state = 'cancelled'
+        job.error = '已取消'
+      }
+      return snapshot(job)
+    },
+  }
+  return { service, startCalls, jobs }
+}
+
+/** The fake `pdf_text.py`: a scan with no native text. */
+async function fakeTextOutput(_script, args) {
+  const source = Array.isArray(args) ? args[0] : ''
+  const match = /_p(\d+)-(\d+)\.pdf$/u.exec(source)
+  const pages = match === null ? 0 : Number(match[2]) - Number(match[1]) + 1
+  return JSON.stringify({
+    pages: Array.from({ length: pages }, (_, index) => ({ page: index + 1, text: '' })),
+    chars: 0,
+  })
+}
+
+/** A base-session answer plus the normal exercise-solve answer. */
+function baseOrExerciseAnswer({ prompt }) {
+  if (prompt.startsWith('\u2063')) return defaultAnswer(prompt)
+  return '章节地图：测试章节，习题在各节末尾。'
 }
 
 async function execute(tool, args, exec = { agent: { id: 'standard-session' } }) {
@@ -501,6 +711,8 @@ async function execute(tool, args, exec = { agent: { id: 'standard-session' } })
 }
 
 let fixture = null
+let prepFixture = null
+const extraFixtures = []
 try {
   fixture = await makeLibrary()
 
@@ -523,10 +735,12 @@ try {
       && runnable.group?.label === '习题一'
       && JSON.stringify(runnable.toSolve) === JSON.stringify(['thm-exr-1', 'thm-exr-2']),
       { plan: plan.summary, target: runnable })
-    ok('plan reports an unprepared chapter as blocked, with missing prefix/source',
-      unprepared?.state === 'blocked'
+    ok('plan marks an unprepared chapter as preparable, with missing prefix/source and OCR estimate',
+      unprepared?.state === 'preparable'
       && unprepared.blockers.some(item => item.code === 'missing-prefix')
-      && unprepared.blockers.some(item => item.code === 'missing-source'),
+      && unprepared.blockers.some(item => item.code === 'missing-source')
+      && unprepared.prepare?.state === 'available'
+      && unprepared.prepare?.ocrNeeded === true,
       unprepared)
     const chapter = plan.chapters.find(item => item.chapter.code === 'c03')
     ok('plan reports the canonical index/page as missing but buildable from prepared data',
@@ -998,8 +1212,366 @@ try {
       && after.answers['thm-exr-1-s3.7'] !== undefined,
       { first: first.targets[0]?.state, second: second.targets[0]?.state, creates: harness.createCalls.length })
   }
+
+  /* ------------------------- prepare (H83, fake OCR/model) --------------- */
+  {
+    prepFixture = await makeLibrary()
+    const ocr = createFakeOcr()
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(prepFixture.library, harness, {
+      root: prepFixture.root,
+      ocr: ocr.service,
+      ocrConfigured: async () => 'configured',
+      toolOutput: fakeTextOutput,
+      config: {
+        toolsDir: join(prepFixture.root, 'tools'),
+        dataDir: join(prepFixture.root, 'data'),
+      },
+    })
+    const targets = [
+      { chapter: 'c01', section: '1.1', questions: [1] },
+      { chapter: 'c02', section: '2.1', questions: [1] },
+    ]
+    ok('the tool schema exposes prepare/confirm and keeps the general-chat read-only boundary',
+      JSON.stringify(tool.parameters.properties.action.enum) === JSON.stringify(['plan', 'prepare', 'run', 'check'])
+      && tool.parameters.properties.confirm?.type === 'boolean'
+      && tool.description.includes('用户明确确认整份计划')
+      && tool.description.includes('基础通用会话保持只读'),
+      { enum: tool.parameters.properties.action.enum })
+
+    const plan = await execute(tool, { action: 'plan', book: BOOK, targets })
+    const c1 = plan.chapters.find(item => item.chapter.code === 'c01')
+    const c2 = plan.chapters.find(item => item.chapter.code === 'c02')
+    ok('plan marks c01/c02 preparable with 6+8 OCR pages, CNY 0.021 and two base prefixes, without starting OCR/model',
+      plan.ok === true
+      && plan.targets.every(item => item.state === 'preparable')
+      && c1?.prepare?.state === 'available' && c2?.prepare?.state === 'available'
+      && c1.prepare.ocr.missingPages.length === 6 && c2.prepare.ocr.missingPages.length === 8
+      && c1.prepare.ocr.estimatedPages === 6 && c2.prepare.ocr.estimatedPages === 8
+      && c1.prepare.ocr.estimatedCny === 0.009 && c2.prepare.ocr.estimatedCny === 0.012
+      && plan.summary.prepare.ocrPages === 14 && plan.summary.prepare.estimatedCny === 0.021
+      && plan.summary.prepare.baseSessions === 2
+      && ocr.startCalls.length === 0 && harness.createCalls.length === 0
+      && !(await exists(join(prepFixture.library.libraryDir, '.pdfdesk', 'cache', BOOK, 'c01')))
+      && !(await exists(join(prepFixture.library.libraryDir, '.pdfdesk', 'cache', BOOK, 'c02'))),
+      { summary: plan.summary.prepare, c1: c1?.prepare, c2: c2?.prepare })
+
+    const denied = await execute(tool, { action: 'prepare', book: BOOK, targets })
+    ok('prepare without explicit user confirmation is refused before any OCR/model call',
+      denied.ok === false && denied.code === 'confirmation-required'
+      && ocr.startCalls.length === 0 && harness.createCalls.length === 0)
+
+    const prep1 = await execute(tool, { action: 'prepare', confirm: true, book: BOOK, targets: [targets[0]] })
+    const c1prep = prep1.prepare?.[0]
+    const index1 = await readChapterQuiz({ library: prepFixture.library, book: BOOK, code: 'c01' })
+    ok('prepare creates the c01 prefix/canonical page, OCRs 6 pages for CNY 0.009 and writes no answers',
+      prep1.ok === true && c1prep?.ok === true && c1prep.ocr.performed === true
+      && c1prep.ocr.recognizedPages === 6 && c1prep.ocr.actualCny === 0.009
+      && c1prep.prefix.created === true && typeof c1prep.prefix.sessionId === 'string'
+      && c1prep.canonical.index === 'present' && c1prep.canonical.page === 'present'
+      && prep1.targets?.[0]?.state === 'runnable'
+      && ocr.startCalls.length === 1 && harness.createCalls.length === 1
+      && harness.followups.length === 1
+      && harness.followups.every(item => !item.prompt.startsWith('\u2063'))
+      && index1 !== null && Object.keys(index1.answers).length === 0
+      && Object.keys(index1.meta ?? {}).length === 0,
+      { prep: c1prep, starts: ocr.startCalls.length, creates: harness.createCalls.length })
+
+    await seedOcr(prepFixture, 'c02', [1, 2, 3, 4], { text: 'ocr', coverage: 0.5, needsReview: [] })
+    const partialPlan = await execute(tool, { action: 'plan', book: BOOK, targets: [targets[1]] })
+    const c2partial = partialPlan.chapters.find(item => item.chapter.code === 'c02')
+    ok('plan lists only c02 missing OCR pages 5-8 and CNY 0.006',
+      partialPlan.targets?.[0]?.state === 'preparable'
+      && JSON.stringify(c2partial?.prepare?.ocr?.missingPages) === JSON.stringify([5, 6, 7, 8])
+      && c2partial.prepare.ocr.estimatedPages === 4
+      && c2partial.prepare.ocr.estimatedCny === 0.006
+      && ocr.startCalls.length === 1 && harness.createCalls.length === 1,
+      { prepare: c2partial?.prepare })
+
+    const prep2 = await execute(tool, { action: 'prepare', confirm: true, book: BOOK, targets: [targets[1]] })
+    const c2prep = prep2.prepare?.[0]
+    ok('prepare recognises only c02 missing pages 5-8 for CNY 0.006 and reuses the existing OCR',
+      prep2.ok === true && c2prep?.ok === true && c2prep.ocr.performed === true
+      && c2prep.ocr.recognizedPages === 4 && c2prep.ocr.actualCny === 0.006
+      && c2prep.prefix.created === true && prep2.targets?.[0]?.state === 'runnable'
+      && ocr.startCalls.length === 2 && harness.createCalls.length === 2,
+      { prep: c2prep, starts: ocr.startCalls.length, creates: harness.createCalls.length })
+
+    const prepAgain = await execute(tool, { action: 'prepare', confirm: true, book: BOOK, targets })
+    ok('a second prepare is an idempotent no-op: no OCR/base session, canonical stays present',
+      prepAgain.ok === true
+      && prepAgain.prepare.every(item => item.ok === true && item.ocr.performed === false)
+      && prepAgain.summary.prepare.ocr.pages === 0 && prepAgain.summary.prepare.ocr.actualCny === 0
+      && prepAgain.summary.prepare.baseSessions.created === 0
+      && prepAgain.prepare.every(item => item.prefix.reused === true)
+      && ocr.startCalls.length === 2 && harness.createCalls.length === 2
+      && prepAgain.targets.every(item => item.state === 'runnable'),
+      { prepare: prepAgain.prepare, starts: ocr.startCalls.length, creates: harness.createCalls.length })
+
+    const run = await execute(tool, { action: 'run', book: BOOK, targets })
+    const c1AfterRun = await readChapterQuiz({ library: prepFixture.library, book: BOOK, code: 'c01' })
+    const c2AfterRun = await readChapterQuiz({ library: prepFixture.library, book: BOOK, code: 'c02' })
+    ok('run after prepare completes c01/c02 and writes canonical answers/meta',
+      run.ok === true && run.targets.length === 2
+      && run.targets.every(item => item.state === 'done' && typeof item.sessionId === 'string')
+      && harness.createCalls.length === 4
+      && harness.followups.filter(item => item.prompt.startsWith('\u2063')).length === 2
+      && c1AfterRun !== null && Object.keys(c1AfterRun.answers).length > 0
+      && c2AfterRun !== null && Object.keys(c2AfterRun.answers).length > 0,
+      { run: run.targets.map(item => item.state), creates: harness.createCalls.length })
+
+    const check = await execute(tool, { action: 'check', book: BOOK, targets })
+    ok('check after prepare+run reports all target answers and metadata present',
+      check.ok === true && check.targets.every(item => item.state === 'ok'),
+      check.targets.map(item => ({ state: item.state, missing: item.missingAnswers, missingMeta: item.missingMetadata })))
+
+    const beforeAnswers = JSON.stringify(
+      Object.keys(c1AfterRun.answers).sort().map(key => [key, c1AfterRun.answers[key].body, c1AfterRun.answers[key].origin]))
+    const pagePath = chapterExercisePaths(prepFixture.library, BOOK, 'c01').html
+    await rm(pagePath)
+    const pagePrep = await execute(tool, { action: 'prepare', confirm: true, book: BOOK, targets: [targets[0]] })
+    const c1AfterPage = await readChapterQuiz({ library: prepFixture.library, book: BOOK, code: 'c01' })
+    const afterAnswers = JSON.stringify(
+      Object.keys(c1AfterPage.answers).sort().map(key => [key, c1AfterPage.answers[key].body, c1AfterPage.answers[key].origin]))
+    ok('prepare rebuilds a missing canonical page without overwriting existing answers or rerunning OCR',
+      pagePrep.ok === true && pagePrep.prepare?.[0]?.ok === true
+      && pagePrep.prepare[0].ocr.performed === false
+      && pagePrep.prepare[0].canonical.page === 'present'
+      && afterAnswers === beforeAnswers
+      && ocr.startCalls.length === 2 && harness.createCalls.length === 4
+      && await exists(pagePath),
+      { prep: pagePrep.prepare?.[0], starts: ocr.startCalls.length, creates: harness.createCalls.length })
+  }
+
+  /* ------------------------- prepare failures and skips ----------------- */
+  {
+    const bothFixture = await makeLibrary()
+    extraFixtures.push(bothFixture)
+    const ocr = createFakeOcr()
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(bothFixture.library, harness, {
+      root: bothFixture.root,
+      ocr: ocr.service,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(bothFixture.root, 'tools'), dataDir: join(bothFixture.root, 'data') },
+    })
+    const targets = [
+      { chapter: 'c01', section: '1.1', questions: [1] },
+      { chapter: 'c02', section: '2.1', questions: [1] },
+    ]
+    const prep = await execute(tool, { action: 'prepare', confirm: true, book: BOOK, targets })
+    ok('prepare handles both c01/c02 in one call: OCR 14 pages for CNY 0.021 and two created prefixes',
+      prep.ok === true && prep.prepare?.length === 2
+      && prep.prepare.every(item => item.ok === true)
+      && prep.prepare.reduce((sum, item) => sum + item.ocr.recognizedPages, 0) === 14
+      && prep.summary.prepare.ocr.actualCny === 0.021
+      && prep.summary.prepare.baseSessions.created === 2
+      && ocr.startCalls.length === 2 && harness.createCalls.length === 2
+      && prep.targets.every(item => item.state === 'runnable'),
+      { prepare: prep.prepare, starts: ocr.startCalls.length, creates: harness.createCalls.length })
+  }
+  {
+    const runningFixture = await makeLibrary()
+    extraFixtures.push(runningFixture)
+    const ocr = createFakeOcr({ delayMs: 400 })
+    const pdf = await fixturePdf(runningFixture, 'c01')
+    const source = join(runningFixture.bookDir, BOOK_FILES.c01)
+    const started = await ocr.service.start({
+      libraryDir: runningFixture.library.libraryDir,
+      book: BOOK,
+      code: 'c01',
+      source,
+      pdf,
+      pages: pdf.pages,
+      whole: false,
+      force: false,
+    })
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(runningFixture.library, harness, {
+      root: runningFixture.root,
+      ocr: ocr.service,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(runningFixture.root, 'tools'), dataDir: join(runningFixture.root, 'data') },
+    })
+    const prep = await execute(tool, {
+      action: 'prepare',
+      confirm: true,
+      book: BOOK,
+      targets: [{ chapter: 'c01', section: '1.1', questions: [1] }],
+    })
+    ok('prepare waits for an already-running OCR job instead of starting a second one',
+      started.state === 'running'
+      && prep.ok === true && prep.prepare?.[0]?.ok === true
+      && prep.prepare[0].ocr.performed === false
+      && ocr.startCalls.length === 1 && harness.createCalls.length === 1
+      && prep.targets?.[0]?.state === 'runnable',
+      { prep: prep.prepare?.[0], starts: ocr.startCalls.length, creates: harness.createCalls.length })
+  }
+  {
+    const failureFixture = await makeLibrary()
+    extraFixtures.push(failureFixture)
+    const ocr = createFakeOcr({ failFor: input => (input.code === 'c01' ? 'fake OCR failure' : null) })
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(failureFixture.library, harness, {
+      root: failureFixture.root,
+      ocr: ocr.service,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(failureFixture.root, 'tools'), dataDir: join(failureFixture.root, 'data') },
+    })
+    const prep = await execute(tool, {
+      action: 'prepare',
+      confirm: true,
+      book: BOOK,
+      targets: [
+        { chapter: 'c01', section: '1.1', questions: [1] },
+        { chapter: 'c02', section: '2.1', questions: [1] },
+      ],
+    })
+    ok('an OCR job failure stops prepare (and later chapters) without a base session, canonical write or automatic retry',
+      prep.ok === false && prep.prepare?.[0]?.ok === false
+      && prep.prepare[0].blockers.some(item => item.code === 'ocr-failed')
+      && prep.prepare[0].ocr?.error?.code === 'ocr-failed'
+      && prep.prepare.length === 1 && prep.summary.prepare.notAttempted === 1
+      && ocr.startCalls.length === 1 && harness.createCalls.length === 0
+      && !(await exists(join(failureFixture.library.libraryDir, '.pdfdesk', 'exercises', BOOK, 'c01', 'index.json')))
+      && !(await exists(join(failureFixture.library.libraryDir, '.pdfdesk', 'cache', BOOK, 'c02'))),
+      { prep: prep.prepare?.[0], starts: ocr.startCalls.length })
+  }
+  {
+    const qualityFixture = await makeLibrary()
+    extraFixtures.push(qualityFixture)
+    await seedOcr(qualityFixture, 'c01', [1, 2, 3, 4, 5, 6], { text: 'ocr', coverage: 0.5, needsReview: [1] })
+    const ocr = createFakeOcr()
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(qualityFixture.library, harness, {
+      root: qualityFixture.root,
+      ocr: ocr.service,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(qualityFixture.root, 'tools'), dataDir: join(qualityFixture.root, 'data') },
+    })
+    const target = { chapter: 'c01', section: '1.1', questions: [1] }
+    const plan = await execute(tool, { action: 'plan', book: BOOK, targets: [target] })
+    const prep = await execute(tool, { action: 'prepare', confirm: true, book: BOOK, targets: [target] })
+    ok('an OCR sidecar failing the quality gate is not auto-retried or billed',
+      plan.targets?.[0]?.state === 'blocked'
+      && plan.chapters[0]?.prepare?.state === 'blocked'
+      && plan.chapters[0].prepare.blockers.some(item => item.code === 'ocr-quality-failed')
+      && ocr.startCalls.length === 0
+      && prep.ok === false && prep.prepare?.[0]?.ok === false
+      && prep.prepare[0].blockers.some(item => item.code === 'ocr-quality-failed')
+      && harness.createCalls.length === 0,
+      { plan: plan.chapters[0]?.prepare, prep: prep.prepare?.[0] })
+  }
+  {
+    const credentialFixture = await makeLibrary()
+    extraFixtures.push(credentialFixture)
+    const ocr = createFakeOcr()
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(credentialFixture.library, harness, {
+      root: credentialFixture.root,
+      ocr: ocr.service,
+      ocrConfigured: async () => null,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(credentialFixture.root, 'tools'), dataDir: join(credentialFixture.root, 'data') },
+    })
+    const target = { chapter: 'c01', section: '1.1', questions: [1] }
+    const plan = await execute(tool, { action: 'plan', book: BOOK, targets: [target] })
+    const prep = await execute(tool, { action: 'prepare', confirm: true, book: BOOK, targets: [target] })
+    ok('missing OCR credentials block prepare before OCR or a base model is started',
+      plan.targets?.[0]?.state === 'blocked'
+      && plan.chapters[0]?.prepare?.blockers.some(item => item.code === 'ocr-credential-missing')
+      && ocr.startCalls.length === 0
+      && prep.ok === false && prep.prepare?.[0]?.blockers.some(item => item.code === 'ocr-credential-missing')
+      && harness.createCalls.length === 0,
+      { plan: plan.chapters[0]?.prepare, prep: prep.prepare?.[0] })
+  }
+  {
+    const baseFixture = await makeLibrary()
+    extraFixtures.push(baseFixture)
+    await seedOcr(baseFixture, 'c01', [1, 2, 3, 4, 5, 6], { text: 'ocr', coverage: 1, needsReview: [] })
+    const ocr = createFakeOcr()
+    const harness = createFakeHarness({
+      behavior: ({ prompt }) => (prompt.startsWith('\u2063') ? defaultAnswer(prompt) : { fail: 'fake base failure' }),
+    })
+    const { tool } = makeBatchTool(baseFixture.library, harness, {
+      root: baseFixture.root,
+      ocr: ocr.service,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(baseFixture.root, 'tools'), dataDir: join(baseFixture.root, 'data') },
+    })
+    const prep = await execute(tool, {
+      action: 'prepare',
+      confirm: true,
+      book: BOOK,
+      targets: [{ chapter: 'c01', section: '1.1', questions: [1] }],
+    })
+    ok('a base-prefix failure stops prepare after reusing OCR, without canonical writes or automatic retry',
+      prep.ok === false && prep.prepare?.[0]?.ok === false
+      && prep.prepare[0].prefix.created === false
+      && prep.prepare[0].blockers.some(item => item.code === 'base-failed')
+      && prep.prepare[0].ocr.recognizedPages === 0 && prep.prepare[0].ocr.actualCny === 0
+      && ocr.startCalls.length === 0 && harness.createCalls.length === 1
+      && !(await exists(join(baseFixture.library.libraryDir, '.pdfdesk', 'exercises', BOOK, 'c01', 'index.json'))),
+      { prep: prep.prepare?.[0], starts: ocr.startCalls.length, creates: harness.createCalls.length })
+  }
+  {
+    const readyOcrFixture = await makeLibrary()
+    extraFixtures.push(readyOcrFixture)
+    await seedOcr(readyOcrFixture, 'c01', [1, 2, 3, 4, 5, 6], { text: 'ocr', coverage: 1, needsReview: [] })
+    const ocr = createFakeOcr()
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(readyOcrFixture.library, harness, {
+      root: readyOcrFixture.root,
+      ocr: ocr.service,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(readyOcrFixture.root, 'tools'), dataDir: join(readyOcrFixture.root, 'data') },
+    })
+    const prep = await execute(tool, {
+      action: 'prepare',
+      confirm: true,
+      book: BOOK,
+      targets: [{ chapter: 'c01', section: '1.1', questions: [1] }],
+    })
+    ok('complete OCR with no prefix skips recognition and builds only the prefix/canonical page',
+      prep.ok === true && prep.prepare?.[0]?.ok === true
+      && prep.prepare[0].ocr.needed === false && prep.prepare[0].ocr.performed === false
+      && prep.prepare[0].prefix.created === true
+      && prep.prepare[0].canonical.page === 'present'
+      && prep.targets?.[0]?.state === 'runnable'
+      && ocr.startCalls.length === 0 && harness.createCalls.length === 1,
+      { prep: prep.prepare?.[0], starts: ocr.startCalls.length, creates: harness.createCalls.length })
+  }
+  {
+    const nativeFixture = await makeLibrary()
+    extraFixtures.push(nativeFixture)
+    await seedNativeText(nativeFixture, 'c01', 6)
+    const ocr = createFakeOcr()
+    const harness = createFakeHarness({ behavior: baseOrExerciseAnswer })
+    const { tool } = makeBatchTool(nativeFixture.library, harness, {
+      root: nativeFixture.root,
+      ocr: ocr.service,
+      toolOutput: fakeTextOutput,
+      config: { toolsDir: join(nativeFixture.root, 'tools'), dataDir: join(nativeFixture.root, 'data') },
+    })
+    const prep = await execute(tool, {
+      action: 'prepare',
+      confirm: true,
+      book: BOOK,
+      targets: [{ chapter: 'c01', section: '1.1', questions: [1] }],
+    })
+    ok('a usable native text layer skips OCR and builds only the text prefix/canonical page',
+      prep.ok === true && prep.prepare?.[0]?.ok === true
+      && prep.prepare[0].ocr.needed === false && prep.prepare[0].ocr.performed === false
+      && prep.prepare[0].prefix.mode === 'text'
+      && prep.prepare[0].canonical.page === 'present'
+      && prep.targets?.[0]?.state === 'runnable'
+      && ocr.startCalls.length === 0 && harness.createCalls.length === 1,
+      { prep: prep.prepare?.[0], starts: ocr.startCalls.length, creates: harness.createCalls.length })
+  }
 } finally {
   if (fixture !== null) await rm(fixture.root, { recursive: true, force: true })
+  if (prepFixture !== null) await rm(prepFixture.root, { recursive: true, force: true })
+  for (const extra of extraFixtures) await rm(extra.root, { recursive: true, force: true })
 }
 
 console.log(`\n${checks} checks`)

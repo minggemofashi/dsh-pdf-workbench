@@ -12,13 +12,15 @@ import { appendFile, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { chapterArtifactDir, readArtifactText, resolveChapter } from '../artifacts.js'
-import { boundarySeq, ensureBaseSession, ensureBranchSession, exerciseAddressIndex, SCAN_OCR_TEXT_LIMIT } from '../base-session.js'
+import { boundarySeq, ensureBaseSession, ensureBranchSession, exerciseAddressIndex } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
 import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
+import { scanOcrText } from '../chapter-ocr-text.js'
 import { buildSourceRecord, PARSER_VERSION } from '../chapter-source.js'
 import { chapterTextPath, prepareChapterText, textQualityOf } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from '../ocr.js'
+import { ocrQualityUsable } from '../ocr-quality.js'
 import { printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
 import { readSource, writeSource } from '../stores/source.js'
@@ -26,45 +28,7 @@ import { chapterCacheDir } from '../translation-cache.js'
 import { allows, PREFIX } from '../contracts.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
-/**
- * The OCR quality gate: a recognition that covered less than 80% of the
- * chapter, or that flagged any page for a human look, is not an addressable
- * source by default. The same threshold backs N2's note-task gate
- * (`OCR_MIN_COVERAGE` in `note-task.js`), so a note and its P4b address list
- * never disagree about one sidecar. The reader can override the gate for one
- * chapter through the note page's explicit allow button (2026-12-15); the
- * allowance is read where the gate is applied, not baked into this bar.
- */
-const OCR_MIN_COVERAGE = 0.8
-
-/**
- * Whether a sidecar's `needsReview` flags any page. `ocr.js` writes an array of
- * page numbers; older sidecars may carry `false`, `''` or nothing at all.
- * Anything else — `true`, a non-empty array/string/object — fails closed,
- * because a page that asked for a human look must not be cited silently.
- * @param {unknown} value - the sidecar's `quality.needsReview`.
- * @returns {boolean} true when some page needs review.
- */
-function flagsReview(value) {
-  if (value === undefined || value === null || value === false || value === '') return false
-  if (Array.isArray(value)) return value.length > 0
-  return true
-}
-
-/**
- * Whether a finished OCR sidecar passes the quality gate. A sidecar written
- * before `coverage` existed has no score to trust and fails conservatively.
- * The same strict check also keeps the OCR route's durable-truth rule from
- * swallowing a failed page patch.
- * @param {{ text?: unknown, coverage?: unknown, needsReview?: unknown } | null} quality - the sidecar's `quality` block.
- * @returns {boolean} true when the recognition succeeded and passed the gate.
- */
-export function ocrQualityUsable(quality) {
-  if (quality === null || typeof quality !== 'object' || quality.text !== 'ocr') return false
-  const coverage = Number(quality.coverage)
-  if (!Number.isFinite(coverage) || coverage < OCR_MIN_COVERAGE) return false
-  return !flagsReview(quality.needsReview)
-}
+export { ocrQualityUsable } from '../ocr-quality.js'
 
 /**
  * The text one chapter already has on disk, and nothing else: a finished OCR
@@ -99,35 +63,6 @@ async function existingChapterSource(libraryDir, book, code) {
     return { provider: 'text', path: textPath, info: textInfo }
   }
   return null
-}
-
-/**
- * The OCR Markdown a scanned chapter's prefix may build its chapter map from,
- * or '' when the page-image path must be kept.
- *
- * `loadOcr` is given the current PDF identity, so a stale sidecar (the chapter
- * was re-imported or re-split) is ignored. The gate is the note page's gate
- * (`ocrQualityUsable`: text === 'ocr', coverage ≥ 0.8, no page to review), plus
- * the reader's explicit 「仍然用当前 OCR 生成笔记」 allowance (`ocr-allow.json`,
- * matched to the sidecar's PDF by `ocrAllowFor`). The text must be non-empty and
- * within {@link SCAN_OCR_TEXT_LIMIT}: a longer OCR is never truncated into a
- * half map, it simply keeps the page-image path.
- * @param {string} libraryDir - the library root.
- * @param {string} book - book id.
- * @param {string} code - chapter code.
- * @param {{ size: number, mtimeMs: number }} pdf - the current PDF identity.
- * @returns {Promise<string>} the usable OCR Markdown, or ''.
- */
-async function scanOcrText(libraryDir, book, code, pdf, vault, source) {
-  const ocr = (await loadOcrDurable(vault, libraryDir, book, code, source, pdf)).existing
-  if (ocr === null) return ''
-  const markdown = typeof ocr.markdown === 'string' ? ocr.markdown.trim() : ''
-  if (markdown === '' || markdown.length > SCAN_OCR_TEXT_LIMIT) return ''
-  const sidecar = ocr.sidecar
-  const quality = sidecar !== null && typeof sidecar === 'object' ? sidecar.quality : null
-  if (ocrQualityUsable(quality)) return markdown
-  const allow = await readOcrAllow(libraryDir, book, code)
-  return allow !== null && ocrAllowFor(allow, sidecar) ? markdown : ''
 }
 
 /**
