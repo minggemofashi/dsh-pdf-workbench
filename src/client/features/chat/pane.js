@@ -176,14 +176,43 @@ import {
     const activeChatSessionCounts = new Map()
 
     /**
+     * session ids this page itself created as blank conversations (the
+     * automatic one once the prefix is ready, plus the explicit 新建会话 and
+     * 另起 buttons). Only these may take the first solve while their current
+     * event window is empty; an older conversation whose history has not been
+     * loaded has an empty `view.messages` too, but it is not blank. A prompt
+     * accepted into the session removes its id again.
+     */
+    const reusableBlankSessions = new Set()
+
+    /** @param {string} sessionId - id reported by a page-initiated blank create. */
+    function markReusableBlankSession(sessionId) {
+      if (typeof sessionId === 'string' && sessionId !== '') reusableBlankSessions.add(sessionId)
+    }
+
+    /** @param {string} sessionId - id that no longer represents a blank session. */
+    function forgetReusableBlankSession(sessionId) {
+      if (typeof sessionId === 'string' && sessionId !== '') reusableBlankSessions.delete(sessionId)
+    }
+
+    /** @param {string} sessionId - id to test. */
+    function isReusableBlankSession(sessionId) {
+      return typeof sessionId === 'string' && sessionId !== '' && reusableBlankSessions.has(sessionId)
+    }
+
+    /**
      * Whether a page act must open a new 习题 conversation instead of reusing
      * the one on screen. A blank conversation (for example the one auto-created
-     * by opening 习题) can take the first request. Any prior exchange, running
-     * turn, in-flight send or waiting solve gets its own fresh conversation;
-     * otherwise a second solve is queued behind the first and never starts
-     * while the first is stuck.
+     * by opening 习题 or the one explicitly started by 新建/另起) can take the
+     * first request only when this page recorded it as blank (`knownBlank`).
+     * An old conversation whose event window has not loaded also reports zero
+     * messages, but nothing proves it is blank, so it gets a fresh branch. Any
+     * prior exchange, running turn, in-flight send or waiting solve gets its
+     * own fresh conversation; otherwise a second solve is queued behind the
+     * first and never starts while the first is stuck.
      * @param {{ kind?: string, effectiveId?: string, hasRows?: boolean, messageCount?: number,
-     *   running?: boolean, sending?: boolean, pendingRequest?: boolean, pendingTurn?: boolean }} input - the pane state at the click.
+     *   knownBlank?: boolean, running?: boolean, sending?: boolean, pendingRequest?: boolean,
+     *   pendingTurn?: boolean }} input - the pane state at the click.
      * @returns {boolean} true when the act needs a fresh branch.
      */
     function exerciseActNeedsFreshSession(input) {
@@ -193,7 +222,8 @@ import {
       if (value.pendingRequest === true || value.pendingTurn === true
         || value.sending === true || value.running === true) return true
       if (typeof value.effectiveId === 'string' && value.effectiveId !== '') {
-        return Number(value.messageCount) > 0
+        const messageCount = Number(value.messageCount)
+        return value.knownBlank !== true || messageCount !== 0
       }
       return value.hasRows === true
     }
@@ -4472,6 +4502,7 @@ import {
         autoSessionTried.current.add(key)
         void prefix.create('session', activeSlot).then(id => {
           if (id === '') autoSessionTried.current.delete(key)
+          else markReusableBlankSession(id)
         })
       }, [chatKey, activeSlot, prefixAction, prefix.building, face, sending, workspaceReady])
 
@@ -5125,6 +5156,7 @@ import {
           effectiveId,
           hasRows: exerciseRows.length > 0,
           messageCount: view.messages.length,
+          knownBlank: reusableBlankSessions.has(effectiveId),
           running: face !== null && face !== undefined && face.running === true,
           sending: sending === true || sendingRef.current === true,
           pendingRequest: pendingExerciseRequest.current !== null,
@@ -5466,6 +5498,7 @@ import {
         // user happens to be looking at when the prompt resolves.
         const writeKey = chatKey
         const writeSlot = activeSlot
+        const writeSessionId = effectiveId
         const writeBookId = chatChapter.bookId
         const writeCode = chatChapter.code
         sendingRef.current = true
@@ -5520,6 +5553,9 @@ import {
             }
             return false
           }
+          // The prompt was accepted, so this conversation is no longer a
+          // blank the next solve may reuse (even if this pane unmounted).
+          forgetReusableBlankSession(writeSessionId)
           // The prompt was accepted. If this pane unmounted meanwhile, the
           // detached-solution watcher now owns the pending write; report the
           // acceptance so its caller does not erase pendingAnswerWrites.
@@ -5837,7 +5873,9 @@ import {
             void prefix.reload()
             return
           }
-          void prefix.create(prefixKind, activeSlot)
+          void prefix.create(prefixKind, activeSlot).then(id => {
+            if (prefixKind === 'session') markReusableBlankSession(id)
+          })
         },
       }
       const prefixButtonLabel = prefixAction === 'building'
@@ -6437,7 +6475,11 @@ import {
           title: format('chatNewSession'),
           'aria-label': format('chatNewSession'),
           disabled: prefix.building === true || sending === true || running || newSessionReady !== true,
-          onClick: () => { void prefix.create('session', activeSlot, { fresh: true }) },
+          onClick: () => {
+            void prefix.create('session', activeSlot, { fresh: true }).then(id => {
+              markReusableBlankSession(id)
+            })
+          },
         }, annotIcon(PLUS_ICON, 13), h('span', { className: 'md-chat-chip-value' }, format('chatNewSession')))
         : null
 
@@ -6702,6 +6744,9 @@ export {
   chatTurnRowPlan,
   chatPendingSeconds,
   exerciseActNeedsFreshSession,
+  markReusableBlankSession,
+  forgetReusableBlankSession,
+  isReusableBlankSession,
   createAwaySolutionWriteController,
   ChatAvatar,
   ChatBubble,
