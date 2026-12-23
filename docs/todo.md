@@ -2802,7 +2802,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261222-H81 · 旧习题会话当前视图为空时仍被复用，新求解没有另起（待用户重启手测）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（等用户重启 DSH 后手测；未发布）。
 - 证据：2026-12-22 19:56:42 用户完整重启 DSH，19:57:39 打开旧 c04 习题会话，19:58:10 只点一次「习题二」生成解答；DSH 日志请求仍进旧会话 `session-6b0d31b9-c960-4d2a-8c18-a3578711ce9e` 的 `agent/inbox/spliced target:"next-turn"`（turn 5），c04 `sessions.json` 仍是 12-20 旧映射、没有新分支。旧会话当前 event window 未加载，`view.messages.length===0`，`exerciseActNeedsFreshSession` 把它当成空白会话，H58 fresh 分支被跳过。
 - 修复：`pane.js` 新增模块级 `reusableBlankSessions` Set，只记录本页面前缀就绪自动创建（约 4502 行）、前缀 CTA 的 session 创建（约 5876 行，仅 `prefixKind==='session'`）、顶部「另起」（约 6479 行）返回的空白 session id；`exerciseActNeedsFreshSession` 增 `knownBlank`，effectiveId 非空时只有 `knownBlank===true && messageCount===0` 才复用，旧/未知会话空视图也必须 fresh；act effect 传入 `knownBlank: reusableBlankSessions.has(effectiveId)`；`sendDraft` 在 `session.prompt` 被接受后、卸载早退前清除；不依赖 `hasMore`/`lastTurnEndSeq`。H58 显式 fresh 求解创建保持原样、不记入。无路由/事件/locale/schema/模型调用变化。
 - 验证：`exercise-parallel-sessions` **27/27**、`chat-pane` **432**、`chat-act-queue` **66**、`client-build` **16**、`client-modules` **9**、`hook-bindings` **33**、`dev-manual` **10**、`node --check client.js` exit 0；`npm.cmd run build:client` exit 0（3209.5 KB）、`npm.cmd run build:host-ui` exit 0（151713/18804 bytes）；等价 `node scripts/build-client.mjs --out client.js` / `node scripts/build-host-ui.mjs` 也 exit 0。裸 `npm` 被本机 PowerShell 执行策略拒绝，改用 `npm.cmd`。未调用真实模型/OCR、未做真实浏览器点击、未改真实书库/会话数据。
@@ -2810,14 +2810,14 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261222-H82 · AI 可按题单批量生成/核对书内习题解答（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（真实 AI 会话验证已完成；本地已提交，未 push、未 tag、未升版、未发布；未调用 OCR）。
 - 入口/实现：新增 Host 工具 `pdfdesk_exercise_batch`（`src/host/exercise-batch-tool.js`，动作 plan/run/check），注册到 `src/host/tools.js`、`index.js`，并加入 `src/host/base-session.js::BRANCH_TOOL_ALLOW` 让章节 AI 可用；普通/标准 AI 可见，通用会话（preset-chat）仍只读。`plan`/`check` 只读、零模型/OCR；`run` 只对可用题组各开独立 fresh 会话，使用与人工「生成解答」等价的请求与 `pdfdesk-solutions`/`pdfdesk-exercise-meta` 契约，写回 canonical 后重读核验，不覆盖已有答案/元数据、不自动重试、不自动建前缀/OCR。canonical 写回与 `routes/notes.js` 共用 `src/host/exercise-answer-merge.js`；`exercise-quiz.js` 新增 `preservePreviousExerciseAnswers`，`exercise-quiz-service.js` 支持 `adoptLegacy:false`，让旧 `产物/` 中未进入 canonical 的 legacy 答案不被误当已有答案（真实库 c07 7.1 属此情况）。
 - 验证：`test/exercise-batch.test.mjs` 56、`test/tools.test.mjs` 16、`chapter-answers` 58、`exercise-quiz` 101、`exercise-quiz-route` 10、`chapter-exercise-route` 50、`chapter-exercise-bank` 35、`chat-action` 73、`chat-act-queue` 66、`exercise-parallel-sessions` 27/27、`agent-tool-visibility` 13、`session-pending-tools` 5、`seed-exercise-addresses` 27、`branch-brief` 94、`hook-bindings` 33、`client-modules` 9、`client-build` 16、`shelf-tree` 68、`note-task` 382/382、`arch-snapshot`、`check-routes`、`dev-manual` 与语法检查全部 exit 0。真实 AI 会话验证（DSH 完整重启后，2026-12-23）：plan 概率论习题集 25 组/101 题=5 组 24 题 runnable、13 组 40 题 skip、7 组（c01/c02）blocked；5 组 run（c06 6.3 3/20、c03 3.1 3/6、c03 3.4 13/31、c07 7.1 2/5、c07 7.6 3/13；答案数/整组题数）共 24 题/5 个独立会话全部 done，verification answers/metadata/hash 均 true、pageBuilt true；最后 check 24 题/5 会话全部 ok，c03 索引/页由 run 补建后 present；元数据均覆盖整组；未调用 OCR，既有 40 题答案未改。
 - 风险/未覆盖：c01/c02 与范围 B（自动前缀/OCR/习题页、完整 61 题）在 H82 时未做（其 B 范围后由 H83 实现，已真实验证）；数学解答正确性未做人工/独立校验；浏览器同时手动生成同一章的并发、超时/取消的长等待真实场景未覆盖；工具自建会话的排除是 Host 进程内的（再重启后打开旧批量题解会话未实测）；`plan` 只读而 `run` 才补 c03 索引/页，legacy-only 答案不计入已有且不被覆盖；`run` 同步等待（默认并发 2，单组上限 30 分钟），失败不自动重试。详见 `docs/changes/next.md` H82 与 [章节习题](dev-manual/features/exercises.md)。
 
 ## T-20261223-H83 · AI 批量准备：确认后补齐缺页 OCR、共享前缀与 canonical 习题页（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（真实 AI 验证已完成（DSH 完整重启后加载 H83）；代码待用户验收；本地已提交，未 push、未 tag、未发布、未升版）。
 - 入口/实现：`pdfdesk_exercise_batch` 扩展 `prepare` 动作（同一工具名）；`plan` 标记 `preparable` 并给出缺 OCR 页/预计页数/约 CNY/前缀/索引页状态；`prepare` 需 `confirm:true` 且只在用户明确确认整份计划后调用，逐章复用现有 `ocr` 服务/授权、`prepareChapterText`、`ensureBaseSession`、`exerciseQuiz.ensure({adoptLegacy:false})` 与 `chapterExerciseService.ensure`，只补缺失页、跳过已有原生文本/OCR/前缀、等待正在运行的 OCR、失败即停且不重试/不继续后续章节，不创建题解会话、不写答案。`index.js` 注入 `ocr`/`config`/`toolOutput`/`ocrConfigured` 及 `forgetChapter`/`toolVisibilityChanged`；`src/host/ocr-quality.js`、`src/host/chapter-ocr-text.js` 从 `routes/chapter.js` 抽取共享 helper，路由行为不变。基础通用会话仍只读。
 - 口径裁决（用户 2026-12-23 确认）：付费的 OCR/新建前缀/模型动作在用户明确确认整份 AI 批量计划后可由工具调用；仍需明确确认，不自动执行；`confirm` 只是调用标记，不是安全边界。
 - 验证：`test/exercise-batch.test.mjs` **74**（H82 回归 + H83 fake OCR/session/agent）、`tools` 16、`ocr` 73、`ocr-route` 31、`ocr-vault` 33、`ocr-prefix` 39、`chapter-prefix` 60、`prefix-append-renewal` 27、`prefix-confirm` 12、`chapter-source-route` 48、`chapter-source` 174、`chapter-exercise-ocr-gate` 4、`chapter-exercise-route` 50、`chapter-exercise-bank` 35、`chapter-answers` 58、`exercise-quiz` 101、`exercise-quiz-route` 10、`branch-brief` 94、`branch-pending-binding` 6、`agent-tool-visibility` 13、`exercise-parallel-sessions` 27、`note-task` 382、`shelf-tree` 68、`hook-bindings` 33、`client-modules` 9、`client-build` 16、`dev-manual` 10、`arch-snapshot`、`check-routes` 与语法检查全部 exit 0；父工作区 check-keys / check-deps → 0，host-test 因既有 artifact-fixture EPERM 未完成（未作为通过证据）。真实 AI 会话验证（DSH 完整重启后）已完成：plan c01/c02 共 7 个题组全部 `preparable`、14 页 OCR、预计 0.021 元、2 个前缀、canonical willBuild；用户确认后 prepare 成功：c01 6/6 页/实际 0.009 元/前缀新建（base `session-97e42975-a7d1-4ffe-b918-cb679f13bb22`，usage input=5894 output=1113 total=7007 cacheRead=0，mode ocr-map）、c02 8/8 页/实际 0.012 元/前缀新建（base `session-24aee1e0-698c-48fa-b78e-73562fe587bc`，usage input=5561 output=1028 total=7101 cacheRead=512，mode ocr-map），2 个前缀 created、canonical 习题页/索引 present、7 个目标题组 runnable；run 7 个独立新会话/37 题全部 done、verification answers/metadata/hash 均 true、pageBuilt true；最终 check 25 组/101 题 25/25 `ok`、missingAnswers/missingMetadata 为空，A 之前 24 题与原已答 40 题保持有答案、无覆盖错误，c01/c02 未选中本组题保持未答（仅题组元数据补齐，既有行为）；真实运行无失败/取消/自动重试。基础前缀共 14108 tokens（cacheRead 512）；解题会话 token 用量工具未返回，未编造。
@@ -2825,7 +2825,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261223-H84 · 疑问附件带上框选裁图，旧答疑会话也能看清框住的内容（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（本地已提交，未 push、未 tag、未升版、未发布；未调用真实模型/OCR）。
 - 证据：真实会话 `session-b317b634-2261-4345-8748-9491941c4ad0`（`[代数学基础 c04] 答疑 (续 6)`）第 10 轮，08:34 加入的新「疑问 2」（`q-mxzehldz-gimpqq`，第 7 页 / `thm-lem-4.2.1`）隐藏附件只有 `{"kind":"question","label":"疑问 2","payload":{"page":7,"address":"thm-lem-4.2.1"}}`；裁图 `q-mxzehldz-gimpqq.webp` 已由“加入聊天”生成（08:34:46），但只在 `preview`，未进 prompt。该会话 seed 创建较早，只列了「疑问 1」的裁图路径。模型调用 `pdf_page(7)` 看到的是不带疑问框的原始整页。
 - 修复：`attachmentContextText` 序列化 `question` 时把非空 `preview` 提升为 `payload.image`（仅当 payload 无 `image`），并指示模型先 `read_image`、不要只看整页；无裁图时退回 `pdf_page` 并提示列出选项让用户确认。chip 与草稿存储形状、路由、工具、locale、schema 均不变。已同步 annotations-blanks、chat-sessions、CB-11、common-bugs 与新增 CB-51；`client.js` 已重建（3210.6 KB）。
 - 验证：`attachments` **84**、`chat-pane` **432**、`chat-question-inject` **38**、`chat-draft` **36**、`pdf-text-select` **18/18**、`client-build` **16**、`client-modules` **9**、`hook-bindings` **33**、`dev-manual` **10**；`node --check` 与 build:client/build:host-ui exit 0。真实 c04 疑问表/裁图/会话附件块只读复核；复现脚本确认修复后隐藏块带 `"image"`。
@@ -2833,7 +2833,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261223-H85 · 疑问裁图已进 prompt 仍看不到：章节分支补上 read_image 工具（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（Host 改动需重启 DSH；旧分支需「另起」新分支）。
 - 证据：真实会话 `session-7ffc47f0-0df9-42f8-8534-e7af5c19281c`（`[卓里奇数分二 c18] 答疑（续 2）`）10:49 的工具表没有 `read_image`；模型拿到裁图 `q-mxzj92in-k7m8kr.webp` 路径后调 `read` 得二进制，说明“没有工具能把这张图渲染成图像”，退回 `pdf_page` 猜框住哪一处。
 - 修复：`src/host/base-session.js` `BRANCH_TOOL_ALLOW` 加入 `read_image`；`attachment-model.js` 附件说明补“无 read_image 时退回 pdf_page 并请用户确认”；旧分支的工具列表创建时固定，需另起。
 - 验证：`branch-brief` **94**、`attachments` **84**、`chat-pane` **433**、`client-modules` **9**、`client-build` **16**、`node --check` 0、build:client（3219.3 KB）/build:host-ui 0；未调用真实模型。
@@ -2841,7 +2841,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261223-H86 · 答疑图内联、图随卡片收入笔记、全章回答分段（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 与 Host 改动均需重启 DSH）。
 - 需求口径（用户确认）：聊天图内联 + 点击看大图；图随解答进入笔记卡片并复制进书库（WebP 可）；全章/笼统概括回答由模型按语义分段，单点不分；只有明确要图或回答含 figure_render 图时才带图。
 - 实现：`/pdfdesk/local-image` 只读路由（DSH 附件 + math-figure 缓存，字节嗅探，≤20 MB）；`message.js` 解析含 `[0,1]` 的 alt 并渲染 `ChatImage`；`cardWithFigure`/`figureBlocksOf` 给卡片加 `figure` 块；`ChatIncome`/`ChatAnswerCard` 写入 qa 后补写 figure；Host `note-figures.js` 复制图片到 `.pdfdesk/illustrations/<book>/<code>/`（优先 WebP，失败保留原图），`routes/notes.js` 与 absorb 任务持久化 figure；`qaContract`/`FENCE_REMINDER_TEXT` 增加全章分段规则。
 - 验证：`attachments` **84**、`chat-message` **83**、`chat-card` **345**、`chat-pane` **433**、`html-render` **572**、`branch-brief` **94**、`note-figures` **9**、`note-task` **383**、`client-modules` **9**、`hook-bindings` **33**、`client-build` **16**、`dev-manual` **10**、`arch-snapshot`、`check-routes` 全部 exit 0；真实 c16 笔记只读渲染无原始 `$$`、15 处 `katex-display`；WebP 转换脚本用真实 PNG 验证；未调用真实模型、未真机点击。
@@ -2849,7 +2849,7 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261223-H87 · 连续模式疑问框不再提前卸载；顶部工具栏悬停展开首帧不再闪（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 已重建 3221.8 KB，需重启 DSH）。
 - 现场：连续模式页码切到第 2 页、第 1 页仍在视口内时，第 1 页的疑问框被卸载；鼠标移到顶部展开自动收起的工具栏时，整页内容先闪一下。用户 2026-12-23 确认按计划同时修。
 - 修复：`QuestionMarks` 新增只读 `readonly` 模式；`reader.js`/`side.js` 的邻页 `overlayFor` 同时挂 `StaticInk` 和只读疑问层，当前页仍用可交互层；`theme.js` 给顶栏正常态补 `min-height: 0` 并增加只读疑问层 CSS；`chrome-autohide.js` 把 `data-chrome-collapsed` 切换延到下一 rAF，与 `beginStabilize` 同帧执行。
 - 验证：`question-document-scope` **16**、`ink-document-scope` **26**、`workspace-split` **361**、`chrome-autohide` **99**、`theme-scope` **17**、`continuous-wheel-bounds` **7**、`client-build` **16**、`client-modules` **9**、`hook-bindings` **33** 全部 exit 0；`node --check` 0；`build:client`（3221.8 KB）/`build:host-ui` 0；无头 Edge 夹具展开首帧纸面偏差从 ~83px 降到 ~1.3px；jsdom 只读组件探针 5/5；`probe-single-recall` 2/2。
@@ -2857,43 +2857,43 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 
 ## T-20261223-H88 · 白纸反色、文本框鼠标拖动、PDF 区域框选复制与白纸粘贴（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 已重建 3279.6 KB；Host 未改；需重启 DSH；未提交/未发版）。
 - 实现：白纸随 `paper-mode` 仅屏幕反色（PNG/SVG 导出白纸并映射白单色墨迹；JSON 保留原元素）；文本框手形左键拖动、选中四角缩放/删除、双击编辑；主栏/分栏新增「框选复制」，只裁当前页选区（长边 1400、WebP/JPEG、白底、4M 上限），内存剪贴板，白纸 Ctrl+V 贴成普通 image，自动选中+手形，可反复粘贴。新增 `blanks/snip-clipboard.js`、`reader/snip.js`；locale 4 键；无 schema/路由变更。详见 `docs/changes/next.md` H88、[标注与白纸](dev-manual/features/annotations-blanks.md)、[CB-55](dev-manual/cases/CB-55-white-paper-invert-and-text-drag.md)。
 - 验证：定向 48+57 项与 reader-snip 43、wiring 29、blank/theme 等全过；真实无头 Edge `.dsh-scratch/blank-probe` 21/21、真实 pdf.js `.dsh-scratch/snip-probe` 10/10；`client-build` 16、`dev-manual` 10、`arch-snapshot`、`check-routes` 通过。未重启 DSH、未真机整链（工具栏拖框→白纸粘贴）、未测旋转/cover/译文页裁剪与触屏；未调真实模型/OCR。
 
 ## T-20261223-H89 · 主栏自动收起对齐分栏；放大缩小不再闪屏（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 已重建；需重启 DSH；未提交/未发版）。
 - 实现：主栏与分栏统一“真实上滑到逻辑顶才展开”，轻微上滑/程序滚动/滚动条/缩放不召回；`onWheel` 忽略 Ctrl/Meta/Shift 与非舞台目标；新增 `reader/scroll-intent.js`；按钮/键盘/Fit/分栏/Ctrl+滚轮统一精确锚点、allPages+ghost 预览与 `useLayoutEffect`。详见 `docs/changes/next.md` H89、[PDF 阅读](dev-manual/features/pdf-reading.md)、[CB-56](dev-manual/cases/CB-56-main-autohide-and-zoom-flash.md)。
 - 验证：`chrome-autohide` 108、`zoom-gesture` 83 等与 batch A 48 项全过；真实无头 Edge `probe-main-recall-v2` 7/7、`probe-split-recall` 6/6、`probe-autohide-paint` 0.4375px；client-build/arch/routes 通过。未重启 DSH 手测；触屏父页未监听；旧 `probe-single-recall` 已过期。
 
 ## T-20261223-H90 · 思维导图主题稳定、外层保持 DSH 配色（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（math-figure 包与 client.js 都需重启 DSH；未提交/未发版）。
 - 实现：`map-view` 轮询回包不再覆盖主题；主题仅由初始 URL + 宿主 theme 消息；生成/保存/撤销/自动图层不翻色、不重建 iframe；删除 `MINDMAP_HOST_CSS`，只 iframe 内暖纸/午夜，外层/标签条/分栏条/另一栏保持 DSH；跟随 DSH（DSH 跟系统即随系统）。详见 `docs/changes/next.md` H90、[思维导图](dev-manual/features/mindmap.md)、[CB-57](dev-manual/cases/CB-57-mindmap-theme-reset-and-host-skin.md)。
 - 验证：9 个 mindmap 测试与 workspace-addon-tab、theme-scope 全过；真实无头 Edge `mindmap-theme-probe` 10/10；client-build 16、arch/routes 通过。未重启 DSH 手测；首帧主题竞态/加载前舞台底色未做；不新增独立 OS 监听。
 
 ## T-20261223-H91 · 我的感悟徽章/分段/LaTeX 复制、习题页引用去重与骨架插卡（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 已重建；Host 改动需重启 DSH；未提交/未发版）。
 - 实现：感悟「悟」徽章、单换行/编号分段/空行分段（不全局 breaks）；note-reader copy 输出 `$…$`/`$$…$$`；习题页隐藏通用选区引用、保留问 AI；骨架落点/自动 upsert 建卡/add-block/幂等、fresh source 修 c07、旧「加载习题」退役；renderer 37/17。详见 `docs/changes/next.md` H91、[笔记](dev-manual/features/notes.md)、[章节习题](dev-manual/features/exercises.md)、[CB-58](dev-manual/cases/CB-58-exercise-skeleton-insert-and-quote.md) / [CB-59](dev-manual/cases/CB-59-reflection-line-breaks-and-latex-copy.md)。
 - 验证：batch B 57 项与 `reader-snip` 等全过；真实无头 Edge note-reader copy 5/5；client-build 16、arch/routes/dev-manual 通过。未重启 DSH；习题页真实点击/picker/系统剪贴板/打印复制未真机；未调真实模型/OCR。
 
 ## T-20261223-H92 · 连续缩放复测仍跳/抖：分栏锚点回退、原生 anchoring 与 Fit 双补偿（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 已重建 3337.2 KB；需重启 DSH；未提交/未发版）。
 - 实现：H89 后用户复测连续缩放仍跳/抖；修复三处残余——`side.js` fit/zoom 的 `jump` 返回 `jumpTo(...)` 结果、仅失败才 `scrollToPage` 页顶 fallback；`theme.js` 只给 `.md-reader-stage` 加 `overflow-anchor:none`；`view.js` 支持 `padAnchor` 用精确锚点替代 raw pad delta、`reader.js` 传 `padAnchor` 且 `fitExact` 清 stale 锚点。H89 记录保留为当时范围，不回改历史。详见 `docs/changes/next.md` H92、[PDF 阅读](dev-manual/features/pdf-reading.md)、[CB-60](dev-manual/cases/CB-60-continuous-zoom-jump-and-fit-double-compensation.md)。
 - 验证：`zoom-gesture` **87**、`chrome-autohide` 108；真实无头 Edge + 真实 vendored pdf.js/`ReaderView`/`SidePdfView`/CSS（仓库外 `scratch/task13/EVIDENCE.md`）：分栏 Ctrl+= 665→1.58px、主栏 Ctrl+= auto 409→0.02px、主栏 Fit 409→0.01px、Ctrl+wheel/Fit/缩小 0.1–2.06px 无页变化；未重启真实 DSH，单页未单独复测；`client.js` 已重建 3337.2 KB、`client-build` 16/16。
 
 ## T-20261223-H93 · 分栏「框选复制」拖过右侧工具条不再中断（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 已重建 3337.2 KB；需重启 DSH；未提交/未发版）。
 - 实现：H88 的框选复制在分栏 `SidePdfView` 起点补 `setPointerCapture`；`endSideSnip` 让 `pointerleave` 保留草稿、`pointercancel` 清且不裁、`pointerup` 只裁一次并匹配 `pointerId`；window `pointermove`/`pointerup`/`pointercancel` 兜底；主栏 `ReaderView` 记录 `snipLayerRef`/`pointerId` 并补 window move 兜底。rail 的 `pointer-events`/工具条行为不变。详见 `docs/changes/next.md` H93、[标注与白纸](dev-manual/features/annotations-blanks.md)、[CB-61](dev-manual/cases/CB-61-snip-cross-rail-pointer-capture.md)。
 - 验证：`reader-snip-wiring` **32**、`reader-snip` **43**；真实组件+无头 Edge `.dsh-scratch/snip-rail-probe/real-probe.mjs` **60 checks**（ReaderView 单页/连续 + SidePdfView pane 单页/连续，跨已聚焦 rail，裁剪成功；共享 CDP 93 同时被其他探针占用会抢焦点，独立 Edge 复跑通过，不当产品问题）；未在真实 DSH 壳内手测；其它工具/触屏/窗口失焦边界未覆盖。
 
 ## T-20261223-H94 · 全书 OCR：书页计划→确认→Host 逐章续跑；自动打开扫描章先确认费用（待用户验收）
 
-- 状态：**完成（v2.2.2 正式版，用户 2026-12-23 验收；证据见 [v2.2.2 批次](changes/v2.2.2.md)）**
+- 状态：**待用户验收**（client.js 已重建 3337.2 KB、host-ui 151713/18804；Host 改动需重启 DSH；未提交/未发版；**用户确认本轮只做功能，不跑真实 OCR/模型/前缀**）。
 - 实现：`book-ocr.js` 协调 Host 逐章 OCR（plan 只读、每批检查点、partial sidecar、失败停止不自动重试、取消不自动恢复、DSH 启动续跑 running 剩余页、完成实际页数/费用）；`/pdfdesk/chapter-ocr` 增 `book-plan/book-start/book-status/book-cancel`（无新路由；`book-start` 需 `confirm:true`）；run 文件 `<dataDir>/book-ocr-runs/<hash>.json`（format 1，派生/不进备份/可删）。书页标题行定位按钮旁新增「全书 OCR」按钮；计划弹窗列出每章状态/页数/费用/好处/规则、可勾选、共享前缀默认关；进度可关窗/重挂、失败「继续剩余」primary/「重新计划」secondary（真实浏览器发现的修复，`book-ocr-ui` 16→17）。`sessions/create.js` 打开扫描章/开始需要 OCR 的会话前先用 `ocr/auto-confirm.js::resolveAutoOcr` + 真实 `PrefixWaitDialog` 弹费用确认：拒绝不 start，确认只带计划 `onlyPages`，同页已确认不重复问；失败/取消清确认。`/chapter-prefix` 对 partial sidecar 报 partial。locale 新增 `bookOcr*` 69 + `ocrConfirm*` 7（zh/en 各 76），`arch-snapshot` 1913/1913。详见 `docs/changes/next.md` H94、[翻译与 OCR](dev-manual/features/translation-ocr.md)。
 - 验证：`book-ocr` **56**、`book-ocr-ui` **17**、`ocr` **73**、`ocr-route` **31**、`ocr-vault` **33**、`ocr-prefix` **39**、`exercise-batch` **74**、`chapter-prefix` **62**、`address-label-loss` **25**、`chat-pane` 434、`zoom-gesture` 87、`reader-snip-wiring` 32、`reader-snip` 43、`client-modules` 9、`hook-bindings` 33、`theme-scope` 25、`client-build` 16、`arch-snapshot`（routes=150, zh/en=1913, localStorage=54, endpoints=126）、`check-routes`、`node --check client.js/index.js` 全过；真实组件+无头 Edge `.dsh-scratch/book-ocr-ui/evidence.md` **40/40**（真实 BookSheet 按钮/计划弹窗/勾选/前缀/start→running/关重挂接 running/done/failed/cancelled/真实 `PrefixWaitDialog` 自动确认：拒绝 0 start、确认 `onlyPages:[3]`、已确认不重复问；夹具为 file:// + fetch mock，不是真实 DSH 页面）。真实书库只读 plan（未点开始）：《概率论》9/9 ready、0 页/¥0；《概率论习题集》7 章 ready（c00/c99 因 agent 沙箱无 toolkit 报 `native-unknown`）。未真实调用 OCR/模型/前缀、未写真实库；真实 DSH 重启/真实 Host 恢复和 dark 主题未真机。
 - 残留/未覆盖：**`address.js` 标签丢失后台自动 OCR 残留未改**（不弹费用确认、会按成功页计费），不能宣称所有自动 OCR 都已改确认，待用户裁决；自动确认只在本次页面运行内去重；真实组件夹具不是 DSH Host Modal/真实窗口；未跑真实付费；真实书库/恢复边界仍需手测。
