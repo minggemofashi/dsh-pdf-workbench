@@ -434,8 +434,8 @@ ok('the settled turn writes the card through the existing add-block path, dedupe
   && /if \(writtenCards\.current\.has\(signature\)\) return/u.test(paneText)
   && /addNotebookBlock\(target\.bookId, target\.code, address, writeBlock\.block\)/u.test(paneText)
   && /writtenCards\.current\.delete\(signature\)/u.test(paneText))
-ok('both writable block types reach the notebook (the load row uses the same reader)',
-  /const writeBlock = cardWriteBlockOf\(card\)/u.test(paneText)
+ok('both writable block types reach the notebook (the card insert and the settled turn share the reader)',
+  /const writeBlock = cardWriteBlockOf\(cardForWrite\)/u.test(paneText)
   && /const writeBlock = cardWriteBlockOf\(parsed === null \? null : parsed\.card\)/u.test(paneText))
 ok('the automatic write only takes the act address and only a settled turn',
   /address !== target\.address/u.test(paneText)

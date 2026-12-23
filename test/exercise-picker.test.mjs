@@ -425,8 +425,9 @@ ok('no locale key was added for the picker',
   !pickerText.includes("from '../../shared/locale.js'")
   && !/format\('/u.test(pickerText)
   // The words that are distinctive to this panel (the generic ones — 取消, 清空 —
-  // already exist in the dictionary, so they cannot prove anything here).
-  && [PICKER_TITLE, PICKER_SOLVED, PICKER_LOADING, PICKER_EMPTY, PICKER_FAILED, '全选']
+  // already exist in the dictionary, so they cannot prove anything here). 全选
+  // is no longer picker-only either: H94's bookOcrPlanSelectAll carries it.
+  && [PICKER_TITLE, PICKER_SOLVED, PICKER_LOADING, PICKER_EMPTY, PICKER_FAILED]
     .every(text => text === '' || !localeText.includes(text)))
 
 console.log(`\n${checks} checks`)

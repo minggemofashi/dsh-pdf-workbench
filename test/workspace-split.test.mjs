@@ -1665,7 +1665,7 @@ const notesRowText = sideText.slice(notesRowStart, sideText.indexOf('const group
 const annotRowText = annotRowStart < 0 ? '' : sideText.slice(annotRowStart, sideText.indexOf('// The pointer layer lives beside the scroller', annotRowStart))
 const groupOrder = groupKeys.map(key => topRowText.indexOf(`groupBox('${key}')`))
 ok('a split bar stacks its top and marking rows, with the notes in the marking row',
-  /\.md-side-bar \{ position: relative; z-index: 41; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var\(--dsw-alias-border-l3\); \}/u.test(themeText)
+  /\.md-side-bar \{ position: relative; z-index: 41; flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var\(--dsw-alias-border-l3\); \}/u.test(themeText)
   && /\.md-side-row \{ display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 40px; \}/u.test(themeText)
   && /\.md-side-row-top \{ position: relative; \}/u.test(themeText)
   && (sideText.match(/className: 'md-side-row md-side-row-top'/gu) ?? []).length === 1
