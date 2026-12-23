@@ -729,6 +729,7 @@ export const BRANCH_TOOL_ALLOW = Object.freeze([
   'pdf_text',
   'note_cards_put',
   'read',
+  'read_image',
   'write',
 ])
 

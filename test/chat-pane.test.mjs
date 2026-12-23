@@ -604,6 +604,13 @@ ok('the reminder re-states the variation rule and the option-confirmation rule',
   && FENCE_REMINDER_TEXT.includes('不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark')
   && !FENCE_REMINDER_TEXT.includes('信息不足只反问一句'),
   FENCE_REMINDER_TEXT)
+ok('chapter-wide answers are asked for semantic paragraphs, single-point answers stay one paragraph',
+  FENCE_REMINDER_TEXT.includes('按语义分成 2–4 段')
+  && FENCE_REMINDER_TEXT.includes('只问一个点的仍只写一段')
+  && zh.qaContract.includes('按语义分成 2–4 段')
+  && en.qaContract.includes('2–4 semantic paragraphs')
+  && en.qaContract.includes('a question about one point stays one paragraph'),
+  { reminder: FENCE_REMINDER_TEXT.slice(0, 260), zh: zh.qaContract.slice(300, 700) })
 ok('a qa turn carries the hidden reminder block',
   remindedPrompt.startsWith(`${FENCE_REMINDER_START}\n`)
   && remindedPrompt.includes(`${FENCE_REMINDER_TEXT}\n${QA_STYLE_HINT_PREFIX}${QA_STYLE_HINTS[0]}\n${FENCE_REMINDER_END}`), remindedPrompt)
@@ -2008,12 +2015,12 @@ ok('unselected and empty-notebook states keep 放到这里 disabled',
   && locateBlock.includes('本章笔记还没有可插入的条目')
   && locateBlock.includes("placing ? '放到中…' : '放到这里'"), locateBlock.slice(0, 400))
 ok('放到这里 confirms the selected notebook address and writes the block directly',
-  /const place = async \(\) => \{[\s\S]{0,320}const block = answerCardBlockOf\(stateCard\)[\s\S]{0,420}addNotebookBlock\(bookId, code, chosenTarget\.address, block\)/u.test(locateBlock)
+  /const place = async \(\) => \{[\s\S]{0,360}const block = answerCardBlockOf\(cardForPlace\)[\s\S]{0,420}addNotebookBlock\(bookId, code, chosenTarget\.address, block\)/u.test(locateBlock)
   && locateBlock.includes('onClick: () => { void place() }')
   && !/startLocateTask|locateTaskBody|nextLocateDelay|listNoteTask|noteTaskStatus|fetchAnswerCard\(bookId, code, address, text, hint\)/u.test(locateBlock),
   locateBlock.slice(locateBlock.indexOf('const place'), locateBlock.indexOf('const place') + 700))
 ok('a successful pick refreshes the chat probe and the open note page',
-  /const stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,500}refresh\(stored\)[\s\S]{0,180}props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
+  /let stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,700}refresh\(stored\)[\s\S]{0,180}props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
   locateBlock.slice(locateBlock.indexOf('const place'), locateBlock.indexOf('const place') + 900))
 ok('a failed write keeps the picker open with the selection for retry',
   (() => {
@@ -2040,14 +2047,14 @@ const incomeAt = paneText.indexOf('function ChatIncome(props) {')
 const incomeEnd = incomeAt < 0 ? -1 : paneText.indexOf('function ChatAnswerCard(props) {', incomeAt)
 const incomeBlock = incomeAt < 0 || incomeEnd < incomeAt ? '' : paneText.slice(incomeAt, incomeEnd)
 ok('加载卡片 reports its write to the chapter\'s open note page',
-  /const stored = await addNotebookBlock\(bookId, code, address, writeBlock\.block\)[\s\S]{0,500}refresh\(stored\)[\s\S]{0,500}props\.onNoteWritten\(bookId, code\)/u.test(loadBlock),
+  /let stored = await addNotebookBlock\(bookId, code, address, writeBlock\.block\)[\s\S]{0,700}refresh\(stored\)[\s\S]{0,500}props\.onNoteWritten\(bookId, code\)/u.test(loadBlock),
   loadBlock.slice(0, 700))
 ok('both income writes (direct insert and finished absorb) report to the note page',
   /refresh\(stored\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock)
   && /setPhase\(incomePhaseAfter\('working', 'ok', true\)\)\s*refresh\(\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock),
   incomeBlock.slice(0, 900))
 ok('a manual pick reports to the note page with its chapter',
-  /const stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,500}refresh\(stored\)[\s\S]{0,180}if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
+  /let stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,700}refresh\(stored\)[\s\S]{0,180}if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
   locateBlock.slice(0, 500))
 ok('a write to another chapter never remounts this pane\'s note page',
   /String\(writtenBook \?\? ''\) !== String\(props\.bookId \?\? ''\)/u.test(paneText)

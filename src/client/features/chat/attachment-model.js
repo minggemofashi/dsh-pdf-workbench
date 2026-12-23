@@ -329,7 +329,7 @@
       ]
       if (attachments.some(item => item.kind === 'question')) {
         if (attachments.some(item => item.kind === 'question' && (textOf(item.payload.image) !== '' || item.preview !== ''))) {
-          lines.push('question 的 payload.image 是 Host 从 PDF 截下的框选区域图片（绝对路径）；回答前先用 read_image 看它，才能知道框住的原文。pdf_page 的整页图不会画出疑问框，不要只拿整页正文判断。payload.page 是 PDF 物理页，payload.address 是 P4 地址。')
+          lines.push('question 的 payload.image 是 Host 从 PDF 截下的框选区域图片（绝对路径）；回答前先用 read_image 看它，才能知道框住的原文。pdf_page 的整页图不会画出疑问框，不要只拿整页正文判断。payload.page 是 PDF 物理页，payload.address 是 P4 地址。若本会话没有 read_image 工具，先用 pdf_page 取整页，并在回答里明确说明看不到框选区域、请用户确认框住的是哪一处，不要猜。')
         }
         if (attachments.some(item => item.kind === 'question' && textOf(item.payload.image) === '' && item.preview === '')) {
           lines.push('没有 image 的 question 只有页号与 P4 地址；裁图不可用时先调 pdf_page 看那一页，若仍看不出框住的是哪一处，列出具体选项请用户确认，不要猜。')

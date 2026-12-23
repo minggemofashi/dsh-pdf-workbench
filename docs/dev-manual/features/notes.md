@@ -24,6 +24,7 @@
 - **复盘**：只由用户点击触发一次只读模型调用（`POST /pdfdesk/note-task {action:'review',taskId,question}`），`note-review.js` 把有界阶段/工具/事件/思考记录给该任务原模型并指出耗时/改进点；不写笔记/不改任务状态；结果只在组件内存；运行中/无 process 的旧任务 409，不假装能复盘。
 - **我的感悟**（笔记顶层用户反思，不是 AI 复盘/study-clock 日记）：`notebook.reflections[]`（`{id,text,createdAt,updatedAt,anchor:{kind:'before'|'after'|'end',address},position?,deletedAt?}`）；顶栏「我的感悟」开启添加模式后在卡前/卡后/节末出现 `+`（空/纯空白不显示；保存为 Markdown/LaTeX 卡）；**编辑仅改正文/updatedAt，保留原 id/anchor/position/createdAt**；删除是墓碑，全部视图可恢复、节选隐藏、打印保留正文；AI 重写/清空导读不碰它；未知锚点降级同节末/文末，不能乱跑；同一锚点多个反思稳定排序；URL 去重；不复制进打印页 `${...}`（测试钉住）。
 - **收入笔记**：见 [聊天与答疑](chat-sessions.md) §1；`absorb`/`locate` 是隐藏 note-task；直接插入不耗模型；写成功后已开笔记页刷新；notebook 写入唯一归 Host，不双写。
+- **答疑里的图随卡片收入笔记（H86）**：用户明确要图、或回答里出现 `figure_render` 生成的本地图时，客户端在卡片上加一个 `figure` 块（`title` 是图注，`text` 是 Markdown 图片）；Host 把图片复制到 `<库>/.pdfdesk/illustrations/<book>/<code>/`（优先无损 WebP，失败保留原图）并把块改写成相对文件名；笔记页内联渲染，库备份带上图。普通答疑不带图。图片源只允许 DSH 附件库和 math-figure 缓存；其他绝对路径不复制。
 
 ## 2. 主要实现路径
 

@@ -79,6 +79,7 @@ import {
   absorbErrorText,
   absorbTaskState,
   addNotebookBlock,
+  addNotebookBlocks,
   answerCardBlockOf,
   answerCardButton,
   answerCardFailureCode,
@@ -92,12 +93,14 @@ import {
   cardHasAddress,
   cardTokenEstimate,
   cardWriteBlockOf,
+  cardWithFigure,
   deleteNotebookBlock,
   extractCard,
   exerciseBlockOf,
   exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  figureBlocksOf,
   forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
@@ -1907,7 +1910,7 @@ import {
      * before that change needs these rules too; its seed is frozen and this
      * prompt is still the only channel.
      */
-    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，除开头固定句外用「我们」，纯文字为主（开头固定句用「你」）、式子用 $…$；第一段必须只写一句「你问的是……」，这一句单独成段，段后必须真正空一行，再直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；答题不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。写法不设模板：开头固定只写「你问的是……」，正文从第二段起再换起句、衔接、句长、公式排布和可选加粗，开头固定句、答案、公式、结论、结构、字数上限和围栏都不变，正例只学语感不照抄句式。不确定时先自己查书；查不到或问题有歧义（哪一步、哪个定理、哪个符号、OCR 看不清），不猜、不答，直接在正文列 2–4 个具体编号选项（每项写清指哪一步、哪页、哪个式子或哪种理解），请读者选一个或补充；这一轮只确认问题：不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark、不写文件——确认轮是唯一允许编号列表的地方，而且确认轮也必须先用一句「你问的是……」复述你目前的理解。读者选定后的下一轮再按完整写法作答并输出围栏。正式作答时末尾输出三行 pdfdesk-card 围栏（单行 JSON）。'
+    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，除开头固定句外用「我们」，纯文字为主（开头固定句用「你」）、式子用 $…$；第一段必须只写一句「你问的是……」，这一句单独成段，段后必须真正空一行，再直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；若问题覆盖全章或要求笼统概括（如贯穿全章的例子、整章主线），正文按语义分成 2–4 段，段间空一行；只问一个点的仍只写一段；答题不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。写法不设模板：开头固定只写「你问的是……」，正文从第二段起再换起句、衔接、句长、公式排布和可选加粗，开头固定句、答案、公式、结论、结构、字数上限和围栏都不变，正例只学语感不照抄句式。不确定时先自己查书；查不到或问题有歧义（哪一步、哪个定理、哪个符号、OCR 看不清），不猜、不答，直接在正文列 2–4 个具体编号选项（每项写清指哪一步、哪页、哪个式子或哪种理解），请读者选一个或补充；这一轮只确认问题：不回答任何一项、不输出 pdfdesk-card 围栏、不调用 concept_mark、不写文件——确认轮是唯一允许编号列表的地方，而且确认轮也必须先用一句「你问的是……」复述你目前的理解。读者选定后的下一轮再按完整写法作答并输出围栏。正式作答时末尾输出三行 pdfdesk-card 围栏（单行 JSON）。'
 
     /**
      * The per-turn contract for “这一章在讲什么 / 为什么研究” answers.
@@ -2811,12 +2814,13 @@ import {
      * shows the paid-turn question with the coarse token estimate. 「收入」 starts
      * one absorb task and polls it at 1 s until done/failed; 「暂不」 writes
      * nothing. A done/working row is disabled, an error row may retry.
-     * @param {{ bookId: string, code: string, card: object, notebook: object, onRefresh?: Function, onNoteWritten?: Function }} props - the answer's card, the chapter's notebook, and the two refreshes (this chat's probe, and the chapter's open note page).
+     * @param {{ bookId: string, code: string, card: object, text?: string, notebook: object, onRefresh?: Function, onNoteWritten?: Function }} props - the answer's card and text, the chapter's notebook, and the two refreshes (this chat's probe, and the chapter's open note page).
      * @returns {import('react').ReactElement | null} the row, or null when it must not show.
      */
     function ChatIncome(props) {
       const card = props.card !== null && props.card !== undefined && typeof props.card === 'object' ? props.card : null
-      const qa = qaCardOf(card)
+      const cardForSave = cardWithFigure(card, props.text) ?? card
+      const qa = qaCardOf(cardForSave)
       const bookId = typeof props.bookId === 'string' ? props.bookId : ''
       const code = typeof props.code === 'string' ? props.code : ''
       const notebook = props.notebook !== null && props.notebook !== undefined && typeof props.notebook === 'object'
@@ -2897,7 +2901,12 @@ import {
         if (cardHasAddress(current, qa.address)) {
           setPhase(incomePhaseAfter(phase, 'click', true))
           try {
-            const stored = await addNotebookBlock(bookId, code, qa.address, qa.block)
+            let stored = await addNotebookBlock(bookId, code, qa.address, qa.block)
+            const figures = figureBlocksOf(cardForSave)
+            if (figures.length > 0) {
+              const withFigures = await addNotebookBlocks(bookId, code, qa.address, figures)
+              if (withFigures !== null) stored = withFigures
+            }
             if (!alive.current) return
             refresh(stored)
             if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
@@ -2909,7 +2918,7 @@ import {
           }
           return
         }
-        setTokens(cardTokenEstimate(card, current))
+        setTokens(cardTokenEstimate(cardForSave, current))
         setPhase(incomePhaseAfter(phase, 'click', false))
       }
 
@@ -2919,7 +2928,7 @@ import {
         setError('')
         setPhase(incomePhaseAfter(phase, 'yes', false))
         try {
-          const started = await startAbsorbTask(bookId, code, card)
+          const started = await startAbsorbTask(bookId, code, cardForSave)
           if (!alive.current) return
           setTaskId(started.taskId)
         } catch (reason) {
@@ -3082,13 +3091,19 @@ import {
 
       /** Insert the generated card's writable block into the notebook that already has the address. */
       const load = async () => {
-        const writeBlock = cardWriteBlockOf(card)
+        const cardForWrite = cardWithFigure(card, text) ?? card
+        const writeBlock = cardWriteBlockOf(cardForWrite)
         if (busy.current || writeBlock === null || address === '' || bookId === '' || code === '' || notebookHasAddress !== true) return
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'load'))
         try {
-          const stored = await addNotebookBlock(bookId, code, address, writeBlock.block)
+          let stored = await addNotebookBlock(bookId, code, address, writeBlock.block)
+          const figures = figureBlocksOf(cardForWrite)
+          if (figures.length > 0) {
+            const withFigures = await addNotebookBlocks(bookId, code, address, figures)
+            if (withFigures !== null) stored = withFigures
+          }
           markAnswerCardLoaded(memoryKey)
           if (!alive.current) return
           setLoaded(true)
@@ -3122,12 +3137,13 @@ import {
         setPhase(answerCardPhaseAfter(phase, 'generate'))
         try {
           const result = await fetchAnswerCard(bookId, code, requested, text)
-          rememberAnswerCard(memoryKey, result.card, result.source)
+          const cardWithImage = cardWithFigure(result.card, text) ?? result.card
+          rememberAnswerCard(memoryKey, cardWithImage, result.source)
           if (!alive.current) return
           if (typeof result.address === 'string' && result.address !== '') {
             setResolvedAddress(result.address)
           }
-          setCard(result.card)
+          setCard(cardWithImage)
           setPhase(answerCardPhaseAfter('working', 'ok'))
           setPicking(false)
           setTargetAddress('')
@@ -3159,13 +3175,19 @@ import {
        * `add-block` route. No model turn and no inferred address.
        */
       const place = async () => {
-        const block = answerCardBlockOf(stateCard)
+        const cardForPlace = cardWithFigure(stateCard, text) ?? stateCard
+        const block = answerCardBlockOf(cardForPlace)
         if (busy.current || placing || block === null || chosenTarget === null || bookId === '' || code === '') return
         busy.current = true
         setPlacing(true)
         setError('')
         try {
-          const stored = await addNotebookBlock(bookId, code, chosenTarget.address, block)
+          let stored = await addNotebookBlock(bookId, code, chosenTarget.address, block)
+          const figures = figureBlocksOf(cardForPlace)
+          if (figures.length > 0) {
+            const withFigures = await addNotebookBlocks(bookId, code, chosenTarget.address, figures)
+            if (withFigures !== null) stored = withFigures
+          }
           if (!alive.current) return
           setPlaced({ label: chosenTarget.label, address: chosenTarget.address })
           setPicking(false)
@@ -6289,6 +6311,7 @@ import {
                 bookId: chatChapter.bookId,
                 code: chatChapter.code,
                 card,
+                text: message.text,
                 notebook,
                 onRefresh: refreshNotebook,
                 onNoteWritten: markNoteWritten,

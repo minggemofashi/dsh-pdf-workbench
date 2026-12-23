@@ -92,6 +92,7 @@
     "/pdfdesk/library/reveal",
     "/pdfdesk/links",
     "/pdfdesk/links/remove",
+    "/pdfdesk/local-image",
     "/pdfdesk/note-card-reload",
     "/pdfdesk/note-html",
     "/pdfdesk/note-preview",

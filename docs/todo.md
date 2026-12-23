@@ -2830,3 +2830,19 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修复：`attachmentContextText` 序列化 `question` 时把非空 `preview` 提升为 `payload.image`（仅当 payload 无 `image`），并指示模型先 `read_image`、不要只看整页；无裁图时退回 `pdf_page` 并提示列出选项让用户确认。chip 与草稿存储形状、路由、工具、locale、schema 均不变。已同步 annotations-blanks、chat-sessions、CB-11、common-bugs 与新增 CB-51；`client.js` 已重建（3210.6 KB）。
 - 验证：`attachments` **84**、`chat-pane` **432**、`chat-question-inject` **38**、`chat-draft` **36**、`pdf-text-select` **18/18**、`client-build` **16**、`client-modules` **9**、`hook-bindings` **33**、`dev-manual` **10**；`node --check` 与 build:client/build:host-ui exit 0。真实 c04 疑问表/裁图/会话附件块只读复核；复现脚本确认修复后隐藏块带 `"image"`。
 - 风险/未覆盖：未重启 DSH、未调用真实模型、未真机点击；旧会话已发出的消息不会回填图片，需重新“加入聊天”或新开答疑；裁图缓存被清理时 `read_image` 可能失败，需重加疑问；需用户重启后手测模型是否先 `read_image` 并指出框住的原文。详见 [CB-51](dev-manual/cases/CB-51-question-attachment-crop-image.md) 与 `docs/changes/next.md` H84。
+
+## T-20261223-H85 · 疑问裁图已进 prompt 仍看不到：章节分支补上 read_image 工具（待用户验收）
+
+- 状态：**待用户验收**（Host 改动需重启 DSH；旧分支需「另起」新分支）。
+- 证据：真实会话 `session-7ffc47f0-0df9-42f8-8534-e7af5c19281c`（`[卓里奇数分二 c18] 答疑（续 2）`）10:49 的工具表没有 `read_image`；模型拿到裁图 `q-mxzj92in-k7m8kr.webp` 路径后调 `read` 得二进制，说明“没有工具能把这张图渲染成图像”，退回 `pdf_page` 猜框住哪一处。
+- 修复：`src/host/base-session.js` `BRANCH_TOOL_ALLOW` 加入 `read_image`；`attachment-model.js` 附件说明补“无 read_image 时退回 pdf_page 并请用户确认”；旧分支的工具列表创建时固定，需另起。
+- 验证：`branch-brief` **94**、`attachments` **84**、`chat-pane` **433**、`client-modules` **9**、`client-build` **16**、`node --check` 0、build:client（3219.3 KB）/build:host-ui 0；未调用真实模型。
+- 风险/未覆盖：未重启 DSH、未真机；旧分支仍没有工具；部署未挂载附件存储时 `read_image` 不注册，模型按降级说明退回。详见 [CB-52](dev-manual/cases/CB-52-question-crop-missing-read-image-tool.md) 与 `docs/changes/next.md` H85。
+
+## T-20261223-H86 · 答疑图内联、图随卡片收入笔记、全章回答分段（待用户验收）
+
+- 状态：**待用户验收**（client.js 与 Host 改动均需重启 DSH）。
+- 需求口径（用户确认）：聊天图内联 + 点击看大图；图随解答进入笔记卡片并复制进书库（WebP 可）；全章/笼统概括回答由模型按语义分段，单点不分；只有明确要图或回答含 figure_render 图时才带图。
+- 实现：`/pdfdesk/local-image` 只读路由（DSH 附件 + math-figure 缓存，字节嗅探，≤20 MB）；`message.js` 解析含 `[0,1]` 的 alt 并渲染 `ChatImage`；`cardWithFigure`/`figureBlocksOf` 给卡片加 `figure` 块；`ChatIncome`/`ChatAnswerCard` 写入 qa 后补写 figure；Host `note-figures.js` 复制图片到 `.pdfdesk/illustrations/<book>/<code>/`（优先 WebP，失败保留原图），`routes/notes.js` 与 absorb 任务持久化 figure；`qaContract`/`FENCE_REMINDER_TEXT` 增加全章分段规则。
+- 验证：`attachments` **84**、`chat-message` **83**、`chat-card` **345**、`chat-pane` **433**、`html-render` **572**、`branch-brief` **94**、`note-figures` **9**、`note-task` **383**、`client-modules` **9**、`hook-bindings` **33**、`client-build` **16**、`dev-manual` **10**、`arch-snapshot`、`check-routes` 全部 exit 0；真实 c16 笔记只读渲染无原始 `$$`、15 处 `katex-display`；WebP 转换脚本用真实 PNG 验证；未调用真实模型、未真机点击。
+- 风险/未覆盖：旧分支无 `read_image`（H85）；图片源只允许 DSH 附件与 math-figure 缓存；WebP 依赖 Python/Pillow，失败回退原图；已保存的旧卡片不会自动补图；全章分段依赖模型；灯箱/聊天图需真机手测。详见 `docs/changes/next.md` H86、[笔记](dev-manual/features/notes.md) 与 [聊天与会话](dev-manual/features/chat-sessions.md)。

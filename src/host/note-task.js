@@ -79,6 +79,7 @@ import {
   validateNoteCards, validateNotePatch,
 } from './note-cards.js'
 import { readNoteLog, writeNoteLog } from './note-log.js'
+import { persistNoteFigureImages } from './note-figures.js'
 import { effectiveSectionsOf, projectNoteMarkdown } from './note-projection.js'
 import { auditOcrEmptyPages, loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from './ocr.js'
 import { maskIncompletePages } from './reading-units.js'
@@ -3477,13 +3478,33 @@ async function runAbsorbTask(task) {
       if (verdict.ok !== true) throw taskFailure('bad-cards', describeNoteCardErrors(verdict.errors))
       accepted += verdict.blocks.length
       for (const block of verdict.blocks) {
-        const signature = blockSignature(block)
+        const finalBlock = block.type === 'figure'
+          ? await persistNoteFigureImages(block, { config, libraryDir: library.libraryDir, book, code })
+          : block
+        const signature = blockSignature(finalBlock)
         if (existingSignatures.has(signature)) continue
         if (collected.some(item => blockSignature(item) === signature)) continue
-        collected.push(block)
+        collected.push(finalBlock)
       }
     }
     if (accepted === 0) throw taskFailure('no-cards', '收入笔记没有输出可用的 qa 块')
+    // A figure the answer carried is part of the note card, not a model
+    // rewrite: keep the input card's figure blocks and copy their images into
+    // the library before the single write below.
+    const inputBlocks = task.card !== null && typeof task.card === 'object' && Array.isArray(task.card.blocks)
+      ? task.card.blocks : []
+    for (const inputBlock of inputBlocks) {
+      if (inputBlock === null || typeof inputBlock !== 'object' || inputBlock.type !== 'figure') continue
+      const persisted = await persistNoteFigureImages(inputBlock, {
+        config,
+        libraryDir: library.libraryDir,
+        book,
+        code,
+      })
+      const signature = blockSignature(persisted)
+      if (existingSignatures.has(signature) || collected.some(item => blockSignature(item) === signature)) continue
+      collected.push(persisted)
+    }
     const meta = buildNoteIndex(task.source).byAddress.get(task.address)
     const kind = meta === undefined || meta === null
       ? (existing === null ? '' : existing.kind)

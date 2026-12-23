@@ -405,6 +405,9 @@ try {
   ok('normalize: \\[…\\] becomes $$…$$', displayMath === '单行 $$x$$', displayMath)
   const multilineMath = normalizeMathDelimiters(['行间', `${bs}[`, 'x + y', `${bs}]`, '结束'].join('\n'))
   ok('normalize: a display pair may span lines', multilineMath === '行间\n$$x + y$$\n结束', multilineMath)
+  const quotedMath = normalizeMathDelimiters(['> ' + bs + '[', '> x + y', '> z', '> ' + bs + ']'].join('\n'))
+  ok('normalize: a display pair inside a callout keeps its blockquote prefix',
+    quotedMath === '> $$\n> x + y\n> z\n> $$', quotedMath)
   const codeSpanMath = '`' + bs + '(x' + bs + ')`'
   ok('normalize: inline code keeps \\(…\\)', normalizeMathDelimiters(codeSpanMath) === codeSpanMath, codeSpanMath)
   const fencedMath = ['```', bs + '[x' + bs + ']', '```'].join('\n')

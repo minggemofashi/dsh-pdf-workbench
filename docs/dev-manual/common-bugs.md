@@ -17,7 +17,7 @@
 9. **异步“暂缺”不是“已删除”。** `[]`/null/loading 不等于不存在；UI 与后台读到的数据类型/返回形状要对；书/章/题/页身份不能拿文件名/本地页码凑；旧数据只读兼容、不静默覆盖。
 10. **写进手册才算记住。** 新 bug → 本页一行 + 一张事故卡 + 一个回归测试；新功能 → 一张功能卡；改完在手册里留“真实测了什么/没测什么”。
 
-## 常见 bug 速查（CB-01…CB-50）
+## 常见 bug 速查（CB-01…CB-52）
 
 | 编号 | 用户会看到的症状 | 真正原因（一句话） | 以后必须怎么防 | 详情 |
 | --- | --- | --- | --- | --- |
@@ -73,6 +73,7 @@
 | CB-49 | 自由聊天解完 c04 后，章节习题有答案但每题显示“暂无星级 / 题目信息待生成” | H69 的 free-chat 合同把 `pdfdesk-exercise-meta` 写成“如要附”，且数据未回补；模型只出了 `pdfdesk-solutions` 围栏。c04 当时 `answers=17 / meta=0`，不是解析或写回失败 | H71：free-chat 合同改为每个实际解答地址**必须**输出 metadata（短标题/1–5 星/1–3 标签/不写摘要；picker 整组清单优先）；用户裁定当前只补 c04 已解 17 题、未解 40 题保持待生成；用官方 writer 写入 17 条，备份索引。`chat-card` 342、`chat-pane` 432、`client-build` 16；重启后另起/新开会话手测。见 [CB-49](cases/CB-49-free-chat-exercise-missing-metadata.md) |
 | CB-50 | 重启后打开旧 c04 习题会话，只点一次「生成解答」，请求仍进旧会话 `next-turn`，没有新分支 | `exerciseActNeedsFreshSession` 只用 `effectiveId` + 当前 `view.messages.length`；旧会话 event window 未加载时也是 0，与刚自动创建的空白会话同形，H58 fresh 分支被跳过 | 模块级 `reusableBlankSessions` 只记本页面前缀就绪自动创建/「另起」新建的空白会话 id，发送被接受即清除；`knownBlank` 未命中或消息数>0 一律 fresh，旧会话空视图不再复用；不用 `hasMore`/`lastTurnEndSeq`；`exercise-parallel-sessions` 27；见 [CB-50](cases/CB-50-old-exercise-sessions-reused-when-view-empty.md) |
 | CB-51 | 在旧答疑会话里加入新「疑问 N」，AI 只能复述页号/P4 地址，甚至反问“框住的是哪一处”；直接调 `pdf_page` 也看不到疑问框 | 疑问附件发送块只序列化 chip 的 payload（页号+P4 地址），裁图路径只在人读 `preview`；会话 seed 只含创建时的旧疑问，`pdf_page` 整页图又不画阅读器的疑问框 | 发送时把 question 的 `preview` 提升为 `payload.image`，并要求模型先 `read_image`；无裁图才退回 `pdf_page` 并提示不要猜；测试 pin 住；见 [CB-51](cases/CB-51-question-attachment-crop-image.md) |
+| CB-52 | H84 后疑问裁图路径已在 prompt 里，AI 仍说“看不到图、没有工具渲染成图像”，改调 `read` 读 WebP 得二进制 | 章节分支的工具白名单 `BRANCH_TOOL_ALLOW` 没有 `read_image`，`restrictAgentTools` 把该全局工具裁掉；提示词与实际工具表不一致 | `BRANCH_TOOL_ALLOW` 加入 `read_image`；附件说明补“无工具时退回 pdf_page 并请用户确认”的降级；旧分支需另起；见 [CB-52](cases/CB-52-question-crop-missing-read-image-tool.md) |
 
 ## 每次改动的固定动作
 

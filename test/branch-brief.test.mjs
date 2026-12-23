@@ -697,7 +697,7 @@ const ctx = () => ({
   ok('the allow list keeps the chapter tools',
     ['pdf_page', 'pdf_text', 'pdf_find', 'article_pdf', 'concept_mark'].every(name => allow.includes(name)), allow)
   ok('the allow list keeps the figure renderer and the file tools',
-    ['figure_render', 'read', 'write', 'edit'].every(name => allow.includes(name)), allow)
+    ['figure_render', 'read', 'read_image', 'write', 'edit'].every(name => allow.includes(name)), allow)
   ok('the allow list carries the structured card workbench',
     allow.includes('note_cards_put'), allow)
   ok('the allow list drops the deployment tools',

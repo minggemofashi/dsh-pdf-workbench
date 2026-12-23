@@ -26,20 +26,62 @@
  * @module dsh-pdf-workbench/client/features/chat/message
  */
 
-import { h } from '../../shared/react.js'
+import { h, useState } from '../../shared/react.js'
 import { overlayMathNode } from '../reader/overlay.js'
 import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js'
+import { format } from '../../shared/locale.js'
 
     /** A fenced code block's opening/closing line. */
     const CHAT_FENCE = /^\s*```+\s*([^\s`]*)\s*$/u
 
     /** Inline tokens, longest/earliest alternatives first. No quote needs escaping. */
-    const CHAT_INLINE = /(\$\$[\s\S]+?\$\$|\$[^\s$][^$\n]*?\$|`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]+\]\((?:[^()\n]|\([^()\n]*\))*\)|https?:\/\/[^\s<>()]+)/gu
+    const CHAT_INLINE = /(\$\$[\s\S]+?\$\$|\$[^\s$][^$\n]*?\$|`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|!\[[^\n]*?\]\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]+\]\((?:[^()\n]|\([^()\n]*\))*\)|https?:\/\/[^\s<>()]+)/gu
 
     /** `[label](url)` / `![alt](url)`, allowing one level of parentheses in the URL. */
     const CHAT_LINK = /^\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)$/u
 
-    const CHAT_IMAGE = /^!\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)$/u
+    const CHAT_IMAGE = /^!\[([^\n]*?)\]\(((?:[^()\n]|\([^()\n]*\))*)\)$/u
+
+    /** Every Markdown image in one text, including an alt text with `[0,1]`. */
+    const CHAT_IMAGE_GLOBAL = /!\[([^\n]*?)\]\(((?:[^()\n]|\([^()\n]*\))*)\)/gu
+
+    /**
+     * The browser URL of one image the model put in an answer, or '' when the
+     * reference is not a DSH attachment object or a math-figure cache file.
+     *
+     * The chat bubble runs in the browser and cannot read the disk. The Host's
+     * local-image route serves exactly these two roots; an arbitrary absolute
+     * path (or a foreign URL) keeps its alt text instead of becoming a request.
+     * @param {unknown} value - the Markdown image destination.
+     * @returns {string} the local route URL, or ''.
+     */
+    function chatImageSource(value) {
+      const raw = String(value ?? '').trim().replace(/^<|>$/gu, '')
+      if (raw === '') return ''
+      const normalized = raw.replace(/\\/gu, '/')
+      const absolute = /^[A-Za-z]:\//u.test(normalized) || normalized.startsWith('/')
+      if (!absolute) return ''
+      const attachment = /\/attachments\/v1\/objects\/[0-9a-f]{2}\/[0-9a-f]{64}$/iu.test(normalized)
+      const figure = /\/math-figure\/cache\/[^/]+\.(?:png|webp|jpe?g|gif)$/iu.test(normalized)
+      if (!attachment && !figure) return ''
+      return `/pdfdesk/local-image?path=${encodeURIComponent(raw)}`
+    }
+
+    /**
+     * The first local image in one answer, or null. Used when the answer is
+     * saved into a note card, so the card can carry the figure with its text.
+     * @param {unknown} text - the answer text.
+     * @returns {{ alt: string, src: string } | null} the image.
+     */
+    function chatFirstImageOf(text) {
+      const source = String(text ?? '')
+      for (const match of source.matchAll(CHAT_IMAGE_GLOBAL)) {
+        const alt = match[1]
+        const src = match[2].trim().replace(/^<|>$/gu, '')
+        if (chatImageSource(src) !== '') return { alt, src }
+      }
+      return null
+    }
 
     /** The internal page-link scheme: `pdfdesk-page:37` (no URL, no host part). */
     const CHAT_PAGE_LINK = /^pdfdesk-page:([1-9][0-9]{0,5})$/u
@@ -327,9 +369,9 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
         } else if (token.startsWith('_') && token.endsWith('_') && token.length > 2) {
           parts.push({ type: 'em', text: token.slice(1, -1) })
         } else if (token.startsWith('![')) {
-          // Images are not rendered: only their alt text is human-readable.
           const image = CHAT_IMAGE.exec(token)
-          parts.push({ type: 'text', text: image === null ? '' : image[1] })
+          if (image === null) parts.push({ type: 'text', text: token })
+          else parts.push({ type: 'image', alt: image[1], src: image[2].trim().replace(/^<|>$/gu, '') })
         } else if (token.startsWith('[')) {
           const link = CHAT_LINK.exec(token)
           if (link === null) {
@@ -363,6 +405,81 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
         'data-chat-math': 'display',
         style: { overflowX: 'auto', textAlign: 'center' },
       }, overlayMathNode(katex, latex, true, `${key}-math`))
+    }
+
+    /**
+     * One inline image: the bubble shows it at its own aspect ratio and opens
+     * the existing lightbox shell on click. The source is already the Host's
+     * local-image URL; this component never reads a path from the model.
+     * @param {{ src: string, alt?: string }} props - the resolved image.
+     * @returns {import('react').ReactElement} the image control.
+     */
+    function ChatImage(props) {
+      const [open, setOpen] = useState(false)
+      const label = typeof props.alt === 'string' && props.alt.trim() !== '' ? props.alt.trim() : '图片'
+      return h('span', {
+        className: 'md-chat-image-wrap',
+        style: { display: 'inline-block', maxWidth: '100%', verticalAlign: 'top' },
+      },
+        h('button', {
+          type: 'button',
+          className: 'md-chat-image-button',
+          title: label,
+          'aria-label': label,
+          style: {
+            display: 'block',
+            maxWidth: '100%',
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            cursor: 'zoom-in',
+          },
+          onClick: () => setOpen(true),
+        }, h('img', {
+          className: 'md-chat-image',
+          src: props.src,
+          alt: label,
+          loading: 'lazy',
+          decoding: 'async',
+          draggable: false,
+          style: {
+            display: 'block',
+            maxWidth: '100%',
+            height: 'auto',
+            borderRadius: '8px',
+            border: '1px solid var(--pdf-border)',
+            background: 'var(--pdf-bg)',
+          },
+        })),
+        open ? h('div', {
+          className: 'md-split-backdrop md-split-lightbox',
+          role: 'presentation',
+          onMouseDown: event => {
+            if (event.target === event.currentTarget) setOpen(false)
+          },
+        }, h('div', {
+          className: 'md-split-lightbox-panel',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': label,
+        },
+          h('div', { className: 'md-split-lightbox-head' },
+            h('h3', { className: 'md-env-title' }, label),
+            h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small md-btn-ghost',
+              'aria-label': format('modalClose'),
+              title: format('modalClose'),
+              onClick: () => setOpen(false),
+            }, '×')),
+          h('div', { className: 'md-split-lightbox-body' },
+            h('img', {
+              className: 'md-split-lightbox-image',
+              src: props.src,
+              alt: label,
+              draggable: false,
+              decoding: 'async',
+            })))) : null)
     }
 
     /**
@@ -400,6 +517,12 @@ import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js
         if (part.type === 'strong' || part.type === 'em') {
           const tag = part.type
           return h(tag, { key }, chatInlineNodes(part.text, options, `${key}-${tag}`, level + 1))
+        }
+        if (part.type === 'image') {
+          const source = chatImageSource(part.src)
+          return source === ''
+            ? h('span', { key, className: 'md-chat-image-alt' }, part.alt)
+            : h(ChatImage, { key, src: source, alt: part.alt })
         }
         if (part.type === 'math') return overlayMathNode(options.katex, part.latex, part.display, key)
         if (part.type === 'link') {
@@ -564,7 +687,9 @@ export {
   chatFileBadge,
   chatFileProduct,
   chatFileReference,
+  chatFirstImageOf,
   chatHasFileCard,
+  chatImageSource,
   chatInlineNodes,
   chatInlineParts,
   chatMessageBlocks,

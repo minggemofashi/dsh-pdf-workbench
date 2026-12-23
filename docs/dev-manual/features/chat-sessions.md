@@ -1,6 +1,6 @@
 # 功能卡 · 章节聊天、答疑、会话与前缀
 
-- **状态**：2026-12-23 H83 后（H82/H83 真实 AI 验证均已完成；代码待用户验收）；v2.1 FLUX 版式 + 官方语音 + 章节问题概括（overview）+ 独立习题会话/离屏回写 + AI 批量解答/准备 Host 工具（普通/章节会话可见，通用会话仍只读）；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-39](../cases/CB-39-parallel-exercise-solves-and-missing-first-tools.md) / [CB-50](../cases/CB-50-old-exercise-sessions-reused-when-view-empty.md)
+- **状态**：2026-12-23 H86 后（H82/H83 真实 AI 验证均已完成；代码待用户验收）；v2.1 FLUX 版式 + 官方语音 + 章节问题概括（overview）+ 独立习题会话/离屏回写 + AI 批量解答/准备 Host 工具（普通/章节会话可见，通用会话仍只读）；相关事故 [CB-18](../cases/CB-18-chat-streaming-and-general-state.md) / [CB-13](../cases/CB-13-ocr-prefix-and-billing.md) / [CB-14](../cases/CB-14-note-generation-and-recovery.md) / [CB-39](../cases/CB-39-parallel-exercise-solves-and-missing-first-tools.md) / [CB-50](../cases/CB-50-old-exercise-sessions-reused-when-view-empty.md) / [CB-51](../cases/CB-51-question-attachment-crop-image.md) / [CB-52](../cases/CB-52-question-crop-missing-read-image-tool.md)
 - **先看入口**：[功能实现路径](../feature-paths.md)
 
 ## 1. 当前能力 / 正确用户效果
@@ -14,7 +14,9 @@
 - **FLUX 消息与状态**：用户右侧切角块、助手编号（F/0n）、真实产物/答案卡才蓝勾硬阴影；公式/Markdown 安全渲染；只显示真实 `N 轮 M 步`/tok/s/token/缓存命中/上下文用量；输入框含模型选择、官方语音麦克风、发送/取消。
 - **流式稳定**：发送、流式、最终回答是同一轮 keyed 行（`chatTurnRowPlan`/`turn:<...>`），不能因 pending→live→final 重挂导致闪动/跳高；思考折叠只在实际有思考内容时出现；长答按完整段落拆多个助手气泡。
 - **官方语音**（DSH 官方输入）：仅官方语音启用且就绪时显示麦克风；录音条显示实时波形/取消/停止识别；转写文字插入原草稿当前光标，不自动发送；识别期间用户继续编辑草稿不被覆盖（保留待插入并给「插入文字」确认；取消不插入）；插件不存第二套语音设置/默认系统输入设备。章节聊天与通用会话共用实现。
-- **疑问与引用**：PDF 疑问框“加入聊天”仅在**同章且已在显示答疑槽的聊天页打开**时加入未发送草稿（`QUESTION_INJECT_EVENT`）；发送时把裁图路径作为 `payload.image` 附给模型并先 `read_image`（见 [标注与白纸](annotations-blanks.md)）；不新建会话/不切槽/不自动发送；文本选区引用同理（`payload.excerpt`，见 [PDF 阅读](pdf-reading.md)）；右键“加入聊天”是另一条输入框气泡路径。答疑回答里的 `pdfdesk-card` 围栏字段公式按 `$…$` 渲染，旧裸变量显示层保守补齐不改存储。
+- **疑问与引用**：PDF 疑问框“加入聊天”仅在**同章且已在显示答疑槽的聊天页打开**时加入未发送草稿（`QUESTION_INJECT_EVENT`）；发送时把裁图路径作为 `payload.image` 附给模型并先 `read_image`（见 [标注与白纸](annotations-blanks.md)）；章节分支白名单 `BRANCH_TOOL_ALLOW` 已含 `read_image`（H85；旧分支需「另起」）；无工具时说明里退回 `pdf_page` 并请用户确认。不新建会话/不切槽/不自动发送；文本选区引用同理（`payload.excerpt`，见 [PDF 阅读](pdf-reading.md)）；右键“加入聊天”是另一条输入框气泡路径。答疑回答里的 `pdfdesk-card` 围栏字段公式按 `$…$` 渲染，旧裸变量显示层保守补齐不改存储。
+- **全章回答分段（H86）**：`qaContract` 与每轮提醒要求“覆盖全章或笼统概括（如贯穿全章的例子、整章主线）”的回答按语义分 2–4 段、段间空行；只问一个点的仍只写一段；开头固定句、公式、卡片围栏不变。模型按语义自行决定，不靠硬切句。
+- **答疑里的图（H86）**：回答中的 Markdown 图片语法（`![alt]` 后跟括号里的本地路径）只有 DSH 附件对象（`attachments/v1/objects/…`）和 math-figure 缓存经 `/pdfdesk/local-image` 内联显示，点击可看大图；其他路径保留 alt 文字，不变成请求。收入笔记时客户端给卡片加 `figure` 块，Host 把图复制进库；详见 [笔记](notes.md)。
 - **答疑收入笔记**：回答下有「收入笔记」才可整理（见 [笔记](notes.md)），先重读 notebook：已有目标卡直接 `add-block` 零模型；无卡先确认约 token 后启动隐藏 `absorb` 任务；模型没定位时可本地识别/有界确认后 `locate`，仍不行由用户选已有卡片直插；不把整段回答无差别倒进笔记；写后笔记页事件/缓存失效刷新。
 - **段间细线（H55）**：只通过 CSS 给 `.md-flux-msg.is-assistant .md-flux-copy > p + p` 加 1px `--flux-msg-rule` 上边线和 12px 上内边距；同一气泡内分段，不拆成新气泡（首段「你问的是」仍按 `splitQaLead` 独立成首气泡），旧消息重渲染后直接生效。
 - **概念画像 / 懂了吗**：`concept_mark` 记概念（会了/看过但虚/没学过），✔/?/× 写账本，下一轮从实际水平开始；标错可撤销。有阅读工具包才可读正文/框选；`pdf_page` 等工具可见性按 Agent 授权（见 [通用会话](general-chat.md) 的授权教训）。

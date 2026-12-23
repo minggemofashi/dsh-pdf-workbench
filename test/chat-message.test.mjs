@@ -25,6 +25,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import {
   chatFileProduct,
   chatFileReference,
+  chatFirstImageOf,
   chatInlineNodes,
   chatInlineParts,
   chatMessageBlocks,
@@ -287,6 +288,15 @@ ok('raw HTML is shown as text, never injected',
   escaped.includes('&lt;script&gt;') && !escaped.includes('<script>') && !escaped.includes('<img'), escaped)
 const imageHtml = htmlOf('![图注](C:/tmp/x.png)')
 ok('Markdown images are not rendered', !imageHtml.includes('<img') && imageHtml.includes('图注'), imageHtml)
+const attachmentPath = 'C:/Users/18346/.dsh/attachments/v1/objects/1a/1a75401b9bf8b68553071150e8b8460fc4827ad1339c1c69e3145d101d99c432'
+const localImageHtml = htmlOf(`![函数序列 f_n(x)=x^n 在 [0,1] 上的图像](${attachmentPath})`)
+ok('a DSH attachment image renders through the local-image route',
+  localImageHtml.includes('<img')
+  && localImageHtml.includes('/pdfdesk/local-image?path=')
+  && localImageHtml.includes('函数序列'), localImageHtml)
+const firstImage = chatFirstImageOf(`前言\n\n![图 [0,1]](${attachmentPath})\n\n后文`)
+ok('the note-card helper finds a local image whose alt contains brackets',
+  firstImage !== null && firstImage.src === attachmentPath && firstImage.alt === '图 [0,1]', firstImage)
 
 const linkHtml = htmlOf('[文档](https://example.com/a)')
 ok('an explicit http(s) link is clickable and isolated',

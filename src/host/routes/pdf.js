@@ -8,8 +8,9 @@
  *
  * @module dsh-pdf-workbench/routes/pdf
  */
-import { readFile, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative } from 'node:path'
+import { createHash } from 'node:crypto'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
 import { resolveDerivedFor } from '../derived.js'
@@ -19,12 +20,76 @@ import { fileEtag, matchesEtag, sendPdfFile } from '../pdf-stream.js'
 import { PREFIX } from '../contracts.js'
 import { bodyRecord } from './shared.js'
 
+/** Largest image one chat bubble may load through the local-image route. */
+const LOCAL_IMAGE_MAX_BYTES = 20 * 1024 * 1024
+
+/**
+ * The media type of one image's first bytes, or '' when it is not a raster
+ * image. The attachment store's object files carry no extension, so the route
+ * reads the bytes instead of trusting a name.
+ * @param {Buffer} bytes - the file bytes.
+ * @returns {string} the media type.
+ */
+function localImageMediaType(bytes) {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png'
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  if (bytes.length >= 6) {
+    const head = bytes.toString('ascii', 0, 6)
+    if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif'
+  }
+  return ''
+}
+
+/**
+ * Read one image the workbench itself produced. Only the DSH attachment store
+ * and the math-figure cache are roots: a model-written path is untrusted input
+ * and must never turn this route into an arbitrary file reader.
+ * @param {{ dataDir: string }} config - resolved plugin paths.
+ * @param {string} raw - the query's path.
+ * @returns {Promise<{ ok: true, bytes: Buffer, mediaType: string } | { ok: false, code: string }>} the image or a refusal.
+ */
+async function readLocalImage(config, raw) {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (text === '') return { ok: false, code: 'bad-path' }
+  let real
+  try {
+    real = await realpath(resolve(text))
+  } catch {
+    return { ok: false, code: 'not-found' }
+  }
+  const home = dirname(config.dataDir)
+  const roots = [
+    join(home, 'attachments', 'v1', 'objects'),
+    join(home, 'math-figure', 'cache'),
+  ]
+  for (const root of roots) {
+    let realRoot
+    try {
+      realRoot = await realpath(root)
+    } catch {
+      continue
+    }
+    if (real !== realRoot && !real.startsWith(`${realRoot}${sep}`)) continue
+    const info = await stat(real).catch(() => null)
+    if (info === null || info.isFile() !== true || info.size === 0 || info.size > LOCAL_IMAGE_MAX_BYTES) {
+      return { ok: false, code: 'not-found' }
+    }
+    const bytes = await readFile(real)
+    const mediaType = localImageMediaType(bytes)
+    if (mediaType === '') return { ok: false, code: 'not-image' }
+    return { ok: true, bytes, mediaType }
+  }
+  return { ok: false, code: 'forbidden' }
+}
+
 /**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createPdfRoutes(context) {
   const {
+    config,
     options,
     catalog,
     chapterFromQuery,
@@ -39,6 +104,42 @@ export function createPdfRoutes(context) {
   } = context
 
   return [
+    {
+      path: `${PREFIX}/local-image`,
+      async handler(request, response, url) {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
+          return
+        }
+        const found = await readLocalImage(config, url.searchParams.get('path') ?? '')
+        if (found.ok !== true) {
+          const status = found.code === 'bad-path' ? 400
+            : found.code === 'forbidden' ? 403
+              : found.code === 'not-image' ? 415
+                : 404
+          fail(response, status, found.code, found.code === 'not-image'
+            ? '这个文件不是可显示的图片'
+            : '找不到这张图片')
+          return
+        }
+        const etag = `"${createHash('sha256').update(found.bytes).digest('hex').slice(0, 16)}"`
+        if (matchesEtag(request.headers['if-none-match'], etag)) {
+          sendNotModified(request, response, etag, 3600)
+          return
+        }
+        if (request.method === 'HEAD') {
+          response.writeHead(200, {
+            'content-type': found.mediaType,
+            'cache-control': 'private, max-age=3600',
+            etag,
+            'content-length': found.bytes.length,
+          })
+          response.end()
+          return
+        }
+        sendBytes(response, 200, found.bytes, found.mediaType, undefined, { etag, maxAge: 3600 })
+      },
+    },
     {
       path: `${PREFIX}/pdf-layout`,
       async handler(request, response, url) {

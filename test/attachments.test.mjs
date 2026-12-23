@@ -203,7 +203,8 @@ ok('the hidden block promotes the crop path to payload.image',
   CONTEXT.includes('"image":"/crops/q-1.webp"') && !CONTEXT.includes('"preview"'), CONTEXT)
 ok('the model is told to read the crop image, not just the page',
   CONTEXT.includes('payload.image') && CONTEXT.includes('read_image')
-  && CONTEXT.includes('pdf_page') && CONTEXT.includes('不会画出疑问框'), CONTEXT)
+  && CONTEXT.includes('pdf_page') && CONTEXT.includes('不会画出疑问框')
+  && CONTEXT.includes('若本会话没有 read_image 工具'), CONTEXT)
 const NO_CROP_CONTEXT = attachmentContextText([{ ...QUESTION_ATTACHMENT, preview: '' }])
 ok('a question without a crop still falls back to its page',
   !NO_CROP_CONTEXT.includes('"image"') && NO_CROP_CONTEXT.includes('没有 image')

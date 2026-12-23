@@ -35,6 +35,7 @@
  */
 import { request, requestRaw } from '../../shared/api.js'
 import { noteTaskNextDelay } from '../notes/task.js'
+import { chatFirstImageOf } from './message.js'
 
     /** The fence info string the answer card uses. */
     const CARD_FENCE_TAG = 'pdfdesk-card'
@@ -279,6 +280,34 @@ import { noteTaskNextDelay } from '../notes/task.js'
     function qaCardOf(card) {
       const qa = qaBlockOf(card)
       return qa === null || qa.address === '' ? null : qa
+    }
+
+    /**
+     * Add the answer's generated image to a card as one `figure` block, unless
+     * the card already carries one. The image path stays absolute here; the
+     * Host copies it into the chapter's illustration folder on write.
+     * @param {unknown} card - the parsed answer card.
+     * @param {unknown} text - the answer text.
+     * @returns {object | null} the card with its figure block.
+     */
+    function cardWithFigure(card, text) {
+      if (!isRecord(card)) return null
+      const blocks = Array.isArray(card.blocks) ? card.blocks : []
+      if (blocks.some(block => isRecord(block) && block.type === 'figure')) return card
+      const image = chatFirstImageOf(text)
+      if (image === null) return card
+      const caption = image.alt.trim() || '图'
+      return { ...card, blocks: [...blocks, { type: 'figure', title: caption, text: `![图](${image.src})` }] }
+    }
+
+    /**
+     * The figure blocks of one card.
+     * @param {unknown} card - the parsed answer card.
+     * @returns {object[]} the figure blocks.
+     */
+    function figureBlocksOf(card) {
+      if (!isRecord(card) || !Array.isArray(card.blocks)) return []
+      return card.blocks.filter(block => isRecord(block) && block.type === 'figure')
     }
 
     /** The block types one answer card may write into a notebook. */
@@ -1260,6 +1289,23 @@ import { noteTaskNextDelay } from '../notes/task.js'
     }
 
     /**
+     * Insert several blocks into one existing card, one request per block. The
+     * Host dedupes a block the card already carries, so re-saving is safe.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} address - the card's P4 address.
+     * @param {object[]} blocks - the blocks to insert.
+     * @returns {Promise<object | null>} the last stored notebook.
+     */
+    async function addNotebookBlocks(bookId, code, address, blocks) {
+      let notebook = null
+      for (const block of Array.isArray(blocks) ? blocks : []) {
+        notebook = await addNotebookBlock(bookId, code, address, block)
+      }
+      return notebook
+    }
+
+    /**
      * Physically remove one block from a card the notebook already has
      * (2026-12-15). The server returns the stored notebook; the caller replaces
      * its probe state with it exactly like {@link addNotebookBlock}.
@@ -1481,6 +1527,7 @@ export {
   absorbTaskState,
   addBlockBody,
   addNotebookBlock,
+  addNotebookBlocks,
   ANSWER_MATCH_ANSWER_CHARS,
   answerCardBlockOf,
   answerCardBody,
@@ -1496,6 +1543,7 @@ export {
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
+  cardWithFigure,
   cardWriteBlockOf,
   deleteBlockBody,
   deleteNotebookBlock,
@@ -1504,6 +1552,7 @@ export {
   exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  figureBlocksOf,
   forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,

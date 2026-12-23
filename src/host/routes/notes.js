@@ -38,6 +38,7 @@ import { renderMarkdownHtml } from '../html-render.js'
 import { classifyIntent } from '../intent.js'
 import { loadOcrDurable, ocrPaths } from '../ocr.js'
 import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
+import { persistNoteFigureImages } from '../note-figures.js'
 import { renderNoteCover } from '../note-cover.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
@@ -1405,6 +1406,12 @@ export function createNoteRoutes(context) {
             fail(response, 400, 'bad-card', describeNoteCardErrors(patch.errors))
             return
           }
+          const persistedBlocks = await Promise.all(patch.blocks.map(block => persistNoteFigureImages(block, {
+            config,
+            libraryDir: library.libraryDir,
+            book: match.book.id,
+            code: match.chapter.code,
+          })))
           const now = Date.now()
           let next = notebook
           let duplicate = false
@@ -1421,7 +1428,7 @@ export function createNoteRoutes(context) {
             // is not touched and the read notebook answers as it is; only the
             // success shape gains the optional `duplicate` flag.
             let appended = 0
-            for (const block of patch.blocks) {
+            for (const block of persistedBlocks) {
               const target = cardOf(next, patch.address)
               if (target !== null && cardHasBlock(target, block)) {
                 duplicate = true
@@ -1451,7 +1458,7 @@ export function createNoteRoutes(context) {
               address: patch.address,
               kind,
               ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
-              blocks: patch.blocks,
+              blocks: persistedBlocks,
             }, now)
           }
           sendJson(response, 200, {

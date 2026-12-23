@@ -165,13 +165,55 @@
         }
         if (next === '[') {
           const close = findDisplayMathClose(text, delimiter + 2)
-          const content = close === null ? '' : text.slice(delimiter + 2, close.contentEnd).trim()
-          if (close !== null && content !== '') {
-            const replacement = content.includes('\n') ? '$$\n' + content + '\n$$' : '$$' + content + '$$'
-            out += text.slice(cursor, delimiter) + replacement
-            cursor = close.end
-            index = close.end
-            continue
+          if (close !== null) {
+            // Note cards put every body line inside a `>` callout. A display
+            // pair that spans lines must keep that prefix on every generated
+            // line; otherwise the closing `$$` falls out of the blockquote and
+            // the whole formula prints as raw text (CB-51 follow-up).
+            const lineStart = text.lastIndexOf('\n', delimiter) + 1
+            const before = text.slice(lineStart, delimiter)
+            const quoteMatch = /^((?: {0,3}>[ \t]?)+)[ \t]*$/u.exec(before)
+            const quote = quoteMatch === null ? '' : quoteMatch[1]
+            if (quote !== '') {
+              const rawLines = text.slice(delimiter + 2, close.contentEnd).split('\n')
+              const openingInline = rawLines[0].trim() !== ''
+              const bare = quote.trimEnd()
+              const stripped = rawLines.map(line => {
+                if (line.startsWith(quote)) return line.slice(quote.length)
+                if (line === bare) return ''
+                if (line.startsWith(`${bare} `)) return line.slice(bare.length + 1)
+                return line
+              })
+              while (stripped.length > 0 && stripped[0].trim() === '') stripped.shift()
+              while (stripped.length > 0 && stripped[stripped.length - 1].trim() === '') stripped.pop()
+              const body = stripped.join('\n').trim()
+              if (body !== '') {
+                const lines = body.split('\n')
+                let replacement
+                if (lines.length === 1) {
+                  replacement = `$$${lines[0]}$$`
+                } else {
+                  const first = openingInline ? `$$${lines[0]}` : '$$'
+                  const rest = lines.slice(openingInline ? 1 : 0).map(line => (
+                    line.trim() === '' ? quote.trimEnd() : `${quote}${line}`
+                  ))
+                  replacement = [first, ...rest, `${quote}$$`].join('\n')
+                }
+                out += text.slice(cursor, delimiter) + replacement
+                cursor = close.end
+                index = close.end
+                continue
+              }
+            } else {
+              const content = text.slice(delimiter + 2, close.contentEnd).trim()
+              if (content !== '') {
+                const replacement = content.includes('\n') ? '$$\n' + content + '\n$$' : '$$' + content + '$$'
+                out += text.slice(cursor, delimiter) + replacement
+                cursor = close.end
+                index = close.end
+                continue
+              }
+            }
           }
           index += run
           continue

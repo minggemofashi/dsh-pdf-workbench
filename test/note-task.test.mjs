@@ -2617,6 +2617,41 @@ ok('a rerun fills missing classes without duplicating the first block',
     && Object.keys(task.cards[0]).sort().join(',') === 'address,blocks', task)
 }
 
+/* ------------------------------------------ absorb keeps a figure image -- */
+{
+  const attachmentDir = join(libraryDir, 'attachments', 'v1', 'objects', 'aa')
+  await mkdir(attachmentDir, { recursive: true })
+  const imagePath = join(attachmentDir, 'a'.repeat(64))
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  )
+  await writeFile(imagePath, png)
+  const absorbCard = {
+    address: 's-1.1',
+    blocks: [
+      { type: 'qa', fields: { position: 'p.1', answer: '由定义' } },
+      { type: 'figure', title: '图', text: `![图](${imagePath})` },
+    ],
+  }
+  const modelCard = {
+    address: 's-1.1',
+    blocks: [{ type: 'qa', fields: { position: 'p.1', answer: '由定义' } }],
+  }
+  const harness = makeHarness({ output: JSON.stringify(modelCard) })
+  const started = await startTask(harness, 'book1', 'c07', { kind: 'absorb', card: absorbCard })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const stored = cardOf(await readChapterNotebook(harness, 'c07'), 's-1.1')
+  const figures = stored === null ? [] : stored.blocks.filter(block => block.type === 'figure')
+  const copiedName = figures.length === 0 ? '' : (/\(([^()]+)\)$/u.exec(figures[0].text) ?? [])[1] ?? ''
+  const copied = copiedName === ''
+    ? null
+    : await readFile(join(libraryDir, '.pdfdesk', 'illustrations', 'book1', 'c07', copiedName)).catch(() => null)
+  ok('an absorb keeps the input figure block and copies its image into the library',
+    task.state === 'done' && figures.length === 1 && copied !== null && copied.equals(png),
+    { figures, copiedName, task })
+}
+
 /* ------------------------------------------- missing chapter section -- */
 {
   const harness = makeHarness({ output: CARD_OUTPUT, noPromptService: true })

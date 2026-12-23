@@ -55,6 +55,7 @@ const LIBRARY_FREE = new Set([
   `${PREFIX}/update`,
   `${PREFIX}/font`,
   `${PREFIX}/font/file`,
+  `${PREFIX}/local-image`,
   `${PREFIX}/engine`,
   `${PREFIX}/toolkit`,
   `${PREFIX}/backup/settings`,

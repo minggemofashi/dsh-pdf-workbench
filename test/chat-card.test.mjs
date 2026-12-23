@@ -47,6 +47,7 @@ import {
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
+  cardWithFigure,
   cardWriteBlockOf,
   deleteBlockBody,
   deleteNotebookBlock,
@@ -55,6 +56,7 @@ import {
   exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  figureBlocksOf,
   forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
@@ -211,6 +213,18 @@ ok('qaCardOf of a card without fields still works',
   qaCardOf({ address: 's-1.1', blocks: [{ type: 'qa' }] })?.fields !== undefined)
 ok('qaCardOf still needs a real address (loading writes by address)',
   qaCardOf(EMPTY_ADDRESS_CARD) === null)
+const ANSWER_IMAGE = 'C:/Users/18346/.dsh/attachments/v1/objects/1a/1a75401b9bf8b68553071150e8b8460fc4827ad1339c1c69e3145d101d99c432'
+const answerWithImage = `你问的是：能否给出图像。\n\n![函数序列 f_n(x)=x^n 在 [0,1] 上的图像](${ANSWER_IMAGE})\n\n图中画出四条曲线。`
+const cardWithImage = cardWithFigure(CARD, answerWithImage)
+const imageBlocks = figureBlocksOf(cardWithImage)
+ok('the answer image becomes one figure block on the card',
+  cardWithImage !== CARD && imageBlocks.length === 1
+  && imageBlocks[0].type === 'figure'
+  && imageBlocks[0].title === '函数序列 f_n(x)=x^n 在 [0,1] 上的图像'
+  && imageBlocks[0].text === `![图](${ANSWER_IMAGE})`, imageBlocks)
+ok('a card that already has a figure keeps it', cardWithFigure(cardWithImage, answerWithImage) === cardWithImage)
+ok('an image outside the served roots adds no figure block',
+  cardWithFigure(CARD, '![图](C:/tmp/x.png)') === CARD)
 
 /* ------------------------------------------------------- writable block -- */
 const writeQa = cardWriteBlockOf(CARD)
@@ -1266,9 +1280,9 @@ ok('the click re-reads the notebook before choosing insert or ask',
   && /if \(cardHasAddress\(current, qa\.address\)\)/u.test(paneText))
 ok('an existing card is a direct add-block insert',
   /await addNotebookBlock\(bookId, code, qa\.address, qa\.block\)/u.test(paneText))
-ok('the ask uses the token estimate', /cardTokenEstimate\(card, current\)/u.test(paneText)
+ok('the ask uses the token estimate', /cardTokenEstimate\(cardForSave, current\)/u.test(paneText)
   && paneText.includes("format('chatIncomeAsk', { tokens })"))
-ok('yes starts the absorb task', /await startAbsorbTask\(bookId, code, card\)/u.test(paneText))
+ok('yes starts the absorb task', /await startAbsorbTask\(bookId, code, cardForSave\)/u.test(paneText))
 ok('no writes nothing and returns to idle',
   /const confirmNo = \(\) => \{[\s\S]{0,120}incomePhaseAfter\(phase, 'no', false\)/u.test(paneText))
 ok('the poll stops when the Host says done/failed',
