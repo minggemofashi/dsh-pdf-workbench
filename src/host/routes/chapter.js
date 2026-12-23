@@ -19,7 +19,7 @@ import { scanOcrText } from '../chapter-ocr-text.js'
 import { buildSourceRecord, PARSER_VERSION } from '../chapter-source.js'
 import { chapterTextPath, prepareChapterText, textQualityOf } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
-import { loadOcrDurable, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from '../ocr.js'
+import { loadOcrDurable, missingOcrPages, ocrAllowFor, ocrPaths, readOcrAllow, verifiedOcrAnchor } from '../ocr.js'
 import { ocrQualityUsable } from '../ocr-quality.js'
 import { printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
@@ -682,20 +682,46 @@ export function createChapterRoutes(context) {
           }
           // The sidecar is the durable truth; only a job that is actually
           // running outranks it. An error is reported only when nothing finished.
+          // A checkpointed (partial) or quality-blocked sidecar is not "done":
+          // the note/chat gates must keep asking for the missing/work pages,
+          // exactly as `/chapter-ocr status` does. Legacy sidecars without a
+          // quality block predate the gate and keep the old "existing = done".
           let state = 'missing'
           if (job !== null && job.state === 'running') state = 'running'
-          else if (existing !== null) state = 'done'
+          else if (existing !== null) {
+            const sidecar = existing.sidecar
+            const judged = sidecar !== null && typeof sidecar === 'object' && sidecar.quality !== undefined
+            const allow = judged ? await readOcrAllow(library.libraryDir, book, code).catch(() => null) : null
+            const allowed = judged && allow !== null && ocrAllowFor(allow, sidecar)
+            const expected = Math.max(
+              Number(sidecar?.pdf?.pages) || 0,
+              Number(text.pageCount) || 0,
+              Array.isArray(sidecar?.pages) ? sidecar.pages.length : 0,
+            )
+            const complete = !judged || missingOcrPages(sidecar, expected).length === 0
+            const qualityOk = !judged || ocrQualityUsable(sidecar.quality) || allowed
+            state = complete && qualityOk ? 'done' : 'partial'
+          }
           else if (job !== null && job.state === 'error') state = 'error'
           // A running job's progress is what the dialog shows; once it has
           // finished (or the Host restarted), the sidecar is the durable count.
           const live = job !== null && job.state === 'running'
+          const judgedCount = existing !== null && existing.sidecar !== null
+            && typeof existing.sidecar === 'object' && existing.sidecar.quality !== undefined
+          const sidecarExpected = judgedCount
+            ? Math.max(
+              Number(existing.sidecar?.pdf?.pages) || 0,
+              Number(text.pageCount) || 0,
+              Array.isArray(existing.sidecar?.pages) ? existing.sidecar.pages.length : 0,
+            )
+            : 0
           const done = live
             ? Number(job.done) || 0
             : existing !== null ? existing.sidecar.pages.length : Number(job?.done) || 0
           const total = live
             ? Number(job.total) || Number(job.pages) || 0
             : existing !== null
-              ? existing.sidecar.pages.length
+              ? (sidecarExpected > 0 ? sidecarExpected : existing.sidecar.pages.length)
               : Number(job?.total) || Number(job?.pages) || 0
           sendJson(response, 200, {
             ok: true,

@@ -392,11 +392,16 @@ section('5. html-client.js: export link href follows book/code/theme; native dow
       return ready.includes('updateExportLink()') && viewUpdate.includes('updateExportLink()')
         && themeSeg.includes('updateExportLink()') && themeSeg.includes("doc.documentElement.setAttribute('data-theme', msg.theme)")
     })())
-  ok('mergeView keeps the export link in sync when a poll changes the theme',
+  ok('poll responses never change the theme or the export link; only the host message and the initial URL own the theme',
     (() => {
       const at = appClient.indexOf('function mergeView')
       const seg = appClient.slice(at, appClient.indexOf('function schedulePoll', at))
-      return seg.includes("doc.documentElement.setAttribute('data-theme', resp.theme)") && seg.includes('updateExportLink()')
+      const pollAt = appClient.indexOf('async function pullView')
+      const poll = appClient.slice(pollAt, appClient.indexOf('async function syncNow', pollAt))
+      const viewUpdate = appClient.slice(appClient.indexOf('function appOnViewUpdate'), appClient.indexOf('/* ---- host bridge'))
+      return at >= 0 && !seg.includes('resp.theme') && !seg.includes("setAttribute('data-theme'")
+        && poll.includes("&theme=' + (data.theme === 'dark' ? 'dark' : 'light')")
+        && viewUpdate.includes('updateExportLink()')
     })())
   ok('the download anchor is not handled in JS (no preventDefault, no location/window.open hijack)',
     !appClient.includes("t.closest('[data-mm-export]')") && !appClient.includes('location.href =')

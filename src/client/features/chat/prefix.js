@@ -45,7 +45,7 @@ import { request } from '../../shared/api.js'
      *   scan: boolean,
      *   base: { id: string } | null,
      *   branches: Record<string, string>,
-     *   ocr: { state: 'done' | 'running' | 'missing' | 'error', done: number, total: number }
+ *   ocr: { state: 'done' | 'partial' | 'running' | 'missing' | 'error', done: number, total: number }
      * }>} the status payload (`building` is the Host's in-memory build flag).
      */
     function readChapterPrefix(book, code) {

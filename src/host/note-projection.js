@@ -4614,6 +4614,76 @@ function placeReflectionCallouts(blocks, output, reflections, index, sections, o
   }
 }
 
+/** A reflection line that already opens an enumerated item (`1、`, `（1）`, `a)`…). */
+const REFLECTION_ENUM_LINE = /^[ \t\u3000]*(?:\d{1,3}[、．]|[一二三四五六七八九十百]+[、．]|[（(]\d{1,3}[）)]|[A-Za-z][)）])\s*/u
+
+/**
+ * The rendered form of one reflection's stored Markdown.
+ *
+ * T-20261223: a reflection is written as plain notes, where Enter means a
+ * visible line break and `1、` items are separate paragraphs. Markdown's normal
+ * soft breaks and the absence of a Chinese enumeration family used to collapse
+ * that into one run-on paragraph. This normalizes the display copy only:
+ *   - a single newline becomes a hard break (two trailing spaces);
+ *   - `1、` / `一、` / `（1）` / `a)` lines each become their own paragraph;
+ *   - a blank line stays a paragraph break;
+ *   - fenced code and display math (`$$` blocks) are left untouched.
+ * The stored `reflection.markdown` is never changed, and no global Markdown
+ * `breaks` option is enabled. Applied before quoting so the renderer, print
+ * view and copy handler all see the same structure.
+ * @param {unknown} value - the stored reflection Markdown.
+ * @returns {string} the display-only Markdown.
+ */
+function reflectionMarkdownOf(value) {
+  const source = String(value ?? '').replace(/\r\n?/gu, '\n')
+  if (source === '') return ''
+  const lines = source.split('\n')
+  const out = []
+  let fence = ''
+  let display = false
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    const trimmed = line.trim()
+    if (fence !== '') {
+      out.push(line)
+      if (trimmed.startsWith(fence)) fence = ''
+      continue
+    }
+    if (/^(?:```|~~~)/u.test(trimmed)) {
+      fence = trimmed.slice(0, 3)
+      out.push(line)
+      continue
+    }
+    if (trimmed === '$$') {
+      display = !display
+      out.push(line)
+      continue
+    }
+    if (display) {
+      out.push(line)
+      continue
+    }
+    if (trimmed === '') {
+      out.push('')
+      continue
+    }
+    if (REFLECTION_ENUM_LINE.test(line)) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('')
+      out.push(line.replace(/[ \t]+$/u, ''))
+      if (index + 1 < lines.length && lines[index + 1].trim() !== '') out.push('')
+      continue
+    }
+    const next = index + 1 < lines.length ? lines[index + 1] : ''
+    const nextTrimmed = next.trim()
+    const nextStartsBlock = nextTrimmed === ''
+      || REFLECTION_ENUM_LINE.test(next)
+      || /^(?:```|~~~|\$\$)/u.test(nextTrimmed)
+      || /^\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>)/u.test(next)
+    out.push(nextStartsBlock || /(?: {2,}|\\)$/u.test(line) ? line : `${line}  `)
+  }
+  return out.join('\n')
+}
+
 /**
  * Project one chapter's notebook as Markdown in book order, plus one anchor
  * descriptor per rendered callout.
@@ -4886,7 +4956,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   if (visibleReflections.length > 0) {
     for (const reflection of visibleReflections) {
       const pruned = reflection.deletedAt != null
-      const lines = reflection.markdown.replace(/\r\n?/gu, '\n').split('\n')
+      const lines = reflectionMarkdownOf(reflection.markdown).split('\n')
       const quoted = lines.map(line => (line === '' ? '>' : `> ${line}`)).join('\n')
       blocks.push(`> [!感悟] 我的感悟${pruned ? ' · 已剪枝' : ''}\n${quoted}`)
       output.callouts.push({

@@ -96,20 +96,19 @@ import {
   cardWithFigure,
   deleteNotebookBlock,
   extractCard,
-  exerciseBlockOf,
-  exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  fetchNotebookTargets,
   figureBlocksOf,
   forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  insertNotebookBlock,
   linkedAnswerBlock,
   linkedAnswerCardBlock,
   markAnswerCardLoaded,
   nextAbsorbDelay,
-  notebookHasExerciseLink,
   postArtifactScaffold,
   qaBlockOf,
   qaCardOf,
@@ -2989,9 +2988,9 @@ import {
      * address makes 「生成卡片」 the Host's one short model call. 「加载卡片」
      * inserts the generated card's writable block (a `qa` or a
      * `guide-derivation` block) through the same `add-block` route the income
-     * row uses, and only when the chapter notebook already contains that
-     * address. It never creates a notebook and never starts the paid absorb
-     * task.
+     * row uses when the chapter notebook already contains that address; an
+     * address that exists only in the chapter skeleton reads 「建卡并插入」 and
+     * upserts the card first. It never starts the paid absorb task.
      *
      * An empty fence address is not hidden any more: when the card still has a
      * qa block the row reads 「识别条目并生成」, the Host resolves the printed
@@ -2999,12 +2998,12 @@ import {
      * `resolvedAddress` so load/loaded work from then on.
      *
      * When that call still finds no item (`no-address`), the row asks the
-     * reader to pick an existing chapter notebook card from a select — the
-     * same "target, then confirm" shape the illustration workbench uses. The
-     * chosen address and this answer's writable block go straight to the
-     * existing `add-block` route; there is no second model turn and no
-     * free-text guessing. A failed insert keeps the choice and shows the
-     * Host's sentence in place.
+     * reader to pick an existing chapter notebook card or a source skeleton
+     * entry from a select — the same "target, then confirm" shape the
+     * illustration workbench uses. An existing card uses add-block; a
+     * source-only entry upserts its card before appending. There is no second
+     * model turn and no free-text guessing. A failed insert keeps the choice
+     * and shows the Host's sentence in place.
      * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function, onNoteWritten?: Function, onOpenCard?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook, the two refreshes (this chat's probe, and the chapter's open note page), and the note card jump.
      * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
@@ -3043,6 +3042,9 @@ import {
       const [picking, setPicking] = useState(false)
       const [targetAddress, setTargetAddress] = useState('')
       const [placing, setPlacing] = useState(false)
+      // Chapter skeleton entries loaded lazily when a no-address answer needs a
+      // create target. They supplement the notebook cards already in `notebook`.
+      const [skeletonTargets, setSkeletonTargets] = useState([])
       // Where the manual insert put the answer (shown until the notebook probe
       // answers with the stored block).
       const [placed, setPlaced] = useState(null)
@@ -3060,7 +3062,7 @@ import {
 
       const notebookReady = props.notebook !== null && props.notebook !== undefined
         && typeof props.notebook === 'object'
-      const targets = answerCardTargets(notebookReady ? props.notebook : null)
+      const targets = answerCardTargets(notebookReady ? props.notebook : null, skeletonTargets)
       const chosenTarget = targets.find(target => target.address === targetAddress) ?? null
       const notebookHasAddress = cardHasAddress(props.notebook, address)
       // A refresh may remove the selected card while the picker is still open.
@@ -3089,16 +3091,19 @@ import {
         if (typeof props.onRefresh === 'function') props.onRefresh(payload)
       }
 
-      /** Insert the generated card's writable block into the notebook that already has the address. */
+      /**
+       * Insert the generated card's writable block: existing cards use
+       * add-block; a source-only address creates the card through upsert first.
+       */
       const load = async () => {
         const cardForWrite = cardWithFigure(card, text) ?? card
         const writeBlock = cardWriteBlockOf(cardForWrite)
-        if (busy.current || writeBlock === null || address === '' || bookId === '' || code === '' || notebookHasAddress !== true) return
+        if (busy.current || writeBlock === null || address === '' || bookId === '' || code === '') return
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'load'))
         try {
-          let stored = await addNotebookBlock(bookId, code, address, writeBlock.block)
+          let stored = await insertNotebookBlock(bookId, code, address, writeBlock.block, { cardExists: notebookHasAddress })
           const figures = figureBlocksOf(cardForWrite)
           if (figures.length > 0) {
             const withFigures = await addNotebookBlocks(bookId, code, address, figures)
@@ -3157,9 +3162,13 @@ import {
           const failure = answerCardFailureCode(reason)
           setError(errorTextOf(reason))
           setPhase(answerCardPhaseAfter('working', 'fail'))
-          // A no-address failure opens the manual picker: every target value
-          // comes from the notebook itself, so no second model judgement runs.
+          // A no-address failure opens the manual picker: existing notebook
+          // cards plus the chapter skeleton entries. The reader explicitly
+          // chooses; no second model judgement runs.
           if (failure === 'no-address') {
+            const extra = await fetchNotebookTargets(bookId, code)
+            if (!alive.current) return
+            if (extra.length > 0) setSkeletonTargets(extra)
             setError('')
             setTargetAddress('')
             setPicking(true)
@@ -3170,9 +3179,10 @@ import {
       }
 
       /**
-       * One confirm in the manual target picker: the chosen notebook address
-       * and this answer's own writable block go straight to the existing
-       * `add-block` route. No model turn and no inferred address.
+       * One confirm in the manual target picker: the chosen address and this
+       * answer's own writable block go to add-block when a card exists, else
+       * to upsert (create the source card, then append). No model turn and no
+       * inferred address.
        */
       const place = async () => {
         const cardForPlace = cardWithFigure(stateCard, text) ?? stateCard
@@ -3182,7 +3192,9 @@ import {
         setPlacing(true)
         setError('')
         try {
-          let stored = await addNotebookBlock(bookId, code, chosenTarget.address, block)
+          let stored = await insertNotebookBlock(bookId, code, chosenTarget.address, block, {
+            cardExists: cardHasAddress(props.notebook, chosenTarget.address),
+          })
           const figures = figureBlocksOf(cardForPlace)
           if (figures.length > 0) {
             const withFigures = await addNotebookBlocks(bookId, code, chosenTarget.address, figures)
@@ -3253,11 +3265,11 @@ import {
       const act = () => {
         if (button.disabled) return
         if (button.state === 'error') {
-          if (answerCardRetryAction({ card, notebookHasAddress }) === 'load') void load()
+          if (answerCardRetryAction({ card, address, notebookHasAddress }) === 'load') void load()
           else void generate()
           return
         }
-        if (button.state === 'load') {
+        if (button.state === 'load' || button.state === 'create') {
           void load()
           return
         }
@@ -3269,17 +3281,19 @@ import {
         : null
 
       // The picker replaces the row's button after a no-address failure. Every
-      // option is a real notebook address; the reader chooses one explicitly and
-      // the write below goes straight to `add-block`.
+      // option is a real chapter address (an existing card, or a skeleton entry
+      // that the write below creates with upsert); the reader chooses explicitly.
       if (picking) {
         const noTargets = notebookReady && targets.length === 0
         const hint = !notebookReady
           ? '正在读取本章笔记…'
           : noTargets
-            ? '本章笔记还没有可插入的条目；请先在笔记里生成卡片。'
+            ? '本章笔记与骨架都没有可插入的条目；请先完成 OCR/前缀或生成笔记卡片。'
             : chosenTarget === null
               ? '没识别到落点，请选择要放到哪个条目：'
-              : '将把这张卡放到所选条目下面。'
+              : cardHasAddress(props.notebook, chosenTarget.address)
+                ? '将把这张卡放到所选条目下面。'
+                : '将新建这个条目的卡片，并把这张卡放进去。'
         return h('div', {
           className: 'md-chat-answer-card',
           'data-card': 'choose-target',
@@ -3354,89 +3368,6 @@ import {
       if (button === null) return null
 
       return h('div', { className: 'md-chat-answer-card', 'data-card': button.state, style: INCOME_ROW_STYLE },
-        h('div', { style: INCOME_ACTIONS_STYLE },
-          h('span', { title: button.title, style: ANSWER_CARD_WRAP_STYLE },
-            h('button', {
-              type: 'button',
-              className: 'md-btn md-btn-small md-btn-ghost',
-              style: ANSWER_CARD_BUTTON_STYLE,
-              title: button.title,
-              'aria-label': button.label,
-              disabled: button.disabled,
-              onClick: act,
-            },
-              annotIcon(ANSWER_CARD_ICON, 13),
-              h('span', null, button.label))),
-          problem))
-    }
-
-    /**
-     * The compact 「加载习题」 entry under an exercise-page answer (N2b/N3, 2026-12-13).
-     *
-     * A 拆解/检验 turn started from an exercise page carries that page's product
-     * stem (`link`), and this row is the one way to write it into the notebook:
-     * one `exercise` block at the answered address, through the same `add-block`
-     * route the card row uses. The note page then links its card to the page the
-     * turn came from. A turn without a link keeps the row hidden — a guessed page
-     * would be a wrong link — and an address that already stores this page's
-     * block greys the row out instead of writing it twice.
-     * @param {{ conversationId?: string, messageKey?: string, address?: string, link?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answered turn's address and page, the chapter and its notebook.
-     * @returns {import('react').ReactElement | null} the row, or null when the turn names no page.
-     */
-    function ChatAnswerExercise(props) {
-      const address = typeof props.address === 'string' ? props.address : ''
-      const link = typeof props.link === 'string' ? props.link : ''
-      const bookId = typeof props.bookId === 'string' ? props.bookId : ''
-      const code = typeof props.code === 'string' ? props.code : ''
-      const block = exerciseBlockOf(address, link)
-      const hasBlock = notebookHasExerciseLink(props.notebook, address, link)
-      const [phase, setPhase] = useState('idle')
-      const [error, setError] = useState('')
-      const alive = useRef(true)
-      const busy = useRef(false)
-
-      useEffect(() => {
-        alive.current = true
-        return () => { alive.current = false }
-      }, [])
-
-      const button = exerciseCardButton({ address, link, phase, hasBlock, error })
-      if (button === null || block === null) return null
-
-      /** Write one `exercise` block at the answered address and re-read the notebook. */
-      const load = async () => {
-        if (busy.current || hasBlock === true || bookId === '' || code === '') return
-        busy.current = true
-        setError('')
-        setPhase('working')
-        try {
-          const stored = await addNotebookBlock(bookId, code, address, block)
-          if (!alive.current) return
-          setPhase('idle')
-          if (typeof props.onRefresh === 'function') props.onRefresh(stored)
-        } catch (reason) {
-          // A failed write is the reader's problem only when they click again:
-          // log it, keep the row retryable, never start a paid turn.
-          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-            console.warn(`[pdfdesk:answer-exercise] no exercise block for ${address}: ${errorTextOf(reason)}`)
-          }
-          if (!alive.current) return
-          setError(errorTextOf(reason))
-          setPhase('error')
-        } finally {
-          busy.current = false
-        }
-      }
-
-      const act = () => {
-        if (button.disabled) return
-        void load()
-      }
-
-      const problem = button.state === 'error' && error !== ''
-        ? h('span', { style: ERROR_STYLE, role: 'status' }, error)
-        : null
-      return h('div', { className: 'md-chat-answer-card', 'data-exercise': button.state, style: INCOME_ROW_STYLE },
         h('div', { style: INCOME_ACTIONS_STYLE },
           h('span', { title: button.title, style: ANSWER_CARD_WRAP_STYLE },
             h('button', {
@@ -4348,14 +4279,9 @@ import {
           setTurnAddresses(previous => {
             if (previous.has(turnKey)) return previous
             const next = new Map(previous)
-            // N2b/N3: the address the turn asked for and the page it came from.
-            // The page is only known from the act (the answer carries neither),
-            // so a turn started without a link keeps it empty and its
-            // 「加载习题」 row stays hidden.
-            next.set(turnKey, {
-              address: target.address,
-              link: typeof target.link === 'string' ? target.link : '',
-            })
+            // The address the turn asked for: the card row can use it even
+            // when the answer carries no pdfdesk-card fence.
+            next.set(turnKey, { address: target.address })
             return next
           })
         }
@@ -5052,7 +4978,8 @@ import {
             // knows whether it owes the exercise page a 拆解 scaffold.
             kind: typeof opts.kind === 'string' ? opts.kind : '',
             // N2b/N3: the produced page the act came from, carried through the
-            // turn so its answer's 「加载习题」 row knows which page to link.
+            // turn so the solving request and solution write-back know which
+            // page it belongs to. (The old 「加载习题」 row is retired.)
             link: typeof opts.link === 'string' ? opts.link : '',
             // 2026-12-14 (T-107): a request that created its own session waits
             // for exactly that session, never for whatever the slot still shows
@@ -5150,7 +5077,8 @@ import {
         // travels with the turn instead of being re-derived from the answer.
         const kind = htmlActKindOf(act.action, address).kind
         // N2b/N3: the page the act came from (validated by the bridge), kept for
-        // the answer's 「加载习题」 row. An act without one keeps it empty.
+        // the solving request and solution write-back. An act without one keeps
+        // it empty.
         const link = typeof act.link === 'string' ? act.link : ''
         const startTurn = () => {
           armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
@@ -6204,19 +6132,18 @@ import {
             // answer whose 拆解/检验 turn carried the address. A 习题 answer
             // with only a fence keeps hiding: its card was written back by that
             // turn already, so the row would be a second way to insert it.
-            // N2b/N3: the answered turn's address and the produced page its act
-            // came from. Both are client memory only, keyed by chapter, slot and
-            // message, so a reopened chat falls back to the answer's own fence.
+            // The answered turn's address is client memory only, keyed by
+            // chapter, slot and message; a reopened chat falls back to the
+            // answer's own fence. (The old 「加载习题」 row is retired: its
+            // per-problem exercise block is no longer part of the note view.)
             const turn = turnAddresses.get(turnAddressKey(chatKey, activeSlot, message.key)) ?? null
             const turnAddress = turn === null ? '' : turn.address
-            const turnLink = turn === null ? '' : turn.link
             // The address a locate-inserted answer only learns in the notebook:
             // exact stored-answer match, one hit only (no guessing).
             const linkedAnswer = linkedAnswerBlock(notebook, message.text)
             const hasCardRow = (activeSlot === 'qa' && card !== null) || turnAddress !== ''
-            const hasExerciseRow = turnLink !== '' && activeSlot === chatSlotOf('exercise')
             const answer = message.role === 'assistant' && message.streaming !== true
-              && (hasCardRow || hasExerciseRow || chatHasFileCard(message.text, products))
+              && (hasCardRow || chatHasFileCard(message.text, products))
             const cardRow = hasCardRow
               ? h(ChatAnswerCard, {
                 key: `answer-card:${answerCardKey(effectiveId, message.key)}`,
@@ -6233,23 +6160,6 @@ import {
                 onOpenCard: openAnswerCard,
               })
               : null
-            // The exercise page entry rides the same answer, on the same row
-            // style, but only in the 习题 slot and only when the turn's act named
-            // a page (宁缺勿错: a guessed stem would link the card to the wrong
-            // document, and a 答疑 按例子证明 turn is not an exercise task).
-            const exerciseRow = !hasExerciseRow
-              ? null
-              : h(ChatAnswerExercise, {
-                key: `answer-exercise:${answerCardKey(effectiveId, message.key)}`,
-                conversationId: effectiveId,
-                messageKey: String(message.key),
-                address: turnAddress,
-                link: turnLink,
-                notebook,
-                bookId: chatChapter.bookId,
-                code: chatChapter.code,
-                onRefresh: refreshNotebook,
-              })
             // 2026-12-14 (T-111): a 习题 solving answer that carried no
             // `pdfdesk-solutions` fence. One press sends the fix-up sentence in
             // this same conversation; the next settled answer is read for the
@@ -6320,11 +6230,10 @@ import {
             const messageDelay = fluxBootKeys !== null && fluxBootKeys.has(String(message.key))
               ? (['60ms', '210ms', '380ms', '600ms'][messageIndex] ?? '0ms')
               : '0ms'
-            const hasExtras = exerciseRow !== null || solutionsRow !== null || cardRow !== null
+            const hasExtras = solutionsRow !== null || cardRow !== null
               || incomeRow !== null || conceptRow !== null
             const extras = hasExtras
               ? h('div', { className: 'md-flux-extras' },
-                exerciseRow,
                 solutionsRow,
                 cardRow,
                 incomeRow,
@@ -6777,6 +6686,5 @@ export {
   ChatPendingBubble,
   ChatIncome,
   ChatAnswerCard,
-  ChatAnswerExercise,
   ChatPane,
 }

@@ -11,6 +11,7 @@ import {
 } from './chapter-data.js'
 import { clampChapterPage, readReaderPage, reportChapterPage, setChapterCount, setChapterPage } from './state.js'
 import { READER_ACTIONS, readBookScale, writeBookScale } from './view-prefs.js'
+import { markProgrammaticScroll } from './scroll-intent.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
 import { shortcutActionOf } from '../settings/shortcuts.js'
 import { errorText } from '../../shared/api.js'
@@ -326,6 +327,7 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
           if (shown.mode !== 'single' || shown.phase !== 'ready' || shown.page !== page) return
           const box = stage.querySelector('.md-reader-single-page')
           const height = box === null ? 0 : box.getBoundingClientRect().height
+          markProgrammaticScroll(stage)
           stage.scrollTop = atBottom && height > stage.clientHeight ? stage.scrollHeight : 0
         }
         landTimers.current = [80, 240, 600, 1000].map(delay => window.setTimeout(settle, delay))
@@ -664,14 +666,11 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
             // Smooth scrolling: the 96px step used to land in one frame, which
             // read as a hard jump on a tall page.
             if (node !== null) node.scrollBy({ top: action === 'scrollDown' ? 96 : -96, behavior: 'smooth' })
-          } else if (action === 'zoomIn') readerZoom(1.2)
-          else if (action === 'zoomOut') readerZoom(1 / 1.2)
-          else if (action === 'fitWidth') readerFit()
-          else if (action === 'toggleMode') readerMode(reader.mode === 'single' ? 'continuous' : 'single')
+          } else if (action === 'toggleMode') readerMode(reader.mode === 'single' ? 'continuous' : 'single')
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-      }, [closeReader, reader, readerFit, readerMode, readerNext, readerPage, readerPrev, readerZoom])
+      }, [closeReader, reader, readerMode, readerNext, readerPage, readerPrev])
 
       // Opening the reader moves focus into it; closing returns it to the chapter.
       useEffect(() => {

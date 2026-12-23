@@ -52,15 +52,15 @@ import {
   deleteBlockBody,
   deleteNotebookBlock,
   extractCard,
-  exerciseBlockOf,
-  exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  fetchNotebookTargets,
   figureBlocksOf,
   forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  insertNotebookBlock,
   LOCATE_TASK_DEADLINE_MS,
   locateTaskBody,
   locateTaskError,
@@ -72,7 +72,6 @@ import {
   nextLocateDelay,
   notebookQuery,
   notebookHasBlock,
-  notebookHasExerciseLink,
   postArtifactScaffold,
   qaCardOf,
   readAbsorbTask,
@@ -85,8 +84,9 @@ import {
   stepsOf,
   stripCardFence,
   turnAddressKey,
+  upsertBlockBody,
 } from '../src/client/features/chat/card.js'
-import { ChatAnswerCard, ChatAnswerExercise, ChatBubble, ChatIncome } from '../src/client/features/chat/pane.js'
+import { ChatAnswerCard, ChatBubble, ChatIncome } from '../src/client/features/chat/pane.js'
 import { en, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
@@ -302,6 +302,30 @@ ok('a title-less target falls back to its address, and garbage yields no choices
   answerCardTargets({ cards: [{ address: 'thm-x', page: 4 }] })[0]?.label === 'thm-x · 第 4 页'
   && answerCardTargets(null).length === 0 && answerCardTargets('x').length === 0)
 
+const mergedTargets = answerCardTargets({
+  cards: [
+    { address: 'thm-1', title: '定理 1', page: 12 },
+    { address: 'thm-gone', title: '已删除', page: 2, deletedAt: 5 },
+  ],
+}, [
+  { address: 'thm-1', label: '重复卡', page: 12 },
+  { address: 'thm-new', label: '习题一 · 第 1 题 · 第 1 页', page: 1 },
+  { address: 'thm-2', label: '定理 1 · 第 12 页', page: 12 },
+  { address: 'thm-gone', label: '已删除', page: 2 },
+  { address: '', label: '坏地址', page: 1 },
+])
+ok('answerCardTargets appends source-only skeleton entries after existing cards, in order',
+  mergedTargets.map(choice => choice.address).join('|') === 'thm-1|thm-new|thm-2', mergedTargets)
+ok('skeleton targets keep their group label and page, and colliding labels get the address',
+  mergedTargets[1]?.label === '习题一 · 第 1 题 · 第 1 页'
+  && mergedTargets[0]?.label === '定理 1 · 第 12 页（thm-1）'
+  && mergedTargets[2]?.label === '定理 1 · 第 12 页（thm-2）', mergedTargets)
+ok('a tombstoned card suppresses a source target at the same address',
+  !mergedTargets.some(choice => choice.address === 'thm-gone'))
+ok('a source-only target can be the only choice when the notebook is empty',
+  answerCardTargets({ cards: [] }, [{ address: 'thm-exr-1', label: '习题一 · 第 1 题 · 第 1 页', page: 1 }])
+    .map(choice => choice.label).join('|') === '习题一 · 第 1 题 · 第 1 页')
+
 /* ------------------------------------------------- 拆解 scaffold (S4) -- */
 const SCAFFOLD_CARD = {
   address: 'thm-exr-2',
@@ -505,7 +529,7 @@ ok('a generated card waits while the notebook probe is pending',
 ok('a generated card in an existing address offers load',
   answerCardState({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: true }) === 'load')
 ok('a generated card missing from the notebook is explained, not loaded',
-  answerCardState({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: false }) === 'no-note')
+  answerCardState({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: false }) === 'create')
 ok('an already loaded card stays loaded',
   answerCardState({ address: 's-1.1', card: CARD, loaded: true, notebookReady: true, notebookHasAddress: true }) === 'loaded')
 
@@ -700,10 +724,12 @@ ok('success returns to idle', answerCardPhaseAfter('working', 'ok') === 'idle')
 ok('a failure ends in error', answerCardPhaseAfter('loading', 'fail') === 'error')
 ok('retry returns to idle', answerCardPhaseAfter('error', 'retry') === 'idle')
 ok('an unknown event keeps the phase', answerCardPhaseAfter('loading', 'mystery') === 'loading')
-ok('a retry loads when the notebook already has the address',
-  answerCardRetryAction({ card: CARD, notebookHasAddress: true }) === 'load')
-ok('a retry generates when there is no load target',
-  answerCardRetryAction({ card: null, notebookHasAddress: true }) === 'generate')
+ok('a retry loads when a ready card has an address (existing or to be created)',
+  answerCardRetryAction({ card: CARD, address: 's-1.1', notebookHasAddress: true }) === 'load'
+  && answerCardRetryAction({ card: CARD, address: 's-1.1', notebookHasAddress: false }) === 'load')
+ok('a retry generates when there is no card or no address',
+  answerCardRetryAction({ card: null, address: 's-1.1' }) === 'generate'
+  && answerCardRetryAction({ card: CARD, address: '' }) === 'generate')
 
 const generateButton = answerCardButton({ address: 's-1.1' })
 ok('the generate button is short and enabled',
@@ -718,10 +744,10 @@ ok('the generating button says 生成中… and is disabled',
   generatingButton.label === '生成中…' && generatingButton.disabled === true, generatingButton)
 const loadButton = answerCardButton({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: true })
 ok('the load button is 加载卡片', loadButton.label === '加载卡片' && loadButton.disabled === false, loadButton)
-const noNoteButton = answerCardButton({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: false })
-ok('the no-note button is disabled and its title explains why',
-  noNoteButton.label === '加载卡片' && noNoteButton.disabled === true
-  && noNoteButton.title.includes('地址'), noNoteButton)
+const createButton = answerCardButton({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: false })
+ok('a card address missing from the notebook offers 建卡并插入 instead of a dead 加载卡片',
+  createButton.state === 'create' && createButton.label === '建卡并插入'
+  && createButton.disabled === false && createButton.title.includes('新建卡片'), createButton)
 const errorButton = answerCardButton({ address: 's-1.1', phase: 'error', error: '模型调用失败' })
 ok('the error button offers 重试 and carries the Host message',
   errorButton.label === '重试' && errorButton.disabled === false
@@ -729,52 +755,6 @@ ok('the error button offers 重试 and carries the Host message',
 ok('a no-address failure offers 重试 and carries the Host message',
   answerCardButton({ address: '', card: EMPTY_ADDRESS_CARD, phase: 'error', error: '这条回答没有对应到本章的条目' })
     ?.title === '这条回答没有对应到本章的条目')
-
-/* -------------------------------------------------- exercise page row -- */
-const EXERCISE_NOTEBOOK = {
-  ...NOTEBOOK,
-  cards: [
-    { id: 'card-s-1.1', address: 's-1.1', kind: 'guide', blocks: [] },
-    { id: 'card-thm-exr-3', address: 'thm-exr-3', kind: 'exercise', blocks: [
-      { id: 'blk-1', type: 'exercise', title: '习题 thm-exr-3', text: '', link: 'ex-1' },
-    ] },
-  ],
-}
-const exerciseBlock = exerciseBlockOf('thm-exr-3', 'ex-1')
-ok('the exercise block names the answered address and the page',
-  JSON.stringify(exerciseBlock) === JSON.stringify({
-    type: 'exercise', title: '习题 thm-exr-3', text: '', link: 'ex-1',
-  }), exerciseBlock)
-ok('a block needs both the address and the page',
-  exerciseBlockOf('', 'ex-1') === null && exerciseBlockOf('thm-exr-3', '') === null
-  && exerciseBlockOf(null, null) === null)
-ok('the row is de-duplicated by address and link',
-  notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-3', 'ex-1') === true
-  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-3', 'ex-2') === false
-  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-4', 'ex-1') === false
-  && notebookHasExerciseLink(NOTEBOOK, 'thm-exr-3', 'ex-1') === false)
-ok('an exercise block of another type or without a link never matches',
-  notebookHasExerciseLink({ cards: [{ address: 'thm-exr-3', blocks: [{ type: 'qa' }, { type: 'exercise' }] }] }, 'thm-exr-3', 'ex-1') === false
-  && notebookHasExerciseLink(null, 'thm-exr-3', 'ex-1') === false
-  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, '', 'ex-1') === false
-  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-3', '') === false, true)
-const exerciseIdle = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1' })
-ok('the exercise button asks to 加载习题 and is enabled',
-  exerciseIdle.state === 'idle' && exerciseIdle.label === '加载习题' && exerciseIdle.disabled === false, exerciseIdle)
-const exerciseLoadedButton = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1', hasBlock: true })
-ok('a linked page greys the row out with 已加载',
-  exerciseLoadedButton.state === 'loaded' && exerciseLoadedButton.label === '已加载'
-  && exerciseLoadedButton.disabled === true, exerciseLoadedButton)
-const exerciseWorking = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1', phase: 'working' })
-ok('a write in flight says 加载中… and cannot re-click',
-  exerciseWorking.state === 'working' && exerciseWorking.disabled === true, exerciseWorking)
-const exerciseError = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1', phase: 'error', error: '这张卡还没有收入笔记' })
-ok('a failed write offers 重试 with the Host message',
-  exerciseError.state === 'error' && exerciseError.label === '重试'
-  && exerciseError.disabled === false && exerciseError.title === '这张卡还没有收入笔记', exerciseError)
-ok('without an address or a page the row is hidden',
-  exerciseCardButton({ link: 'ex-1' }) === null && exerciseCardButton({ address: 'thm-exr-3' }) === null
-  && exerciseCardButton(null) === null)
 
 /* ------------------------------------------------------- turn address -- */
 ok('the fence address wins over the turn address',
@@ -903,7 +883,20 @@ function reply(payload, options = {}) {
 }
 globalThis.fetch = async (url, init) => {
   calls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
-  if (url === 'pdfdesk/notebook' ) return reply({ ok: true, notebook: NOTEBOOK })
+  if (url === 'pdfdesk/notebook') {
+    const body = init.body === undefined ? null : JSON.parse(init.body)
+    if (body !== null && body.action === 'add-block' && body.address === 'thm-missing') {
+      return reply({ ok: false, error: { code: 'no-card', message: '这张卡还没有收入笔记，先用 upsert 建卡' } }, { ok: false, status: 400 })
+    }
+    return reply({ ok: true, notebook: NOTEBOOK })
+  }
+  if (String(url).startsWith('pdfdesk/notebook?') && String(url).includes('targets=1')) {
+    return reply({
+      ok: true,
+      notebook: NOTEBOOK,
+      targets: [{ address: 'thm-new-1', label: '习题一 · 第 1 题 · 第 1 页', page: 1 }],
+    })
+  }
   if (String(url).startsWith('pdfdesk/notebook?')) return reply({ ok: true, notebook: NOTEBOOK })
   if (url === 'pdfdesk/note-task') return reply({ ok: true, taskId: 'note-abc' }, { status: 202 })
   if (String(url).startsWith('pdfdesk/note-task?')) return reply({ ok: true, task: { state: 'running', id: 'note-abc' } })
@@ -981,6 +974,46 @@ try {
   }
   ok('a blank scaffold is refused before the network',
     blankScaffold !== null && calls[calls.length - 1] === scaffoldCall, blankScaffold)
+
+  // 2026-12-23: the picker can load source-only skeleton targets; the insert
+  // helper chooses add-block for existing cards and upsert for a new one, and
+  // falls back to upsert when a stale "card absent" guess hits no-card.
+  const skeletonTargets = await fetchNotebookTargets('book 1', 'c01')
+  const targetsCall = calls[calls.length - 1]
+  ok('fetchNotebookTargets GETs the same notebook with targets=1',
+    targetsCall.method === 'GET'
+    && targetsCall.url === 'pdfdesk/notebook?book=book%201&code=c01&targets=1', targetsCall)
+  ok('fetchNotebookTargets returns only the Host target list',
+    skeletonTargets.length === 1 && skeletonTargets[0]?.address === 'thm-new-1', skeletonTargets)
+  const emptyTargets = await fetchNotebookTargets('', 'c01')
+  ok('fetchNotebookTargets never reaches the network without a chapter', emptyTargets.length === 0)
+
+  const existingInsert = await insertNotebookBlock('book-1', 'c01', 's-1.1', CARD.blocks[0], { cardExists: true })
+  const existingCall = calls[calls.length - 1]
+  ok('insertNotebookBlock uses add-block when the card already exists',
+    existingCall.body.action === 'add-block' && existingCall.body.address === 's-1.1', existingCall.body)
+  ok('insertNotebookBlock returns the stored notebook', existingInsert.cards.length === 1, existingInsert)
+
+  const createdInsert = await insertNotebookBlock('book-1', 'c01', 'thm-new-1', CARD.blocks[0], { cardExists: false })
+  const createdCall = calls[calls.length - 1]
+  ok('insertNotebookBlock uses upsert for a source-only skeleton target',
+    createdCall.body.action === 'upsert' && createdCall.body.address === 'thm-new-1'
+    && createdCall.body.block.type === 'qa', createdCall.body)
+  ok('insertNotebookBlock returns the stored notebook for a create',
+    createdInsert.cards.length === 1, createdInsert)
+  ok('upsertBlockBody carries action upsert and the address/block',
+    (() => {
+      const body = upsertBlockBody({ book: 'b', code: 'c01', address: 'thm-new-1', block: CARD.blocks[0] })
+      return body.action === 'upsert' && body.book === 'b' && body.address === 'thm-new-1' && body.block === CARD.blocks[0]
+    })())
+
+  const fallbackInsert = await insertNotebookBlock('book-1', 'c01', 'thm-missing', CARD.blocks[0], { cardExists: true })
+  const fallbackCalls = calls.slice(-2)
+  ok('insertNotebookBlock retries with upsert after add-block answers no-card',
+    fallbackCalls.length === 2
+    && fallbackCalls[0].body.action === 'add-block' && fallbackCalls[0].body.address === 'thm-missing'
+    && fallbackCalls[1].body.action === 'upsert' && fallbackCalls[1].body.address === 'thm-missing'
+    && fallbackInsert.cards.length === 1, fallbackCalls.map(call => call.body))
 
   globalThis.fetch = async (url, init) => {
     calls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
@@ -1321,27 +1354,13 @@ ok('the answered turn is remembered by chapter, slot and message',
   /turnAddressKey\(chatKey, chatSlotOf\('exercise'\), lastAnswerKey\)/u.test(paneText))
 ok('the turn address is client memory only',
   !/localStorage[\s\S]{0,80}turnAddress/iu.test(paneText) && /const \[turnAddresses, setTurnAddresses\] = useState/u.test(paneText))
-ok('the answered turn keeps the page its act named, next to the address',
+ok('the answered turn keeps the address for the card row',
   /const turn = turnAddresses\.get\(turnAddressKey\(chatKey, activeSlot, message\.key\)\) \?\? null/u.test(paneText)
   && /const turnAddress = turn === null \? '' : turn\.address/u.test(paneText)
-  && /const turnLink = turn === null \? '' : turn\.link/u.test(paneText)
-  && /next\.set\(turnKey, \{\s*\n\s*address: target\.address,/u.test(paneText), true)
-ok('the exercise row rides the same answer and only when a page was named',
-  /const exerciseRow = !hasExerciseRow\s*\n\s*\? null\s*\n\s*: h\(ChatAnswerExercise, \{/u.test(paneText)
-  && /const hasExerciseRow = turnLink !== '' && activeSlot === chatSlotOf\('exercise'\)/u.test(paneText)
-  // 2026-12-14 (T-111): the 习题 solving answer's 「收入习题页」 row sits between
-  // the page entry and the card rows — same answer, same FLUX action strip.
-  && /className: 'md-flux-extras'[\s\S]{0,200}exerciseRow,\s*\n\s*solutionsRow,\s*\n\s*cardRow,/u.test(paneText))
-ok('the exercise row is 习题-slot only: a 答疑 按例子证明 turn never offers it',
-  /const hasExerciseRow = turnLink !== '' && activeSlot === chatSlotOf\('exercise'\)/u.test(paneText)
-  && paneText.indexOf("activeSlot === chatSlotOf('exercise')") < paneText.indexOf('h(ChatAnswerExercise, {'),
-  paneText.slice(paneText.indexOf('const exerciseRow ='), paneText.indexOf('const exerciseRow =') + 200))
-ok('the exercise row writes one exercise block through the existing add-block route',
-  /const block = exerciseBlockOf\(address, link\)/u.test(paneText)
-  && /await addNotebookBlock\(bookId, code, address, block\)/u.test(paneText)
-  && /props\.onRefresh\(stored\)/u.test(paneText))
-ok('a failed exercise write only logs and stays retryable',
-  /\[pdfdesk:answer-exercise\][\s\S]{0,200}setPhase\('error'\)/u.test(paneText))
+  && /next\.set\(turnKey, \{ address: target\.address \}\)/u.test(paneText))
+ok('the retired 加载习题 row is gone from the pane and the card helpers',
+  !paneText.includes('ChatAnswerExercise') && !/\bexerciseRow\b/u.test(paneText)
+  && !paneText.includes('data-exercise="idle"'), paneText.slice(0, 200))
 
 /* ------------------------------------------------------------------ SSR -- */
 let renderToStaticMarkup = null
@@ -1569,45 +1588,10 @@ if (renderToStaticMarkup !== null) {
     bookId: 'book-1',
     code: 'c01',
   }))
-  ok('a generated card missing from the notebook is a disabled 加载卡片',
-    noNoteRow.includes('data-card="no-note"') && noNoteRow.includes('加载卡片')
-    && /<button[^>]*disabled=""[^>]*>[\s\S]*加载卡片/u.test(noNoteRow)
-    && noNoteRow.includes('本章笔记还没有这个地址'), noNoteRow)
-
-  const exerciseIdleRow = renderToStaticMarkup(createElement(ChatAnswerExercise, {
-    conversationId: 'ssr',
-    messageKey: 'msg:7',
-    address: 'thm-exr-3',
-    link: 'ex-1',
-    notebook: NOTEBOOK,
-    bookId: 'book-1',
-    code: 'c01',
-  }))
-  ok('a turn that named a page offers 加载习题',
-    exerciseIdleRow.includes('data-exercise="idle"') && exerciseIdleRow.includes('加载习题')
-    && !/<button[^>]*disabled=""[^>]*加载习题/u.test(exerciseIdleRow), exerciseIdleRow)
-  const exerciseLinkedRow = renderToStaticMarkup(createElement(ChatAnswerExercise, {
-    conversationId: 'ssr',
-    messageKey: 'msg:8',
-    address: 'thm-exr-3',
-    link: 'ex-1',
-    notebook: EXERCISE_NOTEBOOK,
-    bookId: 'book-1',
-    code: 'c01',
-  }))
-  ok('an address that already links the page says 已加载 and is disabled',
-    exerciseLinkedRow.includes('data-exercise="loaded"') && exerciseLinkedRow.includes('已加载')
-    && /<button[^>]*disabled=""[^>]*>[\s\S]*已加载/u.test(exerciseLinkedRow), exerciseLinkedRow)
-  const exerciseNoLinkRow = renderToStaticMarkup(createElement(ChatAnswerExercise, {
-    conversationId: 'ssr',
-    messageKey: 'msg:9',
-    address: 'thm-exr-3',
-    link: '',
-    notebook: NOTEBOOK,
-    bookId: 'book-1',
-    code: 'c01',
-  }))
-  ok('a turn without a page renders no exercise row', exerciseNoLinkRow === '', exerciseNoLinkRow)
+  ok('a generated card missing from the notebook offers an enabled 建卡并插入',
+    noNoteRow.includes('data-card="create"') && noNoteRow.includes('建卡并插入')
+    && !/<button[^>]*disabled=""[^>]*>[\s\S]*建卡并插入/u.test(noNoteRow)
+    && noNoteRow.includes('新建卡片'), noNoteRow)
 }
 
 console.log(`\n${checks} checks`)

@@ -6,6 +6,7 @@
  */
 
 import { ChapterEntries } from '../artifacts/artifacts.js'
+import { BookOcrControl } from '../ocr/book.js'
 import { annotIcon } from '../reader/icons.js'
 import { readStoredPage } from '../reader/state.js'
 import { request } from '../../shared/api.js'
@@ -527,7 +528,8 @@ import { ALL_MODES } from '../../shared/session-modes.js'
               'aria-label': locateLabel,
               disabled: !canLocate,
               onClick: requestLocate,
-            }, annotIcon(LOCATE_LAST_READ_ICON, 16))),
+            }, annotIcon(LOCATE_LAST_READ_ICON, 16)),
+            h(BookOcrControl, { book })),
           h('div', { className: 'md-book-meta' },
             book.author === '' ? null : h('span', { className: 'md-book-author' }, book.author),
             h('span', { className: 'md-book-count' }, format('chapters', { n: chapters.length })),

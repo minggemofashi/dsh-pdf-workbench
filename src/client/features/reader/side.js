@@ -8,6 +8,7 @@
 
 import React from 'react'
 import { SHAPE_TOOLS, createInkGestures } from '../blanks/blanks.js'
+import { setSnipClip } from '../blanks/snip-clipboard.js'
 import { NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
@@ -22,13 +23,16 @@ import { IndexDrawer } from './index-drawer.js'
 import { DiagPanel, FallbackMenu, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
-import { ERASER_ICON, annotIcon } from './icons.js'
+import { ERASER_ICON, SNIP_ICON, annotIcon } from './icons.js'
 import { MaskBoxes } from './masks.js'
 import { OverlayTextLayer, overlayTextPageOk } from './overlay.js'
 import { reportChapterPage, setChapterCount, setChapterPage, useChapterView } from './state.js'
 import { PdfTextSelectLayer } from './text-select.js'
+import { cropPdfSnip, snipRectOf } from './snip.js'
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
-import { PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
+import { PdfViewer, PlaneBounds, applyScalePreview, captureGhostSlots, captureViewportAnchor, createPlane, expandPlaneMargin, restoreGhostSlots, restoreViewportAnchor, scaleGhostSlots, usePlaneMargins } from './view.js'
+import { ZOOM_SETTLE_MS, applyPageZoom, createZoomGesture } from './page.js'
+import { markProgrammaticScroll } from './scroll-intent.js'
 import { openHostSession, requestDeskOpen, requestDeskSession, useArchivedIds } from '../sessions/host.js'
 import { SESSION_TITLE, parseSessionTitle, useSessionList } from '../sessions/state.js'
 import { HIGHLIGHT_OPACITY } from '../settings/highlight.js'
@@ -555,7 +559,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         if (sidePanelTimer.current !== null) clearTimeout(sidePanelTimer.current)
         if (sideCloseTimer.current !== null) clearTimeout(sideCloseTimer.current)
       }, [])
-      const sideRailTool = (id, labelKey, path, disabled) => h(KitButton, {
+      const sideRailTool = (id, labelKey, path, disabled, hint) => h(KitButton, {
         type: 'button',
         className: 'md-rail-btn',
         // A produced PDF may draw its own notes here (boss 2026-12-10 10:0x):
@@ -563,7 +567,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         // until P3's session choice lands.
         disabled: disabled === true || (paneReadOnly && (id === 'question' || id === 'mask')),
         'aria-pressed': tool === id ? 'true' : 'false',
-        title: format(labelKey),
+        title: typeof hint === 'string' && hint !== '' ? hint : format(labelKey),
         'aria-label': format(labelKey),
         onPointerEnter: event => beginSidePanel(event.currentTarget, id),
         onClick: () => toggleTool(id),
@@ -573,6 +577,35 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const draftRef = useRef(null)
       const maskDraftRef = useRef(null)
       const maskStartRef = useRef(null)
+      // Region copy in the preview: one draft, one async crop token and the
+      // document the drag started on (a page/document/tool change cancels it).
+      const [snipDraft, setSnipDraft] = useState(null)
+      const snipDraftRef = useRef(null)
+      const snipTokenRef = useRef(0)
+      // The layer that owns the snip drag; pointer capture is taken on it so a
+      // drag across the rail keeps receiving moves and its release.
+      const snipLayerRef = useRef(null)
+      // The latest pointOf for the window-level fallback (the effect below is
+      // registered once, while plane/margins can change between renders).
+      const pointOfRef = useRef(null)
+      // The preview may sit inside a split pane whose host context-menu toast
+      // is unavailable; one short line in the body makes copy success/failure
+      // visible in every mount.
+      const [snipNotice, setSnipNotice] = useState('')
+      const snipNoticeTimer = useRef(null)
+      const notifySnip = useCallback(text => {
+        setSnipNotice(text)
+        if (snipNoticeTimer.current !== null) window.clearTimeout(snipNoticeTimer.current)
+        snipNoticeTimer.current = window.setTimeout(() => {
+          snipNoticeTimer.current = null
+          setSnipNotice('')
+        }, 4000)
+      }, [])
+      useEffect(() => () => {
+        if (snipNoticeTimer.current !== null) window.clearTimeout(snipNoticeTimer.current)
+      }, [])
+      const docRef = useRef(doc)
+      docRef.current = doc
       const boxRef = useRef(null)
       const boxSize = useRef({ width: 400, height: 600 })
       // Same rule as the reader: the box is measured once per gesture, never on
@@ -723,8 +756,41 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const jumping = useRef(false)
       const jumpTimers = useRef([])
       const fitAnchorFrame = useRef(0)
-      const zoomAnchorPage = useRef(null)
+      const jumpHoldTimer = useRef(0)
+      // Exact viewport anchor for every zoom/fit/follow change, plus the ghost
+      // slots and gesture engine for the interactive zoom preview.
+      const zoomAnchor = useRef(null)
+      const zoomGhosts = useRef([])
+      const zoomGestureRef = useRef(null)
+      const zoomShown = useRef(1)
+      const followRef = useRef(false)
+      const autoFitRef = useRef(true)
+      const manualScaleRef = useRef(null)
+      const autoScaleRef = useRef(1)
+      const captureSideAnchorRef = useRef(null)
       const sideFitAnchor = useRef(null)
+      const clearJumpTimers = useCallback(() => {
+        for (const timer of jumpTimers.current) window.clearTimeout(timer)
+        jumpTimers.current = []
+        if (jumpHoldTimer.current !== 0) {
+          window.clearTimeout(jumpHoldTimer.current)
+          jumpHoldTimer.current = 0
+        }
+        if (fitAnchorFrame.current !== 0) {
+          window.cancelAnimationFrame(fitAnchorFrame.current)
+          fitAnchorFrame.current = 0
+        }
+      }, [])
+      // A scale change may end without a committed render (zoom at a limit,
+      // stage gone); never leave page reporting suppressed forever.
+      const holdSideJumping = useCallback(() => {
+        jumping.current = true
+        if (jumpHoldTimer.current !== 0) window.clearTimeout(jumpHoldTimer.current)
+        jumpHoldTimer.current = window.setTimeout(() => {
+          jumpHoldTimer.current = 0
+          jumping.current = false
+        }, 1200)
+      }, [])
       const pageRef = useRef(1)
       // The page the document can paint, read by the subscription which runs in
       // a stale-count closure otherwise.
@@ -974,6 +1040,39 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       useEffect(() => {
         if (tool !== 'text') setSideTextDraft(null)
       }, [tool])
+      // Picking region copy starts from the bare page: a selected shape/text
+      // would keep its handles above the page and disable the capture layer.
+      useEffect(() => {
+        if (tool !== 'snip') return
+        setSelection(null)
+        setSideDrag(null)
+        setSideMarquee(null)
+      }, [tool])
+      // Region copy: a page/document/tool change (or unmount) drops the draft
+      // and invalidates any crop already running for the old region.
+      useEffect(() => {
+        snipTokenRef.current += 1
+        snipDraftRef.current = null
+        snipLayerRef.current = null
+        setSnipDraft(null)
+        return () => { snipTokenRef.current += 1 }
+      }, [page, displayPage, shownVariant, doc, docRev, tool])
+      // Escape cancels an in-flight region drag silently.
+      useEffect(() => {
+        if (snipDraft === null) return undefined
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          snipDraftRef.current = null
+          snipLayerRef.current = null
+          setSnipDraft(null)
+          snipTokenRef.current += 1
+          sideGestureRect.current = null
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [snipDraft !== null])
 
       // Point in page coordinates (0..1 plus the plane's margins). Measured
       // against the editing layer, which is exactly the page box at any zoom;
@@ -995,6 +1094,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         boxSize.current = { width: rect.width, height: rect.height }
         return plane.clampPoint(raw)
       }
+      pointOfRef.current = pointOf
       const toleranceFor = widthPx => inkReach(widthPx, boxSize.current.width)
       const hitTest = (entry, point) => inkHit(entry, point, toleranceFor)
       // Same rule as the reader: one pad size for every stroke, not each
@@ -1097,6 +1197,29 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         if (point === null) return
         event.preventDefault()
         event.stopPropagation()
+        if (tool === 'snip') {
+          if (doc === null || doc === undefined || phase !== 'ready') return
+          snipTokenRef.current += 1
+          const layerNode = event.currentTarget
+          snipLayerRef.current = layerNode
+          if (layerNode !== null && layerNode !== undefined && typeof layerNode.setPointerCapture === 'function') {
+            try { layerNode.setPointerCapture(event.pointerId) } catch { /* capture is a nicety */ }
+          }
+          const draft = {
+            page: displayPageRef.current,
+            doc,
+            bookId,
+            code,
+            pointerId: event.pointerId,
+            x0: point[0],
+            y0: point[1],
+            x1: point[0],
+            y1: point[1],
+          }
+          snipDraftRef.current = draft
+          setSnipDraft(draft)
+          return
+        }
         if (tool === 'select') {
           const list = strokesRef.current
           const found = list.findIndex(entry => hitTest(entry, point))
@@ -1135,6 +1258,15 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         if (tool === 'pen') sideGestures.down(event, point)
       }
       const editMove = event => {
+        if (snipDraftRef.current !== null) {
+          const point = pointOf(event)
+          if (point === null) return
+          event.preventDefault()
+          const next = { ...snipDraftRef.current, x1: point[0], y1: point[1] }
+          snipDraftRef.current = next
+          setSnipDraft(next)
+          return
+        }
         if (sideDrag !== null) {
           const point = pointOf(event)
           if (point === null) return
@@ -1187,8 +1319,65 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         if (point === null) return
         sideGestures.move(event, point)
       }
-      const editUp = () => {
+      /**
+       * Crop one finished preview drag and put it on the shared snip clipboard.
+       * A page/document/tool change or a second drag bumps the token and drops
+       * the stale result; a click/tiny drag never reaches this call.
+       * @param {{ page: number, doc: object, bookId: string, code: string, x0: number, y0: number, x1: number, y1: number }} draft - the finished drag.
+       * @returns {Promise<void>} completion.
+       */
+      const finishSideSnip = async draft => {
+        const rect = snipRectOf(draft.x0, draft.y0, draft.x1, draft.y1)
+        if (rect === null) return
+        snipTokenRef.current += 1
+        const token = snipTokenRef.current
+        try {
+          const snip = await cropPdfSnip(draft.doc, draft.page, rect)
+          if (token !== snipTokenRef.current) return
+          if (draft.doc !== docRef.current || draft.page !== displayPageRef.current) return
+          setSnipClip({ ...snip, page: draft.page, book: draft.bookId, code: draft.code })
+          notifySnip(format('snipCopied'))
+          setTool(current => (current === 'snip' ? 'hand' : current))
+        } catch (error) {
+          if (token !== snipTokenRef.current) return
+          if (draft.doc !== docRef.current || draft.page !== displayPageRef.current) return
+          const reason = error !== null && typeof error === 'object' && typeof error.message === 'string' && error.message !== ''
+            ? error.message
+            : (error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : String(error))
+          notifySnip(format('snipCopyFailed', { reason }))
+        }
+      }
+      /**
+       * Consume one pointer event for an active preview region drag.
+       * `pointerleave` keeps the draft (pointer capture normally suppresses it
+       * during the drag; the window fallback below keeps it alive elsewhere);
+       * `pointercancel` clears it without a crop; `pointerup` crops once.
+       * @param {PointerEvent | null} event - the ending pointer event.
+       * @returns {boolean} whether a snip drag owned the event.
+       */
+      const endSideSnip = event => {
+        const draft = snipDraftRef.current
+        if (draft === null) return false
+        const type = event !== null && event !== undefined ? event.type : ''
+        if (type !== 'pointerleave' && draft.pointerId !== undefined && event !== null && event !== undefined
+          && event.pointerId !== undefined && event.pointerId !== draft.pointerId) return false
+        // Moving over the rail (or anywhere off the preview) must not end the
+        // region; capture and the window fallback continue it.
+        if (type === 'pointerleave') return true
+        snipDraftRef.current = null
+        snipLayerRef.current = null
+        setSnipDraft(null)
+        // A cancelled pointer is not a copy request.
+        if (type === 'pointercancel') return true
+        void finishSideSnip(draft)
+        return true
+      }
+      const editUp = event => {
+        // Ignore a leave while the drag is live; keep the frozen page box, the
+        // window fallback still measures against it.
+        if (snipDraftRef.current !== null && event !== null && event !== undefined && event.type === 'pointerleave') return
         sideGestureRect.current = null
+        if (endSideSnip(event)) return
         if (sideTextDraft !== null) {
           const draft = sideTextDraft
           setSideTextDraft(null)
@@ -1243,6 +1432,40 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           return
         }
       }
+      // Window-level fallback for an active region drag. A captured drag is
+      // handled by the layer's own handlers and skipped here; if capture is
+      // lost or unavailable, moves/releases outside the preview still reach the
+      // draft, so the rail can never swallow the release.
+      useEffect(() => {
+        const onMove = event => {
+          const draft = snipDraftRef.current
+          if (draft === null) return
+          if (draft.pointerId !== undefined && event.pointerId !== draft.pointerId) return
+          const layer = snipLayerRef.current
+          if (layer !== null && layer !== undefined
+            && (event.target === layer || (typeof layer.contains === 'function' && layer.contains(event.target)))) return
+          const measure = pointOfRef.current
+          const point = measure === null ? null : measure(event)
+          if (point === null) return
+          event.preventDefault()
+          const next = { ...draft, x1: point[0], y1: point[1] }
+          snipDraftRef.current = next
+          setSnipDraft(next)
+        }
+        const onEnd = event => {
+          if (snipDraftRef.current === null) return
+          if (event.type === 'pointerleave') return
+          endSideSnip(event)
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onEnd)
+        window.addEventListener('pointercancel', onEnd)
+        return () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onEnd)
+          window.removeEventListener('pointercancel', onEnd)
+        }
+      }, [])
       const toggleTool = name => {
         // A produced PDF draws its own notes here (boss 2026-12-10 10:0x). Its
         // questions and translation boxes stay product scope and wait for P3's
@@ -1384,6 +1607,11 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // identity-stable across renders.
       const renderScaleRef = useRef(renderScale)
       renderScaleRef.current = renderScale
+      zoomShown.current = renderScale
+      followRef.current = follow
+      autoFitRef.current = autoFit
+      manualScaleRef.current = manualScale
+      autoScaleRef.current = autoScale
       // The main column already transitions fit-width changes as a transform
       // preview and commits the real scale once after the width settles. Do the
       // same here instead of feeding every intermediate width into renderScale.
@@ -1401,18 +1629,12 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       }, [])
       const captureSideZoomAnchor = useCallback(() => {
         const scrollport = stage.current
-        if (mode !== 'continuous' || scrollport === null || scrollport === undefined) return
-        const edge = scrollport.getBoundingClientRect().top + 24
-        let best = null
-        let first = null
-        slots.current.forEach((node, number) => {
-          if (node === null || node === undefined) return
-          if (first === null || number < first) first = number
-          if (node.getBoundingClientRect().top <= edge && (best === null || number > best)) best = number
-        })
-        const chosen = best === null ? first : best
-        if (chosen !== null) zoomAnchorPage.current = chosen
-      }, [mode])
+        const anchor = captureViewportAnchor(scrollport, { mode, page: displayPage })
+        zoomAnchor.current = anchor === null ? null : { anchor, page: anchor.page, mode }
+        zoomGhosts.current = captureGhostSlots(scrollport)
+        return anchor
+      }, [mode, displayPage])
+      captureSideAnchorRef.current = captureSideZoomAnchor
       const canSelectText = !paneReadOnly && docVariant !== 'translated'
       const textSelectLayer = tool === 'readtext' && canSelectText && doc !== null
         ? h(PdfTextSelectLayer, {
@@ -1424,19 +1646,85 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         })
         : null
 
-      const zoomTo = useCallback(value => {
-        captureSideZoomAnchor()
-        const next = Math.max(0.2, Math.min(4, Math.round(value * 100) / 100))
-        setFollow(false)
-        setAutoFit(false)
-        setManualScale(next)
-      }, [captureSideZoomAnchor])
+      // Interactive zoom (buttons, menu, pinch): accumulate one target scale
+      // with the same CSS preview + exact viewport anchor as the main column,
+      // then commit once after the input is quiet. The old direct state write
+      // reflowed every page per wheel notch and opened a blank band before the
+      // raster landed.
+      if (zoomGestureRef.current === null) {
+        zoomGestureRef.current = createZoomGesture({
+          settleMs: ZOOM_SETTLE_MS,
+          minScale: 0.2,
+          maxScale: 4,
+          currentScale: () => zoomShown.current,
+          paint: event => {
+            const node = stage.current
+            applyPageZoom(node, { ...event, allPages: true })
+            if (node === null || node === undefined) return
+            const preview = event.preview === true && Number.isFinite(Number(event.from)) && Number(event.from) > 0
+              && Number.isFinite(Number(event.to)) && Number(event.to) > 0
+            const ratio = preview ? Number(event.to) / Number(event.from) : 1
+            if (event.phase === 'cancel') {
+              restoreGhostSlots(zoomGhosts.current)
+              zoomGhosts.current = []
+              jumping.current = false
+            } else if (preview) {
+              scaleGhostSlots(zoomGhosts.current, ratio)
+            }
+            const captured = zoomAnchor.current
+            const anchor = captured === null || captured === undefined ? null : captured.anchor
+            if (anchor !== null && anchor !== undefined && (preview || event.phase === 'cancel')) {
+              if (event.phase === 'settle') zoomGhosts.current = []
+              restoreViewportAnchor(node, anchor)
+            }
+            if (event.phase === 'cancel') zoomAnchor.current = null
+          },
+          commit: factor => {
+            const shownScale = Number(zoomShown.current)
+            const base = Number.isFinite(shownScale) && shownScale > 0 ? shownScale : 1
+            const next = Math.max(0.2, Math.min(4, Math.round(base * factor * 100) / 100))
+            setFollow(false)
+            setAutoFit(false)
+            setManualScale(next)
+          },
+        })
+      }
+      const zoomSideBy = useCallback(factor => {
+        const gesture = zoomGestureRef.current
+        if (gesture === null) return
+        if (!gesture.active()) {
+          sideFitAnchor.current = null
+          captureSideZoomAnchor()
+          clearJumpTimers()
+        }
+        holdSideJumping()
+        gesture.step(factor, zoomShown.current)
+      }, [captureSideZoomAnchor, clearJumpTimers, holdSideJumping])
+      const cancelSideZoomGesture = useCallback(() => {
+        const gesture = zoomGestureRef.current
+        if (gesture !== null && gesture.active()) gesture.cancel()
+      }, [])
       const fitToColumn = useCallback(() => {
-        captureSideZoomAnchor()
+        cancelSideZoomGesture()
+        // Already in auto-fit (possibly mid width animation): let that preview
+        // keep its anchor instead of clearing it under the finish callback.
+        if (!sideFitActiveRef.current) sideFitAnchor.current = null
+        const from = Number(renderScaleRef.current)
+        const target = Number(autoScale)
+        if (Number.isFinite(from) && from > 0 && Number.isFinite(target) && target > 0
+          && Math.abs(target - from) > 0.001) {
+          const anchor = captureSideZoomAnchor()
+          clearJumpTimers()
+          holdSideJumping()
+          applyScalePreview(stage.current, from, target, anchor)
+        } else {
+          zoomAnchor.current = null
+          zoomGhosts.current = []
+        }
         setFollow(false)
         setAutoFit(true)
         setManualScale(null)
-      }, [captureSideZoomAnchor])
+      }, [autoScale, cancelSideZoomGesture, captureSideZoomAnchor, clearJumpTimers, holdSideJumping])
       // Trackpad pinch: Chromium reports it as ctrl+wheel. Keep normal two-finger
       // scrolling untouched and turn the pinch into the preview's own zoom.
       useEffect(() => {
@@ -1446,7 +1734,9 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           if (event.ctrlKey !== true || event.deltaY === 0) return
           const target = event.target
           if (target === null || target === undefined || typeof target.closest !== 'function') return
-          if (target.closest('.md-reader-stage') === null) return
+          // The mark tool's pointer layer is a sibling of the scroller inside
+          // the same stage host; Ctrl+wheel over it still zooms the preview.
+          if (target.closest('.md-reader-stage, .md-reader-stage-host') === null) return
           if (target.closest('.md-note-editor, .md-rail-panel') !== null) return
           event.preventDefault()
           event.stopPropagation()
@@ -1454,29 +1744,63 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             ? event.deltaY * 16
             : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY
           const factor = Math.max(0.67, Math.min(1.5, Math.exp(-delta * 0.0025)))
-          zoomTo(renderScaleRef.current * factor)
+          zoomSideBy(factor)
         }
         node.addEventListener('wheel', onWheel, { passive: false, capture: true })
         return () => node.removeEventListener('wheel', onWheel, { capture: true })
-      }, [bookId, code, zoomTo])
+      }, [bookId, code, zoomSideBy])
       // The toggles read the current mode from refs: a setState updater must stay
       // pure, and entering a mode needs the other two writes decided up front.
       const modeRef = useRef({ autoFit, follow })
       modeRef.current = { autoFit, follow }
       const toggleAutoFit = useCallback(() => {
+        cancelSideZoomGesture()
+        sideFitAnchor.current = null
         const next = !modeRef.current.autoFit
-        if (next) captureSideZoomAnchor()
+        if (next) {
+          const from = Number(renderScaleRef.current)
+          const target = Number(autoScale)
+          if (Number.isFinite(from) && from > 0 && Number.isFinite(target) && target > 0
+            && Math.abs(target - from) > 0.001) {
+            const anchor = captureSideZoomAnchor()
+            clearJumpTimers()
+            holdSideJumping()
+            applyScalePreview(stage.current, from, target, anchor)
+          } else {
+            zoomAnchor.current = null
+            zoomGhosts.current = []
+          }
+        } else {
+          // Leaving auto-fit keeps the size the reader is looking at.
+          zoomAnchor.current = null
+          zoomGhosts.current = []
+        }
         setFollow(false)
         setAutoFit(next)
-        // Leaving auto-fit keeps the size the reader is looking at.
         setManualScale(next ? null : renderScaleRef.current)
-      }, [captureSideZoomAnchor])
+      }, [autoScale, cancelSideZoomGesture, captureSideZoomAnchor, clearJumpTimers, holdSideJumping])
       const toggleFollow = useCallback(() => {
+        cancelSideZoomGesture()
+        sideFitAnchor.current = null
         const next = !modeRef.current.follow
-        if (next) captureSideZoomAnchor()
+        const from = Number(renderScaleRef.current)
+        const manualNext = manualScale
+        const target = next
+          ? (typeof followScale === 'number' ? followScale : (manualNext === null ? autoScale : manualNext))
+          : (autoFit ? autoScale : (manualNext === null ? autoScale : manualNext))
+        if (Number.isFinite(from) && from > 0 && Number.isFinite(Number(target)) && Number(target) > 0
+          && Math.abs(Number(target) - from) > 0.001) {
+          const anchor = captureSideZoomAnchor()
+          clearJumpTimers()
+          holdSideJumping()
+          applyScalePreview(stage.current, from, Number(target), anchor)
+        } else {
+          zoomAnchor.current = null
+          zoomGhosts.current = []
+        }
         setFollow(next)
         if (next) setAutoFit(false)
-      }, [captureSideZoomAnchor])
+      }, [autoFit, autoScale, cancelSideZoomGesture, captureSideZoomAnchor, clearJumpTimers, followScale, holdSideJumping, manualScale])
 
       // Page 1's intrinsic width: the denominator of every fit.
       useEffect(() => {
@@ -1569,6 +1893,16 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true)
           if (typing) return
           const action = shortcutActionOf(event)
+          // Zoom and Fit act on the focused pane's own viewer (the workbench
+          // panel no longer writes the hidden single reader's scale).
+          if (action === 'zoomIn' || action === 'zoomOut' || action === 'fitWidth') {
+            if (phase !== 'ready') return
+            event.preventDefault()
+            if (action === 'zoomIn') zoomSideBy(1.2)
+            else if (action === 'zoomOut') zoomSideBy(1 / 1.2)
+            else fitToColumn()
+            return
+          }
           if (!SPLIT_PANE_SHORTCUT_ACTIONS.has(action)) return
           event.preventDefault()
           const intent = paneShortcutIntent(action, event.key, mode, pageRef.current, countRef.current)
@@ -1582,7 +1916,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-      }, [goPage, mode, paneFocused, paneMode])
+      }, [fitToColumn, goPage, mode, paneFocused, paneMode, phase, zoomSideBy])
       // An address jump from the workspace. A pane owns its page, so the only
       // way into it is this viewer's `goPage`; the nonce makes a second jump to
       // the same page distinguishable from the first. `0` is "nothing pending".
@@ -1608,23 +1942,18 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         }
         reportChapterPage(bookId, code, 'side', page)
       }, [bookId, code, paneMode, pane])
-      const clearJumpTimers = useCallback(() => {
-        for (const timer of jumpTimers.current) window.clearTimeout(timer)
-        jumpTimers.current = []
-        if (fitAnchorFrame.current !== 0) {
-          window.cancelAnimationFrame(fitAnchorFrame.current)
-          fitAnchorFrame.current = 0
-        }
-      }, [])
       const onSideFitStart = useCallback(payload => {
         clearJumpTimers()
         jumping.current = false
         const anchor = payload !== null && payload !== undefined ? payload.anchor : null
+        zoomAnchor.current = null
+        zoomGhosts.current = []
         sideFitAnchor.current = anchor !== null && anchor !== undefined ? anchor : null
       }, [clearJumpTimers])
       const takeOverSideScroll = useCallback(() => {
         clearJumpTimers()
         jumping.current = false
+        if (zoomGestureRef.current !== null && zoomGestureRef.current.active()) zoomGestureRef.current.cancel()
       }, [clearJumpTimers])
       // The Host also needs to know this preview is reading: `pdf_page` defaults
       // to the page on screen, and the study clock treats a fresh report as
@@ -1730,6 +2059,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           if (node === null || node === undefined || scrollport === null || scrollport === undefined) return
           if (scrollport.getAttribute('data-mode') !== 'continuous') return
           const top = node.getBoundingClientRect().top - scrollport.getBoundingClientRect().top + scrollport.scrollTop
+          markProgrammaticScroll(scrollport)
           scrollport.scrollTop = Math.max(0, top)
         }
         jumpTo()
@@ -1744,50 +2074,95 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         // The page is read but not watched: pages reported by scrolling must not
         // scroll the column again. `jump` marks the explicit moves.
       }, [jump, mode, phase, scrollToPage])
-      // A split-pane zoom changes every page's height immediately (unlike the
-      // single column's quiet gesture). Scroll back to the top page captured
-      // before that resize instead of leaving the same pixel offset on a
-      // different page (c05 split: 37 → 31 when zooming out).
+      // Every zoom/fit/follow change keeps the exact point under the top edge.
+      // The preview and direct changes stretched the old bitmaps before the
+      // commit; this layout effect holds that point across React's commit, so
+      // neither the blank band nor the page-top jump can be painted.
       const lastSideScale = useRef(renderScale)
-      useEffect(() => {
+      useLayoutEffect(() => {
         const changed = lastSideScale.current !== renderScale
         lastSideScale.current = renderScale
-        if (mode !== 'continuous' || phase !== 'ready') {
+        if (mode !== 'continuous' && mode !== 'single') {
           sideFitAnchor.current = null
+          zoomAnchor.current = null
+          zoomGhosts.current = []
           return
+        }
+        if (phase !== 'ready') return
+        const scrollport = stage.current
+        if (scrollport === null || scrollport === undefined) return
+        const continuous = mode === 'continuous'
+        const jumpTo = anchor => {
+          if (continuous && typeof scrollport.getAttribute === 'function'
+            && scrollport.getAttribute('data-mode') !== 'continuous') return false
+          return restoreViewportAnchor(scrollport, anchor)
         }
         const fitAnchor = sideFitAnchor.current
         if (fitAnchor !== null && fitAnchor !== undefined) {
           sideFitAnchor.current = null
-          zoomAnchorPage.current = null
+          zoomAnchor.current = null
+          zoomGhosts.current = []
           clearJumpTimers()
           jumping.current = true
-          const jump = () => {
-            const scrollport = stage.current
-            const node = slots.current.get(fitAnchor.page)
-            if (scrollport === null || scrollport === undefined || node === null || node === undefined) return
-            if (scrollport.getAttribute('data-mode') !== 'continuous') return
-            const box = node.querySelector('.md-reader-page-wrap') ?? node
-            const rect = box.getBoundingClientRect()
-            const stageRect = scrollport.getBoundingClientRect()
-            if (!(rect.height > 0)) return
-            scrollport.scrollTop = Math.max(0, scrollport.scrollTop + rect.top - stageRect.top
-              + fitAnchor.fraction * rect.height - fitAnchor.reference)
+          const jump = () => jumpTo(fitAnchor)
+          const placed = jump()
+          if (!placed) {
+            if (continuous && Number.isFinite(Number(fitAnchor.page)) && Number(fitAnchor.page) > 0) {
+              scrollToPage(Number.isFinite(Number(fitAnchor.page)) ? Number(fitAnchor.page) : displayPageRef.current)
+            }
+            jumping.current = false
+            return
           }
-          jump()
           if (fitAnchorFrame.current !== 0) window.cancelAnimationFrame(fitAnchorFrame.current)
           fitAnchorFrame.current = window.requestAnimationFrame(jump)
-          // The continuous column shifts scrollTop by the top plane margin
-          // when the new page height arrives on its next commit. Retry after
-          // that commit, exactly like the main column's fit anchor.
-          for (const delay of [80, 240, 600, 1000]) jumpTimers.current.push(window.setTimeout(jump, delay))
-          jumpTimers.current.push(window.setTimeout(() => { jumping.current = false }, 1100))
+          if (continuous) {
+            // The continuous column shifts scrollTop by the top plane margin
+            // when the new page height arrives on its next commit. Retry after
+            // that commit, exactly like the main column's fit anchor.
+            for (const delay of [80, 240, 600, 1000]) jumpTimers.current.push(window.setTimeout(jump, delay))
+            jumpTimers.current.push(window.setTimeout(() => { jumping.current = false }, 1100))
+          } else {
+            jumping.current = false
+          }
           return
         }
+        const zoom = zoomAnchor.current
+        if (zoom !== null && zoom !== undefined && (zoom.mode === undefined || zoom.mode === mode)) {
+          zoomAnchor.current = null
+          zoomGhosts.current = []
+          const anchor = zoom.anchor
+          const page = Number(zoom.page)
+          if (anchor !== null && anchor !== undefined) {
+            clearJumpTimers()
+            jumping.current = true
+            const jump = () => jumpTo(anchor)
+            const placed = jump()
+            if (placed) {
+              if (continuous) {
+                if (fitAnchorFrame.current !== 0) window.cancelAnimationFrame(fitAnchorFrame.current)
+                fitAnchorFrame.current = window.requestAnimationFrame(jump)
+                for (const delay of [80, 240, 600, 1000]) jumpTimers.current.push(window.setTimeout(jump, delay))
+                jumpTimers.current.push(window.setTimeout(() => { jumping.current = false }, 1100))
+              } else {
+                jumping.current = false
+              }
+              return
+            }
+            jumping.current = false
+          }
+          if (continuous && Number.isFinite(page) && page > 0) {
+            scrollToPage(page)
+            return
+          }
+          jumping.current = false
+          return
+        }
+        zoomAnchor.current = null
         if (!changed) return
-        const anchorPage = zoomAnchorPage.current ?? displayPageRef.current
-        zoomAnchorPage.current = null
-        scrollToPage(anchorPage)
+        const anchorPage = zoom !== null && zoom !== undefined && Number.isFinite(Number(zoom.page))
+          ? Number(zoom.page)
+          : displayPageRef.current
+        if (continuous) scrollToPage(anchorPage)
       }, [mode, phase, renderScale, scrollToPage, sideFitCommit, clearJumpTimers])
 
       // A mode switch invalidates any report the view being left had queued:
@@ -1802,10 +2177,14 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           clearTimeout(visibleTimer.current)
           visibleTimer.current = null
         }
+        sideFitAnchor.current = null
+        zoomAnchor.current = null
+        zoomGhosts.current = []
         jumping.current = true
         if (mode === 'single') {
           const scrollport = stage.current
           if (scrollport !== null && scrollport !== undefined) {
+            markProgrammaticScroll(scrollport)
             scrollport.scrollTop = 0
             scrollport.scrollLeft = 0
           }
@@ -1850,7 +2229,31 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             setPage(current => (current === next ? current : next))
             if (jumpTo) setJump(value => value + 1)
           }
-          if (state.scale === null || typeof state.scale === 'number') setFollowScale(state.scale)
+          if (state.scale === null || typeof state.scale === 'number') {
+            // Following the reader's zoom is a direct scale change here: keep
+            // the point being read and stretch the painted pages before React
+            // commits the new scale.
+            if (followRef.current) {
+              const from = Number(renderScaleRef.current)
+              const followed = typeof state.scale === 'number'
+                ? Math.max(0.2, Math.min(4, Math.round(state.scale * 100) / 100))
+                : null
+              // A pending fit sends `null`; while following, the column falls
+              // back to its own auto/manual scale until the numeric value lands.
+              const target = followed !== null
+                ? followed
+                : (autoFitRef.current ? autoScaleRef.current : (manualScaleRef.current === null ? autoScaleRef.current : manualScaleRef.current))
+              if (Number.isFinite(from) && from > 0 && Number.isFinite(target) && target > 0
+                && Math.abs(target - from) > 0.001 && typeof captureSideAnchorRef.current === 'function') {
+                cancelSideZoomGesture()
+                const anchor = captureSideAnchorRef.current()
+                clearJumpTimers()
+                holdSideJumping()
+                applyScalePreview(stage.current, from, target, anchor)
+              }
+            }
+            setFollowScale(state.scale)
+          }
           if (state.mode === 'single' || state.mode === 'continuous') {
             modeAdopted.current = state.mode
             setMode(state.mode)
@@ -1868,11 +2271,15 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             setQuestionRev(value => value + 1)
           }
         })
-      }, [bookId, code, paneMode])
+      }, [bookId, code, paneMode, cancelSideZoomGesture, clearJumpTimers, holdSideJumping])
 
       useEffect(() => () => {
         if (visibleTimer.current !== null) clearTimeout(visibleTimer.current)
-      }, [])
+        if (zoomGestureRef.current !== null) zoomGestureRef.current.cancel()
+        zoomAnchor.current = null
+        zoomGhosts.current = []
+        sideFitAnchor.current = null
+      }, [bookId, code])
 
       // Reconcile with the library mirror on open, so a cleared browser gets the
       // notes back even when this panel is the first thing to load them.
@@ -2003,6 +2410,25 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       // events while a tool is picked, so scrolling stays untouched otherwise.
       // The question tool is excluded: its own marks layer handles the drag, and
       // this layer would swallow every press before it (the reader does the same).
+      const sideSnipSelection = snipDraft === null || tool !== 'snip'
+        ? null
+        : (() => {
+          const clamp = value => Math.min(1, Math.max(0, Number(value) || 0))
+          const x0 = Math.min(clamp(snipDraft.x0), clamp(snipDraft.x1))
+          const y0 = Math.min(clamp(snipDraft.y0), clamp(snipDraft.y1))
+          const x1 = Math.max(clamp(snipDraft.x0), clamp(snipDraft.x1))
+          const y1 = Math.max(clamp(snipDraft.y0), clamp(snipDraft.y1))
+          return h('div', {
+            className: 'md-snip-selection',
+            'aria-hidden': true,
+            style: {
+              left: `${x0 * 100}%`,
+              top: `${y0 * 100}%`,
+              width: `${(x1 - x0) * 100}%`,
+              height: `${(y1 - y0) * 100}%`,
+            },
+          })
+        })()
       const editLayer = tool === '' || tool === 'hand' || tool === 'question' || tool === 'readtext'
         ? null
         : h('div', {
@@ -2084,6 +2510,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
                 height: `${maskDraft.h * 100}%`,
               },
             }),
+          sideSnipSelection,
           // With the box tool picked the boxes move and resize in place, and a
           // right-click deletes one (undo brings it back). The text layer is
           // repeated here so moving a box keeps the revealed words visible.
@@ -2284,7 +2711,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
       const sideMarkTool = tool !== '' && tool !== 'hand' && tool !== 'question' && tool !== 'mask'
       const sideCapture = sideMarkTool
         ? h('div', {
-          className: 'md-canvas-capture',
+          className: tool === 'snip' ? 'md-canvas-capture md-snip-capture' : 'md-canvas-capture',
           'data-tool': tool,
           onPointerDown: editDown,
           onWheel: forwardWheel,
@@ -2373,6 +2800,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
               { id: 'erase', label: `${check(state.tool === 'erase')}${format('annotErase')}`, run: () => toggleTool('erase') },
               { id: 'text', label: `${check(state.tool === 'text')}${format('annotText')}`, run: () => toggleTool('text') },
               { id: 'readtext', label: `${check(state.tool === 'readtext')}${format('textSelect')}`, run: () => toggleTool('readtext') },
+              { id: 'snip', label: `${check(state.tool === 'snip')}${format('annotSnip')}`, disabled: state.phase !== 'ready', run: () => toggleTool('snip') },
               { id: 'mask', label: `${check(state.tool === 'mask')}${format('translateBox')}`, disabled: state.overlayUnavailable === true, run: () => toggleTool('mask') },
               {
                 id: 'undo',
@@ -2406,8 +2834,8 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             id: 'zoom',
             label: format('sideMenuZoom'),
             children: [
-              { id: 'zoom-in', label: format('readerZoomIn'), run: () => zoomTo(renderScaleRef.current * 1.2) },
-              { id: 'zoom-out', label: format('readerZoomOut'), run: () => zoomTo(renderScaleRef.current / 1.2) },
+              { id: 'zoom-in', label: format('readerZoomIn'), run: () => zoomSideBy(1.2) },
+              { id: 'zoom-out', label: format('readerZoomOut'), run: () => zoomSideBy(1 / 1.2) },
               { id: 'fit', label: format('readerFit'), run: () => fitToColumn() },
               { id: 'auto-fit', label: `${check(state.autoFit)}${format('sideMenuAutoFit')}`, run: () => toggleAutoFit() },
               {
@@ -2502,7 +2930,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             ? { ...item, children: item.children.filter(child => child.id !== 'close') }
             : item))
         // The action bodies read `menuState`, so only the constructors matter.
-      }, [fitToColumn, goPage, paneMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
+      }, [fitToColumn, goPage, paneMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomSideBy])
 
       const openSideMenu = useCallback(event => {
         if (event !== null && event !== undefined) {
@@ -2747,7 +3175,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           title: format('readerZoomOut'),
           'aria-label': format('readerZoomOut'),
           disabled: phase !== 'ready',
-          onClick: () => zoomTo(renderScale / 1.2),
+          onClick: () => zoomSideBy(1 / 1.2),
         }, '−'),
         h(KitButton, {
           type: 'button',
@@ -2763,7 +3191,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           title: format('readerZoomIn'),
           'aria-label': format('readerZoomIn'),
           disabled: phase !== 'ready',
-          onClick: () => zoomTo(renderScale * 1.2),
+          onClick: () => zoomSideBy(1.2),
         }, '+'),
         h(KitButton, {
           type: 'button', className: 'md-btn md-btn-small md-icon-btn',
@@ -3223,7 +3651,8 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
         // The pointer layer lives beside the scroller, not inside it: it must
         // cover the visible preview at any scroll offset, and it must not be
         // pushed around by the stage's own positioning.
-        h('div', { className: 'md-side-body', ref: sideBodyRef }, body, sideCapture),
+        h('div', { className: 'md-side-body', ref: sideBodyRef }, body, sideCapture,
+          snipNotice === '' ? null : h('div', { className: 'md-snip-notice', role: 'status' }, snipNotice)),
         h('div', { className: 'md-rail-tab md-side-rail-tab', 'data-side': 'right', 'aria-hidden': true }, '‹'),
         h('div', {
           className: 'md-rail-wrap md-side-rail-wrap',
@@ -3236,6 +3665,7 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
             sideRailTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
             sideRailTool('erase', 'annotErase', ERASER_ICON),
             sideRailTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
+            sideRailTool('snip', 'annotSnip', SNIP_ICON, phase !== 'ready', format('annotSnipHint')),
             sideRailTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01'),
             sideRailTool('line', 'shapeLine', 'M4 20 20 4'),
             sideRailTool('arrow', 'shapeArrow', 'M4 20 20 4M10 4h10v10'),
@@ -3268,6 +3698,8 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
                 `${format('toolSettings')} · ${format(TOOL_LABELS[sidePanelTool] ?? 'annotPen')}`),
               sidePanelTool === 'text'
                 ? h(NoteStyleControls, { style: noteEdit ?? noteStyle, onChange: changeNoteStyle })
+                : sidePanelTool === 'snip'
+                  ? h('p', { className: 'md-rail-panel-hint' }, format('annotSnipHint'))
                 : sidePanelTool === 'question'
                   ? h('p', { className: 'md-rail-panel-hint' }, format('questionPanelHint'))
                   : sidePanelTool === 'mask'

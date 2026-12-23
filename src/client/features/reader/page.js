@@ -8,6 +8,7 @@
 import { request } from '../../shared/api.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { createPaintQueue } from './paint-queue.js'
+import { markProgrammaticScroll } from './scroll-intent.js'
 
     /**
      * One painter for every mounted page: see `paint-queue.js`. Rendering nine
@@ -407,6 +408,10 @@ import { createPaintQueue } from './paint-queue.js'
     function applyPageZoom(stage, event) {
       if (stage === null || stage === undefined || typeof stage.contains !== 'function') return
       if (event === null || event === undefined) return
+      // The preview changes slot heights and the settle changes canvas sizes; any
+      // scroll clamp they cause belongs to the code, never to the auto-hiding
+      // chrome's user-intent window.
+      markProgrammaticScroll(stage)
       const from = Number(event.from)
       const to = Number(event.to)
       const usable = event.preview === true && Number.isFinite(from) && from > 0 && Number.isFinite(to) && to > 0

@@ -1991,18 +1991,21 @@ ok('a quote never adds a bubble or opens a session by itself',
   && !/sendDraft|setSlot\(|createChatSession/u.test(quotePickBlock + addQuoteBlock))
 
 /* ------------------------------ answer-card manual target picker (2026-12-16) -- */
-// A `no-address` failure opens a target select fed by the chapter's actual
-// notebook cards. The reader chooses one; the script posts add-block directly.
-// There is no free-text input and no second model locate turn.
+// A `no-address` failure opens a target select fed by the chapter's existing
+// notebook cards plus its source skeleton entries. The reader chooses one; the
+// script posts add-block for an existing card or upsert to create a skeleton
+// card first. There is no free-text input and no second model locate turn.
 const locateAt = paneText.indexOf('function ChatAnswerCard(props) {')
-const locateEnd = locateAt < 0 ? -1 : paneText.indexOf('function ChatAnswerExercise(props) {', locateAt)
+const locateEnd = locateAt < 0 ? -1 : paneText.indexOf('function ChatModelChip(props) {', locateAt)
 const locateBlock = locateAt < 0 || locateEnd < locateAt ? '' : paneText.slice(locateAt, locateEnd)
 ok('a no-address failure opens the manual picker state instead of a locate job',
   locateBlock.includes("if (failure === 'no-address')")
-  && /if \(failure === 'no-address'\) \{[\s\S]{0,180}setPicking\(true\)/u.test(locateBlock)
+  && /if \(failure === 'no-address'\) \{[\s\S]{0,500}setPicking\(true\)/u.test(locateBlock)
   && !locateBlock.includes('startLocateTask'), locateBlock.slice(0, 400))
-ok('the picker uses the notebook cards as its only target options',
-  locateBlock.includes('const targets = answerCardTargets(notebookReady ? props.notebook : null)')
+ok('the picker merges existing cards with source skeleton entries fetched for it',
+  locateBlock.includes('const targets = answerCardTargets(notebookReady ? props.notebook : null, skeletonTargets)')
+  && locateBlock.includes('const extra = await fetchNotebookTargets(bookId, code)')
+  && locateBlock.includes('if (extra.length > 0) setSkeletonTargets(extra)')
   && locateBlock.includes("targets.map(target => h('option', { key: target.address, value: target.address }, target.label))")
   && locateBlock.includes("className: 'md-chat-answer-card-target'")
   && locateBlock.includes("'aria-label': '目标条目'")
@@ -2012,15 +2015,16 @@ ok('the picker uses the notebook cards as its only target options',
 ok('unselected and empty-notebook states keep 放到这里 disabled',
   locateBlock.includes('disabled: placing || chosenTarget === null')
   && locateBlock.includes('disabled: placing || !notebookReady || targets.length === 0')
-  && locateBlock.includes('本章笔记还没有可插入的条目')
+  && locateBlock.includes('本章笔记与骨架都没有可插入的条目')
   && locateBlock.includes("placing ? '放到中…' : '放到这里'"), locateBlock.slice(0, 400))
-ok('放到这里 confirms the selected notebook address and writes the block directly',
-  /const place = async \(\) => \{[\s\S]{0,360}const block = answerCardBlockOf\(cardForPlace\)[\s\S]{0,420}addNotebookBlock\(bookId, code, chosenTarget\.address, block\)/u.test(locateBlock)
+ok('放到这里 creates a missing card with upsert and keeps add-block for an existing card',
+  /const place = async \(\) => \{[\s\S]{0,360}const block = answerCardBlockOf\(cardForPlace\)[\s\S]{0,420}insertNotebookBlock\(bookId, code, chosenTarget\.address, block/u.test(locateBlock)
+  && locateBlock.includes('cardExists: cardHasAddress(props.notebook, chosenTarget.address)')
   && locateBlock.includes('onClick: () => { void place() }')
   && !/startLocateTask|locateTaskBody|nextLocateDelay|listNoteTask|noteTaskStatus|fetchAnswerCard\(bookId, code, address, text, hint\)/u.test(locateBlock),
   locateBlock.slice(locateBlock.indexOf('const place'), locateBlock.indexOf('const place') + 700))
 ok('a successful pick refreshes the chat probe and the open note page',
-  /let stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,700}refresh\(stored\)[\s\S]{0,180}props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
+  /let stored = await insertNotebookBlock\(bookId, code, chosenTarget\.address, block[\s\S]{0,700}refresh\(stored\)[\s\S]{0,180}props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
   locateBlock.slice(locateBlock.indexOf('const place'), locateBlock.indexOf('const place') + 900))
 ok('a failed write keeps the picker open with the selection for retry',
   (() => {
@@ -2034,6 +2038,11 @@ ok('the picker never opens a session or appends to the chat',
   locateBlock.slice(0, 400))
 ok('a stored answer card block links the row without a remembered address',
   locateBlock.includes('linkedAnswerCardBlock(props.notebook, sourceCard)'), locateBlock.slice(0, 500))
+ok('a known address absent from the notebook offers create-insert and upserts through the same load path',
+  locateBlock.includes('answerCardRetryAction({ card, address, notebookHasAddress })')
+  && locateBlock.includes("button.state === 'load' || button.state === 'create'")
+  && locateBlock.includes('insertNotebookBlock(bookId, code, address, writeBlock.block, { cardExists: notebookHasAddress })')
+  && locateBlock.includes('将新建这个条目的卡片，并把这张卡放进去。'), locateBlock.slice(0, 800))
 
 /* -------------------- the note page after a notebook write (2026-12-14) -- */
 // T-104: a row could say 已加载 while the note tab still showed the page it had
@@ -2047,14 +2056,14 @@ const incomeAt = paneText.indexOf('function ChatIncome(props) {')
 const incomeEnd = incomeAt < 0 ? -1 : paneText.indexOf('function ChatAnswerCard(props) {', incomeAt)
 const incomeBlock = incomeAt < 0 || incomeEnd < incomeAt ? '' : paneText.slice(incomeAt, incomeEnd)
 ok('加载卡片 reports its write to the chapter\'s open note page',
-  /let stored = await addNotebookBlock\(bookId, code, address, writeBlock\.block\)[\s\S]{0,700}refresh\(stored\)[\s\S]{0,500}props\.onNoteWritten\(bookId, code\)/u.test(loadBlock),
+  /let stored = await insertNotebookBlock\(bookId, code, address, writeBlock\.block[\s\S]{0,700}refresh\(stored\)[\s\S]{0,500}props\.onNoteWritten\(bookId, code\)/u.test(loadBlock),
   loadBlock.slice(0, 700))
 ok('both income writes (direct insert and finished absorb) report to the note page',
   /refresh\(stored\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock)
   && /setPhase\(incomePhaseAfter\('working', 'ok', true\)\)\s*refresh\(\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock),
   incomeBlock.slice(0, 900))
 ok('a manual pick reports to the note page with its chapter',
-  /let stored = await addNotebookBlock\(bookId, code, chosenTarget\.address, block\)[\s\S]{0,700}refresh\(stored\)[\s\S]{0,180}if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
+  /let stored = await insertNotebookBlock\(bookId, code, chosenTarget\.address, block[\s\S]{0,700}refresh\(stored\)[\s\S]{0,180}if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
   locateBlock.slice(0, 500))
 ok('a write to another chapter never remounts this pane\'s note page',
   /String\(writtenBook \?\? ''\) !== String\(props\.bookId \?\? ''\)/u.test(paneText)

@@ -116,6 +116,53 @@ const QUIZ_ANSWERS_MAX = 20
 const BLOCKS_BODY_MAX = 50
 
 /**
+ * The chapter-source entries that can hold a new notebook card (2026-12-23).
+ *
+ * This is the read-only half of the answer-card target picker: the client
+ * merges it with the existing `notebook.cards` and, when the reader picks a
+ * source-only address, upserts the card on demand. Only theorem-family entries
+ * are offered: sections are headings, not cards. Exercise problems carry their
+ * group label (`习题一 · 第 1 题`) so repeated printed numbers stay distinct.
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @returns {Array<{ address: string, label: string, page: number }>} target choices in source order.
+ */
+function noteSourceTargets(source) {
+  if (source === null || source === undefined || typeof source !== 'object') return []
+  let index = null
+  try {
+    index = buildNoteIndex(source)
+  } catch {
+    return []
+  }
+  /** @type {Map<string, string>} */
+  const groupLabels = new Map()
+  try {
+    for (const group of exerciseGroupsOf(source)) {
+      const label = typeof group?.label === 'string' && group.label.trim() !== '' ? group.label.trim() : '习题'
+      for (const problem of Array.isArray(group?.problems) ? group.problems : []) {
+        const address = typeof problem?.address === 'string' ? problem.address.trim() : ''
+        if (address === '') continue
+        const number = typeof problem?.number === 'string' ? problem.number.trim() : ''
+        groupLabels.set(address, number === '' ? label : `${label} · 第 ${number} 题`)
+      }
+    }
+  } catch {
+    // A malformed exercise group only loses the nicer label; the entry stays.
+  }
+  const targets = []
+  for (const [address, entry] of index.byAddress) {
+    if (entry === null || entry === undefined || entry.family !== 'theorem') continue
+    const kind = typeof entry.kind === 'string' ? entry.kind.trim() : ''
+    if (kind === '') continue
+    const page = Number(entry.page) > 0 ? Math.round(Number(entry.page)) : 0
+    const title = typeof entry.title === 'string' && entry.title.trim() !== '' ? entry.title.trim() : address
+    const base = groupLabels.get(address) ?? title
+    targets.push({ address, label: page > 0 ? `${base} · 第 ${page} 页` : base, page })
+  }
+  return targets
+}
+
+/**
  * The note documents (live preview and the saved `note-html` view) are
  * self-contained exactly like `artifact-html`: no network, inline styles,
  * inline fonts as data URLs, the one fixed print helper and the one fixed
@@ -1112,6 +1159,26 @@ export function createNoteRoutes(context) {
             // full notebook still travels so the client can show the card and
             // keep one shape for both reads.
             if (url.searchParams.get('due') === '1') payload.due = duePruned(notebook, Date.now())
+            // The answer-card picker asks for the chapter's skeleton entries
+            // separately so the common read stays cheap. A missing/unreadable
+            // source simply offers no extra targets; existing cards still work.
+            if (url.searchParams.get('targets') === '1') {
+              let source = null
+              try {
+                const prepared = await readNotePreviewSource({
+                  library,
+                  book: match.book.id,
+                  code: match.chapter.code,
+                  chapterPdf,
+                  vault: options?.ocrVault ?? null,
+                })
+                if (prepared.ok === true) source = prepared.source
+              } catch {
+                source = null
+              }
+              if (source === null) source = await readSource(library, match.book.id, match.chapter.code).catch(() => null)
+              payload.targets = noteSourceTargets(source)
+            }
             sendJson(response, 200, payload)
           } catch (error) {
             fail(response, 500, 'notebook-failed', String(error && error.message ? error.message : error))
@@ -1387,11 +1454,20 @@ export function createNoteRoutes(context) {
           // A chapter P4b has not touched yet has no stored source record. The
           // address space is still derivable from its text, and a card must be
           // validatable before the reader opens the chapter in the new reader;
-          // the preview route builds the same record in memory.
+          // the preview route builds the same record in memory. `upsert` also
+          // always asks the preview source: an older stored parser version can
+          // lack addresses the note page and exercise index already show (c07:
+          // parser 11 knew 19 of 38 exercise addresses), and those new cards
+          // must validate against today's address space.
           let source = storedSource
-          if (source === null) {
-            const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code, chapterPdf, vault: options?.ocrVault ?? null })
-            source = prepared.ok === true ? prepared.source : null
+          if (action === 'upsert' || source === null) {
+            let prepared = null
+            try {
+              prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code, chapterPdf, vault: options?.ocrVault ?? null })
+            } catch {
+              prepared = null
+            }
+            if (prepared !== null && prepared !== undefined && prepared.ok === true) source = prepared.source
           }
           const card = optionalRecord(record.card)
           const knownAddresses = (Array.isArray(notebook.cards) ? notebook.cards : [])
@@ -1454,11 +1530,23 @@ export function createNoteRoutes(context) {
               fail(response, 400, 'bad-card', '这个地址在 source 里没有卡片类型')
               return
             }
+            // An upsert retry (or a create-vs-add-block race) must not append
+            // the same writable block twice. add-block already has this guard;
+            // upsert is the create path for a skeleton entry, so it needs the
+            // same idempotence before touching the store.
+            let blocks = persistedBlocks
+            if (existing !== null) {
+              blocks = persistedBlocks.filter(block => !cardHasBlock(existing, block))
+              if (blocks.length === 0) {
+                sendJson(response, 200, { ok: true, notebook, duplicate: true })
+                return
+              }
+            }
             next = upsertCard(next, {
               address: patch.address,
               kind,
               ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
-              blocks: persistedBlocks,
+              blocks,
             }, now)
           }
           sendJson(response, 200, {

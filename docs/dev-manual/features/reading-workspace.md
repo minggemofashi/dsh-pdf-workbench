@@ -1,7 +1,7 @@
 # 功能卡 · 阅读器外壳、工作台与嵌入舞台
 
-- **状态**：当前实现（2026-12-20，H22 后）。
-- **先看入口**：[功能实现路径](../feature-paths.md) · [CB-05 嵌入舞台事故](../cases/CB-05-embedded-controls-and-host-chrome.md)
+- **状态**：当前实现（2026-12-23，H90 后）。
+- **先看入口**：[功能实现路径](../feature-paths.md) · [CB-05 嵌入舞台事故](../cases/CB-05-embedded-controls-and-host-chrome.md) · [CB-57 导图主题回包与外层换肤](../cases/CB-57-mindmap-theme-reset-and-host-skin.md)
 
 ## 这层管什么
 
@@ -16,7 +16,7 @@
 | 阅读器外壳 | `src/client/features/reader/reader.js` 的 `ReaderView`（`.md-reader`、`.md-reader-bar`、`.md-reader-subbar`、`.md-reader-stage`、`.md-rail-wrap`、`.md-rail-tab`） |
 | PDF 主阅读/标注/翻译/白纸 | `src/client/features/reader/**`、`translation/**`、`blanks/**`、`ink/**`、`questions/**`、`app/panes/reader.js`；宿主/存储见 `docs/features.md` 与 `docs/decisions.md` |
 | 工作区标签/布局 | `src/client/features/workspace/{layout,tabs,split,html-view,addon-registry,address-bridge}.js` |
-| 主题与外壳 CSS | `src/client/app/theme.js`（`.md-root` 及 `.md-*` 规则，`--pdf-*` 映射自 DSH `--dsw-alias-*`）；`src/client/shared/theme.js`（`useThemeDark` 读 theme service / `body[data-ds-dark-theme]`） |
+| 主题与外壳 CSS | `src/client/app/theme.js`（`.md-root` 及 `.md-*` 规则，`--pdf-*` 映射自 DSH `--dsw-alias-*`）；`src/client/shared/theme.js`（`useThemeDark` 读 theme service / `body[data-ds-dark-theme]`）；外层 `.md-root` chrome 恒用 DSH token，导图暖纸/午夜只在导图 iframe 文档内（H90，见下） |
 | 新增/修改舞台样式验证 | `test/theme-scope.test.mjs`、`test/workspace-split.test.mjs`、`test/workspace-addon-tab.test.mjs`、`test/chrome-autohide.test.mjs`、`test/feature-parity-guards.test.mjs` |
 
 ## 舞台选择与工具条规则（本轮固定）
@@ -25,6 +25,7 @@
 - `ReaderView` 在 `.md-reader` 根写：`data-chat-stage`、`data-html-stage`、`data-blank-stage`、`data-addon-stage` = `'true'`。
 - **PDF 标注 rail 属于 PDF 舞台**：`src/client/app/theme.js` 对上述 html/addon/blank 属性隐藏 `.md-rail-wrap` 与 `.md-rail-tab`；chat 舞台另由 `features/chat/flux-style.js` 的 `[data-chat-stage='true']` 隐藏。新增舞台必须同时处理，不要只挪 CSS 文件。
 - 判定是否有“用不了的右工具条”，先问它在哪一个 `.md-reader` 子舞台里、哪个 `data-*-stage` 属性生效；不要用 `:has()` 猜。
+- **导图舞台例外（H90）**：`.md-addon-stage[data-reading-style]` 只作舞台标记；外层 `.md-root`、标签条、分栏条、另一栏不再因导图可见而换肤（H13 的 `MINDMAP_HOST_CSS` 已从 `theme.js` 删除，见 [CB-57](../cases/CB-57-mindmap-theme-reset-and-host-skin.md)）。
 
 ## `＋` 菜单（H22 起）
 
@@ -58,6 +59,7 @@
   - sandbox：`allow-scripts allow-modals allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox`；
   - `allow="focus-without-user-activation *; fullscreen *"`、`allowFullScreen:true`（H16 为应用内全屏补）；
   - iframe 的 `src` 初次带 theme/style；之后 theme/style 切换只 postMessage（`{type:'pdfdesk-ext:mindmap', action:'theme'|'style',...}`）不重载，保留缩放/选中/搜索。
+- 主题/皮肤（H90）：首次 URL 的 `theme` + 宿主 `theme` 消息是唯一主题来源；`/map-view` 轮询回包不再覆盖主题（`pullView` 带当前 `&theme=`，`mergeView` 不写 `data.theme`/root）；导图暖纸/午夜只作用于 iframe 文档，外层 chrome 保持 DSH token；H13 的 `.md-root:has(.md-addon-stage[data-reading-style])` 外层换肤已撤销。详见 [CB-57](../cases/CB-57-mindmap-theme-reset-and-host-skin.md) 与 [思维导图](mindmap.md) §11。
 - `readAddonStageMessage` 只接受本 iframe 来源与匹配 book/code，支持 `ready`、`open-exercise`（带 address/sectionId）回调，忽略其它。
 - 细节、顶栏按钮与专注/放大实现见 [思维导图](mindmap.md)。
 

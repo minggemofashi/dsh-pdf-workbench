@@ -14,14 +14,17 @@ import { InkMarks, ShapeMark, paperInkColor } from '../ink/marks.js'
 import { ERASER_ICON, annotIcon } from '../reader/icons.js'
 import { useChapterView } from '../reader/state.js'
 import { clampNoteSize, readInkStyle, useInkStyle, writeInkStyle } from '../settings/ink-style.js'
+import { usePaperMode } from '../settings/prefs.js'
 import { errorText, request } from '../../shared/api.js'
 import { formatTime } from '../../shared/format.js'
 import { inkHit, inkPointOfFree, noteBox, smoothStroke } from '../../shared/geometry.js'
 import { KitButton, KitModal, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
+import { PaperInvertProvider } from '../../shared/paper.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { blankBounds, exportBlankPng, exportSheetJson } from './export.js'
 import { MAX_IMAGE_CHARS, imageBox, sanitizeImported, sheetElementsOf } from './sheet-file.js'
+import { getSnipClip } from './snip-clipboard.js'
 import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
 import { requestDeskOpen } from '../sessions/host.js'
 
@@ -104,6 +107,55 @@ import { requestDeskOpen } from '../sessions/host.js'
     function clampZoom(zoom) {
       if (!Number.isFinite(zoom)) return 1
       return Math.min(BLANK_ZOOM_MAX, Math.max(BLANK_ZOOM_MIN, zoom))
+    }
+
+    /**
+     * Resize one text box from a corner, keeping the opposite corner fixed.
+     * The PDF page's text notes use the same rule, so a box flipped past the
+     * opposite edge keeps its positive size instead of inverting.
+     * @param {{ x: number, y: number, w: number, h: number }} box - the box before the drag.
+     * @param {'nw'|'ne'|'sw'|'se'} corner - the dragged corner.
+     * @param {number} dx - page-fraction delta in x.
+     * @param {number} dy - page-fraction delta in y.
+     * @returns {{ x: number, y: number, w: number, h: number }} the resized box.
+     */
+    function resizeNoteBox(box, corner, dx, dy) {
+      const x = Number(box.x) || 0
+      const y = Number(box.y) || 0
+      const w = Number(box.w) || 0
+      const h = Number(box.h) || 0
+      let left = x
+      let top = y
+      let right = x + w
+      let bottom = y + h
+      if (corner.includes('w')) left += dx
+      else right += dx
+      if (corner.includes('n')) top += dy
+      else bottom += dy
+      return {
+        x: Math.min(left, right),
+        y: Math.min(top, bottom),
+        w: Math.max(0.01, Math.abs(right - left)),
+        h: Math.max(0.01, Math.abs(bottom - top)),
+      }
+    }
+
+    /**
+     * Turn the in-memory snip clipboard into a sheet image element. The reader
+     * owns cropping and compression; the blank side places the data URL with
+     * the same validation and size cap as an imported image.
+     * @param {{ src?: unknown, width?: unknown, height?: unknown } | null} clip - the copied region.
+     * @param {{ x: number, y: number } | null} center - canvas fractions of the view center.
+     * @returns {{ kind: 'image', x: number, y: number, w: number, h: number, src: string } | null} the image element, or null when unusable.
+     */
+    function snipImageOf(clip, center) {
+      if (clip === null || typeof clip !== 'object') return null
+      const cx = center !== null && center !== undefined && Number.isFinite(center.x) ? center.x : 0.5
+      const cy = center !== null && center !== undefined && Number.isFinite(center.y) ? center.y : 0.5
+      const box = imageBox(Number(clip.width), Number(clip.height), cx, cy)
+      if (box === null) return null
+      const kept = sanitizeImported([{ kind: 'image', ...box, src: clip.src }])
+      return kept.length > 0 ? kept[0] : null
     }
 
     /**
@@ -517,6 +569,10 @@ import { requestDeskOpen } from '../sessions/host.js'
      */
     function BlankView(props) {
       const blank = props.blank
+      // The sheet is white paper on screen only until the reader's paper mode
+      // says otherwise; reading it here keeps the main stage, the split pane
+      // and the chapter modal on the same auto/on/off answer.
+      const { inverted } = usePaperMode()
       const [elements, setElements] = useState(() => (Array.isArray(blank.elements) ? blank.elements : []))
       const elementsRef = useRef(Array.isArray(blank.elements) ? blank.elements : [])
       const [tool, setTool] = useState('pen')
@@ -540,6 +596,11 @@ import { requestDeskOpen } from '../sessions/host.js'
       const [selectedImage, setSelectedImage] = useState(-1)
       const [imageDrag, setImageDrag] = useState(null)
       const [imageResize, setImageResize] = useState(null)
+      // Text boxes get the same selection treatment as page notes: the hand
+      // drags one to move it, and the corner handles resize the selected box.
+      const [selectedNote, setSelectedNote] = useState(-1)
+      const [noteDrag, setNoteDrag] = useState(null)
+      const [noteResize, setNoteResize] = useState(null)
       const [importing, setImporting] = useState(false)
       const [exportOpen, setExportOpen] = useState(false)
       // The drawing rail can be folded away for a full sheet; the floating
@@ -552,6 +613,13 @@ import { requestDeskOpen } from '../sessions/host.js'
       const fileInputRef = useRef(null)
       const imageMoveRef = useRef(null)
       const imageResizeRef = useRef(null)
+      const noteMoveRef = useRef(null)
+      const noteResizeRef = useRef(null)
+      const bodyRef = useRef(null)
+      // Which blank pane is under the pointer (or holds focus in one pane). A
+      // Ctrl+V is only consumed by the sheet the user is actually working in.
+      const bodyActiveRef = useRef(false)
+      const pasteRef = useRef(null)
       const pageRef = useRef(null)
       const strokeDraftRef = useRef(null)
       const shapeDraftRef = useRef(null)
@@ -559,6 +627,18 @@ import { requestDeskOpen } from '../sessions/host.js'
       const noteText = useRef('')
       const noteEditRef = useRef(null)
       noteEditRef.current = noteEdit
+      const selectImage = index => {
+        setSelectedImage(index)
+        setSelectedNote(-1)
+      }
+      const selectNote = index => {
+        setSelectedNote(index)
+        setSelectedImage(-1)
+      }
+      const clearSelection = () => {
+        setSelectedImage(-1)
+        setSelectedNote(-1)
+      }
       const undoRef = useRef([])
       const redoRef = useRef([])
       const saveTimer = useRef(null)
@@ -960,12 +1040,14 @@ import { requestDeskOpen } from '../sessions/host.js'
         const previous = undoRef.current.pop()
         if (previous === undefined) return
         redoRef.current.push(elementsRef.current)
+        clearSelection()
         apply(previous)
       }
       const redo = () => {
         const next = redoRef.current.pop()
         if (next === undefined) return
         undoRef.current.push(elementsRef.current)
+        clearSelection()
         apply(next)
       }
       // A gesture that commits nothing (a tap with the pen) must not leave an
@@ -994,15 +1076,24 @@ import { requestDeskOpen } from '../sessions/host.js'
           fontWeight: draft.fontWeight,
           fontStyle: draft.fontStyle,
         }
+        const appended = draft.index < 0
+        const nextIndex = appended ? elementsRef.current.length : draft.index
         record()
-        commit(draft.index < 0
+        commit(appended
           ? [...elementsRef.current, entry]
           : elementsRef.current.map((item, index) => (index === draft.index ? entry : item)))
+        // A fresh box was made with the text tool: selecting it there would
+        // hide its frame and let Delete remove an invisible target. The next
+        // hand click selects it, like the page's text boxes.
+        if (appended) clearSelection()
+        else selectNote(nextIndex)
       }
       const openNote = (box, index) => {
         const existing = index < 0 ? null : elementsRef.current[index] ?? null
         const style = existing === null ? noteStyle : existing
         noteText.current = existing === null ? '' : String(existing.text ?? '')
+        if (index < 0) clearSelection()
+        else selectNote(index)
         setNoteEdit({
           id: index,
           index,
@@ -1037,6 +1128,7 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (typeof confirmFn === 'function' && !confirmFn(format('blankClearConfirm'))) return
         record()
         commit([])
+        clearSelection()
       }
       const close = () => {
         if (noteEditRef.current !== null) setNoteEdit(null)
@@ -1052,6 +1144,58 @@ import { requestDeskOpen } from '../sessions/host.js'
           y: BLANK_BASE.v0 + ((node.clientHeight / 2 + current.y) / current.zoom) / BLANK_UNIT.height,
         }
       }
+      /**
+       * Paste the region the reader last copied. The reader owns the crop and
+       * its data URL; the sheet only places it as a normal image element, so
+       * moving, resizing, deleting, undo and the debounced save are the image
+       * gestures the sheet already has. Pasting selects the new picture and
+       * arms the hand tool, so it can be dragged without picking a tool first.
+       * @returns {boolean} whether an image was added.
+       */
+      const pasteSnip = () => {
+        const entry = snipImageOf(getSnipClip(), centerOfView())
+        if (entry === null) {
+          setSaveError(format('blankImportFailed'))
+          return false
+        }
+        setSaveError('')
+        const index = elementsRef.current.length
+        record()
+        commit([...elementsRef.current, entry])
+        selectImage(index)
+        setTool('')
+        return true
+      }
+      pasteRef.current = pasteSnip
+      // Ctrl/Cmd+V: one copied region can be pasted more than once. A focused
+      // field (or an open note editor) keeps its own paste; a sheet only takes
+      // the key while it is the one under the pointer, or the only sheet open.
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        const onKeyDown = event => {
+          if (!(event.ctrlKey === true || event.metaKey === true)
+            || event.altKey === true || event.shiftKey === true || event.repeat === true) return
+          if (event.key !== 'v' && event.key !== 'V') return
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.tagName === 'string'
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true)) return
+          if (noteEditRef.current !== null) return
+          if (getSnipClip() === null) return
+          const body = bodyRef.current
+          const onlyBody = typeof document !== 'undefined'
+            && document.querySelectorAll('.md-blank-body').length === 1
+          const owns = onlyBody || bodyActiveRef.current
+            || (body !== null && typeof body.contains === 'function'
+              && document.activeElement !== null && document.activeElement !== undefined
+              && body.contains(document.activeElement))
+          if (!owns) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (pasteRef.current !== null) pasteRef.current()
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [])
       /**
        * Read one image file into a data URL, shrinking it first: a sheet is
        * stored inside the chapter's JSON, and the route caps one write at 8 MiB.
@@ -1135,7 +1279,7 @@ import { requestDeskOpen } from '../sessions/host.js'
           const firstImage = additions.findIndex(entry => entry.kind === 'image')
           record()
           commit([...elementsRef.current, ...additions])
-          if (firstImage >= 0) setSelectedImage(base + firstImage)
+          if (firstImage >= 0) selectImage(base + firstImage)
           setNotice(format('blankImportDone', { count: additions.length }))
         }
         if (rejected > 0 && additions.length === 0) setSaveError(format('blankImportEmpty'))
@@ -1169,7 +1313,7 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (entry === undefined || current === null) return
         event.preventDefault()
         event.stopPropagation()
-        setSelectedImage(index)
+        selectImage(index)
         const state = {
           index,
           startClientX: event.clientX,
@@ -1219,7 +1363,7 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (entry === undefined || current === null) return
         event.preventDefault()
         event.stopPropagation()
-        setSelectedImage(index)
+        selectImage(index)
         const state = {
           index,
           startClientX: event.clientX,
@@ -1256,13 +1400,171 @@ import { requestDeskOpen } from '../sessions/host.js'
         window.addEventListener('pointermove', onMove)
         window.addEventListener('pointerup', onUp)
       }
-      // Delete (or Escape) acts on the selected image only, and never while the
-      // user is typing in the text editor.
+      /** The text box's current box, including a live move or corner resize. */
+      const noteBoxOf = (entry, index) => {
+        const base = noteBox(entry)
+        if (noteResize !== null && noteResize.index === index) {
+          return { x: noteResize.x, y: noteResize.y, w: noteResize.w, h: noteResize.h }
+        }
+        if (noteDrag !== null && noteDrag.index === index) {
+          return { ...base, x: (Number(base.x) || 0) + noteDrag.dx, y: (Number(base.y) || 0) + noteDrag.dy }
+        }
+        return base
+      }
+      /**
+       * Start moving one text box from the hand tool. The reader's page notes
+       * move the same way: the box follows the pointer in page fractions and
+       * one undo step is written on release, so a click that never moves does
+       * not spend history (and the double click that follows still edits it).
+       * @param {number} index - the text box's element index.
+       * @param {PointerEvent} event - the press on the note node.
+       * @returns {void}
+       */
+      const beginNoteMove = (index, event) => {
+        if (tool !== '' || event.button !== 0) return
+        event.stopPropagation()
+        // Moving to another box while one is being edited saves the open draft
+        // first, exactly like a press on the bare sheet does with a tool picked.
+        if (noteEditRef.current !== null) saveNote()
+        const entry = elementsRef.current[index]
+        const current = viewRef.current
+        if (entry === undefined || entry.kind !== 'text' || current === null) return
+        selectNote(index)
+        // A double click is an edit: keep the first press's selection, let the
+        // second press through to the note's own double-click handler.
+        if (Number(event.detail) > 1) return
+        const state = {
+          index,
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          x: Number(entry.x) || 0,
+          y: Number(entry.y) || 0,
+          zoom: current.zoom,
+          nextX: Number(entry.x) || 0,
+          nextY: Number(entry.y) || 0,
+          moved: false,
+        }
+        noteMoveRef.current = state
+        const onMove = moveEvent => {
+          const live = noteMoveRef.current
+          if (live === null) return
+          // A release this gesture never heard (pointer left the window) comes
+          // back as a move with no button held.
+          if (moveEvent.buttons === 0) {
+            onUp()
+            return
+          }
+          live.nextX = live.x + (moveEvent.clientX - live.startClientX) / live.zoom / BLANK_UNIT.width
+          live.nextY = live.y + (moveEvent.clientY - live.startClientY) / live.zoom / BLANK_UNIT.height
+          if (Math.abs(moveEvent.clientX - live.startClientX) + Math.abs(moveEvent.clientY - live.startClientY) > 2) live.moved = true
+          setNoteDrag({ index: live.index, dx: live.nextX - live.x, dy: live.nextY - live.y })
+          moveEvent.preventDefault()
+        }
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onUp)
+          const live = noteMoveRef.current
+          noteMoveRef.current = null
+          setNoteDrag(null)
+          if (live === null || !live.moved) return
+          const current = elementsRef.current[live.index]
+          if (current === undefined || current.kind !== 'text') return
+          record()
+          commit(elementsRef.current.map((item, at) => (at === live.index
+            ? { ...item, x: live.nextX, y: live.nextY }
+            : item)))
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+      }
+      /**
+       * Resize the selected text box from one corner. The opposite corner stays
+       * fixed and the result is committed as one undo step when the pointer is
+       * released.
+       * @param {number} index - the text box's element index.
+       * @param {'nw'|'ne'|'sw'|'se'} corner - the dragged corner.
+       * @param {PointerEvent} event - the press on the corner handle.
+       * @returns {void}
+       */
+      const beginNoteResize = (index, corner, event) => {
+        if (tool !== '' || event.button !== 0) return
+        const entry = elementsRef.current[index]
+        const current = viewRef.current
+        if (entry === undefined || entry.kind !== 'text' || current === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        selectNote(index)
+        const original = noteBox(entry)
+        const state = {
+          index,
+          corner,
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          zoom: current.zoom,
+          original,
+          next: original,
+        }
+        noteResizeRef.current = state
+        const onMove = moveEvent => {
+          const live = noteResizeRef.current
+          if (live === null) return
+          if (moveEvent.buttons === 0) {
+            onUp()
+            return
+          }
+          const dx = (moveEvent.clientX - live.startClientX) / live.zoom / BLANK_UNIT.width
+          const dy = (moveEvent.clientY - live.startClientY) / live.zoom / BLANK_UNIT.height
+          live.next = resizeNoteBox(live.original, live.corner, dx, dy)
+          setNoteResize({ index: live.index, ...live.next })
+          moveEvent.preventDefault()
+        }
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onUp)
+          const live = noteResizeRef.current
+          noteResizeRef.current = null
+          setNoteResize(null)
+          if (live === null) return
+          const next = live.next
+          const current = elementsRef.current[live.index]
+          if (current === undefined || current.kind !== 'text') return
+          if (next.x === live.original.x && next.y === live.original.y
+            && next.w === live.original.w && next.h === live.original.h) return
+          record()
+          commit(elementsRef.current.map((item, at) => (at === live.index
+            ? { ...item, x: next.x, y: next.y, w: next.w, h: next.h }
+            : item)))
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+      }
+      /** Remove one selected text box; its own undo step. */
+      const removeNote = index => {
+        const entry = elementsRef.current[index]
+        if (entry === undefined || entry.kind !== 'text') return
+        record()
+        commit(elementsRef.current.filter((item, at) => at !== index))
+        setSelectedNote(-1)
+        if (noteEditRef.current !== null && noteEditRef.current.index === index) setNoteEdit(null)
+      }
+      // A drawing tool never keeps a selection from the hand tool: its handles
+      // would be hidden and Delete would remove a mark the user cannot see.
       useEffect(() => {
-        if (selectedImage < 0) return undefined
+        if (tool === '') return
+        setSelectedImage(-1)
+        setSelectedNote(-1)
+      }, [tool])
+      // Delete (or Escape) acts on the selected image or text box only, and
+      // never while the user is typing in the text editor.
+      useEffect(() => {
+        if (selectedImage < 0 && selectedNote < 0) return undefined
         const onKey = event => {
           if (event.key === 'Escape') {
-            setSelectedImage(-1)
+            clearSelection()
             return
           }
           if (event.key !== 'Delete' && event.key !== 'Backspace') return
@@ -1270,11 +1572,12 @@ import { requestDeskOpen } from '../sessions/host.js'
           if (node !== null && node !== undefined
             && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.isContentEditable === true)) return
           event.preventDefault()
-          removeImage(selectedImage)
+          if (selectedNote >= 0) removeNote(selectedNote)
+          else if (selectedImage >= 0) removeImage(selectedImage)
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [selectedImage])
+      }, [selectedImage, selectedNote])
       // The export menu closes on a press elsewhere or Escape, like the pane's
       // add menu.
       useEffect(() => {
@@ -1560,9 +1863,9 @@ import { requestDeskOpen } from '../sessions/host.js'
         stopGlide()
         stopZoom()
         if (tool === '') {
-          // A press on the bare canvas clears the image selection; the image
-          // itself stops its own presses before they reach here.
-          setSelectedImage(-1)
+          // A press on the bare canvas clears the selection; an image or a
+          // text box stops its own press before it reaches here.
+          clearSelection()
           beginPan(event)
           return
         }
@@ -1683,7 +1986,65 @@ import { requestDeskOpen } from '../sessions/host.js'
           onPointerDown: event => beginScrollDrag(axis, lane, event),
         }))
       }
-      const content = h('div', { className: 'md-blank-body' },
+      const noteResizeEntry = noteResize === null
+        ? null
+        : (() => {
+          const entry = elements[noteResize.index]
+          return entry === undefined || entry.kind !== 'text'
+            ? null
+            : { ...entry, x: noteResize.x, y: noteResize.y, w: noteResize.w, h: noteResize.h }
+        })()
+      const selectedNoteEntry = selectedNote >= 0 ? elements[selectedNote] : undefined
+      const selectedBox = selectedNoteEntry !== undefined && selectedNoteEntry.kind === 'text'
+        ? noteBoxOf(selectedNoteEntry, selectedNote)
+        : null
+      // The selection frame sits in pane pixels rather than the scaled world,
+      // so its border and handles keep one size at every zoom, like the image
+      // tools. Pointer events stay off the frame itself; only its handles and
+      // delete button listen, so the note under it still starts the drag.
+      const noteSelection = view === null || tool !== '' || noteEdit !== null || selectedBox === null
+        ? null
+        : h('div', { className: 'md-blank-select' },
+          h('div', {
+            className: 'md-blank-text-box',
+            style: {
+              left: `${(selectedBox.x - frame.u0) * BLANK_UNIT.width * view.zoom}px`,
+              top: `${(selectedBox.y - frame.v0) * BLANK_UNIT.height * view.zoom}px`,
+              width: `${selectedBox.w * BLANK_UNIT.width * view.zoom}px`,
+              height: `${selectedBox.h * BLANK_UNIT.height * view.zoom}px`,
+            },
+          },
+            ['nw', 'ne', 'sw', 'se'].map(corner => h('span', {
+              key: corner,
+              className: 'md-blank-text-handle',
+              'data-corner': corner,
+              title: format('blankImageResize'),
+              'aria-hidden': true,
+              style: {
+                left: corner === 'nw' || corner === 'sw' ? '0%' : '100%',
+                top: corner === 'nw' || corner === 'ne' ? '0%' : '100%',
+              },
+              onPointerDown: event => beginNoteResize(selectedNote, corner, event),
+            })),
+            h('button', {
+              type: 'button',
+              className: 'md-blank-text-delete',
+              title: format('trashAction'),
+              'aria-label': format('trashAction'),
+              onPointerDown: event => event.stopPropagation(),
+              onClick: event => {
+                event.stopPropagation()
+                removeNote(selectedNote)
+              },
+            }, '×')))
+      const content = h('div', {
+        className: 'md-blank-body',
+        ref: bodyRef,
+        'data-paper': inverted ? 'invert' : undefined,
+        onPointerEnter: () => { bodyActiveRef.current = true },
+        onPointerLeave: () => { bodyActiveRef.current = false },
+        onPointerDownCapture: () => { bodyActiveRef.current = true },
+      },
           railHidden
             ? h(KitButton, {
               type: 'button',
@@ -1707,7 +2068,7 @@ import { requestDeskOpen } from '../sessions/host.js'
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
             h('div', { className: 'md-blank-group', 'data-label': format('annotColorHint') },
             h('div', { className: 'md-blank-colors' },
-              penPalette(false).map((option, index) => h(KitButton, {
+              penPalette(inverted).map((option, index) => h(KitButton, {
                 key: option,
                 type: 'button',
                 className: 'md-note-color',
@@ -1942,11 +2303,15 @@ import { requestDeskOpen } from '../sessions/host.js'
                   // on is no longer drawn, so nothing frames the drawing.
                   h(InkMarks, {
                     entries: elements,
-                    paperInvert: false,
+                    paperInvert: inverted,
                     viewBox: `${frame.u0} ${frame.v0} ${frame.uw} ${frame.vh}`,
                     unit: { w: BLANK_UNIT.width, h: BLANK_UNIT.height, u0: frame.u0, v0: frame.v0 },
-                    noteTitle: tool === '' ? format('annotTextEditHint') : undefined,
-                    onNotePointerDown: tool === '' ? (index, event) => event.stopPropagation() : undefined,
+                    drag: noteDrag,
+                    resize: noteResize === null ? null : { index: noteResize.index },
+                    resizeEntry: noteResizeEntry,
+                    hiddenNoteIndex: noteEdit === null ? -1 : noteEdit.index,
+                    noteTitle: tool === '' ? `${format('annotMoveHint')} · ${format('annotTextEditHint')}` : undefined,
+                    onNotePointerDown: tool === '' ? (index, event) => beginNoteMove(index, event) : undefined,
                     onNoteDoubleClick: tool === '' ? editText : undefined,
                     drafts: [
                       textDraft === null
@@ -1983,7 +2348,7 @@ import { requestDeskOpen } from '../sessions/host.js'
                           key: 'draft-stroke',
                           points: draftStroke.points.map(point => `${point[0]},${point[1]}`).join(' '),
                           fill: 'none',
-                          stroke: paperInkColor(draftStroke.color ?? color, false),
+                          stroke: paperInkColor(draftStroke.color ?? color, inverted),
                           strokeWidth: draftStroke.width ?? width,
                           opacity: draftStroke.opacity,
                           vectorEffect: 'non-scaling-stroke',
@@ -2009,7 +2374,8 @@ import { requestDeskOpen } from '../sessions/host.js'
                       onSave: saveNote,
                       onCancel: () => setNoteEdit(null),
                     }))
-                )
+                ),
+                noteSelection
             ),
             // The two lanes float over the sheet's edges, out of the flow: the
             // canvas keeps its size, the pen keeps the edges, and only the thumb
@@ -2018,15 +2384,16 @@ import { requestDeskOpen } from '../sessions/host.js'
             scrollLaneOf('x')
           )
       )
+      const painted = h(PaperInvertProvider, { value: inverted }, content)
       if (props.inline === true) {
-        return h('div', { className: 'md-blank-inline' }, content)
+        return h('div', { className: 'md-blank-inline' }, painted)
       }
       return h(KitModal, {
         title: blank.title === '' ? format('blankTitle') : `${format('blankTitle')} · ${blank.title}`,
         onClose: close,
         className: 'md-blank-modal',
         contentClassName: 'md-blank-content',
-        children: content,
+        children: painted,
         footer: [h(KitButton, { key: 'close', variant: 'ghost', onClick: close }, format('previewClose'))],
       })
     }
@@ -2350,6 +2717,8 @@ export {
   defaultNoteStyle,
   SHAPE_TOOLS,
   createInkGestures,
+  resizeNoteBox,
+  snipImageOf,
   clampBlankView,
   blankScrollBars,
   blankScrollBox,

@@ -365,6 +365,19 @@ const model = {
   ok('the reader script itself parses after the tooltip and fold changes', (() => {
     try { new Function(result.script); return true } catch (error) { return String(error && error.message) }
   })() === true)
+  ok('the reader script copies selected KaTeX as source LaTeX (inline $…$, display $$…$$)',
+    result.script.includes("document.addEventListener('copy'")
+    && result.script.includes("setData('text/plain', text)")
+    && result.script.includes("getAttribute('data-pdfdesk-tex')")
+    && result.script.includes(".katex-display, .pdfdesk-math-block, .pdfdesk-math-inline-display")
+    && result.script.includes("out.push('$' + tex + '$')")
+    && result.script.includes("$$' + tex + '$$"))
+  ok('copy leaves ordinary text to the browser and only intercepts a selection containing math',
+    result.script.includes("if (atoms.length === 0) return '';")
+    && result.script.includes("if (text === '') return;")
+    && result.script.includes('cut.setStartBefore(atoms[0].node)')
+    && result.script.includes('cut.setEndAfter(last.node)')
+    && result.script.includes("if (typeof event.preventDefault === 'function') event.preventDefault()"))
 
   ok('a captured summary click toggles its own details card explicitly instead of being swallowed',
     result.script.includes("var summary = title.tagName === 'SUMMARY' ? title : title.closest('summary');")

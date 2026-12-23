@@ -23,6 +23,7 @@
  * headless Edge script `.dsh-scratch/mindmap-samples/edge-verify.mjs`, which
  * runs outside this repo (Edge cannot be launched from the confined test box).
  */
+import vm from 'node:vm'
 import * as S from '../packages/math-figure/src/mindmap/schema.js'
 import {
   renderMindmapPage,
@@ -563,6 +564,36 @@ ok('app page has edit toggle, edit panel and ask panel', appPage.includes('data-
 ok('app page opens the generated chain and offers no inner rebuild button on the atlas page', !appPage.includes('data-mm-generate="' + chainId + '"') && appPage.includes('data-mm-open="' + chainId + '"') && !appPage.includes('data-mm-generate="' + innerId + '"') && !appPage.includes('data-mm-generate="m-atlas"'))
 ok('app page exposes 1 edit panel only (no duplicate editing entry)', count(appPage, 'id="mm-edit-panel"') === 1 && count(appPage, 'id="mm-ask-panel"') === 1)
 ok('app client polls map-state (800ms / hidden 3000ms) and pulls map-view on rev change', appClientForTest().includes("'/math-figure/map-state?'") && appClientForTest().includes("'/math-figure/map-view?'") && appClientForTest().includes('document.hidden ? 3000 : 800') && appClientForTest().includes('visibilitychange'))
+ok('map-view pulls send the current theme; a poll response never overwrites the host theme', (() => {
+  const src = appClientForTest()
+  const pullAt = src.indexOf('async function pullView')
+  const pull = src.slice(pullAt, src.indexOf('async function syncNow', pullAt))
+  const mergeAt = src.indexOf('function mergeView')
+  const merge = src.slice(mergeAt, src.indexOf('function schedulePoll', mergeAt))
+  const themeAt = src.indexOf("msg.action === 'theme'")
+  const themeSeg = src.slice(themeAt, themeAt + 420)
+  return pullAt >= 0 && mergeAt >= 0
+    && pull.includes("&theme=' + (data.theme === 'dark' ? 'dark' : 'light')")
+    && !merge.includes('resp.theme') && !merge.includes("setAttribute('data-theme'")
+    && themeSeg.includes("doc.documentElement.setAttribute('data-theme', msg.theme)") && themeSeg.includes('updateExportLink()')
+})())
+ok('a dark page ignores a light theme echoed by a poll response (data-theme and data.theme stay dark)', (() => {
+  const src = appClientForTest()
+  const start = src.indexOf('function mergeView')
+  const body = src.slice(start, src.indexOf('function schedulePoll', start))
+  const calls = { attrs: [], apply: 0, refresh: 0 }
+  const ctx = {
+    data: { theme: 'dark' },
+    S: { mapId: 'm-atlas' },
+    doc: { documentElement: { setAttribute: (name, value) => calls.attrs.push([name, value]) } },
+    window: {},
+    applyViewUpdate: () => { calls.apply += 1 },
+    refreshConn: () => { calls.refresh += 1 },
+  }
+  vm.runInNewContext(body + '\nmergeView(' + JSON.stringify({ ok: true, rev: 9, theme: 'light' }) + ')', ctx)
+  return start >= 0 && ctx.data.theme === 'dark' && ctx.data.rev === 9
+    && calls.attrs.length === 0 && calls.apply === 1 && calls.refresh === 1
+})())
 ok('app client wires generate/save/undo/ask/delete endpoints', ['/math-figure/map-generate', '/math-figure/map-save', '/math-figure/map-undo', '/math-figure/map-ask', '/math-figure/map-delete'].every(s => appClientForTest().includes(s)))
 ok('app client uses mode revise / baseRev / instruction for AI revise', appClientForTest().includes("mode: 'revise'") && appClientForTest().includes('baseRev: m.rev') && appClientForTest().includes('instruction: instruction'))
 ok('app client sends title-only and doc-only map-save payloads', appClientForTest().includes('baseRev: m.rev, title: value') && appClientForTest().includes('baseRev: m.rev, doc: parsed'))

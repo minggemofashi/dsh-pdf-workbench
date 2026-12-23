@@ -25,6 +25,11 @@ import {
   zoomFactorProduct,
   zoomTargetScale,
 } from '../src/client/features/reader/page.js'
+import {
+  applyScalePreview,
+  captureViewportAnchor,
+  restoreViewportAnchor,
+} from '../src/client/features/reader/view.js'
 
 let checks = 0
 let failures = 0
@@ -363,16 +368,106 @@ function fakePage(pageNo, width, height, top = 0) {
   unregister()
 }
 
+/* ------------------------------------------- viewport anchors (shared) -- */
+
+/** A page box good enough for capture/restore through the real helpers. */
+function anchorBox(page, top, height) {
+  const label = { textContent: String(page) }
+  const slot = { querySelector: selector => (selector === '.md-reader-page-no' ? label : null) }
+  const box = {
+    isConnected: true,
+    closest: selector => (selector === '.md-reader-slot' ? slot : null),
+    getBoundingClientRect: () => ({ top, bottom: top + height, height }),
+  }
+  return box
+}
+
+/** A stage whose boxes are static in content coordinates. */
+function anchorStage(boxes, options = {}) {
+  const single = options.single === true
+  return {
+    scrollTop: options.scrollTop ?? 0,
+    contains: node => boxes.includes(node),
+    getAttribute: name => (name === 'data-mode' ? (single ? 'single' : 'continuous') : null),
+    getBoundingClientRect: () => ({ top: options.top ?? 0, bottom: (options.top ?? 0) + (options.height ?? 800), height: options.height ?? 800 }),
+    querySelectorAll: selector => (selector === (single ? '.md-reader-single-page' : '.md-reader-page-wrap') ? boxes : []),
+    querySelector: selector => (single && selector === '.md-reader-single-page' ? (boxes[0] ?? null) : null),
+  }
+}
+
+{
+  const box = anchorBox(4, 0, 1000)
+  const stage = anchorStage([box])
+  const anchor = captureViewportAnchor(stage, { mode: 'continuous' })
+  ok('capturing the viewport keeps the page under the top reading line and the exact fraction',
+    anchor !== null && anchor.page === 4 && Math.abs(anchor.fraction - 0.024) < 1e-9 && anchor.reference === 24, anchor)
+  stage.scrollTop = 500
+  box.getBoundingClientRect = () => ({ top: 200, bottom: 1200, height: 1000 })
+  const restored = restoreViewportAnchor(stage, anchor)
+  ok('restoring the anchor puts the same point back under the top reading line',
+    restored === true && Math.abs(stage.scrollTop - 700) < 0.01, stage.scrollTop)
+}
+
+{
+  const above = anchorBox(3, -600, 600)
+  const below = anchorBox(4, 80, 500)
+  const stage = anchorStage([above, below])
+  const anchor = captureViewportAnchor(stage, { mode: 'continuous' })
+  ok('a line in the page-number band anchors the next page at its top',
+    anchor !== null && anchor.page === 4 && anchor.fraction === 0 && anchor.reference === 80, anchor)
+}
+
+{
+  const box = anchorBox(7, 10, 1000)
+  const stage = anchorStage([box], { single: true })
+  const anchor = captureViewportAnchor(stage, { mode: 'single', page: 7 })
+  ok('single mode captures the one page with the same exact point',
+    anchor !== null && anchor.page === 7 && Math.abs(anchor.fraction - 0.014) < 1e-9 && anchor.reference === 24, anchor)
+}
+
+{
+  const box = anchorBox(4, 0, 1000)
+  const stage = anchorStage([box])
+  const captured = captureViewportAnchor(stage, { mode: 'continuous' })
+  // Fit previews hand the reader only {page, fraction, reference}, without the node.
+  const payload = captured === null ? null : { page: captured.page, fraction: captured.fraction, reference: captured.reference }
+  stage.scrollTop = 500
+  box.getBoundingClientRect = () => ({ top: 200, bottom: 1200, height: 1000 })
+  const restored = restoreViewportAnchor(stage, payload)
+  ok('an anchor without its node resolves the page label after React remounts it',
+    restored === true && Math.abs(stage.scrollTop - 700) < 0.01, stage.scrollTop)
+}
+
+/* A direct Fit/follow settle stretches every painted page before React commits. */
+{
+  const above = fakePage(3, 600, 800, -500)
+  const anchor = fakePage(4, 600, 800, 0)
+  const stage = { contains: node => node === above.box || node === anchor.box, getBoundingClientRect: () => ({ top: 0 }) }
+  const unregister = [
+    registerZoomPage({ canvas: above.canvas, box: above.box, slot: above.slot }),
+    registerZoomPage({ canvas: anchor.canvas, box: anchor.box, slot: anchor.slot }),
+  ]
+  const applied = applyScalePreview(stage, 1, 1.2, null)
+  ok('a direct scale change stretches every mounted page bitmap in place, above page included',
+    applied === true && above.canvas.style.width === '720px' && anchor.canvas.style.width === '720px',
+    [applied, above.canvas.style.width, anchor.canvas.style.width])
+  unregister.forEach(run => run())
+}
+
 /* ------------------------------------------------------- source seams -- */
 
 const readerPath = new URL('../src/client/features/reader/reader.js', import.meta.url)
 const viewPath = new URL('../src/client/features/reader/view.js', import.meta.url)
 const pagePath = new URL('../src/client/features/reader/page.js', import.meta.url)
 const sidePath = new URL('../src/client/features/reader/side.js', import.meta.url)
+const panelPath = new URL('../src/client/features/reader/panel.js', import.meta.url)
+const themePath = new URL('../src/client/app/theme.js', import.meta.url)
 const reader = readFileSync(readerPath, 'utf8').replace(/\r\n/g, '\n')
 const view = readFileSync(viewPath, 'utf8').replace(/\r\n/g, '\n')
 const pageSource = readFileSync(pagePath, 'utf8').replace(/\r\n/g, '\n')
 const sideSource = readFileSync(sidePath, 'utf8').replace(/\r\n/g, '\n')
+const panelSource = readFileSync(panelPath, 'utf8').replace(/\r\n/g, '\n')
+const themeSource = readFileSync(themePath, 'utf8').replace(/\r\n/g, '\n')
 
 const wheel = reader.slice(reader.indexOf('const onWheel = event =>'), reader.indexOf("node.addEventListener('wheel', onWheel"))
 ok('the wheel steps the gesture instead of writing the scale',
@@ -388,13 +483,22 @@ const gestureBlock = reader.slice(reader.indexOf('const zoomStep = useCallback')
 ok('the gesture path never scrolls the column or writes storage',
   !gestureBlock.includes('scrollToPage') && !gestureBlock.includes('writeBookScale') && !gestureBlock.includes('localStorage'),
   gestureBlock)
-ok('each new zoom gesture captures the actual top page before previewing, and fit does too',
+ok('each new zoom gesture captures the exact viewport anchor before previewing, and Fit uses the same anchor path',
   gestureBlock.includes('if (!gesture.active()) {') && gestureBlock.includes('captureZoomAnchor()')
   && gestureBlock.includes('jumpingUntil.current = Date.now() + 1100')
-  && reader.includes('onClick: () => { captureZoomAnchor(); props.onFit() }'))
+  && reader.includes('onClick: fitExact')
+  && reader.includes('const fitExact = useCallback')
+  && reader.includes('const anchor = captureViewportAnchor(stage, { mode: reader.mode, page: reader.page })'))
+const mainZoomPaint = reader.slice(reader.indexOf('const zoomGestureRef = useRef(null)'), reader.indexOf('const zoomStep = useCallback'))
+ok('the main zoom preview scales every mounted page and ghost with the exact anchor on every frame',
+  mainZoomPaint.includes('applyPageZoom(node, { ...event, allPages: true })')
+  && mainZoomPaint.includes('scaleGhostSlots(zoomGhosts.current, ratio)')
+  && mainZoomPaint.includes('restoreViewportAnchor(node, anchor)')
+  && mainZoomPaint.includes('restoreGhostSlots(zoomGhosts.current)'))
 const fitPreview = reader.slice(reader.indexOf('const fitResizePreview = useCallback'), reader.indexOf('// Moving to another chapter'))
-ok('a fit-width resize captures the top page before its transform preview and holds page reports',
-  fitPreview.includes('captureZoomAnchor()') && fitPreview.includes('jumpingUntil.current = Date.now() + 1100')
+ok('a fit-width resize hands the preview anchor to the reader and holds page reports',
+  fitPreview.includes('fitResizeAnchor.current = { ...payload, mode: zoomModeRef.current }')
+  && fitPreview.includes('jumpingUntil.current = Date.now() + 1100')
   && fitPreview.includes('for (const timer of scrollJumpTimers.current) window.clearTimeout(timer)')
   && reader.includes('onFitStart: fitResizePreview,'))
 ok('fit-width transitions scale painted pages with the compositor and commit one real re-fit after the width settles',
@@ -415,18 +519,25 @@ ok('a fit-width transition pins the exact point under the viewport edge while pr
   && view.includes("reference: below.rect.top - stageRect.top")
   && view.includes('keepScrollAnchor(scrollAnchor)')
   && view.includes('onFitStart(scrollAnchor === null ? { anchor: null } : { anchor: { page: scrollAnchor.page, fraction: scrollAnchor.fraction, reference: scrollAnchor.reference } })'))
-ok('the fit-width settle restores that point across the null and numeric scale commits instead of page top',
-  reader.includes('fitResizeAnchor.current = payload')
-  && reader.includes('fitAnchor.fraction * rect.height - fitAnchor.reference')
-  && reader.includes('if (reader.scale !== null) fitResizeAnchor.current = null'))
+ok('zoom/fit settles restore the exact anchor in a layout effect across the null and numeric commits instead of page top',
+  reader.includes('const placed = jumpTo(fitAnchor)')
+  && reader.includes('if (reader.scale !== null) fitResizeAnchor.current = null')
+  && reader.includes('useLayoutEffect(() => {')
+  && reader.includes('return restoreViewportAnchor(stage, anchor)'))
 
 const scrollToPage = reader.slice(reader.indexOf('const scrollToPage = useCallback'), reader.indexOf('// A jump scrolls the column'))
 ok('scrollToPage keeps its four settle retries',
   scrollToPage.includes('for (const delay of [80, 240, 600, 1000])'), scrollToPage.length)
-ok('scrollToPage still runs from the committed scale change',
-  reader.includes('const anchorPage = zoomAnchorPage.current ?? reader.page')
-  && reader.includes('jumpingUntil.current = Date.now() + 1100')
-  && reader.includes('scrollToPage(anchorPage)\n      }, [reader.mode, reader.scale, reader.phase, scrollToPage, clearScrollJumpTimers, props.stageRef])'))
+ok('anchored scale changes restore the exact point; unanchored ones still fall back to the page top',
+  reader.includes('const zoom = zoomAnchor.current')
+  && reader.includes('if (reader.scale !== null) zoomAnchor.current = null')
+  && reader.includes('scrollToPage(reader.page)')
+  && reader.includes('}, [reader.mode, reader.scale, reader.phase, scrollToPage, clearScrollJumpTimers, props.stageRef])'))
+ok('keyboard zoom and Fit run through the mounted reader, not the panel direct writes',
+  reader.includes("if (action === 'zoomIn' || action === 'zoomOut' || action === 'fitWidth')")
+  && reader.includes('zoomStep(1.2)') && reader.includes('zoomStep(1 / 1.2)') && reader.includes('else fitExact()')
+  && !panelSource.includes("action === 'zoomIn'")
+  && !panelSource.includes("action === 'fitWidth'"))
 
 const zoomSection = pageSource.slice(pageSource.indexOf('const ZOOM_SETTLE_MS'), pageSource.indexOf('// Page heights at scale 1'))
 ok('the preview never calls the PDF painter',
@@ -437,10 +548,21 @@ ok('the continuous column registers every mounted page for the gesture',
   pageSource.includes('return registerZoomPage({ canvas: node, box: wrap, slot: holder.current })'))
 ok('the single view registers its page box for the gesture',
   view.includes('return registerZoomPage({ canvas: node, box, slot: null })'))
-ok('the split-pane viewer captures its top page before direct zoom/fit changes and scrolls back after the scale change',
-  sideSource.includes('captureSideZoomAnchor()')
-  && sideSource.includes('const anchorPage = zoomAnchorPage.current ?? displayPageRef.current')
-  && sideSource.includes('scrollToPage(anchorPage)'))
+ok('the split-pane viewer previews buttons, menu and Ctrl+wheel through the same gesture engine and exact anchor',
+  sideSource.includes('const zoomSideBy = useCallback')
+  && sideSource.includes('gesture.step(factor, zoomShown.current)')
+  && sideSource.includes('applyPageZoom(node, { ...event, allPages: true })')
+  && sideSource.includes('restoreViewportAnchor(node, anchor)')
+  && sideSource.includes('zoomSideBy(factor)')
+  && !sideSource.includes('zoomTo('))
+ok('split keyboard zoom and Fit act on the focused pane through the same exact-anchor paths',
+  sideSource.includes("if (action === 'zoomIn' || action === 'zoomOut' || action === 'fitWidth')")
+  && sideSource.includes('else fitToColumn()')
+  && sideSource.includes('if (!paneMode || !paneFocused) return'))
+ok('the split-pane direct Fit, auto-fit and follow changes keep the exact anchor and pre-stretch the pages',
+  sideSource.includes('captureViewportAnchor(scrollport, { mode, page: displayPage })')
+  && sideSource.includes('applyScalePreview(stage.current, from, target, anchor)')
+  && sideSource.includes('const anchor = captureSideZoomAnchor()'))
 const sideFitAnchorEffect = sideSource.slice(sideSource.indexOf('const lastSideScale = useRef(renderScale)'), sideSource.indexOf('// A mode switch invalidates'))
 ok('the split-pane auto-fit pauses stage-width renders and reuses the main viewer fit preview and refit callback',
   sideSource.includes('const sideFitActive = autoFit && !(follow && typeof followScale === \'number\')')
@@ -448,17 +570,45 @@ ok('the split-pane auto-fit pauses stage-width renders and reuses the main viewe
   && sideSource.includes('fitMode: sideFitActive')
   && sideSource.includes('onRefit: refitSide')
   && sideSource.includes('onFitStart: onSideFitStart'))
-ok('the split-pane fit settle restores the exact viewport anchor once instead of scrolling to the page top',
-  sideFitAnchorEffect.includes('const fitAnchor = sideFitAnchor.current')
+ok('the split-pane fit settle restores the exact viewport anchor in a layout effect instead of scrolling to the page top',
+  sideFitAnchorEffect.includes('useLayoutEffect(() => {')
+  && sideFitAnchorEffect.includes('const fitAnchor = sideFitAnchor.current')
   && sideFitAnchorEffect.includes('sideFitAnchor.current = null')
-  && sideFitAnchorEffect.includes('fitAnchor.fraction * rect.height - fitAnchor.reference')
+  && sideFitAnchorEffect.includes('const jump = () => jumpTo(fitAnchor)')
   && sideFitAnchorEffect.includes('sideFitCommit'))
+ok('split Fit and zoom anchor restores return the jump result so the page-top fallback only runs when placement fails',
+  sideFitAnchorEffect.includes('const jump = () => jumpTo(fitAnchor)')
+  && sideFitAnchorEffect.includes('const jump = () => jumpTo(anchor)')
+  && !sideFitAnchorEffect.includes('const jump = () => { jumpTo(')
+  && sideFitAnchorEffect.includes('const placed = jump()')
+  && sideFitAnchorEffect.includes('if (!placed)')
+  && sideFitAnchorEffect.includes('if (placed)'))
 ok('the split-pane fit anchor retries past the top-plane commit using the same exact anchor',
   sideFitAnchorEffect.includes('requestAnimationFrame(jump)')
   && sideFitAnchorEffect.includes('for (const delay of [80, 240, 600, 1000])')
   && sideSource.includes('fitPadAnchor: sideFitActive')
   && view.includes('props.fitPadAnchor === true')
   && view.includes('settledFitAnchor.current = scrollAnchor'))
+ok('the top-pad shift reuses the exact anchor when a scale settle landed with it instead of double-applying the raw delta',
+  view.includes('const explicit = props.padAnchor === undefined ? null : props.padAnchor')
+  && view.includes('const anchored = explicit !== null || props.fitPadAnchor === true')
+  && view.includes('if (anchored && anchor !== null && anchor !== undefined)')
+  && view.includes('if (restoreViewportAnchor(node, anchor)) return')
+  && reader.includes('padAnchor: fitResizeAnchor.current !== null')
+  && reader.includes('? fitResizeAnchor.current.anchor')
+  && reader.includes('? zoomAnchor.current.anchor'))
+ok('an explicit Fit while the scale is still null drops its stale pad anchor',
+  reader.includes('if (!(Number.isFinite(current) && current > 0)) fitResizeAnchor.current = null'))
+const stageRule = (themeSource.match(/\.md-reader-stage \{[^}]*\}/u) || [''])[0]
+ok('only the reading stage opts out of native scroll anchoring; zoom, Fit and the top pad own scrollTop',
+  /overflow-anchor:\s*none/u.test(stageRule)
+  && (themeSource.match(/overflow-anchor\s*:/gu) || []).length === 1)
+ok('readers mark every self-initiated scroll write so the auto-hiding chrome never treats it as a user gesture',
+  reader.includes('markProgrammaticScroll(stage)')
+  && view.includes('markProgrammaticScroll(stage)')
+  && view.includes('markProgrammaticScroll(node)')
+  && sideSource.includes('markProgrammaticScroll(scrollport)')
+  && panelSource.includes('markProgrammaticScroll(stage)'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

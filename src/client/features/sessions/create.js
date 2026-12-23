@@ -9,7 +9,8 @@
 
 import { chapterQuestionsBrief } from '../questions/brief.js'
 import { sessionSeedText } from '../questions/inject.js'
-import { ocrStart, ocrStatus, waitOcrSettled } from '../ocr/client.js'
+import { forgetOcrConfirmation, resolveAutoOcr } from '../ocr/auto-confirm.js'
+import { bookOcrPlan, ocrStatus, waitOcrSettled } from '../ocr/client.js'
 import { loadChapterAttachmentPaths, loadChapterConcepts } from '../reader/chapter-data.js'
 import { storedSplitSessionIds } from '../split/session.js'
 import { NO_IDS, PANEL_ID, openHostSession, workspacesService } from './host.js'
@@ -501,6 +502,9 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
           // so the browser never guesses from a file name. A chapter that already
           // has a result, or one whose recognition is running, needs no start.
           let ocrTarget = null
+          // Key of an OCR attempt this visit confirmed; a failed/cancelled one
+          // drops it so the next visit asks for the fee again.
+          let ocrConfirm = ''
           if (options !== undefined && (options.jump === true || ensureOcr)) {
             let ocrStatusNow = null
             try {
@@ -516,11 +520,30 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
             } else if (ocrStatusNow !== null && !finished) {
               const native = ocrStatusNow.native === 'ok' ? 'ok' : ocrStatusNow.native === 'low' ? 'low' : 'unknown'
               if (native === 'low') {
+                // The same read-only plan the whole-book button shows: what is
+                // missing/review, what it costs and what the reader gets. OCR is
+                // never started before this confirmation.
+                let plan = null
+                let planFailed = false
                 try {
-                  await ocrStart(book.id, chapter.code)
-                  ocrTarget = { book: book.id, code: chapter.code }
+                  plan = await bookOcrPlan(book.id, { code: chapter.code })
                 } catch (reason) {
-                  showNotice(`${format('ocrStartFailed')}${errorText(reason)}`)
+                  planFailed = true
+                  showNotice(format('ocrConfirmPlanFailed', { message: errorText(reason) }))
+                }
+                const auto = await resolveAutoOcr({
+                  bookId: book.id,
+                  code: chapter.code,
+                  title: typeof chapter.title === 'string' ? chapter.title : '',
+                  plan,
+                  planFailed,
+                  globalBlocker: plan !== null && Array.isArray(plan.blockers) ? plan.blockers[0] : null,
+                  setPrefixWait,
+                  showNotice,
+                })
+                if (auto !== null) {
+                  ocrTarget = auto.target
+                  ocrConfirm = auto.key
                 }
               } else if (native === 'unknown') {
                 // Both probes failed (usually a missing reading toolkit). Saying
@@ -541,6 +564,7 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
             if (ocrTarget === null) return null
             const settled = await waitOcrSettled(ocrTarget)
             ocrResult = settled
+            if (settled.state !== 'done' && ocrConfirm !== '') forgetOcrConfirmation(ocrConfirm)
             if (settled.state === 'timeout') showNotice(format('ocrGateTimeout'))
             return settled
           }

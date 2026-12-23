@@ -40,12 +40,52 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
      *     usage?: { total?: number, input?: number, output?: number } | null,
      *     ocr?: { book: string, code: string } | null,
      *     onConfirm?: Function,
+     *     ocrConfirm?: { code: string, title?: string, pages: number, cny: string } | null,
+     *     onOcrConfirm?: Function,
+     *     onOcrCancel?: Function,
      *   }
      * }} props - the wait record.
      * @returns {import('react').ReactElement} the modal.
      */
-    function PrefixWaitDialog(props) {
+    export function PrefixWaitDialog(props) {
       const wait = props.wait
+      // Auto-OCR on opening a scanned chapter: the same fee/benefit/rules copy
+      // as the whole-book plan, but condensed to one chapter and one decision.
+      // Declining is not a failure — the session still builds from page images.
+      if (wait.ocrConfirm !== null && typeof wait.ocrConfirm === 'object') {
+        const confirm = wait.ocrConfirm
+        const cancel = () => {
+          if (typeof wait.onOcrCancel === 'function') wait.onOcrCancel()
+        }
+        return h(KitModal, {
+          title: format('ocrConfirmTitle'),
+          onClose: cancel,
+          className: 'md-book-ocr-modal',
+          children: h('div', { className: 'md-book-ocr-dialog' },
+            h('p', { className: 'md-book-ocr-intro' }, format('ocrConfirmLead', {
+              code: confirm.code,
+              title: typeof confirm.title === 'string' && confirm.title !== '' ? confirm.title : confirm.code,
+              pages: Number(confirm.pages) || 0,
+              cny: typeof confirm.cny === 'string' ? confirm.cny : String(confirm.cny ?? 0),
+            })),
+            h('p', { className: 'md-book-ocr-note' }, format('bookOcrPlanPriceNote')),
+            h('p', { className: 'md-book-ocr-note' }, format('bookOcrPlanBenefit')),
+            h('p', { className: 'md-book-ocr-note' }, format('bookOcrPlanRules')),
+            h('div', { className: 'md-book-ocr-actions' },
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small',
+                onClick: cancel,
+              }, format('ocrConfirmSkip')),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-primary',
+                onClick: () => {
+                  if (typeof wait.onOcrConfirm === 'function') wait.onOcrConfirm()
+                },
+              }, format('ocrConfirmStart'))))
+        })
+      }
       const done = wait.done === true
       const usage = done && wait.usage !== null && typeof wait.usage === 'object' ? wait.usage : null
       const used = usage === null

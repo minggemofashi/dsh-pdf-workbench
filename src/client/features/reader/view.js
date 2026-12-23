@@ -12,6 +12,7 @@ import { format, translate } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useLayoutEffect, useRef, useState } from '../../shared/react.js'
 import { PLANE_MARGINS_KEY } from '../../shared/storage-keys.js'
 import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanvas, registerZoomPage } from './page.js'
+import { markProgrammaticScroll } from './scroll-intent.js'
 
     /**
      * The shared plane's dashed edge with one "+" square per side. Used by the
@@ -415,13 +416,177 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
       return Math.max(min, Math.min(max, raw))
     }
 
+    /** The viewport's top reading line, measured from the stage's top edge. */
+    const VIEWPORT_ANCHOR_EDGE = 24
+
+    /**
+     * Capture the page and the exact point of the document under the viewport's
+     * top edge. All zoom/fit paths share this so a scale change keeps the point
+     * being read instead of jumping to the page's top.
+     * @param {any} stage - the scrolling stage element.
+     * @param {{ mode?: string, page?: number }} [options] - current mode and page (the page names a single page).
+     * @returns {{ box: any, page: number, fraction: number, reference: number } | null} the anchor, or null when no page is measured.
+     */
+    function captureViewportAnchor(stage, options) {
+      if (stage === null || stage === undefined || typeof stage.querySelectorAll !== 'function'
+        || typeof stage.getBoundingClientRect !== 'function') return null
+      const settings = options === null || options === undefined ? {} : options
+      const single = settings.mode === 'single'
+      const boxes = stage.querySelectorAll(single ? '.md-reader-single-page' : '.md-reader-page-wrap')
+      const stageRect = stage.getBoundingClientRect()
+      const line = stageRect.top + VIEWPORT_ANCHOR_EDGE
+      const pageOf = box => {
+        if (single) return Number(settings.page) || 0
+        const slot = box.closest('.md-reader-slot')
+        const label = slot === null ? null : slot.querySelector('.md-reader-page-no')
+        return label === null ? 0 : Number.parseInt(label.textContent || '', 10) || 0
+      }
+      let below = null
+      let above = null
+      for (const box of boxes) {
+        const rect = box.getBoundingClientRect()
+        if (!(rect.height > 0)) continue
+        if (line >= rect.top && line <= rect.bottom) {
+          return {
+            box,
+            page: pageOf(box),
+            fraction: Math.max(0, Math.min(1, (line - rect.top) / rect.height)),
+            reference: line - stageRect.top,
+          }
+        }
+        if (rect.top > line) {
+          if (below === null || rect.top < below.rect.top) below = { box, rect }
+        } else if (above === null || rect.bottom > above.rect.bottom) {
+          above = { box, rect }
+        }
+      }
+      // At the top of a page the viewport's top-edge line usually sits in the
+      // page-number band above the paper. Anchor to that page's top (or bottom
+      // when the line falls in the gap below it) at its current viewport y,
+      // rather than returning no anchor and letting the page slide.
+      if (below !== null && below.rect.top < stageRect.bottom) {
+        return { box: below.box, page: pageOf(below.box), fraction: 0, reference: below.rect.top - stageRect.top }
+      }
+      if (above !== null) {
+        return { box: above.box, page: pageOf(above.box), fraction: 1, reference: above.rect.bottom - stageRect.top }
+      }
+      return null
+    }
+
+    /**
+     * Resolve the page box an anchor belongs to, including after React replaced
+     * the mounted page nodes with an equivalent one.
+     * @param {any} stage - the scrolling stage element.
+     * @param {{ box?: any, page?: number }} anchor - a captured anchor.
+     * @returns {any} the page box, or null.
+     */
+    function anchorBoxOf(stage, anchor) {
+      if (stage === null || stage === undefined || anchor === null || anchor === undefined) return null
+      if (anchor.box !== null && anchor.box !== undefined && anchor.box.isConnected !== false
+        && (typeof stage.contains !== 'function' || stage.contains(anchor.box))) return anchor.box
+      const page = Number(anchor.page)
+      if (!Number.isFinite(page) || page <= 0 || typeof stage.querySelectorAll !== 'function') return null
+      if (typeof stage.getAttribute === 'function' && stage.getAttribute('data-mode') === 'single') {
+        return stage.querySelector('.md-reader-single-page')
+      }
+      for (const box of stage.querySelectorAll('.md-reader-page-wrap')) {
+        const slot = box.closest('.md-reader-slot')
+        const label = slot === null ? null : slot.querySelector('.md-reader-page-no')
+        if (label !== null && Number.parseInt(label.textContent || '', 10) === page) return box
+      }
+      return null
+    }
+
+    /**
+     * Put the captured point back under the viewport's top edge. The write is
+     * marked programmatic so the auto-hiding chrome does not read it as an
+     * upward wheel gesture.
+     * @param {any} stage - the scrolling stage element.
+     * @param {{ box?: any, page?: number, fraction?: number, reference?: number } | null} anchor - the anchor.
+     * @returns {boolean} whether a page box was found and the scroll written.
+     */
+    function restoreViewportAnchor(stage, anchor) {
+      if (stage === null || stage === undefined || anchor === null || anchor === undefined) return false
+      if (typeof stage.getBoundingClientRect !== 'function') return false
+      const box = anchorBoxOf(stage, anchor)
+      if (box === null || box === undefined || typeof box.getBoundingClientRect !== 'function') return false
+      const boxRect = box.getBoundingClientRect()
+      const stageRect = stage.getBoundingClientRect()
+      if (!(boxRect.height > 0)) return false
+      const fraction = Number.isFinite(Number(anchor.fraction)) ? Number(anchor.fraction) : 0
+      const reference = Number.isFinite(Number(anchor.reference)) ? Number(anchor.reference) : VIEWPORT_ANCHOR_EDGE
+      const wanted = stage.scrollTop + (boxRect.top - stageRect.top) + fraction * boxRect.height - reference
+      markProgrammaticScroll(stage)
+      stage.scrollTop = Math.max(0, wanted)
+      return true
+    }
+
+    /**
+     * Ghost slots above the mounted window reserve page heights too. Scale them
+     * with the same ratio as the painted pages while a gesture previews, so the
+     * anchor does not drift and React's settle does not resize them alone.
+     * @param {any} stage - the scrolling stage element.
+     * @returns {Array<{ node: any, height: number, original: string }>} captured slots.
+     */
+    function captureGhostSlots(stage) {
+      const list = []
+      if (stage === null || stage === undefined || typeof stage.querySelectorAll !== 'function') return list
+      for (const node of stage.querySelectorAll('.md-reader-slot.md-reader-ghost')) {
+        const height = Number.parseFloat(String(node.style.minHeight))
+        if (Number.isFinite(height) && height > 0) list.push({ node, height, original: node.style.minHeight })
+      }
+      return list
+    }
+
+    /**
+     * @param {Array<{ node: any, height: number }>} ghosts - slots from {@link captureGhostSlots}.
+     * @param {number} ratio - preview scale ratio.
+     * @returns {void}
+     */
+    function scaleGhostSlots(ghosts, ratio) {
+      if (!Number.isFinite(Number(ratio)) || ratio <= 0) return
+      for (const ghost of ghosts) {
+        if (ghost.node.isConnected !== false) ghost.node.style.minHeight = `${Math.round(ghost.height * ratio)}px`
+      }
+    }
+
+    /**
+     * @param {Array<{ node: any, original: string }>} ghosts - slots from {@link captureGhostSlots}.
+     * @returns {void}
+     */
+    function restoreGhostSlots(ghosts) {
+      for (const ghost of ghosts) {
+        if (ghost.node.isConnected !== false) ghost.node.style.minHeight = ghost.original
+      }
+    }
+
+    /**
+     * A direct scale change that has no interactive gesture (Fit, auto-fit, a
+     * followed zoom): stretch the already-painted bitmaps and reserve the new
+     * heights synchronously before React commits the new scale, so the page
+     * never opens a blank band. The caller restores the anchor and holds it
+     * across the React commit.
+     * @param {any} stage - the scrolling stage element.
+     * @param {number} from - committed scale.
+     * @param {number} to - new scale.
+     * @param {{ box?: any, page?: number, fraction?: number, reference?: number } | null} anchor - point to keep.
+     * @returns {boolean} whether a preview was applied.
+     */
+    function applyScalePreview(stage, from, to, anchor) {
+      if (stage === null || stage === undefined || !(from > 0) || !(to > 0) || Math.abs(to - from) < 0.001) return false
+      applyPageZoom(stage, { from, to, phase: 'gesture', preview: true, allPages: true })
+      applyPageZoom(stage, { from, to, phase: 'settle', preview: true, allPages: true })
+      if (anchor !== null && anchor !== undefined) restoreViewportAnchor(stage, anchor)
+      return true
+    }
+
     /**
      * One scrollable PDF view: the stage, the page box, the painting, and the
      * zoom value it reports back. Bilingual columns pass `variant: 'column'`
      * so the caller owns the scroll container. Extra layers (the overlay
      * masks) arrive as children so their geometry is the page box, never the
      * stage: that is what keeps a mask on the right spot at any zoom.
-     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object, onRefit?: Function, onFitStart?: Function, fitMode?: boolean, fitPadAnchor?: boolean, pan?: { x: number, y: number } | null, panEnabled?: boolean, margins?: { left: number, right: number, top: number, bottom: number } | null, panNeeds?: { top?: number, bottom?: number } | null, onPan?: Function, scrollGrab?: boolean, onFollow?: Function, isSettling?: Function, onPageNode?: Function, overlay?: unknown, overlayFor?: Function, overlayPage?: number, stableHost?: boolean, onExpandPlane?: Function, captureLayer?: unknown }} props - the document, the position and the callbacks; `onRefit`/`fitMode` re-fit on a stage resize, `onFitStart` marks the start of a fit-width transition, `fitPadAnchor` hands the post-settle top-plane shift to that exact anchor instead of the raw pad delta, `pan`/`panEnabled`/`panNeeds`/`onPan`/`scrollGrab` move the page or the column, `stableHost`/`onExpandPlane` keep the plane's edge, and `overlay`/`overlayFor`/`overlayPage` are the page's ink with `captureLayer` as the pointer layer.
+     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object, onRefit?: Function, onFitStart?: Function, fitMode?: boolean, fitPadAnchor?: boolean, padAnchor?: object | null, pan?: { x: number, y: number } | null, panEnabled?: boolean, margins?: { left: number, right: number, top: number, bottom: number } | null, panNeeds?: { top?: number, bottom?: number } | null, onPan?: Function, scrollGrab?: boolean, onFollow?: Function, isSettling?: Function, onPageNode?: Function, overlay?: unknown, overlayFor?: Function, overlayPage?: number, stableHost?: boolean, onExpandPlane?: Function, captureLayer?: unknown }} props - the document, the position and the callbacks; `onRefit`/`fitMode` re-fit on a stage resize, `onFitStart` marks the start of a fit-width transition, `fitPadAnchor`/`padAnchor` hand the post-settle top-plane shift to exact anchors instead of the raw pad delta, `pan`/`panEnabled`/`panNeeds`/`onPan`/`scrollGrab` move the page or the column, `stableHost`/`onExpandPlane` keep the plane's edge, and `overlay`/`overlayFor`/`overlayPage` are the page's ink with `captureLayer` as the pointer layer.
      * @returns {import('react').ReactElement} the view.
      */
     function PdfViewer(props) {
@@ -497,6 +662,7 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
         if (previous === props.mode || props.mode !== 'single') return
         const node = stage.current
         if (node === null) return
+        markProgrammaticScroll(node)
         node.scrollTop = 0
         node.scrollLeft = 0
       }, [props.mode])
@@ -546,79 +712,16 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
         // the edge falls. Keeping this exact point fixed while the page grows
         // avoids the previous page-top-only anchor making the text slide and
         // snap back when the reader was part-way down a page.
-        const captureScrollAnchor = () => {
-          if (props.mode !== 'continuous' && props.mode !== 'single') return null
-          const boxes = stage.querySelectorAll(props.mode === 'single' ? '.md-reader-single-page' : '.md-reader-page-wrap')
-          const stageRect = stage.getBoundingClientRect()
-          const line = stageRect.top + 24
-          const pageOf = box => {
-            if (props.mode === 'single') return Number(props.page) || 0
-            const slot = box.closest('.md-reader-slot')
-            const label = slot === null ? null : slot.querySelector('.md-reader-page-no')
-            return label === null ? 0 : Number.parseInt(label.textContent || '', 10) || 0
-          }
-          let below = null
-          let above = null
-          for (const box of boxes) {
-            const rect = box.getBoundingClientRect()
-            if (!(rect.height > 0)) continue
-            if (line >= rect.top && line <= rect.bottom) {
-              return {
-                box,
-                page: pageOf(box),
-                fraction: Math.max(0, Math.min(1, (line - rect.top) / rect.height)),
-                reference: line - stageRect.top,
-              }
-            }
-            if (rect.top > line) {
-              if (below === null || rect.top < below.rect.top) below = { box, rect }
-            } else if (above === null || rect.bottom > above.rect.bottom) {
-              above = { box, rect }
-            }
-          }
-          // At the top of a page the viewport's top-edge line usually sits in
-          // the page-number band above the paper. Anchor to that page's top
-          // (or bottom when the line falls in the gap below it) at its current
-          // viewport y, rather than returning no anchor and letting the page
-          // slide vertically during the transform preview.
-          if (below !== null && below.rect.top < stageRect.bottom) {
-            return { box: below.box, page: pageOf(below.box), fraction: 0, reference: below.rect.top - stageRect.top }
-          }
-          if (above !== null) {
-            return { box: above.box, page: pageOf(above.box), fraction: 1, reference: above.rect.bottom - stageRect.top }
-          }
-          return null
-        }
-        const keepScrollAnchor = anchor => {
-          if (anchor === null || anchor === undefined || anchor.box.isConnected !== true) return
-          const boxRect = anchor.box.getBoundingClientRect()
-          const stageRect = stage.getBoundingClientRect()
-          const wanted = stage.scrollTop + (boxRect.top - stageRect.top) + anchor.fraction * boxRect.height - anchor.reference
-          stage.scrollTop = Math.max(0, wanted)
-        }
+        const captureScrollAnchor = () => captureViewportAnchor(stage, { mode: props.mode, page: props.page })
+        const keepScrollAnchor = anchor => restoreViewportAnchor(stage, anchor)
         // Ghost slots above the mounted window are not part of zoomPages. If
         // they keep their old min-height during the preview, React enlarges or
         // shrinks them all at the settled commit and the anchor page jumps for
         // one painted frame. Scale their reserved heights with the same ratio.
         let ghostSlots = []
-        const captureGhosts = () => {
-          const list = []
-          for (const node of stage.querySelectorAll('.md-reader-slot.md-reader-ghost')) {
-            const height = Number.parseFloat(String(node.style.minHeight))
-            if (Number.isFinite(height) && height > 0) list.push({ node, height, original: node.style.minHeight })
-          }
-          return list
-        }
-        const scaleGhosts = ratio => {
-          for (const ghost of ghostSlots) {
-            if (ghost.node.isConnected === true) ghost.node.style.minHeight = `${Math.round(ghost.height * ratio)}px`
-          }
-        }
-        const restoreGhosts = () => {
-          for (const ghost of ghostSlots) {
-            if (ghost.node.isConnected === true) ghost.node.style.minHeight = ghost.original
-          }
-        }
+        const captureGhosts = () => captureGhostSlots(stage)
+        const scaleGhosts = ratio => scaleGhostSlots(ghostSlots, ratio)
+        const restoreGhosts = () => restoreGhostSlots(ghostSlots)
         const cancelPreview = () => {
           if (!preview) return
           preview = false
@@ -898,14 +1001,20 @@ import { BlockOverlay, ReaderPage, applyPageZoom, pageHeightCache, paintPageCanv
         const delta = padTop - lastPadTop.current
         lastPadTop.current = padTop
         if (node === null || delta === 0) return
-        const anchor = settledFitAnchor.current
-        if (props.fitPadAnchor === true && anchor !== null && anchor !== undefined && anchor.box.isConnected === true) {
-          settledFitAnchor.current = null
-          const boxRect = anchor.box.getBoundingClientRect()
-          const stageRect = node.getBoundingClientRect()
-          node.scrollTop = Math.max(0, node.scrollTop + (boxRect.top - stageRect.top) + anchor.fraction * boxRect.height - anchor.reference)
-          return
+        // A scale settle (explicit Fit / zoom / fit-width) already put the
+        // exact point back under the top edge. When the top-pad height lands in
+        // that same commit, adjusting scrollTop by the raw pad delta again would
+        // move the page a second time; use the captured point instead. The raw
+        // delta stays for the first measurement (no anchor yet) and for a pad
+        // change that arrives alone after the anchor has landed.
+        const explicit = props.padAnchor === undefined ? null : props.padAnchor
+        const anchor = explicit !== null ? explicit : settledFitAnchor.current
+        const anchored = explicit !== null || props.fitPadAnchor === true
+        if (anchored && anchor !== null && anchor !== undefined) {
+          if (explicit === null) settledFitAnchor.current = null
+          if (restoreViewportAnchor(node, anchor)) return
         }
+        markProgrammaticScroll(node)
         node.scrollTop += delta
       }, [padTop])
       const pageSize = () => {
@@ -1087,4 +1196,10 @@ export {
   ContinuousView,
   PdfViewer,
   clampContinuousWheelScroll,
+  captureViewportAnchor,
+  restoreViewportAnchor,
+  captureGhostSlots,
+  scaleGhostSlots,
+  restoreGhostSlots,
+  applyScalePreview,
 }

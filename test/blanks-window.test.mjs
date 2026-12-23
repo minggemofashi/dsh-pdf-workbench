@@ -194,6 +194,31 @@ if (renderToStaticMarkup !== null) {
   const fitThumbs = scrollThumbs(render({ x: 0, y: 0, zoom: 0.4 }))
   ok('a sheet whose marks fit the pane shows no lane at all',
     fitThumbs.x === null && fitThumbs.y === null, fitThumbs)
+  ok('a normal-paper sheet does not mark itself inverted', !farHtml.includes('data-paper'))
+
+  // Paper mode resolves through the same preference the reader uses: `on`
+  // inverts the blank's paper on screen and maps its mono ink to light, while
+  // the export stays white (blank-export.test.mjs pins the white artifact).
+  const realWindow = globalThis.window
+  globalThis.window = {
+    localStorage: {
+      getItem: key => (key === 'pdfdesk:paper-mode' ? 'on' : null),
+      setItem: () => {},
+      removeItem: () => {},
+    },
+  }
+  try {
+    const invertedHtml = render({ x: 0, y: 0, zoom: 0.5 }, [
+      { kind: 'text', x: 0, y: 0, w: 0.25, h: 0.1, text: 'dark', fontSize: 14, color: '#1f1f1f' },
+      { kind: 'stroke', points: [[0, 0], [0.25, 0.1]], color: '#1f1f1f', width: 2 },
+    ])
+    ok('the blank body marks itself as inverted paper',
+      invertedHtml.includes('data-paper="invert"'), invertedHtml.slice(0, 240))
+    ok('dark mono ink turns light on the inverted blank',
+      invertedHtml.includes('color:#ffffff') && invertedHtml.includes('stroke="#ffffff"'), invertedHtml.length)
+  } finally {
+    globalThis.window = realWindow
+  }
 }
 
 console.log(`\n${checks} checks`)

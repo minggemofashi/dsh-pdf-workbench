@@ -62,6 +62,22 @@ ok('the image is drawn under the ink', imageSvg.indexOf('<image') < imageSvg.ind
 ok('the image keeps its box', imageSvg.includes(`width="${Math.round(0.3 * 794 * 100) / 100}"`), imageSvg.slice(-300))
 ok('a thumb with an image is still a data URI', blankThumb([image]).startsWith('data:image/svg+xml;charset=utf-8,'), blankThumb([image]).slice(0, 40))
 
+// The export is white paper even when the editor is in inverted mode. A mono
+// ink stored as white (picked on the inverted sheet) must come out dark here,
+// matching what the sheet shows on white paper; a colour stays itself.
+const whiteMarks = [
+  { kind: 'stroke', points: [[0.1, 0.1], [0.2, 0.2]], color: '#ffffff', width: 2 },
+  { kind: 'shape', shape: 'rect', x: 0.2, y: 0.2, w: 0.2, h: 0.1, color: '#ffffff', width: 2 },
+  { kind: 'text', x: 0.1, y: 0.5, w: 0.3, h: 0.1, text: 'x', color: '#ffffff', fontSize: 14 },
+]
+const whiteSvg = blankSvg(blank, whiteMarks)
+ok('white mono ink exports dark on the white sheet',
+  whiteSvg.includes('stroke="#1f1f1f"') && whiteSvg.includes('fill="#1f1f1f"'), whiteSvg.slice(-400))
+ok('coloured ink keeps its own colour in the export',
+  blankSvg(blank, [{ ...inside[0], color: '#2f6df6' }]).includes('stroke="#2f6df6"'))
+ok('the exported sheet still has its white paper background',
+  whiteSvg.includes('fill="#ffffff"'), whiteSvg.slice(0, 220))
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`BLANK EXPORT FAILED (${failures})`)

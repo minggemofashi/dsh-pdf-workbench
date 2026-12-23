@@ -87,7 +87,11 @@ ok('settings has the mindmap-style row with both choices', dialog.includes("data
 ok('both locale tables contain the new labels', ['zh', 'en'].every(() => (locale.match(/settingsMindmapStyle: /g) || []).length === 2) && locale.includes('聚焦图谱（默认）') && locale.includes('Focus Atlas (default)'))
 ok('stage is style-aware and passes the style in its URL only when rail', figure.includes("styleAware: true") && figure.includes("const style = value.style === 'rail' ? 'rail' : ''") && figure.includes("'&style=' + style"))
 ok('stage receives storage-backed style, forwards it by message and exposes data attributes', split.includes('useMindmapStyle') && split.includes("action: 'style'") && split.includes('style-changed') && split.includes("'data-reading-style'") && split.includes("'data-reading-theme'"))
-ok('host chrome tokens follow the visible mindmap stage in both themes', theme.includes('.md-root:has(.md-addon-stage[data-reading-style])') && theme.includes('body[data-ds-dark-theme] .md-root:has(.md-addon-stage[data-reading-style])') && theme.includes('--pdf-bg: #F6F1E7') && theme.includes('--pdf-bg: #0A151E'))
+ok('host chrome stays on the DSH token map; the mindmap palette stays inside the frame',
+  !theme.includes('.md-root:has(.md-addon-stage[data-reading-style])')
+  && !theme.includes('--pdf-bg: #F6F1E7') && !theme.includes('--pdf-bg: #0A151E')
+  && theme.includes('--pdf-bg: var(--dsw-alias-bg-base)')
+  && split.includes("'data-reading-style'") && split.includes("'data-reading-theme'"))
 ok('client core owns the live switch, host message and export style sync', htmlClient.includes("data.theme = msg.theme") && htmlClient.includes("msg.action === 'style'") && htmlClient.includes("data.style === 'rail' ? '&style=rail' : ''") && htmlClient.includes("window.parent.postMessage({ type: 'pdfdesk-ext:mindmap', action: 'style-changed'"))
 ok('preference hooks exist for settings and add-on stage', prefsSrc.includes('useMindmapStyle') && prefsSrc.includes('subscribeMindmapStyle'))
 const frame = {}

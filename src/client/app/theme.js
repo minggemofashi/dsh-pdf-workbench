@@ -8,44 +8,6 @@
 import { FLUX_CHAT_CSS } from '../features/chat/flux-style.js'
 import { GENERAL_CHAT_CSS } from '../features/general/style.js'
 
-    const MINDMAP_HOST_CSS = `
-/* A visible mindmap addon stage brings its reviewed palette to the whole
-   workbench chrome (tab row, split bar, pane tabs, divider): light = warm
-   paper, dark = midnight. Scoped to the visible stage only, so leaving the
-   mindmap tab restores the shell's normal tokens without a reload. */
-.md-root:has(.md-addon-stage[data-reading-style]) {
-  --pdf-bg: #F6F1E7;
-  --pdf-bg-sub: #F2ECDF;
-  --pdf-surface: #FFFDF8;
-  --pdf-border: rgba(21,38,45,.17);
-  --pdf-border-strong: rgba(21,38,45,.28);
-  --pdf-hairline: rgba(21,38,45,.14);
-  --pdf-text: #15262D;
-  --pdf-text-sub: #40565C;
-  --pdf-accent: #9A5A05;
-  --pdf-paper: #FFFDF8;
-  --pdf-shadow: 0 1px 2px rgba(63,48,20,.05), 0 8px 26px rgba(63,48,20,.08);
-  background: var(--pdf-bg, var(--dsw-alias-bg-base));
-  color: var(--pdf-text, var(--dsw-alias-label-primary));
-}
-body[data-ds-dark-theme] .md-root:has(.md-addon-stage[data-reading-style]) {
-  --pdf-bg: #0A151E;
-  --pdf-bg-sub: #0D1B25;
-  --pdf-surface: #132632;
-  --pdf-border: rgba(223,232,228,.15);
-  --pdf-border-strong: rgba(223,232,228,.29);
-  --pdf-hairline: rgba(223,232,228,.13);
-  --pdf-text: #F3EEE3;
-  --pdf-text-sub: #C6D3D3;
-  --pdf-accent: #F5BD65;
-  --pdf-paper: #132632;
-  --pdf-shadow: 0 1px 2px rgba(0,0,0,.32), 0 10px 30px rgba(0,0,0,.36);
-  background: var(--pdf-bg, var(--dsw-alias-bg-base));
-  color: var(--pdf-text, var(--dsw-alias-label-primary));
-}
-.md-addon-stage[data-reading-style] { background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
-`
-
     const CSS = `
 /* Excalidraw's hand-drawn text face (SIL OFL 1.1, see vendor/fonts/excalifont/OFL.txt).
    Served by the Host, split into the same unicode-range subsets as upstream. */
@@ -645,6 +607,54 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-book-locate:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); border-color: var(--dsw-alias-border-l3); }
 .md-book-locate:active:not(:disabled) { transform: translateY(0.5px); }
 .md-book-locate:disabled { opacity: .55; cursor: default; }
+.md-book-heading > .md-book-title { flex: 1 1 auto; min-width: 0; }
+.md-book-ocr { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 32px; height: 32px; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; cursor: pointer; transition: background .12s ease, border-color .12s ease, color .12s ease; }
+.md-book-ocr:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); border-color: var(--dsw-alias-border-l3); }
+.md-book-ocr:active:not(:disabled) { transform: translateY(0.5px); }
+.md-book-ocr:disabled, .md-book-ocr[aria-busy="true"] { opacity: .6; cursor: default; }
+.md-book-ocr[data-state="running"] { color: var(--pdf-accent, var(--dsw-alias-brand-primary)); border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 45%, transparent); }
+.md-book-ocr[data-state="failed"] { color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-book-ocr[data-state="done"] { color: var(--dsw-alias-state-success-primary); }
+.md-book-ocr-badge { position: absolute; top: -5px; right: -5px; box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 3px; border: 1px solid var(--dsw-alias-bg-layer-1); border-radius: 999px; background: var(--pdf-accent, var(--dsw-alias-brand-primary)); color: var(--dsw-alias-bg-base); font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; }
+.md-book-ocr-badge[data-tone="bad"] { background: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-book-ocr-badge[data-tone="ok"] { background: var(--dsw-alias-state-success-primary); }
+.md-book-ocr-modal { width: min(760px, 94vw); }
+.md-book-ocr-dialog { display: flex; flex-direction: column; gap: 10px; max-height: min(72vh, 640px); overflow-y: auto; padding-right: 2px; }
+.md-book-ocr-intro { margin: 0; font-size: 13px; line-height: 1.6; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-book-ocr-note, .md-book-ocr-hint, .md-book-ocr-current { margin: 0; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-book-ocr-summary-line, .md-book-ocr-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); font-size: 13px; line-height: 1.5; }
+.md-book-ocr-progress-head { padding: 0; border: 0; background: transparent; }
+.md-book-ocr-count { flex: 0 0 auto; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
+.md-book-ocr-prefix { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-items: start; padding: 8px 10px; border: 1px dashed var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 8px; font-size: 12.5px; line-height: 1.55; cursor: pointer; }
+.md-book-ocr-prefix > input { grid-row: 1 / span 2; margin: 3px 0 0; accent-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-book-ocr-prefix-title { font-weight: 600; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-book-ocr-hint { grid-column: 2; }
+.md-book-ocr-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-book-ocr-list-actions { display: inline-flex; align-items: center; gap: 4px; }
+.md-book-ocr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.md-book-ocr-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 8px; }
+.md-book-ocr-row[data-disabled="true"] { opacity: .62; }
+.md-book-ocr-row[data-blocked="true"] { border-color: color-mix(in srgb, var(--pdf-danger, var(--dsw-alias-state-error-primary)) 35%, transparent); }
+.md-book-ocr-row[data-current="true"] { border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 50%, transparent); background: color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 7%, transparent); }
+.md-book-ocr-row-main { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 1.5; }
+.md-book-ocr-progress-row { align-items: center; }
+.md-book-ocr-row input[type="checkbox"] { flex: 0 0 auto; margin: 0; accent-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-book-ocr-code { flex: 0 0 auto; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
+.md-book-ocr-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-book-ocr-pages { flex: 0 0 auto; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.md-book-ocr-row-side { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 46%; font-size: 12px; line-height: 1.5; text-align: right; }
+.md-book-ocr-state { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-book-ocr-state[data-tone="bad"], .md-book-ocr-state[data-blocked="true"], .md-book-ocr-row-side .md-book-ocr-error { color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-book-ocr-state[data-tone="ok"] { color: var(--dsw-alias-state-success-primary); }
+.md-book-ocr-fee, .md-book-ocr-prefix-note { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
+.md-book-ocr-progress-head strong, .md-book-ocr-row-side .md-book-ocr-error { font-size: 12px; }
+.md-book-ocr-row-side .md-book-ocr-error { margin: 0; }
+.md-book-ocr-loading, .md-book-ocr-error { margin: 0; font-size: 12.5px; line-height: 1.6; }
+.md-book-ocr-loading { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-book-ocr-error { color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-book-ocr-bar { height: 6px; overflow: hidden; border-radius: 999px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-book-ocr-bar-fill { display: block; height: 100%; border-radius: inherit; background: var(--pdf-accent, var(--dsw-alias-brand-primary)); transition: width .2s ease; }
+.md-book-ocr-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .md-book-meta { display: flex; gap: 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-chapters { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-chapters-more { display: flex; justify-content: center; padding: 10px 0; }
@@ -758,8 +768,9 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-session-edit { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 4px; }
 .md-session-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 2px 6px; }
 .md-session-edit-error { flex: none; font-size: 12px; color: var(--dsw-alias-state-error-primary); }
-/* Blank paper: one white A4 sheet in a wide modal. The sheet stays paper in
-   both themes (like a split thumbnail), so its white is fixed on purpose.
+/* Blank paper: one white A4 sheet in a wide modal. On screen the paper follows
+   the reader's inverted-paper mode (auto / on / off) through the data-paper
+   rules below; export PNG and the sheet file always keep white paper.
    The card must never grow past the host modal's padding box: the host centers
    an over-tall card on the viewport, so a 660x933 sheet plus its tool rail made
    the card ~1170px tall and pushed the title row and the whole rail above the
@@ -770,7 +781,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-content { flex: 1 1 auto; min-height: 0; }
 .md-blank-content > div:last-child { flex: 1 1 auto; min-height: 0; }
 .md-blank-modal .md-modal-body { flex: 1 1 auto; min-height: 0; }
-.md-blank-body { position: relative; display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
+.md-blank-body { position: relative; display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; --annot-ui-ink: var(--pdf-accent, var(--dsw-static-blue-600)); --annot-ui-bg: var(--dsw-alias-bg-base); --annot-ui-halo: rgba(255, 255, 255, .85); }
 /* The folded drawing rail leaves this floating handle; it sits on the canvas
    corner and never takes layout space. */
 .md-blank-rail-handle { position: absolute; top: 4px; right: 4px; z-index: 8; opacity: .92; background: color-mix(in srgb, var(--pdf-surface, var(--dsw-alias-bg-layer-2)) 92%, transparent); }
@@ -851,7 +862,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-scroll-thumb:active { cursor: grabbing; }
 .md-blank-viewport .md-annot-ink { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; }
 .md-blank-viewport .md-annot-text { pointer-events: none; }
-.md-blank-viewport[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; }
+.md-blank-viewport[data-tool=""] .md-annot-text { pointer-events: auto; cursor: move; user-select: none; -webkit-user-select: none; }
 /* Pasted pictures (P1.5c): a sheet element under the ink, movable and
    resizable while the hand tool is active; with a drawing tool they are
    transparent to the pointer so the pen draws over them. */
@@ -866,6 +877,15 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-image-resize { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 3px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); cursor: nwse-resize; pointer-events: auto; }
 .md-blank-notice { margin: 0 0 8px; font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-note-editor-host { position: absolute; }
+/* Selected text: a pane-pixel frame with four corner handles and a delete
+   button. The frame ignores the pointer so the note itself still starts the
+   move drag; only the handles and the button take it. */
+.md-blank-select { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+.md-blank-text-box { position: absolute; box-sizing: border-box; border: 1.5px solid var(--annot-ui-ink, var(--pdf-accent, var(--dsw-static-blue-600))); box-shadow: 0 0 0 1px var(--annot-ui-halo, rgba(255, 255, 255, .85)); border-radius: 2px; pointer-events: none; }
+.md-blank-text-handle { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--annot-ui-bg, var(--dsw-alias-bg-base)); border: 1.5px solid var(--annot-ui-ink, var(--pdf-accent, var(--dsw-static-blue-600))); border-radius: 6px; pointer-events: auto; cursor: nwse-resize; }
+.md-blank-text-handle[data-corner="ne"], .md-blank-text-handle[data-corner="sw"] { cursor: nesw-resize; }
+.md-blank-text-delete { position: absolute; top: -10px; right: -10px; width: 20px; height: 20px; padding: 0; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 999px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; pointer-events: auto; }
+.md-blank-text-delete:hover { background: var(--pdf-danger, var(--dsw-alias-state-error-primary)); color: var(--dsw-alias-label-primary-foreground); }
 .md-blank-zoom { width: auto; min-width: 44px; padding: 0 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
 /* A tool cursor holds while the button is down too: one declaration covers the
    idle and the pressed state, so a mark gesture never reads as a pan and the
@@ -885,6 +905,15 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-page .md-annot-text { pointer-events: none; }
 .md-blank-page[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; }
 .md-blank-page[data-tool=""] .md-annot-text:hover { border-color: color-mix(in srgb, var(--annot-ui-ink) 55%, transparent); }
+/* Inverse paper on the blank sheet: the stage becomes the dark page the reader
+   shows, and its annotation chrome, caret, placeholder and scrollbar thumb flip
+   with it. The exported SVG/PNG keeps its fixed white paper instead. */
+.md-blank-body[data-paper="invert"] { --annot-ui-ink: #fff; --annot-ui-bg: #000; --annot-ui-halo: rgba(0, 0, 0, .55); }
+.md-blank-body[data-paper="invert"] .md-blank-stage { background: #000; }
+body[data-ds-dark-theme] .md-blank-body[data-paper="invert"] .md-blank-stage { background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-blank-body[data-paper="invert"] .md-note-input { caret-color: #fff; }
+.md-blank-body[data-paper="invert"] .md-note-input::placeholder { color: #fff; opacity: .72; }
+.md-blank-body[data-paper="invert"] .md-blank-scroll-thumb { background: color-mix(in srgb, #fff 70%, transparent); }
 .md-picker { position: absolute; z-index: 9; left: 50%; top: 10%; transform: translateX(-50%); width: min(600px, 94%); max-height: 74%; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 16px 16px 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
 .md-picker-sub { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-picker-search { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; padding: 6px 10px; }
@@ -1187,7 +1216,10 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-pager .md-reader-pagebox .md-reader-of { padding: 0 8px 0 2px; font-size: 12px; line-height: 30px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; }
 .md-reader-scale { min-width: 40px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: right; font-variant-numeric: tabular-nums; }
 .md-reader-sep { width: 1px; height: 18px; margin: 0 10px; background: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
-.md-reader-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; display: flex; align-items: flex-start; justify-content: safe center; padding: 20px 24px 32px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+/* Zoom/Fit anchors and the continuous top pad compensate scrollTop themselves;
+   native CSS scroll anchoring would add a second adjustment at settle/pad and
+   move the page another 200-700px. Keep it off only on the reading scrollers. */
+.md-reader-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; display: flex; align-items: flex-start; justify-content: safe center; padding: 20px 24px 32px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
 /* The stage scrollbar is the loudest thing on a page that has no other chrome:
    it is drawn thin, and only once the pointer is in the reading area. */
 .md-reader-stage:hover { scrollbar-color: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 70%, transparent) transparent; }
@@ -1231,6 +1263,13 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    the rubber's near corner, not in the middle of a box. */
 .md-canvas-capture[data-tool="erase"], .md-annot[data-tool="erase"], .md-annot-edit[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
 .md-canvas-capture[data-tool="select"] { cursor: default; }
+/* Region copy: the stage/viewport capture layer shows a crosshair, and the
+   floating frame tracks the clamped selection on the page while dragging. The
+   same class works in the reader's stage-wide capture layer and the side
+   preview's page-sized edit layer. */
+.md-snip-capture { cursor: crosshair; }
+.md-snip-selection { position: absolute; z-index: 2; box-sizing: border-box; border: 1px dashed var(--annot-ui-ink, var(--pdf-accent, var(--dsw-static-blue-600))); background: color-mix(in srgb, var(--annot-ui-ink, var(--pdf-accent, var(--dsw-static-blue-600))) 8%, transparent); border-radius: 2px; pointer-events: none; }
+.md-snip-notice { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 45; padding: 6px 10px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); font-size: 12px; line-height: 1.45; pointer-events: none; }
 .md-annot[data-extended="true"] .md-annot-ink { overflow: visible; }
 .md-annot-static { pointer-events: none; }
 .md-reader-single { position: relative; display: flex; justify-content: safe center; flex: 0 0 auto; width: max-content; margin: 0 auto; }
@@ -1678,7 +1717,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-diag-line { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-word; }
 /* The right column's chapter preview: the reader's stage, in a narrow pane. */
 .md-side { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; background: var(--dsw-alias-bg-base); }
-.md-side-bar { position: relative; z-index: 41; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.md-side-bar { position: relative; z-index: 41; flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
 .md-side-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 40px; }
 .md-side-row-top { position: relative; }
 /* One 32px control height for every button in the bar: no per-button frame, a
@@ -3559,7 +3598,7 @@ body[data-ds-dark-theme] .md-deck-cap-panel[data-idle="false"] {
   }
   .md-root .md-blank-body { transition: none !important; }
 }
-` + FLUX_CHAT_CSS + GENERAL_CHAT_CSS + MINDMAP_HOST_CSS
+` + FLUX_CHAT_CSS + GENERAL_CHAT_CSS
 
 export {
   CSS,

@@ -678,6 +678,9 @@ const BRIDGE_SCRIPT = `(function () {
   // hides this document from the parent, so the only way a passage can become a
   // quote chip is this report: the reader selects, this page says what and
   // where, and the parent waits for a real click before writing anything.
+  // Exercise-bank pages are the exception: they already carry the in-page
+  // 「问 AI 这道题」 entry for the whole question, so the generic selected-text
+  // quote is not reported there. Other notes/artifacts keep it unchanged.
   var selectionSentAt = 0;
   function selectionText(selection) {
     var text = typeof selection.toString === 'function' ? selection.toString() : '';
@@ -698,6 +701,8 @@ const BRIDGE_SCRIPT = `(function () {
     return isAddress(address) ? address : '';
   }
   document.addEventListener('mouseup', function () {
+    if (typeof document.querySelector === 'function'
+      && document.querySelector('[data-bank-root]') !== null) return;
     if (typeof window.getSelection !== 'function') return;
     var selection = window.getSelection();
     if (selection === null || selection === undefined) return;

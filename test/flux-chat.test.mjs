@@ -160,7 +160,7 @@ ok('a real produced-file card is the only thing that earns product-answer treatm
   && chatHasFileCard('一段普通回答', [{ name: '解答.html' }]) === false)
 ok('the pane only marks settled assistant rows with a real card/product as answers',
   /const answer = message\.role === 'assistant' && message\.streaming !== true/u.test(paneText)
-  && paneText.includes('hasCardRow || hasExerciseRow || chatHasFileCard(message.text, products)'))
+  && paneText.includes('hasCardRow || chatHasFileCard(message.text, products)'))
 ok('message numbers come from the actual rendered message order',
   paneText.includes("const messageCode = `${message.role === 'user' ? 'YOU' : 'F'} / ${String(messageIndex + 1).padStart(2, '0')}`")
   && paneText.includes('const messageDelay = fluxBootKeys !== null && fluxBootKeys.has(String(message.key))')

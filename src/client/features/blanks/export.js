@@ -11,7 +11,7 @@
  */
 
 import { noteBox } from '../../shared/geometry.js'
-import { NOTE_FONTS } from '../ink/marks.js'
+import { NOTE_FONTS, paperInkColor } from '../ink/marks.js'
 import { sheetFileText } from './sheet-file.js'
 
     /** The XML-safe text of one attribute or text node. */
@@ -69,7 +69,10 @@ import { sheetFileText } from './sheet-file.js'
      * @returns {string} the shape SVG.
      */
     function shapeSvg(entry, width, height) {
-      const stroke = esc(entry.color ?? '#1f1f1f')
+      // The export is white paper in every theme: a mono ink stored as white
+      // (chosen on an inverted sheet) must darken here like it does on white
+      // screen paper, while a coloured ink and a literal fill stay themselves.
+      const stroke = esc(paperInkColor(entry.color ?? '#1f1f1f', false))
       const sw = num(entry.width, 2)
       const opacity = num(entry.opacity, 1)
       const fill = typeof entry.fill === 'string' && entry.fill !== '' ? esc(entry.fill) : 'none'
@@ -119,7 +122,7 @@ import { sheetFileText } from './sheet-file.js'
       const family = NOTE_FONTS[entry.fontFamily] ?? NOTE_FONTS.normal
       const weight = entry.fontWeight === 'bold' ? 'bold' : 'normal'
       const style = entry.fontStyle === 'italic' ? 'italic' : 'normal'
-      const color = esc(entry.color ?? '#1f1f1f')
+      const color = esc(paperInkColor(entry.color ?? '#1f1f1f', false))
       const lines = String(entry.text ?? '').split('\n')
       const tspans = lines.map((line, index) => `<tspan x="${anchorX}" dy="${index === 0 ? 0 : size * 1.35}">${esc(line)}</tspan>`).join('')
       return `<text x="${anchorX}" y="${y + size * 0.85}" font-size="${size}" font-family="${esc(family)}" font-weight="${weight}" font-style="${style}" text-anchor="${align}" fill="${color}" opacity="${num(entry.opacity, 1)}">${tspans}</text>`
@@ -239,7 +242,7 @@ import { sheetFileText } from './sheet-file.js'
         if (entry.kind === 'shape') return shapeSvg(entry, page.width, page.height)
         const points = Array.isArray(entry.points) ? entry.points : []
         if (points.length < 2) return ''
-        const stroke = esc(entry.color ?? '#1f1f1f')
+        const stroke = esc(paperInkColor(entry.color ?? '#1f1f1f', false))
         const sw = num(entry.width, 2)
         const opacity = num(entry.opacity, 1)
         const polyline = points.map(point => `${sheetPx(point[0], page.width)},${sheetPx(point[1], page.height)}`).join(' ')

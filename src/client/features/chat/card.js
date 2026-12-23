@@ -525,22 +525,26 @@ import { chatFirstImageOf } from './message.js'
     }
 
     /**
-     * The existing notebook cards an unresolved answer can be filed under, in
-     * notebook order. Source addresses are never choices: `add-block` only
-     * appends to a card the notebook already has. Titles and pages are display
-     * labels; the address is the value the scripted insert uses. Deleted cards
-     * are tombstones and stay out; a card whose title and page collide with
-     * another choice gets its address appended so the reader can tell them
-     * apart.
+     * The cards an unresolved answer can be filed under: existing notebook
+     * cards first (their order), then the chapter's skeleton entries whose
+     * address is not already a card. A source-only entry is a create target:
+     * the write path upserts its card before adding the block. Deleted cards
+     * stay out and suppress a source entry with the same address (upsert keeps
+     * a tombstone, so offering it would be a dead target). Colliding labels get
+     * their address appended so the reader can tell them apart.
      * @param {unknown} notebook - the chapter's notebook.
+     * @param {unknown[]} [sourceTargets] - entries from `GET /notebook?targets=1`.
      * @returns {Array<{ address: string, title: string, page: number, label: string }>} the choices.
      */
-    function answerCardTargets(notebook) {
+    function answerCardTargets(notebook, sourceTargets = []) {
       const targets = []
       const seen = new Set()
+      const occupied = new Set()
       for (const card of cardsOf(notebook)) {
-        if (!isRecord(card) || (card.deletedAt !== null && card.deletedAt !== undefined)) continue
+        if (!isRecord(card)) continue
         const address = textOf(card.address)
+        if (address !== '') occupied.add(address)
+        if (card.deletedAt !== null && card.deletedAt !== undefined) continue
         if (address === '' || seen.has(address)) continue
         seen.add(address)
         const page = Number(card.page)
@@ -548,9 +552,24 @@ import { chatFirstImageOf } from './message.js'
           address,
           title: textOf(card.title),
           page: Number.isFinite(page) && page > 0 ? Math.round(page) : 0,
+          label: '',
+        })
+      }
+      for (const target of Array.isArray(sourceTargets) ? sourceTargets : []) {
+        if (!isRecord(target)) continue
+        const address = textOf(target.address)
+        if (address === '' || occupied.has(address) || seen.has(address)) continue
+        seen.add(address)
+        const page = Number(target.page)
+        targets.push({
+          address,
+          title: textOf(target.title),
+          page: Number.isFinite(page) && page > 0 ? Math.round(page) : 0,
+          label: textOf(target.label),
         })
       }
       const labels = targets.map(target => {
+        if (target.label !== '') return target.label
         const name = target.title !== '' ? target.title : target.address
         return target.page > 0 ? `${name} · 第 ${target.page} 页` : name
       })
@@ -623,11 +642,10 @@ import { chatFirstImageOf } from './message.js'
     /**
      * Whether the notebook already stores this block at one address.
      *
-     * The same one-address/one-block test as {@link notebookHasExerciseLink},
-     * but over the whole content signature: an answer whose block is already on
-     * the card (the walk turn wrote it back) greys 「加载卡片」 out instead of
-     * posting it a second time. A field the Host would drop can only delay the
-     * grey out; the Host's own `cardHasBlock` still refuses the second write.
+     * The whole-content signature test: an answer whose block is already on the
+     * card (the walk turn wrote it back) greys 「加载卡片」 out instead of posting
+     * it a second time. A field the Host would drop can only delay the grey out;
+     * the Host's own `cardHasBlock` still refuses the second write.
      * @param {unknown} notebook - the chapter's notebook.
      * @param {unknown} address - the answered P4 address.
      * @param {unknown} block - the block the row would write.
@@ -878,13 +896,13 @@ import { chatFirstImageOf } from './message.js'
      *     item from the card's own position and returns the address;
      *   - no generated card → generate / generating / retry;
      *   - generated, notebook still probing → disabled 加载卡片;
-     *   - generated, address absent from the notebook → disabled 加载卡片 with
-     *     the reason in its title;
+     *   - generated, address absent from the notebook → 建卡并插入: the click
+     *     upserts the card at this source address and writes the block;
      *   - generated, the address already carries the same block → 已加载 (the
      *     walk turn's write-back, or a click that already landed);
      *   - generated, address present → 加载卡片, then 已加载.
      * @param {{ address?: unknown, card?: unknown, phase?: unknown, loaded?: unknown, notebook?: unknown, notebookReady?: unknown, notebookHasAddress?: unknown, error?: unknown }} input - one message's state.
-     * @returns {'hidden' | 'generate' | 'generating' | 'load' | 'loading' | 'loaded' | 'no-note' | 'pending' | 'error'} the state.
+     * @returns {'hidden' | 'generate' | 'generating' | 'load' | 'loading' | 'loaded' | 'create' | 'pending' | 'error'} the state.
      */
     function answerCardState(input) {
       const record = isRecord(input) ? input : {}
@@ -907,7 +925,7 @@ import { chatFirstImageOf } from './message.js'
       if (record.notebookReady !== true) return 'pending'
       const write = cardWriteBlockOf(card)
       if (write !== null && notebookHasBlock(record.notebook, record.address, write.block)) return 'loaded'
-      return record.notebookHasAddress === true ? 'load' : 'no-note'
+      return record.notebookHasAddress === true ? 'load' : 'create'
     }
 
     /**
@@ -946,8 +964,12 @@ import { chatFirstImageOf } from './message.js'
       if (state === 'pending') {
         return { ...base, label: '加载卡片', disabled: true, title: '正在读取本章笔记' }
       }
-      if (state === 'no-note') {
-        return { ...base, label: '加载卡片', disabled: true, title: '本章笔记还没有这个地址' }
+      if (state === 'create') {
+        return {
+          ...base,
+          label: '建卡并插入',
+          title: '本章笔记还没有这个地址；点击按该地址新建卡片并插入这张卡',
+        }
       }
       return {
         ...base,
@@ -957,15 +979,16 @@ import { chatFirstImageOf } from './message.js'
     }
 
     /**
-     * What a retry click does after a failure. A ready card whose notebook
-     * already has the address retries the insert; everything else asks the Host
-     * for the card again.
-     * @param {{ card?: unknown, notebookHasAddress?: unknown }} input - the current state.
+     * What a retry click does after a failure. A ready card with an address
+     * retries the insert (add-block, or the create/upsert path when the card is
+     * not in the notebook); a missing or address-less card asks the Host for
+     * the card again.
+     * @param {{ card?: unknown, address?: unknown, notebookHasAddress?: unknown }} input - the current state.
      * @returns {'load' | 'generate'} the retry verb.
      */
     function answerCardRetryAction(input) {
       const record = isRecord(input) ? input : {}
-      return isRecord(record.card) && record.notebookHasAddress === true ? 'load' : 'generate'
+      return isRecord(record.card) && textOf(record.address) !== '' ? 'load' : 'generate'
     }
 
     /**
@@ -990,84 +1013,6 @@ import { chatFirstImageOf } from './message.js'
         : typeof reason === 'string' ? reason : ''
       // The only code this row acts on is the one that opens the locate form.
       return message.includes('no-address') ? 'no-address' : ''
-    }
-
-    /* -------------------------------- the exercise page entry (N2b/N3) -- */
-    // The compact 「加载习题」 entry under an exercise-page answer: one click writes
-    // one `exercise` block at the answered address, naming the produced page the
-    // turn came from. That block is what the note page links its card with, so it
-    // must carry exactly the stem the page sent — never a guessed file name.
-
-    /**
-     * The notebook block one 「加载习题」 click writes.
-     *
-     * The answered address is the card the block belongs to, and `link` is the
-     * produced page's bare stem: the note page turns it back into `<stem>.html`.
-     * `text` stays empty because the page owns the problem text; `title` only
-     * names the address, so the note reads without asking the Host.
-     * @param {unknown} address - the answered P4 address.
-     * @param {unknown} link - the product stem the act carried.
-     * @returns {{ type: string, title: string, text: string, link: string } | null} the block, or null without both halves.
-     */
-    function exerciseBlockOf(address, link) {
-      const target = textOf(address)
-      const stem = textOf(link)
-      if (target === '' || stem === '') return null
-      return { type: 'exercise', title: `习题 ${target}`, text: '', link: stem }
-    }
-
-    /**
-     * Whether the notebook already carries this page's exercise block at one
-     * address. This is the client's own de-duplication: one address links one
-     * page once, so the button greys out instead of writing the block twice.
-     * @param {unknown} notebook - the chapter's notebook.
-     * @param {unknown} address - the answered P4 address.
-     * @param {unknown} link - the product stem.
-     * @returns {boolean} true when a matching block is already stored.
-     */
-    function notebookHasExerciseLink(notebook, address, link) {
-      const target = textOf(address)
-      const stem = textOf(link)
-      if (target === '' || stem === '') return false
-      for (const card of cardsOf(notebook)) {
-        if (!isRecord(card) || textOf(card.address) !== target) continue
-        const blocks = Array.isArray(card.blocks) ? card.blocks : []
-        return blocks.some(block => isRecord(block)
-          && textOf(block.type) === 'exercise' && textOf(block.link) === stem)
-      }
-      return false
-    }
-
-    /**
-     * The visible label, disabled flag and hover reason of the 「加载习题」 row.
-     *
-     * Hidden without an address or a stem: a row that names no page would write a
-     * block nobody can follow. A stored block with the same stem greys the row
-     * out (one address links one page once), and a failure keeps the same button
-     * in its retry state, exactly like the card row above it.
-     * @param {{ address?: unknown, link?: unknown, phase?: unknown, hasBlock?: unknown, error?: unknown }} input - one answered turn's state.
-     * @returns {{ state: string, label: string, disabled: boolean, title: string } | null} the button, or null when hidden.
-     */
-    function exerciseCardButton(input) {
-      const record = isRecord(input) ? input : {}
-      if (textOf(record.address) === '' || textOf(record.link) === '') return null
-      const phase = textOf(record.phase)
-      const problem = textOf(record.error)
-      if (phase === 'error') {
-        return {
-          state: 'error',
-          label: '重试',
-          disabled: false,
-          title: problem === '' ? '加载失败，点击重试' : problem,
-        }
-      }
-      if (phase === 'working') {
-        return { state: 'working', label: '加载中…', disabled: true, title: '正在把这套习题写进本章笔记' }
-      }
-      if (record.hasBlock === true) {
-        return { state: 'loaded', label: '已加载', disabled: true, title: '本章笔记已经有了这套习题' }
-      }
-      return { state: 'idle', label: '加载习题', disabled: false, title: '把这套习题的页配到本章笔记' }
     }
 
     /**
@@ -1185,6 +1130,23 @@ import { chatFirstImageOf } from './message.js'
     }
 
     /**
+     * The body of one create/merge insert (a card that does not exist yet is
+     * created from its source address, then the block is appended).
+     * @param {{ book?: unknown, code?: unknown, address?: unknown, block?: unknown }} input - the insert.
+     * @returns {{ action: string, book: string, code: string, address: string, block: object }} the request body.
+     */
+    function upsertBlockBody(input) {
+      const record = isRecord(input) ? input : {}
+      return {
+        action: 'upsert',
+        book: textOf(record.book),
+        code: textOf(record.code),
+        address: textOf(record.address),
+        block: isRecord(record.block) ? record.block : {},
+      }
+    }
+
+    /**
      * The body of one physical block removal (2026-12-15). Address plus block
      * id is the precise identity: the Host never removes a block by content or
      * by merely hiding it, and a card left empty disappears rather than
@@ -1271,6 +1233,28 @@ import { chatFirstImageOf } from './message.js'
     }
 
     /**
+     * Read the chapter's skeleton entries for the manual target picker.
+     *
+     * This is a separate read on purpose: the ordinary notebook probe stays
+     * cheap, and a source failure only means the picker falls back to the
+     * notebook cards it already has. No source/target is written.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {Promise<object[]>} `{ address, label, page }[]`, or [] when unavailable.
+     */
+    async function fetchNotebookTargets(bookId, code) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      if (book === '' || chapter === '') return []
+      try {
+        const payload = await request('GET', `notebook?${notebookQuery(book, chapter)}&targets=1`)
+        return isRecord(payload) && Array.isArray(payload.targets) ? payload.targets : []
+      } catch {
+        return []
+      }
+    }
+
+    /**
      * Insert one block into a card the notebook already has (the direct path:
      * no model turn, no absorb task).
      * @param {string} bookId - book id.
@@ -1286,6 +1270,50 @@ import { chatFirstImageOf } from './message.js'
       return isRecord(payload) && isRecord(payload.notebook)
         ? payload.notebook
         : { book: body.book, code: body.code, cards: [] }
+    }
+
+    /**
+     * Create (or merge) the card at a source address and append one block.
+     * The Host validates the address against the chapter source; a missing
+     * source address is refused, so an address-less/local target is never
+     * forced into the notebook. Repeating the same request is idempotent by
+     * the Host's block-signature guard.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} address - a source P4 address.
+     * @param {object} block - one qa/guide block.
+     * @returns {Promise<object>} the stored notebook.
+     */
+    async function upsertNotebookBlock(bookId, code, address, block) {
+      const body = upsertBlockBody({ book: bookId, code, address, block })
+      if (body.book === '' || body.code === '' || body.address === '') throw new Error('missing chapter or address')
+      const payload = await request('POST', 'notebook', body)
+      return isRecord(payload) && isRecord(payload.notebook)
+        ? payload.notebook
+        : { book: body.book, code: body.code, cards: [] }
+    }
+
+    /**
+     * Insert one block into the card at an address, creating the card when it
+     * is a source-only skeleton entry. Existing cards keep the established
+     * `add-block` path; a stale "card absent" guess falls back to `upsert` when
+     * the Host answers `no-card`, so a concurrent create still lands.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} address - the target P4 address.
+     * @param {object} block - one qa/guide block.
+     * @param {{ cardExists?: boolean }} [options] - whether the client already sees a card at the address.
+     * @returns {Promise<object>} the stored notebook.
+     */
+    async function insertNotebookBlock(bookId, code, address, block, options = {}) {
+      if (isRecord(options) && options.cardExists === true) {
+        try {
+          return await addNotebookBlock(bookId, code, address, block)
+        } catch (reason) {
+          if (!isRecord(reason) || reason.code !== 'no-card') throw reason
+        }
+      }
+      return upsertNotebookBlock(bookId, code, address, block)
     }
 
     /**
@@ -1548,15 +1576,15 @@ export {
   deleteBlockBody,
   deleteNotebookBlock,
   extractCard,
-  exerciseBlockOf,
-  exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
+  fetchNotebookTargets,
   figureBlocksOf,
   forgetAnswerCard,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  insertNotebookBlock,
   locateTaskBody,
   locateTaskError,
   locateTaskTitle,
@@ -1567,7 +1595,6 @@ export {
   nextLocateDelay,
   notebookQuery,
   notebookHasBlock,
-  notebookHasExerciseLink,
   postArtifactScaffold,
   readAnswerCardMemory,
   rememberAnswerCard,
@@ -1581,6 +1608,8 @@ export {
   stepsOf,
   stripCardFence,
   turnAddressKey,
+  upsertBlockBody,
+  upsertNotebookBlock,
   // 2026-12-14 (T-111): the solutions fence is a second protocol block; its
   // reader lives in `solutions.js` and scans through this one helper.
   PROTOCOL_FENCE_TAGS,

@@ -51,12 +51,14 @@ import { TOOLS } from './src/host/tools.js'
 import { renderMarkdown } from './src/host/render.js'
 import { installToolkit } from './src/host/toolkit.js'
 import { purgeArchivedBlanks } from './src/host/purge.js'
+import { workspaceDirectory } from './src/host/workspace-directory.js'
 import { sessionUsageFromProjections, sessionUsageOf } from './src/host/session-usage.js'
 import { migrateTranslationCache } from './src/host/translation-cache.js'
 import { createAddonService } from './src/host/addons.js'
 import { createExtensionRegistry } from './src/host/extensions.js'
 import { createOcrService, ocrSliceArgs, OCR_API_URL } from './src/host/ocr.js'
 import { createOcrVault } from './src/host/ocr-vault.js'
+import { createBookOcrService } from './src/host/book-ocr.js'
 import { loadCatalog } from './src/host/index-source.js'
 import { resolveChapter } from './src/host/artifacts.js'
 import { readNotebook } from './src/host/stores/notebook.js'
@@ -427,7 +429,8 @@ export async function apply(ctx, rawConfig) {
     if (typeof request.workspaceId === 'string' && request.workspaceId !== ''
       && registry !== undefined && registry !== null && typeof registry.get === 'function') {
       const workspace = registry.get(request.workspaceId)
-      if (workspace !== undefined && workspace !== null && typeof workspace.path === 'string') return workspace.path
+      const directory = workspaceDirectory(registry, workspace)
+      if (directory !== '') return directory
     }
     return config.libraryDir
   }
@@ -757,6 +760,74 @@ export async function apply(ctx, rawConfig) {
   const refreshToolVisibility = async () => {
     if (toolVisibility !== null) await toolVisibility.refreshAll()
   }
+  // Session services the base-session route drives (stage 7.6). Defined once
+  // here because the whole-book OCR coordinator also builds optional scanned
+  // chapter prefixes through the same hidden-base flow.
+  const sessionServices = () => ({
+    agents: ctx.get('agents'),
+    query: ctx.get('sessionQuery'),
+    workspace: ctx.get('workspaceRegistry'),
+    // The hidden note generation asks this service for the selected model's
+    // advertised reasoning levels; it only reads metadata, never credentials.
+    llm: ctx.get('llm'),
+    // A session created without a preset runs preset-free: only the globally
+    // registered tools reach the model, so the hidden base session cannot
+    // open its own chapter file. The registry is the only source of a
+    // composition, and its default is the preset a Web conversation gets.
+    presets: ctx.get('agentPresets'),
+    // The hidden chapter-reading base session needs a model like any other
+    // session. The create request may carry the user's stored choice; without
+    // one (an older client, or an existing base/branch) it stays the
+    // deployment default. Either way the model travels as creation options
+    // only and never changes that default.
+    agentOptions: choice => resolveChoice(choice),
+    /**
+     * The live assistant text of one session, published by the Agent loop.
+     *
+     * DSH's session log has no per-chunk event: while a step runs, its text
+     * exists only in `agent/assistant-stream` frames and settles into one
+     * durable `assistant/message`/`assistant/attempt` when the step ends. The
+     * root context is unscoped, so this listener sees every agent; the payload
+     * names the subject and is filtered here. Returns the Cordis disposer.
+     * @param {string} sessionId - the session whose frames to listen for.
+     * @param {(frame: object) => void} listener - receives each frame.
+     * @returns {() => void} unsubscribes the listener.
+     */
+    watchAssistantStream: (sessionId, listener) => {
+      const id = String(sessionId ?? '')
+      if (id === '' || typeof listener !== 'function') return () => {}
+      // A context without the event API cannot stream: the caller then keeps
+      // its readSession fallback instead of failing the task.
+      if (typeof ctx.on !== 'function') return () => {}
+      return ctx.on(/** @type {DshEventName} */ ('agent/assistant-stream'), payload => {
+        if (payload === null || typeof payload !== 'object') return
+        const agent = payload.agent
+        if (agent === null || typeof agent !== 'object' || agent.id !== id) return
+        try {
+          listener(payload.frame)
+        } catch {
+          // A progress observer must never disturb the model turn.
+        }
+      })
+    },
+    // Note generation changes `noteTaskAcceptsCards` in memory; let the
+    // per-Agent tool registry follow that transition before the next step.
+    toolVisibilityChanged: refreshToolVisibility,
+    // A note task writes its temporary chapter binding after agent/created
+    // has already asked the chapter locator. Drop that cached negative answer
+    // before the registry refreshes pdf_text / pdf_page.
+    forgetChapter: sessionId => chapters.forgetChapter(sessionId),
+  })
+  const bookOcr = createBookOcrService({
+    ocr,
+    ocrVault,
+    ocrConfigured,
+    config,
+    toolOutput,
+    libraries,
+    sessionServices,
+    pending,
+  })
   const handler = createHandler(config, {
     extensions,
     // General-session registration and recycle-bin writes happen in the
@@ -826,62 +897,7 @@ export async function apply(ctx, rawConfig) {
     // Generated article/guide PDFs have their own engine and preference.
     articleTypeset,
     typesetPreference,
-    // Session services the base-session route drives (stage 7.6).
-    sessionServices: () => ({
-      agents: ctx.get('agents'),
-      query: ctx.get('sessionQuery'),
-      workspace: ctx.get('workspaceRegistry'),
-      // The hidden note generation asks this service for the selected model's
-      // advertised reasoning levels; it only reads metadata, never credentials.
-      llm: ctx.get('llm'),
-      // A session created without a preset runs preset-free: only the globally
-      // registered tools reach the model, so the hidden base session cannot
-      // open its own chapter file. The registry is the only source of a
-      // composition, and its default is the preset a Web conversation gets.
-      presets: ctx.get('agentPresets'),
-      // The hidden chapter-reading base session needs a model like any other
-      // session. The create request may carry the user's stored choice; without
-      // one (an older client, or an existing base/branch) it stays the
-      // deployment default. Either way the model travels as creation options
-      // only and never changes that default.
-      agentOptions: choice => resolveChoice(choice),
-      /**
-       * The live assistant text of one session, published by the Agent loop.
-       *
-       * DSH's session log has no per-chunk event: while a step runs, its text
-       * exists only in `agent/assistant-stream` frames and settles into one
-       * durable `assistant/message`/`assistant/attempt` when the step ends. The
-       * root context is unscoped, so this listener sees every agent; the payload
-       * names the subject and is filtered here. Returns the Cordis disposer.
-       * @param {string} sessionId - the session whose frames to listen for.
-       * @param {(frame: object) => void} listener - receives each frame.
-       * @returns {() => void} unsubscribes the listener.
-       */
-      watchAssistantStream: (sessionId, listener) => {
-        const id = String(sessionId ?? '')
-        if (id === '' || typeof listener !== 'function') return () => {}
-        // A context without the event API cannot stream: the caller then keeps
-        // its readSession fallback instead of failing the task.
-        if (typeof ctx.on !== 'function') return () => {}
-        return ctx.on(/** @type {DshEventName} */ ('agent/assistant-stream'), payload => {
-          if (payload === null || typeof payload !== 'object') return
-          const agent = payload.agent
-          if (agent === null || typeof agent !== 'object' || agent.id !== id) return
-          try {
-            listener(payload.frame)
-          } catch {
-            // A progress observer must never disturb the model turn.
-          }
-        })
-      },
-      // Note generation changes `noteTaskAcceptsCards` in memory; let the
-      // per-Agent tool registry follow that transition before the next step.
-      toolVisibilityChanged: refreshToolVisibility,
-      // A note task writes its temporary chapter binding after agent/created
-      // has already asked the chapter locator. Drop that cached negative answer
-      // before the registry refreshes pdf_text / pdf_page.
-      forgetChapter: sessionId => chapters.forgetChapter(sessionId),
-    }),
+    sessionServices,
     pending,
     // Shared with the AI exercise-batch bridge so both writers use the same
     // per-chapter index/page queues.
@@ -910,6 +926,7 @@ export async function apply(ctx, rawConfig) {
     ocr,
     ocrVault,
     ocrConfigured,
+    bookOcr,
     // Routes that read or write a chapter's translation cache await the move
     // from the old global folder before doing so.
     translationMigration: () => translationMigration,
@@ -933,7 +950,7 @@ export async function apply(ctx, rawConfig) {
         return registry.list().map(workspace => ({
           id: String(workspace.id),
           title: typeof workspace.title === 'string' ? workspace.title : '',
-          path: typeof workspace.path === 'string' ? workspace.path : '',
+          path: workspaceDirectory(registry, workspace),
         }))
       } catch {
         return []
@@ -952,9 +969,10 @@ export async function apply(ctx, rawConfig) {
       try {
         const workspace = await registry.resolveByPath(libraryDir)
         if (workspace === undefined || workspace === null) return { workspaceId: null, cwd: libraryDir }
+        const directory = workspaceDirectory(registry, workspace)
         return {
           workspaceId: String(workspace.id),
-          cwd: typeof workspace.path === 'string' && workspace.path !== '' ? workspace.path : libraryDir,
+          cwd: directory !== '' ? directory : libraryDir,
         }
       } catch {
         return { workspaceId: null, cwd: libraryDir }
@@ -970,6 +988,19 @@ export async function apply(ctx, rawConfig) {
   })
 
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: PREFIX, handler }), 'pdfdesk: routes')
+
+  // A whole-book OCR run confirmed before a Host restart resumes on its own
+  // when its library and book still exist and it was not cancelled. Give the
+  // lazy Host services a moment to settle first; setup and reads never wait on
+  // this timer, and the recovery itself marks missing libraries/books failed.
+  const bookOcrRecovery = setTimeout(() => {
+    void bookOcr.recover().catch(error => {
+      try {
+        console.warn('[pdfdesk] book OCR recovery failed:', error && error.message ? error.message : error)
+      } catch { /* logging must never break start-up */ }
+    })
+  }, 1500)
+  if (typeof bookOcrRecovery.unref === 'function') bookOcrRecovery.unref()
 
   // `pdf_page` is how a reader conversation looks at a page. Without it the
   // model reached for `pwsh` plus a local PDF script and then `read_image` two

@@ -26,10 +26,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
+import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { resolveChapter } from '../src/host/artifacts.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { emptyNotebook, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
+import { writeSource } from '../src/host/stores/source.js'
 
 let checks = 0
 let failures = 0
@@ -587,6 +589,74 @@ async function postNotebook(harness, body) {
   const task = await waitTask(harness, first.json.taskId, 'done')
   ok('the shared absorb finishes once', task.state === 'done' && harness.state.created.length === 1,
     harness.state.created.length)
+}
+
+/* ------------------------------- skeleton targets and fresh source -- */
+// 2026-12-23: a skeleton answer can pick a source-only address as its target.
+// The notebook write must validate that address against the *current* preview
+// source, not an older stored source that predates the address.
+{
+  const harness = makeHarness()
+  const staleText = [
+    '## 第 1 页',
+    '',
+    '## 1.1 集合',
+    '',
+    '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。',
+    '',
+    '证明 由定义直接得到。 □',
+  ].join('\n')
+  const stale = buildSourceRecord({
+    book: 'book1', code: 'c07', text: staleText, provider: 'text', quality: 'ok', pdf: null,
+  })
+  await writeSource(library, 'book1', 'c07', { ...stale, updatedAt: 1 })
+
+  const targets = await call(harness, harness.notebookRoute, 'GET', '/pdfdesk/notebook?book=book1&code=c07&targets=1')
+  ok('GET notebook?targets=1 returns the current source entries first (not stale stored source)',
+    targets.statusCode === 200 && Array.isArray(targets.json?.targets)
+    && targets.json.targets.some(item => item.address === 'thm-cor-1.2')
+    && targets.json.targets.some(item => item.address === 'thm-thm-1.1')
+    && !targets.json.targets.some(item => item.address === 's-1.1'), targets.json?.targets)
+  ok('skeleton targets carry a readable label and page',
+    targets.json.targets.some(item => item.address === 'thm-cor-1.2'
+      && item.label.includes('推论 1.2') && item.page === 2), targets.json.targets)
+
+  const created = await postNotebook(harness, {
+    action: 'upsert',
+    book: 'book1',
+    code: 'c07',
+    address: 'thm-cor-1.2',
+    block: ANSWER_CARD.blocks[0],
+  })
+  const card = created.json?.notebook?.cards?.find(item => item.address === 'thm-cor-1.2')
+  ok('POST upsert creates a card at a fresh source-only address',
+    created.statusCode === 200 && created.json?.ok === true
+    && card !== undefined && card.blocks.some(block => block.type === 'qa'), created.json)
+
+  const again = await postNotebook(harness, {
+    action: 'upsert',
+    book: 'book1',
+    code: 'c07',
+    address: 'thm-cor-1.2',
+    block: ANSWER_CARD.blocks[0],
+  })
+  const after = again.json?.notebook?.cards?.find(item => item.address === 'thm-cor-1.2')
+  ok('a repeated same-address upsert is idempotent ({ duplicate: true }, one block)',
+    again.statusCode === 200 && again.json?.duplicate === true
+    && after !== undefined && after.blocks.filter(block => block.type === 'qa').length === 1,
+    again.json)
+
+  const localOnly = await postNotebook(harness, {
+    action: 'upsert',
+    book: 'book1',
+    code: 'c07',
+    address: 'hw-0123456789abcdef',
+    block: ANSWER_CARD.blocks[0],
+  })
+  ok('a local hw-* address is not forced into the source notebook (400 bad-card)',
+    localOnly.statusCode === 400 && localOnly.json?.error?.code === 'bad-card'
+    && !(localOnly.json?.notebook?.cards ?? []).some(card => card.address === 'hw-0123456789abcdef'),
+    localOnly.json)
 }
 
 /* ------------------------------------------------------------ teardown -- */

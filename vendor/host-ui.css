@@ -1,4 +1,4 @@
-/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/Button.module.css */
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/Button.module.css */
 .Button_button {
   box-sizing: border-box;
   display: inline-flex;
@@ -69,7 +69,7 @@
   justify-content: center;
 }
 
-/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/Input.module.css */
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/Input.module.css */
 .Input_wrap {
   display: inline-flex;
   align-items: center;
@@ -102,10 +102,15 @@
   color: var(--dsw-alias-label-primary);
 }
 .Input_input::placeholder {
-  color: var(--dsw-alias-label-dimmed);
+  color: var(--dsw-alias-label-tertiary);
+}
+@media (pointer: coarse) {
+  .Input_input {
+    font-size: 16px;
+  }
 }
 
-/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/Modal.module.css */
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.module.css */
 .Modal_root {
   pointer-events: auto;
   position: fixed;
@@ -171,7 +176,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 22px 14px 12px 24px;
+  padding: 22px 24px 12px;
 }
 .Modal_title {
   margin: 0;
@@ -190,7 +195,7 @@
   margin-top: 3px;
   color: var(--dsw-alias-state-warn-primary);
 }
-.Modal_warning .Modal_body {
+.Modal_warning .Modal_header + .Modal_body {
   margin-top: 0;
 }
 .Modal_close {
@@ -200,6 +205,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
+  padding: 0;
   border: none;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
@@ -226,6 +232,9 @@
   margin-top: 20px;
   padding: 0 24px;
 }
+.Modal_header + .Modal_body {
+  margin-top: 8px;
+}
 .Modal_footer {
   display: flex;
   align-items: center;
@@ -234,7 +243,7 @@
   padding: 0 24px;
 }
 
-/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/ShortcutKeys.module.css */
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/ShortcutKeys.module.css */
 .ShortcutKeys_keys {
   display: inline-flex;
   flex: none;
@@ -284,7 +293,7 @@
   background: transparent;
 }
 
-/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/Tooltip.module.css */
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/Tooltip.module.css */
 .Tooltip_bubble {
   display: inline-flex;
   align-items: safe center;
@@ -352,7 +361,7 @@
   }
 }
 
-/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/Menu.module.css */
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/Menu.module.css */
 .Menu_root {
   position: relative;
   display: inline-flex;
@@ -369,6 +378,7 @@
   box-shadow: var(--dsw-elevation-prominent);
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  --dsh-menu-row-height: 34px;
 }
 .Menu_list {
   position: absolute;
@@ -378,11 +388,12 @@
   min-width: min(144px, calc(100vw - 24px));
   max-width: min(360px, calc(100vw - 24px));
 }
-.Menu_list[data-context-menu]:not(:has([role=menuitem])) {
+.Menu_list[data-context-menu]:not([data-menu-popup]):not(:has([role=menuitem])) {
   display: none;
 }
 .Menu_portal {
   --dsh-menu-window-top: max(12px, var(--dsh-frame-overlay-top, 12px));
+  --dsh-menu-above-inset: max(12px, calc(anchor(top) + 4px));
   position: fixed;
   position-area: none;
   top: max(var(--dsh-menu-window-top), calc(anchor(bottom) + 4px));
@@ -403,8 +414,9 @@
   z-index: 1100;
 }
 .Menu_portal[data-anchor-side=top] {
+  --dsh-menu-above-inset: calc(anchor(top) + 4px);
   top: var(--dsh-menu-window-top);
-  bottom: max(12px, calc(anchor(top) + 4px));
+  bottom: var(--dsh-menu-above-inset);
   align-self: end;
   position-try-fallbacks:
     --dsh-menu-wide-above,
@@ -443,7 +455,7 @@
 }
 @position-try --dsh-menu-above {
   top: var(--dsh-menu-window-top);
-  bottom: max(12px, calc(anchor(top) + 4px));
+  bottom: var(--dsh-menu-above-inset);
   align-self: end;
 }
 @position-try --dsh-menu-wide-below {
@@ -456,7 +468,7 @@
 }
 @position-try --dsh-menu-wide-above {
   top: var(--dsh-menu-window-top);
-  bottom: max(12px, calc(anchor(top) + 4px));
+  bottom: var(--dsh-menu-above-inset);
   left: 12px;
   right: 12px;
   align-self: end;
@@ -496,6 +508,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  max-height: calc(var(--dsh-menu-visible-rows) * var(--dsh-menu-row-height));
 }
 .Menu_scrollable .Menu_viewport {
   overflow-y: auto;
@@ -513,6 +526,27 @@
   padding-top: 0;
   border-top: none;
 }
+.Menu_searchRows {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.Menu_list:has(> .Menu_search) {
+  min-width: min(216px, calc(100vw - 24px));
+}
+.Menu_search {
+  --dsh-search-field-height: var(--dsh-menu-row-height);
+}
+.Menu_searchStatus {
+  box-sizing: border-box;
+  min-block-size: var(--dsh-menu-row-height);
+  display: flex;
+  align-items: center;
+  padding: 6px 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
 .Menu_itemWrap {
   position: relative;
 }
@@ -521,7 +555,7 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 34px;
+  min-height: var(--dsh-menu-row-height);
   padding: 6px 8px;
   border: none;
   border-radius: var(--dsw-radius-md);
@@ -541,8 +575,10 @@
   background: var(--dsw-alias-interactive-bg-hover);
   outline: none;
 }
+.Menu_denseList {
+  --dsh-menu-row-height: 30px;
+}
 .Menu_denseList .Menu_item {
-  min-height: 30px;
   padding-block: 4px;
 }
 .Menu_denseList .Menu_label {
@@ -550,11 +586,11 @@
 }
 .Menu_list.Menu_compactList,
 .Menu_submenu.Menu_compactList {
+  --dsh-menu-row-height: 24px;
   min-width: min(156px, calc(100vw - 24px));
   padding: 4px;
 }
 .Menu_compactList .Menu_item {
-  min-height: 24px;
   gap: 5px;
   padding: 2px 6px;
   border-radius: var(--dsw-radius-sm);
@@ -659,7 +695,16 @@
 .Menu_itemWrap:first-child > .Menu_separator:first-child {
   display: none;
 }
-.Menu_list[data-context-menu] .Menu_viewport > .Menu_itemWrap ~ [data-slot] .Menu_itemWrap:first-child > .Menu_separator:first-child {
+.Menu_viewport [data-slot-item] {
+  --menu-item-leading-separator: none;
+}
+.Menu_viewport [data-slot-item]:nth-child(n+2 of [data-slot-item]:has(> :is(.Menu_itemWrap, [role=menuitem]):not([hidden]), > :not([hidden], [role=menu]) > :is(.Menu_itemWrap, [role=menuitem]):not([hidden]))) {
+  --menu-item-leading-separator: block;
+}
+[data-slot-item] > .Menu_itemWrap:first-child > .Menu_separator:first-child {
+  display: var(--menu-item-leading-separator, none);
+}
+.Menu_viewport > .Menu_itemWrap + [data-slot] .Menu_itemWrap:first-child > .Menu_separator:first-child {
   display: block;
 }
 .Menu_submenuAnchor {
@@ -722,7 +767,7 @@
   max-height: calc(100dvh - 24px);
 }
 
-/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/MenuSurface.module.css */
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/MenuSurface.module.css */
 .MenuSurface_surface,
 .MenuSurface_backing {
   border-radius: var(--dsw-radius-lg);
@@ -795,5 +840,75 @@ html[data-platform=darwin] .MenuSurface_backing {
   .MenuSurface_surface[data-menu-phase] > *,
   .MenuSurface_backing[data-menu-phase] {
     animation-duration: 0ms;
+  }
+}
+
+/* node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/SearchField.module.css */
+.SearchField_field {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: calc(var(--dsh-search-field-height, 32px) + 3px + 0.5px);
+  margin: 0;
+  margin-block-end: 3px;
+  padding: 0 8px 3px;
+  box-sizing: border-box;
+  border-block-end: 0.5px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  cursor: text;
+  color: var(--dsw-alias-label-tertiary);
+  overflow: hidden;
+}
+.SearchField_leading,
+.SearchField_clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  padding: 0;
+  background: transparent;
+}
+.SearchField_leading {
+  width: 14px;
+  color: var(--dsw-alias-menu-icon);
+}
+.SearchField_clear {
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  color: var(--dsw-alias-label-secondary);
+}
+.SearchField_clear:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .SearchField_clear:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.SearchField_input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+.SearchField_input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+@media (pointer: coarse) {
+  .SearchField_input {
+    font-size: 16px;
   }
 }

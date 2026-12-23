@@ -25,8 +25,9 @@ import { resolveConfig } from '../src/host/config.js'
 import { createHandler } from '../src/host/routes.js'
 import { deleteReflection, emptyNotebook, normalizeNotebook, saveReflection } from '../src/host/stores/notebook.js'
 import { projectNoteDocument } from '../src/host/note-projection.js'
-import { renderMarkdownHtml } from '../src/host/html-render.js'
+import { renderMarkdownFragment, renderMarkdownHtml } from '../src/host/html-render.js'
 import { NOTE_READER_CSS, NOTE_READER_SCRIPT, noteHostMenuHtml } from '../src/host/note-reader.js'
+import { NOTE_READER_THEME_CSS } from '../src/host/note-reader-theme.js'
 import { readReflectionMessage, registerAddressFrame, resetAddressFrames } from '../src/client/features/workspace/address-bridge.js'
 
 let checks = 0
@@ -321,6 +322,49 @@ ok('the base document print CSS also hides seams, action rows and the overlay',
   /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-reflection-seam \{ display: none !important; \}/u.test(html)
   && /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-reflection-actions \{ display: none !important; \}/u.test(html)
   && /@media print \{[\s\S]*?\.pdfdesk-reflection-editor \{ display: none !important; \}/u.test(html))
+
+/* ------------------------------------------ 悟 badge and line structure -- */
+ok('a reflection card gets its own 「悟」 type badge in both reading themes',
+  NOTE_READER_THEME_CSS.includes('.pdfdesk-co--reflection > .pdfdesk-co-title::before')
+  && NOTE_READER_THEME_CSS.includes('content: "悟"')
+  && html.includes('content: "悟"'))
+ok('the reflection badge reuses the note accent, without a new hard-coded colour',
+  /\.pdfdesk-co--reflection > \.pdfdesk-co-title::before \{[\s\S]{0,220}var\(--note-link\)/u.test(NOTE_READER_THEME_CSS)
+  && !/\.pdfdesk-co--reflection > \.pdfdesk-co-title::before \{[\s\S]{0,220}#[0-9a-f]{3,8}/iu.test(NOTE_READER_THEME_CSS))
+ok('reflection paragraphs have clearer spacing than ordinary card paragraphs',
+  NOTE_READER_THEME_CSS.includes('.pdfdesk-co--reflection > p:not(.pdfdesk-co-title) + p:not(.pdfdesk-co-title)')
+  && NOTE_READER_THEME_CSS.includes('margin-top: 16px'))
+
+const lineReflection = '对于$σ$代数的验证关键就在于对定义认识清晰，\n1、全集在里面\n2、补集在里面\n3、可数并在里面\n\n第二段\n下一行'
+const lineSource = {
+  ...SOURCE,
+  theorems: [{ id: 'thm-ex-1.1', kind: 'ex', number: '1.1', title: '例子', page: 2, pageEnd: 2, statement: '例子原文', proofId: '' }],
+}
+const lineNb = {
+  ...NB,
+  cards: [card('thm-ex-1.1', '例一缺口')],
+  reflections: [reflection('ref-lines', 'thm-ex-1.1', 'after', lineReflection)],
+}
+const lineProj = projectNoteDocument(lineNb, lineSource, { view: 'full', skeleton: true })
+const lineHtml = await renderMarkdownHtml(lineProj.markdown, {
+  title: 't', callouts: lineProj.callouts, tocEntries: lineProj.toc, sections: lineProj.sections,
+  note: true, bridge: true,
+  noteReader: { cover: lineProj.cover, toc: lineProj.toc, sections: lineProj.sections, view: 'full' },
+})
+ok('a reflection keeps a single newline as a visible line break and a blank line as a paragraph',
+  lineProj.markdown.includes('第二段  \n') && lineHtml.includes('第二段<br>\n下一行'))
+ok('1、2、3、 items become their own paragraphs instead of one run-on paragraph',
+  lineProj.markdown.includes('>\n> 1、全集在里面\n>\n> 2、补集在里面')
+  && lineHtml.includes('<p>1、全集在里面</p>') && lineHtml.includes('<p>2、补集在里面</p>')
+  && lineHtml.includes('<p>3、可数并在里面</p>'))
+ok('the stored reflection Markdown is not rewritten by the display normalization',
+  lineNb.reflections[0].markdown === lineReflection
+  && lineHtml.includes(lineReflection))
+const plainLine = await renderMarkdownFragment('甲\n乙')
+ok('single newlines outside reflections keep the ordinary Markdown soft break',
+  !plainLine.body.includes('<br>') && plainLine.body.includes('甲\n乙'))
+ok('the editor tells the reader the line/paragraph rules',
+  NOTE_READER_SCRIPT.includes('单换行保留换行，空行分段；1、2、3、逐项分段'))
 
 const printHtml = await renderMarkdownHtml(full.markdown, {
   title: 'test', callouts: full.callouts, tocEntries: full.toc, sections: full.sections,

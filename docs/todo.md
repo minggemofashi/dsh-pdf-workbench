@@ -2854,3 +2854,46 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 修复：`QuestionMarks` 新增只读 `readonly` 模式；`reader.js`/`side.js` 的邻页 `overlayFor` 同时挂 `StaticInk` 和只读疑问层，当前页仍用可交互层；`theme.js` 给顶栏正常态补 `min-height: 0` 并增加只读疑问层 CSS；`chrome-autohide.js` 把 `data-chrome-collapsed` 切换延到下一 rAF，与 `beginStabilize` 同帧执行。
 - 验证：`question-document-scope` **16**、`ink-document-scope` **26**、`workspace-split` **361**、`chrome-autohide` **99**、`theme-scope` **17**、`continuous-wheel-bounds` **7**、`client-build` **16**、`client-modules` **9**、`hook-bindings` **33** 全部 exit 0；`node --check` 0；`build:client`（3221.8 KB）/`build:host-ui` 0；无头 Edge 夹具展开首帧纸面偏差从 ~83px 降到 ~1.3px；jsdom 只读组件探针 5/5；`probe-single-recall` 2/2。
 - 风险/未覆盖：未在真实 DSH 里打开真实 PDF 连续滚动/自动收起手测；只读邻页疑问框不能拖拽/改名/右键，也不显示名称/手柄；问题很多时连续带内 DOM 会略增；`.dsh-scratch/question-ui-test.mjs` 是旧脚本，未作为通过证据。详见 `docs/changes/next.md` H87、[标注与白纸](dev-manual/features/annotations-blanks.md)、[PDF 阅读](dev-manual/features/pdf-reading.md) 与 [CB-53](dev-manual/cases/CB-53-continuous-question-marks-unmounted.md) / [CB-54](dev-manual/cases/CB-54-autohide-expand-first-frame-flash.md)。
+
+## T-20261223-H88 · 白纸反色、文本框鼠标拖动、PDF 区域框选复制与白纸粘贴（待用户验收）
+
+- 状态：**待用户验收**（client.js 已重建 3279.6 KB；Host 未改；需重启 DSH；未提交/未发版）。
+- 实现：白纸随 `paper-mode` 仅屏幕反色（PNG/SVG 导出白纸并映射白单色墨迹；JSON 保留原元素）；文本框手形左键拖动、选中四角缩放/删除、双击编辑；主栏/分栏新增「框选复制」，只裁当前页选区（长边 1400、WebP/JPEG、白底、4M 上限），内存剪贴板，白纸 Ctrl+V 贴成普通 image，自动选中+手形，可反复粘贴。新增 `blanks/snip-clipboard.js`、`reader/snip.js`；locale 4 键；无 schema/路由变更。详见 `docs/changes/next.md` H88、[标注与白纸](dev-manual/features/annotations-blanks.md)、[CB-55](dev-manual/cases/CB-55-white-paper-invert-and-text-drag.md)。
+- 验证：定向 48+57 项与 reader-snip 43、wiring 29、blank/theme 等全过；真实无头 Edge `.dsh-scratch/blank-probe` 21/21、真实 pdf.js `.dsh-scratch/snip-probe` 10/10；`client-build` 16、`dev-manual` 10、`arch-snapshot`、`check-routes` 通过。未重启 DSH、未真机整链（工具栏拖框→白纸粘贴）、未测旋转/cover/译文页裁剪与触屏；未调真实模型/OCR。
+
+## T-20261223-H89 · 主栏自动收起对齐分栏；放大缩小不再闪屏（待用户验收）
+
+- 状态：**待用户验收**（client.js 已重建；需重启 DSH；未提交/未发版）。
+- 实现：主栏与分栏统一“真实上滑到逻辑顶才展开”，轻微上滑/程序滚动/滚动条/缩放不召回；`onWheel` 忽略 Ctrl/Meta/Shift 与非舞台目标；新增 `reader/scroll-intent.js`；按钮/键盘/Fit/分栏/Ctrl+滚轮统一精确锚点、allPages+ghost 预览与 `useLayoutEffect`。详见 `docs/changes/next.md` H89、[PDF 阅读](dev-manual/features/pdf-reading.md)、[CB-56](dev-manual/cases/CB-56-main-autohide-and-zoom-flash.md)。
+- 验证：`chrome-autohide` 108、`zoom-gesture` 83 等与 batch A 48 项全过；真实无头 Edge `probe-main-recall-v2` 7/7、`probe-split-recall` 6/6、`probe-autohide-paint` 0.4375px；client-build/arch/routes 通过。未重启 DSH 手测；触屏父页未监听；旧 `probe-single-recall` 已过期。
+
+## T-20261223-H90 · 思维导图主题稳定、外层保持 DSH 配色（待用户验收）
+
+- 状态：**待用户验收**（math-figure 包与 client.js 都需重启 DSH；未提交/未发版）。
+- 实现：`map-view` 轮询回包不再覆盖主题；主题仅由初始 URL + 宿主 theme 消息；生成/保存/撤销/自动图层不翻色、不重建 iframe；删除 `MINDMAP_HOST_CSS`，只 iframe 内暖纸/午夜，外层/标签条/分栏条/另一栏保持 DSH；跟随 DSH（DSH 跟系统即随系统）。详见 `docs/changes/next.md` H90、[思维导图](dev-manual/features/mindmap.md)、[CB-57](dev-manual/cases/CB-57-mindmap-theme-reset-and-host-skin.md)。
+- 验证：9 个 mindmap 测试与 workspace-addon-tab、theme-scope 全过；真实无头 Edge `mindmap-theme-probe` 10/10；client-build 16、arch/routes 通过。未重启 DSH 手测；首帧主题竞态/加载前舞台底色未做；不新增独立 OS 监听。
+
+## T-20261223-H91 · 我的感悟徽章/分段/LaTeX 复制、习题页引用去重与骨架插卡（待用户验收）
+
+- 状态：**待用户验收**（client.js 已重建；Host 改动需重启 DSH；未提交/未发版）。
+- 实现：感悟「悟」徽章、单换行/编号分段/空行分段（不全局 breaks）；note-reader copy 输出 `$…$`/`$$…$$`；习题页隐藏通用选区引用、保留问 AI；骨架落点/自动 upsert 建卡/add-block/幂等、fresh source 修 c07、旧「加载习题」退役；renderer 37/17。详见 `docs/changes/next.md` H91、[笔记](dev-manual/features/notes.md)、[章节习题](dev-manual/features/exercises.md)、[CB-58](dev-manual/cases/CB-58-exercise-skeleton-insert-and-quote.md) / [CB-59](dev-manual/cases/CB-59-reflection-line-breaks-and-latex-copy.md)。
+- 验证：batch B 57 项与 `reader-snip` 等全过；真实无头 Edge note-reader copy 5/5；client-build 16、arch/routes/dev-manual 通过。未重启 DSH；习题页真实点击/picker/系统剪贴板/打印复制未真机；未调真实模型/OCR。
+
+## T-20261223-H92 · 连续缩放复测仍跳/抖：分栏锚点回退、原生 anchoring 与 Fit 双补偿（待用户验收）
+
+- 状态：**待用户验收**（client.js 已重建 3337.2 KB；需重启 DSH；未提交/未发版）。
+- 实现：H89 后用户复测连续缩放仍跳/抖；修复三处残余——`side.js` fit/zoom 的 `jump` 返回 `jumpTo(...)` 结果、仅失败才 `scrollToPage` 页顶 fallback；`theme.js` 只给 `.md-reader-stage` 加 `overflow-anchor:none`；`view.js` 支持 `padAnchor` 用精确锚点替代 raw pad delta、`reader.js` 传 `padAnchor` 且 `fitExact` 清 stale 锚点。H89 记录保留为当时范围，不回改历史。详见 `docs/changes/next.md` H92、[PDF 阅读](dev-manual/features/pdf-reading.md)、[CB-60](dev-manual/cases/CB-60-continuous-zoom-jump-and-fit-double-compensation.md)。
+- 验证：`zoom-gesture` **87**、`chrome-autohide` 108；真实无头 Edge + 真实 vendored pdf.js/`ReaderView`/`SidePdfView`/CSS（仓库外 `scratch/task13/EVIDENCE.md`）：分栏 Ctrl+= 665→1.58px、主栏 Ctrl+= auto 409→0.02px、主栏 Fit 409→0.01px、Ctrl+wheel/Fit/缩小 0.1–2.06px 无页变化；未重启真实 DSH，单页未单独复测；`client.js` 已重建 3337.2 KB、`client-build` 16/16。
+
+## T-20261223-H93 · 分栏「框选复制」拖过右侧工具条不再中断（待用户验收）
+
+- 状态：**待用户验收**（client.js 已重建 3337.2 KB；需重启 DSH；未提交/未发版）。
+- 实现：H88 的框选复制在分栏 `SidePdfView` 起点补 `setPointerCapture`；`endSideSnip` 让 `pointerleave` 保留草稿、`pointercancel` 清且不裁、`pointerup` 只裁一次并匹配 `pointerId`；window `pointermove`/`pointerup`/`pointercancel` 兜底；主栏 `ReaderView` 记录 `snipLayerRef`/`pointerId` 并补 window move 兜底。rail 的 `pointer-events`/工具条行为不变。详见 `docs/changes/next.md` H93、[标注与白纸](dev-manual/features/annotations-blanks.md)、[CB-61](dev-manual/cases/CB-61-snip-cross-rail-pointer-capture.md)。
+- 验证：`reader-snip-wiring` **32**、`reader-snip` **43**；真实组件+无头 Edge `.dsh-scratch/snip-rail-probe/real-probe.mjs` **60 checks**（ReaderView 单页/连续 + SidePdfView pane 单页/连续，跨已聚焦 rail，裁剪成功；共享 CDP 93 同时被其他探针占用会抢焦点，独立 Edge 复跑通过，不当产品问题）；未在真实 DSH 壳内手测；其它工具/触屏/窗口失焦边界未覆盖。
+
+## T-20261223-H94 · 全书 OCR：书页计划→确认→Host 逐章续跑；自动打开扫描章先确认费用（待用户验收）
+
+- 状态：**待用户验收**（client.js 已重建 3337.2 KB、host-ui 151713/18804；Host 改动需重启 DSH；未提交/未发版；**用户确认本轮只做功能，不跑真实 OCR/模型/前缀**）。
+- 实现：`book-ocr.js` 协调 Host 逐章 OCR（plan 只读、每批检查点、partial sidecar、失败停止不自动重试、取消不自动恢复、DSH 启动续跑 running 剩余页、完成实际页数/费用）；`/pdfdesk/chapter-ocr` 增 `book-plan/book-start/book-status/book-cancel`（无新路由；`book-start` 需 `confirm:true`）；run 文件 `<dataDir>/book-ocr-runs/<hash>.json`（format 1，派生/不进备份/可删）。书页标题行定位按钮旁新增「全书 OCR」按钮；计划弹窗列出每章状态/页数/费用/好处/规则、可勾选、共享前缀默认关；进度可关窗/重挂、失败「继续剩余」primary/「重新计划」secondary（真实浏览器发现的修复，`book-ocr-ui` 16→17）。`sessions/create.js` 打开扫描章/开始需要 OCR 的会话前先用 `ocr/auto-confirm.js::resolveAutoOcr` + 真实 `PrefixWaitDialog` 弹费用确认：拒绝不 start，确认只带计划 `onlyPages`，同页已确认不重复问；失败/取消清确认。`/chapter-prefix` 对 partial sidecar 报 partial。locale 新增 `bookOcr*` 69 + `ocrConfirm*` 7（zh/en 各 76），`arch-snapshot` 1913/1913。详见 `docs/changes/next.md` H94、[翻译与 OCR](dev-manual/features/translation-ocr.md)。
+- 验证：`book-ocr` **56**、`book-ocr-ui` **17**、`ocr` **73**、`ocr-route` **31**、`ocr-vault` **33**、`ocr-prefix` **39**、`exercise-batch` **74**、`chapter-prefix` **62**、`address-label-loss` **25**、`chat-pane` 434、`zoom-gesture` 87、`reader-snip-wiring` 32、`reader-snip` 43、`client-modules` 9、`hook-bindings` 33、`theme-scope` 25、`client-build` 16、`arch-snapshot`（routes=150, zh/en=1913, localStorage=54, endpoints=126）、`check-routes`、`node --check client.js/index.js` 全过；真实组件+无头 Edge `.dsh-scratch/book-ocr-ui/evidence.md` **40/40**（真实 BookSheet 按钮/计划弹窗/勾选/前缀/start→running/关重挂接 running/done/failed/cancelled/真实 `PrefixWaitDialog` 自动确认：拒绝 0 start、确认 `onlyPages:[3]`、已确认不重复问；夹具为 file:// + fetch mock，不是真实 DSH 页面）。真实书库只读 plan（未点开始）：《概率论》9/9 ready、0 页/¥0；《概率论习题集》7 章 ready（c00/c99 因 agent 沙箱无 toolkit 报 `native-unknown`）。未真实调用 OCR/模型/前缀、未写真实库；真实 DSH 重启/真实 Host 恢复和 dark 主题未真机。
+- 残留/未覆盖：**`address.js` 标签丢失后台自动 OCR 残留未改**（不弹费用确认、会按成功页计费），不能宣称所有自动 OCR 都已改确认，待用户裁决；自动确认只在本次页面运行内去重；真实组件夹具不是 DSH Host Modal/真实窗口；未跑真实付费；真实书库/恢复边界仍需手测。

@@ -574,6 +574,17 @@ ok('the legacy bank script defines one askAiAbout click path posting ask-ai with
   && text.includes('String.fromCharCode(10)'))
 ok('print-only legacy pages stay inert without the interactive script',
   !printOnly.includes('function askAiAbout(question)') && printOnly.includes('data-bank-ask-ai'))
+// 2026-12-23: exercise pages use the in-page 问 AI 这道题 entry for the whole
+// question; their shared bridge skips the generic selected-text 「引用」 report.
+// Other pages still carry the same bridge without a bank root and keep quoting.
+ok('exercise pages keep 问 AI 这道题 while the shared bridge skips their generic selection quote',
+  text.includes("document.querySelector('[data-bank-root]') !== null")
+  && text.includes("document.addEventListener('mouseup'")
+  && text.includes('data-bank-ask-ai')
+  && text.includes('function askAiAbout(question)'))
+ok('the shared bridge still carries the selection report for non-bank pages',
+  text.includes('type: SELECT_TYPE, text: text, address: selectionAddress(selection)')
+  && text.includes('window.parent.postMessage({ type: SELECT_TYPE'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

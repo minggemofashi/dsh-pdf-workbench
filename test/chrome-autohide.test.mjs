@@ -5,8 +5,9 @@
  *
  * The DOM adapter is exercised in a real browser separately; these checks pin
  * the intent rules that are easy to regress: split `every`, the settle window
- * against layout-clamp scroll events, wheel-up recall, menu hover and the fact
- * that only the plugin's own chrome is touched.
+ * against layout-clamp scroll events, wheel-up recall at the logical top,
+ * programmatic/scrollbar exclusion, menu hover and the fact that only the
+ * plugin's own chrome is touched.
  */
 import { readFileSync } from 'node:fs'
 
@@ -24,6 +25,12 @@ import {
   reduceChromeAutoHide,
   useChromeAutoHide,
 } from '../src/client/app/chrome-autohide.js'
+import {
+  PROGRAMMATIC_SCROLL_MS,
+  clearProgrammaticScroll,
+  isProgrammaticScroll,
+  markProgrammaticScroll,
+} from '../src/client/features/reader/scroll-intent.js'
 import {
   isPortableSetting,
   readChromeAutoHideEnabled,
@@ -102,8 +109,12 @@ ok('the settle window ends at 320ms, not a frame earlier',
   notYet.latched === true && notYet.hidden === true, notYet)
 
 const realUp = reduceChromeAutoHide(state, { type: 'scroll', now: 350, delta: -6, top: 0, away: true })
-ok('a real upward scroll after settle clears the latch and expands at any position',
+ok('a real upward scroll that reaches the logical top clears the latch and expands',
   realUp.latched === false && realUp.hidden === false && realUp.settleUntil === 350 + 320, realUp)
+
+const slightUp = reduceChromeAutoHide(state, { type: 'scroll', now: 400, delta: -30, top: 500, away: true })
+ok('a real upward scroll away from the top keeps the chrome folded (main aligns with split)',
+  slightUp.latched === true && slightUp.hidden === true && slightUp.downTravel === 0, slightUp)
 
 const tinyUp = reduceChromeAutoHide(state, { type: 'scroll', now: 400, delta: -0.4, top: 20, away: true })
 ok('an upward wiggle below 0.5px away from the top does not cancel the latch',
@@ -112,6 +123,12 @@ ok('an upward wiggle below 0.5px away from the top does not cancel the latch',
 const topUp = reduceChromeAutoHide(state, { type: 'scroll', now: 400, delta: -0.4, top: 4, away: true })
 ok('reaching scrollTop <= 4 after settle also clears the latch',
   topUp.latched === false && topUp.hidden === false, topUp)
+
+const topUpAfterLatch = reduceChromeAutoHide(
+  reduceChromeAutoHide(state, { type: 'scroll', now: 400, delta: -30, top: 500, away: true }),
+  { type: 'scroll', now: 800, delta: -8, top: 2, away: true })
+ok('main keeps the latch through a slight up-scroll and clears it only after reaching the top',
+  topUpAfterLatch.latched === false && topUpAfterLatch.hidden === false, topUpAfterLatch)
 
 const graceDown = reduceChromeAutoHide(realUp, { type: 'scroll', now: 500, delta: 40, top: 40, away: true })
 ok('the grace window ignores scroll churn caused by re-expanding the stage',
@@ -144,12 +161,27 @@ state = reduceChromeAutoHide(
   { type: 'scroll', now: 10, delta: 20, top: 20, away: true },
 )
 const wheelUp = reduceChromeAutoHide(state, { type: 'wheel', now: 50, deltaY: -1 })
-ok('wheel-up expands immediately and clears the latch even inside the settle window',
+ok('an explicit wheel-up intent at the logical top expands immediately and clears the latch',
   wheelUp.latched === false && wheelUp.hidden === false && wheelUp.settleUntil === 50 + 320, wheelUp)
 const wheelDown = reduceChromeAutoHide(state, { type: 'wheel', now: 50, deltaY: 2 })
 ok('wheel-down is not a second hide trigger', wheelDown === state, wheelDown)
 const wheelIdle = reduceChromeAutoHide(createChromeAutoHideState(), { type: 'wheel', now: 50, deltaY: -2 })
 ok('wheel-up without a latch is a no-op', wheelIdle.latched === false && wheelIdle.hidden === false, wheelIdle)
+
+/* ------------------------------------------------- programmatic scrolls -- */
+
+{
+  const region = {}
+  markProgrammaticScroll(region)
+  ok('a reader scroll write marks its region as programmatic', isProgrammaticScroll(region))
+  clearProgrammaticScroll(region)
+  ok('a real wheel clears the programmatic notice for its region', !isProgrammaticScroll(region))
+  markProgrammaticScroll(region, 12)
+  await new Promise(resolve => setTimeout(resolve, 30))
+  ok('a programmatic notice expires so a later real scroll still counts', !isProgrammaticScroll(region))
+  ok('the default programmatic notice is short enough to cover one scroll event',
+    PROGRAMMATIC_SCROLL_MS > 0 && PROGRAMMATIC_SCROLL_MS <= 300, PROGRAMMATIC_SCROLL_MS)
+}
 
 /* ---------------------------------------------------- hover / top / menu -- */
 
@@ -311,15 +343,32 @@ ok('crossing into a sandboxed iframe clears a stale parent pointer hold on the n
 ok('a real inner-frame scroll delta drops stale parent coordinates before latching',
   script.includes('pointer.inside = false') && script.includes('pointer.hostTop = false')
   && script.includes('if (state.pointerInTopZone || state.pointerOnChrome) {')
-  && script.includes('const away = splitHold ? true : stagesAwayNow(regions)'))
-ok('split chrome holds a fold while its panes are compensated and only recalls after a real wheel-up reaches top',
-  script.includes('let splitHold = false')
-  && script.includes('const isSplitView = () => {')
+  && script.includes('const away = recallHold ? true : stagesAwayNow(regions)'))
+ok('the folded chrome holds through compensation and programmatic scrolls; only a real wheel-up reaching the logical top recalls it',
+  script.includes('let recallHold = false')
+  && script.includes('const syncRecallHold = () => {')
   && script.includes('const stageTopInset = region => {')
-  && script.includes('if (split && state.latched && delta < 0) {')
+  && script.includes('if (state.latched && delta < 0) {')
   && script.includes('if (delta < 0 && top <= CHROME_AUTO_HIDE.DISTANCE) {')
-  && script.includes('if (reveal) {')
-  && script.includes('if (split && state.latched) {'))
+  && script.includes('if (state.latched) {')
+  && !script.includes('isSplitView'))
+ok('the main column recalls only at the logical top and ignores zoom, horizontal and non-stage wheels',
+  script.includes('const atLogicalTop = region =>')
+  && script.includes('const trackedRegionOf = target =>')
+  && script.includes("target.closest('.md-reader-stage-host')")
+  && script.includes("host.querySelector('.md-reader-stage')")
+  && script.includes('const atTop = blank || (region !== null && atLogicalTop(region))')
+  && script.includes('if (event.ctrlKey === true || event.metaKey === true || event.shiftKey === true) return')
+  && script.includes('if (region === null && !blank) return')
+  && script.includes('clearProgrammaticScroll(region)')
+  && !script.includes('let reveal = true'))
+ok('a scrollbar drag or programmatic write cannot borrow a recent wheel when it moves the other way',
+  script.includes('lastWheelDirection = deltaY < 0 ? -1 : 1')
+  && script.includes('if (delta !== 0 && lastWheelDirection !== 0 && Math.sign(delta) !== lastWheelDirection) return'))
+ok('a reader-initiated scroll is ignored after the baseline moves, so programmatic writes never fold or recall',
+  script.includes('if (isProgrammaticScroll(region)) return')
+  && script.indexOf('lastTop.set(region, rawTop)') < script.indexOf('if (isProgrammaticScroll(region)) return')
+  && script.indexOf('if (isProgrammaticScroll(region)) return') < script.indexOf('if (now - lastWheelAt > 300) return'))
 ok('the embedded frame reports a wheel-up at its own top without moving',
   htmlRender.includes("if (event && event.deltaY < 0 && topNow() <= DISTANCE) report(0, -1, true);"))
 ok('the standalone blank canvas uses one virtual away region, cleared by wheel-up or layout change',
@@ -347,10 +396,10 @@ ok('the chat stream is tracked directly and main-column iframes use the source-v
   && script.includes('if (candidate.contentWindow === source')
   && script.includes('active = (previous !== undefined && previous.active === true) || top > CHROME_AUTO_HIDE.DISTANCE'))
 ok('a blank-sheet wheel pans its custom view; only downward non-zoom vertical wheel latches it',
-  script.includes("event.target.closest('.md-blank-viewport') !== null")
-  && script.includes('event.ctrlKey !== true && event.metaKey !== true')
-  && script.includes('event.shiftKey !== true')
-  && script.includes('delta: event.deltaY,') && script.includes('away: true,'))
+  script.includes("target.closest('.md-blank-viewport') !== null")
+  && script.includes('if (event.ctrlKey === true || event.metaKey === true || event.shiftKey === true) return')
+  && script.includes('const blank = target !== null')
+  && script.includes('delta: deltaY,') && script.includes('away: true,'))
 ok('the post-hover linger uses one trailing timer and clears it on re-entry, scroll or unmount',
   script.includes('const syncLingerTimer = now => {') && script.includes('if (lingerTimer !== 0 && lingerDue === deadline) return')
   && script.includes("state = reduceChromeAutoHide(state, { type: 'linger', now: at })")
@@ -380,7 +429,7 @@ ok('host documents with the fixed bridge also ship the independent inner-scroll 
   && htmlRender.includes('parentWindow === window')
   && !(/const INNER_SCROLL_SCRIPT = `([\s\S]*?)`\n/u.exec(htmlRender)?.[1] ?? '').includes('innerHTML'))
 ok('the HTML renderer cache version is bumped so existing produced pages upgrade to the new reporter and quoted math repairs',
-  artifactsRoute.includes('const HTML_RENDERER_VERSION = 36'))
+  artifactsRoute.includes('const HTML_RENDERER_VERSION = 37'))
 
 /* ------------------------------------------------- setting: divider + switch -- */
 

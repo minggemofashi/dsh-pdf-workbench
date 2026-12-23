@@ -20,6 +20,7 @@ import { h, useEffect, useState } from '../../shared/react.js'
       pen: 'annotPen',
       erase: 'annotErase',
       text: 'annotText',
+      snip: 'annotSnip',
       question: 'questionTool',
       mask: 'translateBox',
       line: 'shapeLine',

@@ -252,6 +252,31 @@ const failed = await call('GET', errorRoute, 'book1', 'c02')
 ok('an error job with no sidecar: OCR error', failed.json.ocr.state === 'error', failed.json.ocr)
 ok('an error job reports what it knew', failed.json.ocr.done === 0 && failed.json.ocr.total === 3, failed.json.ocr)
 
+// A whole-book checkpoint writes a judged partial sidecar (quality over the
+// chapter, missing pages in needsReview). It must NOT satisfy the note/chat
+// "OCR done" gate: the reader still owes the missing page.
+const partialSidecar = {
+  ...sidecar,
+  pdf: { size: changedIdentity.size, mtimeMs: changedIdentity.mtimeMs, pages: 2 },
+  quality: { text: 'ocr', coverage: 0.5, needsReview: [2] },
+  pages: [{ n: 1, text: 'p1', chars: 2 }],
+}
+await writeOcr(ocrPaths(libraryDir, 'book1', 'c01'), partialSidecar, formatOcrMarkdown(partialSidecar))
+const partial = await call('GET')
+ok('a checkpointed partial sidecar is reported as partial, not done',
+  partial.json.ocr.state === 'partial' && partial.json.ocr.done === 1 && partial.json.ocr.total === 2,
+  partial.json.ocr)
+const flaggedSidecar = {
+  ...partialSidecar,
+  pages: [{ n: 1, text: 'p1', chars: 2, finish: 'stop' }, { n: 2, text: 'p2', chars: 2, finish: 'length' }],
+  quality: { text: 'ocr', coverage: 1, needsReview: [2] },
+}
+await writeOcr(ocrPaths(libraryDir, 'book1', 'c01'), flaggedSidecar, formatOcrMarkdown(flaggedSidecar))
+const flaggedPrefix = await call('GET')
+ok('a complete sidecar that still needs review is not reported as done',
+  flaggedPrefix.json.ocr.state === 'partial' && flaggedPrefix.json.ocr.total === 2,
+  flaggedPrefix.json.ocr)
+
 /* ------------------------------------------------------ 6. scan verdict -- */
 const scan = await call('GET', route, 'book1', 'c02')
 ok('a scan fixture reports scan:true', scan.json.scan === true, scan.json)

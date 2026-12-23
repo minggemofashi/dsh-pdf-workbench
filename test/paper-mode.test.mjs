@@ -131,6 +131,8 @@ ok('the cycle returns to auto after on and off',
 
 const readerSource = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
 const sideSource = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
+const blankSource = readFileSync(new URL('../src/client/features/blanks/blanks.js', import.meta.url), 'utf8')
+const blankExportSource = readFileSync(new URL('../src/client/features/blanks/export.js', import.meta.url), 'utf8')
 
 ok('the reader button advances the stored mode',
   readerSource.includes('paper.setMode(nextPaperMode(paper.mode))'))
@@ -144,6 +146,29 @@ ok('neither quick switch pins off/on from the resolved colour',
 ok('the switch names its state with the existing three locale values',
   ['paperInvertAuto', 'paperInvertOn', 'paperInvertOff']
     .every(key => readerSource.includes(`format('${key}')`) && sideSource.includes(`format('${key}')`)))
+
+// The blank sheet is a third surface for the same three-state preference: it
+// follows the resolved inversion on screen, from the reader's main stage or a
+// split pane / chapter modal, while its PNG/JSON keep white paper.
+ok('the blank sheet resolves the same three-state paper mode',
+  blankSource.includes("import { usePaperMode } from '../settings/prefs.js'")
+  && /const \{ inverted \} = usePaperMode\(\)/u.test(blankSource),
+  blankSource.match(/usePaperMode[^\n]*/gu))
+ok('its ink, palette and drafts use the resolved inversion instead of a fixed white paper',
+  /paperInvert: inverted/u.test(blankSource)
+  && !blankSource.includes('paperInvert: false')
+  && /penPalette\(inverted\)/u.test(blankSource)
+  && /paperInkColor\(draftStroke\.color \?\? color, inverted\)/u.test(blankSource),
+  blankSource.match(/paperInvert[^\n]*/gu))
+ok('the blank editor is under the matching inverted-paper provider and marks its paper',
+  /PaperInvertProvider, \{ value: inverted \}/u.test(blankSource)
+  && /'data-paper': inverted \? 'invert' : undefined/u.test(blankSource),
+  blankSource.match(/data-paper[^\n]*/gu))
+ok('the blank export keeps white paper in every theme, with white mono ink darkened for it',
+  blankExportSource.includes('fill="#ffffff"')
+  && blankExportSource.includes("context.fillStyle = '#ffffff'")
+  && blankExportSource.includes("paperInkColor(entry.color ?? '#1f1f1f', false)"),
+  blankExportSource.match(/fill="#ffffff"|fillStyle = '#ffffff'|paperInkColor[^\n]*/gu))
 
 globalThis.window = realWindow
 

@@ -42,8 +42,61 @@ import { request } from '../../shared/api.js'
      * @param {string} code - chapter code.
      * @returns {Promise<object>} the job snapshot.
      */
-    function ocrStart(book, code) {
-      return request('POST', OCR_PATH, { action: 'start', book, code }, 60000)
+    function ocrStart(book, code, options) {
+      const extra = options !== null && typeof options === 'object' && Array.isArray(options.onlyPages) && options.onlyPages.length > 0
+        ? { onlyPages: options.onlyPages }
+        : {}
+      return request('POST', OCR_PATH, { action: 'start', book, code, ...extra }, 60000)
+    }
+
+    /**
+     * Read-only whole-book OCR plan: every chapter's native/OCR state, missing
+     * and review pages, the expected fee and the current run.
+     * @param {string} book - book id.
+     * @param {{ code?: string }} [options] - limit the plan to one chapter.
+     * @returns {Promise<object>} the plan payload.
+     */
+    function bookOcrPlan(book, options) {
+      const code = options !== null && typeof options === 'object' && typeof options.code === 'string' && options.code !== ''
+        ? { code: options.code }
+        : {}
+      return request('POST', OCR_PATH, { action: 'book-plan', book, ...code }, 120000)
+    }
+
+    /**
+     * Start (or continue) a confirmed whole-book OCR run.
+     * @param {string} book - book id.
+     * @param {{ confirm?: boolean, chapters?: string[], prefix?: boolean }} options - the confirmed selection.
+     * @returns {Promise<object>} the run snapshot.
+     */
+    function bookOcrStart(book, options) {
+      const value = options !== null && typeof options === 'object' ? options : {}
+      return request('POST', OCR_PATH, {
+        action: 'book-start',
+        book,
+        confirm: value.confirm === true,
+        ...(Array.isArray(value.chapters) ? { chapters: value.chapters } : {}),
+        prefix: value.prefix === true,
+      }, 60000)
+    }
+
+    /**
+     * Read the latest whole-book OCR run for one book.
+     * @param {string} book - book id.
+     * @returns {Promise<object>} `{ state, active, run }`.
+     */
+    function bookOcrStatus(book) {
+      return request('POST', OCR_PATH, { action: 'book-status', book }, 30000)
+    }
+
+    /**
+     * Cancel the current whole-book OCR run. In-flight OCR may still bill; the
+     * run is marked cancelled and is never auto-resumed.
+     * @param {string} book - book id.
+     * @returns {Promise<object>} the run snapshot.
+     */
+    function bookOcrCancel(book) {
+      return request('POST', OCR_PATH, { action: 'book-cancel', book }, 60000)
     }
 
     /**
@@ -94,4 +147,4 @@ import { request } from '../../shared/api.js'
       })
     }
 
-export { ocrStatus, ocrStart, ocrInfo, waitOcrSettled }
+export { ocrStatus, ocrStart, ocrInfo, waitOcrSettled, bookOcrPlan, bookOcrStart, bookOcrStatus, bookOcrCancel }

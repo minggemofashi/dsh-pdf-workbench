@@ -1403,11 +1403,11 @@
     if (typeof resp.sourceHash === 'string') data.sourceHash = resp.sourceHash
     if (resp.state && typeof resp.state === 'object') data.state = resp.state
     if (typeof resp.exerciseUrlBase === 'string' && resp.exerciseUrlBase.charAt(0) === '/' && resp.exerciseUrlBase.slice(0, 2) !== '//') data.exerciseUrlBase = resp.exerciseUrlBase
-    if (resp.theme === 'light' || resp.theme === 'dark') {
-      data.theme = resp.theme
-      doc.documentElement.setAttribute('data-theme', resp.theme)
-      updateExportLink()
-    }
+    // Theme belongs to the initial URL and the host's `theme` message only.
+    // A poll response must never overwrite it: map-view without `?theme`
+    // defaults to light, and applying that on every rev bump flipped a dark
+    // page to light during generation, save, undo and auto layers. The export
+    // and pop-out links are refreshed by appOnViewUpdate() after applyViewUpdate.
     data.initialMapId = S.mapId
     window.__MM_VIEW__ = data
     applyViewUpdate()
@@ -1437,7 +1437,7 @@
     if (pullPromise !== null) return pullPromise
     pullPromise = (async function () {
       try {
-        var res = await appGet('/math-figure/map-view?' + qsForApi('mapId=' + encodeURIComponent(S.mapId)))
+        var res = await appGet('/math-figure/map-view?' + qsForApi('mapId=' + encodeURIComponent(S.mapId) + '&theme=' + (data.theme === 'dark' ? 'dark' : 'light')))
         if (!res.ok || !res.body || res.body.ok === false) { setConn(false); return false }
         mergeView(res.body)
         return true

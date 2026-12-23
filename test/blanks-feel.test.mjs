@@ -32,9 +32,12 @@ import {
   glideStep,
   panFlickSpeed,
   pointerSamples,
+  resizeNoteBox,
+  snipImageOf,
   zoomEaseStep,
   zoomFromWheel,
 } from '../src/client/features/blanks/blanks.js'
+import { clearSnipClip, getSnipClip, setSnipClip } from '../src/client/features/blanks/snip-clipboard.js'
 
 let checks = 0
 let failures = 0
@@ -444,6 +447,96 @@ ok('the idle thumb is faint', /opacity:\s*0?\.35/u.test(thumbRule), thumbRule)
 const hotRule = theme.split('\n').find(line => line.includes('md-blank-scroll-thumb[data-on="true"]'))
 ok('the thumb goes solid under the pointer and while dragged',
   hotRule !== undefined && /opacity:\s*1\s*;/u.test(hotRule), hotRule)
+
+/* --------------------------------------------- text box selection/move ----- */
+
+// The page's notes resize from a corner with the opposite corner fixed; the
+// blank sheet reuses the same geometry and adds its own selection frame.
+const textBox = { x: 0.25, y: 0.25, w: 0.25, h: 0.25 }
+same('a se drag grows the box from its fixed nw corner',
+  resizeNoteBox(textBox, 'se', 0.25, 0.25), { x: 0.25, y: 0.25, w: 0.5, h: 0.5 })
+same('a nw drag moves the box and keeps the se corner',
+  resizeNoteBox(textBox, 'nw', -0.125, -0.125), { x: 0.125, y: 0.125, w: 0.375, h: 0.375 })
+same('a ne drag moves the top and grows right',
+  resizeNoteBox(textBox, 'ne', 0.125, -0.125), { x: 0.25, y: 0.125, w: 0.375, h: 0.375 })
+same('a sw drag moves the left and grows down',
+  resizeNoteBox(textBox, 'sw', -0.125, 0.125), { x: 0.125, y: 0.25, w: 0.375, h: 0.375 })
+const collapsed = resizeNoteBox(textBox, 'se', -0.25, -0.25)
+ok('a collapsed text box keeps the minimum size instead of vanishing',
+  collapsed.w === 0.01 && collapsed.h === 0.01, collapsed)
+
+/* ---------------------------------------------- region paste placement ---- */
+
+const CLIP_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+clearSnipClip()
+ok('the snip clipboard starts empty', getSnipClip() === null)
+const copiedRegion = { src: CLIP_PNG, width: 1000, height: 500, page: 3, book: 'book', code: 'c01' }
+const keptClip = setSnipClip(copiedRegion)
+ok('setSnipClip keeps the region and its metadata',
+  keptClip !== null && keptClip.src === CLIP_PNG && keptClip.width === 1000 && keptClip.page === 3 && keptClip.book === 'book')
+copiedRegion.width = 1
+ok('mutating the caller object afterwards does not change the clip', getSnipClip().width === 1000)
+const readClip = getSnipClip()
+readClip.width = 2
+ok('each read returns a copy, so a paste cannot corrupt the clip', getSnipClip().width === 1000)
+const placedSnip = snipImageOf(getSnipClip(), { x: 0.5, y: 0.5 })
+ok('a copied region becomes a normal image element centred on the view',
+  placedSnip !== null && placedSnip.kind === 'image' && placedSnip.src === CLIP_PNG
+  && placedSnip.w === 0.6 && Math.abs(placedSnip.x + placedSnip.w / 2 - 0.5) < 1e-9
+  && Math.abs(placedSnip.y + placedSnip.h / 2 - 0.5) < 1e-9,
+  placedSnip)
+ok('the pasted image keeps its pixel aspect ratio',
+  placedSnip !== null && Math.abs(placedSnip.h - (0.6 * 794 * 500) / (1123 * 1000)) < 1e-9, placedSnip)
+ok('an external URL or an incomplete clip is rejected',
+  snipImageOf({ src: 'https://example.com/a.png', width: 10, height: 10 }, { x: 0.5, y: 0.5 }) === null
+  && snipImageOf({ src: CLIP_PNG }, { x: 0.5, y: 0.5 }) === null
+  && snipImageOf({ src: CLIP_PNG, width: 0, height: 10 }, { x: 0.5, y: 0.5 }) === null
+  && snipImageOf(null, { x: 0.5, y: 0.5 }) === null)
+const hugeClip = `data:image/png;base64,${'A'.repeat(4_000_001)}`
+ok('a clip over the Host image cap is rejected before it reaches the sheet',
+  snipImageOf({ src: hugeClip, width: 10, height: 10 }, { x: 0.5, y: 0.5 }) === null)
+clearSnipClip()
+ok('clearSnipClip forgets the region', getSnipClip() === null)
+
+/* ------------------------------------------ text move / paste wiring ---- */
+
+ok('the hand starts a text move, and a double click still edits the box',
+  /onNotePointerDown: tool === '' \? \(index, event\) => beginNoteMove\(index, event\)/u.test(source)
+  && /onNoteDoubleClick: tool === '' \? editText/u.test(source)
+  && /if \(Number\(event\.detail\) > 1\) return/u.test(source)
+  && /setNoteDrag\(\{ index: live\.index, dx: live\.nextX - live\.x, dy: live\.nextY - live\.y \}\)/u.test(source))
+ok('a selected text box carries four corner handles and its own delete',
+  /\['nw', 'ne', 'sw', 'se'\]\.map/u.test(source)
+  && source.includes('md-blank-text-handle') && source.includes('md-blank-text-delete')
+  && /beginNoteResize\(selectedNote, corner, event\)/u.test(source)
+  && /removeNote\(selectedNote\)/u.test(source))
+ok('text move and resize commit once on release',
+  (() => {
+    const moveBody = source.slice(source.indexOf('const beginNoteMove ='), source.indexOf('const beginNoteResize ='))
+    const resizeBody = source.slice(source.indexOf('const beginNoteResize ='), source.indexOf('const removeNote ='))
+    return /record\(\)[\s\S]{0,250}commit\(/u.test(moveBody)
+      && /record\(\)[\s\S]{0,250}commit\(/u.test(resizeBody)
+      && !/setElements\(/u.test(moveBody)
+      && !/setElements\(/u.test(resizeBody)
+  })())
+ok('a text selection can be deleted with Delete or dropped with Escape',
+  /if \(selectedImage < 0 && selectedNote < 0\) return undefined/u.test(source)
+  && /if \(event\.key === 'Escape'\)[\s\S]{0,120}clearSelection\(\)/u.test(source)
+  && /if \(selectedNote >= 0\) removeNote\(selectedNote\)/u.test(source)
+  && /else if \(selectedImage >= 0\) removeImage\(selectedImage\)/u.test(source))
+ok('drawing tools drop the hand selection before their handles go hidden',
+  /useEffect\(\(\) => \{[\s\S]{0,180}if \(tool === ''\) return[\s\S]{0,120}setSelectedImage\(-1\)[\s\S]{0,80}setSelectedNote\(-1\)/u.test(source))
+ok('the blank reads the shared snip clipboard on Ctrl/Cmd+V',
+  source.includes("import { getSnipClip } from './snip-clipboard.js'")
+  && /getSnipClip\(\) === null/u.test(source)
+  && /snipImageOf\(getSnipClip\(\), centerOfView\(\)\)/u.test(source)
+  && /pasteRef\.current\(\)/u.test(source))
+ok('a focused field or an open note editor keeps its own paste',
+  /target\.tagName === 'INPUT' \|\| target\.tagName === 'TEXTAREA' \|\| target\.isContentEditable === true/u.test(source)
+  && /if \(noteEditRef\.current !== null\) return/u.test(source)
+  && /event\.shiftKey === true/u.test(source))
+ok('pasting inserts an image, selects it and arms the hand tool at once',
+  /const pasteSnip = \(\) => \{[\s\S]{0,900}record\(\)[\s\S]{0,120}commit\(\[\.\.\.elementsRef\.current, entry\]\)[\s\S]{0,160}selectImage\(index\)[\s\S]{0,80}setTool\(''\)/u.test(source))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

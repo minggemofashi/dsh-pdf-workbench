@@ -1,5 +1,7 @@
 /**
- * Chapter OCR: start / poll / cancel one chapter's recognition.
+ * Chapter OCR: start / poll / cancel one chapter's recognition, plus the
+ * whole-book plan/start/status/cancel actions that coordinate many chapters
+ * through the same service (`book-ocr.js`).
  *
  * The browser asks once before spending money, then polls this route while the
  * chapter prefix is being built in parallel; the recognition itself is owned by
@@ -12,6 +14,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { resolveChapter } from '../artifacts.js'
+import { createBookOcrService } from '../book-ocr.js'
 import { prepareChapterText } from '../chapter-text.js'
 import { PREFIX } from '../contracts.js'
 import { loadOcr, loadOcrDurable, missingOcrPages, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES, writeOcrAllow } from '../ocr.js'
@@ -20,25 +23,58 @@ import { ocrQualityUsable } from './chapter.js'
 import { bodyRecord } from './shared.js'
 
 /**
- * Actions the one route accepts. `accept` records the reader's explicit
+ * Actions the one route accepts. `book-*` are the whole-book coordinator;
+ * `accept` records the reader's explicit
  * decision to use the chapter's OCR although the quality gate did not pass it
  * (the note page's override button, 2026-12-15); it spends nothing and needs
  * no OCR service.
  */
-const ACTIONS = new Set(['start', 'status', 'cancel', 'info', 'accept', 'page-text'])
+const ACTIONS = new Set([
+  'start', 'status', 'cancel', 'info', 'accept', 'page-text',
+  'book-plan', 'book-start', 'book-status', 'book-cancel',
+])
 
 /**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createOcrRoutes(context) {
-  const { config, options, catalog, activeLibrary, fail, mutationBody, sendJson, toolOutput } = context
+  const { config, options, catalog, activeLibrary, fail, mutationBody, sendJson, toolOutput, pending } = context
   const service = options !== null && options !== undefined && options.ocr !== null && typeof options.ocr === 'object'
     ? options.ocr
     : null
   const vault = options !== null && options !== undefined && options.ocrVault !== null && typeof options.ocrVault === 'object'
     ? options.ocrVault
     : null
+  // Whole-book OCR is a thin coordinator over this same OCR service. The Host
+  // wires one instance at start-up so automatic recovery and the browser routes
+  // share the same in-memory run map; a test (or an older caller) that injects
+  // no coordinator still gets one scoped to this route factory.
+  const bookOcr = options !== null && options !== undefined
+    && options.bookOcr !== null && typeof options.bookOcr === 'object'
+    ? options.bookOcr
+    : createBookOcrService({
+      ocr: service,
+      ocrVault: vault,
+      ocrConfigured: options !== null && options !== undefined ? options.ocrConfigured : undefined,
+      config,
+      toolOutput,
+      libraries: options !== null && options !== undefined && options.libraries !== null
+        && typeof options.libraries === 'object'
+        ? options.libraries
+        : {
+          active: activeLibrary,
+          list: async () => {
+            const active = await activeLibrary()
+            return { items: active === null ? [] : [active], activeId: active === null ? null : active.id }
+          },
+        },
+      sessionServices: options !== null && options !== undefined ? options.sessionServices : undefined,
+      pending,
+      runsDir: options !== null && options !== undefined && typeof options.bookOcrRunsDir === 'string'
+        ? options.bookOcrRunsDir
+        : undefined,
+    })
   /**
    * Page counts for whole-book entries, keyed by the PDF identity. A progress
    * poll runs several times a second; without this it would spawn PyMuPDF every
@@ -67,6 +103,17 @@ export function createOcrRoutes(context) {
     const from = Number(match.chapter.from)
     const to = Number(match.chapter.to)
     if (Number.isFinite(from) && Number.isFinite(to) && to >= from && from > 0) return to - from + 1
+    // The normal catalog carries the splitter's display range ("9-40") rather
+    // than from/to; read it before asking PyMuPDF for the page count.
+    const rangeText = typeof match.chapter.pages === 'string' ? match.chapter.pages.trim() : ''
+    const range = /^(\d+)\s*[-–—]\s*(\d+)$/u.exec(rangeText)
+    if (range !== null) {
+      const first = Number(range[1])
+      const last = Number(range[2])
+      if (first > 0 && last >= first) return last - first + 1
+    }
+    const single = /^(\d+)$/u.exec(rangeText)
+    if (single !== null && Number(single[1]) > 0) return 1
     const key = info === null || info === undefined
       ? source
       : `${source}\u0000${info.size}\u0000${Math.round(info.mtimeMs)}`
@@ -205,6 +252,42 @@ export function createOcrRoutes(context) {
             maxWholePages: OCR_MAX_WHOLE_PAGES,
             maxChapterPages: OCR_MAX_PAGES,
           })
+          return
+        }
+        if (action === 'book-plan' || action === 'book-start' || action === 'book-status' || action === 'book-cancel') {
+          try {
+            const library = await activeLibrary()
+            if (library === null || library === undefined) {
+              fail(response, 400, 'no-library', '还没有选中的书库')
+              return
+            }
+            let result
+            if (action === 'book-plan') {
+              result = await bookOcr.plan(library, record.book, typeof record.code === 'string' ? { code: record.code } : {})
+            } else if (action === 'book-start') {
+              result = await bookOcr.start(library, record.book, {
+                confirm: record.confirm === true,
+                chapters: Array.isArray(record.chapters) ? record.chapters : undefined,
+                prefix: record.prefix === true,
+              })
+            } else if (action === 'book-status') {
+              result = await bookOcr.status(library, record.book)
+            } else {
+              result = await bookOcr.cancel(library, record.book)
+            }
+            if (result === null || typeof result !== 'object' || result.ok !== true) {
+              fail(
+                response,
+                Number.isInteger(result?.status) ? result.status : 400,
+                typeof result?.code === 'string' && result.code !== '' ? result.code : 'book-ocr-failed',
+                typeof result?.message === 'string' && result.message !== '' ? result.message : '全书 OCR 请求失败',
+              )
+              return
+            }
+            sendJson(response, 200, result)
+          } catch (error) {
+            fail(response, 500, 'book-ocr-failed', String(error && error.message ? error.message : error))
+          }
           return
         }
         if (action === 'accept') {

@@ -10,6 +10,7 @@
 
 import React from 'react'
 import { BlankView, SHAPE_TOOLS, createInkGestures } from '../blanks/blanks.js'
+import { setSnipClip } from '../blanks/snip-clipboard.js'
 import { ColorFieldButton, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { roughReady } from '../ink/rough.js'
@@ -25,15 +26,17 @@ import { IndexDrawer } from './index-drawer.js'
 import { DiagPanel, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
-import { ERASER_ICON, annotIcon } from './icons.js'
+import { ERASER_ICON, SNIP_ICON, annotIcon } from './icons.js'
 import { MaskBoxes } from './masks.js'
 import { readOverlayReflow, writeOverlayReflow } from './overlay-state.js'
 import { OverlayTextLayer, overlayTextPageOk } from './overlay.js'
 import { BlockOverlay, ZOOM_SETTLE_MS, applyPageZoom, createZoomGesture } from './page.js'
 import { createPageDraftStore, saveReaderPage, useChapterView } from './state.js'
 import { PdfTextSelectLayer } from './text-select.js'
+import { cropPdfSnip, snipRectOf } from './snip.js'
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
-import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
+import { ContinuousView, PdfViewer, PlaneBounds, applyScalePreview, captureGhostSlots, captureViewportAnchor, createPlane, expandPlaneMargin, restoreGhostSlots, restoreViewportAnchor, scaleGhostSlots, usePlaneMargins } from './view.js'
+import { markProgrammaticScroll } from './scroll-intent.js'
 import { modeOf } from '../sessions/state.js'
 import { TabAddMenu } from '../workspace/tabs.js'
 import { HIGHLIGHT_OPACITY } from '../settings/highlight.js'
@@ -363,6 +366,18 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // one render behind a fast drag; the commit must never come from inside a
       // state updater (that side effect and the masksRef snapshot raced).
       const maskDraftRef = useRef(null)
+      // Region copy (2026-12-23): one in-flight drag and one async crop token.
+      // The token is bumped by a new drag, a page/document/tool change and
+      // unmount, so a crop that finishes after any of those is discarded.
+      const [snipDraft, setSnipDraft] = useState(null)
+      const snipDraftRef = useRef(null)
+      const snipTokenRef = useRef(0)
+      // The layer that owns the snip drag (capture target), for the window
+      // pointermove fallback and for deciding who already handled a move.
+      const snipLayerRef = useRef(null)
+      const readerPageRef = useRef(reader.page)
+      readerPageRef.current = reader.page
+      const stageDocRef = useRef(null)
       // The boxes "框住本页块" made on this page: a second press removes them, and
       // the button stays pressed while the page still holds exactly these boxes.
       const [autoBoxes, setAutoBoxes] = useState(null)
@@ -598,7 +613,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // reader may have closed.
       const shownNote = useRef('')
       // Blank-sheet actions used to be silent: a failed pin looked like a dead
-      // button. One short line says what happened.
+      // button. One short line says what happened; region copy reuses it for
+      // its copied/failed feedback.
       const [blankNotice, setBlankNotice] = useState('')
       const blankNoticeTimer = useRef(null)
       const notifyBlank = useCallback(text => {
@@ -683,30 +699,31 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       zoomCommit.current = props.onZoomBy
       const zoomStageRef = useRef(props.stageRef)
       zoomStageRef.current = props.stageRef
-      // The page under the viewport's top edge when a zoom gesture starts.
-      // Scale changes resize every page, so the debounced page reporter can
-      // briefly see a neighbour; pinning this captured page keeps the page
-      // number (and reading anchor) unchanged across zoom in/out.
-      const zoomAnchorPage = useRef(null)
-      // A fit-width resize carries the exact viewport point inside the top
-      // page. Unlike a wheel zoom's page anchor, that point must not jump to
-      // the page's top at settle (the text would slide and snap back).
+      const zoomModeRef = useRef(reader.mode)
+      zoomModeRef.current = reader.mode
+      const zoomPageRef = useRef(reader.page)
+      zoomPageRef.current = reader.page
+      const viewKeyRef = useRef('')
+      viewKeyRef.current = `${reader.bookId}|${reader.code}|${reader.name}|${reader.variant}|${reader.mode}|${reader.phase}`
+      // The exact point of the document under the viewport's top edge when a
+      // zoom gesture starts: `{ anchor, page, mode }`. Keeping that point (not
+      // just the page number) keeps the text being read in place across zoom.
+      const zoomAnchor = useRef(null)
+      // Ghost slots captured at gesture start so the preview scales the whole
+      // column together instead of resizing the reserved pages at settle.
+      const zoomGhosts = useRef([])
+      // A fit-width resize or an explicit Fit carries the exact viewport point
+      // and, when there is no page under the edge, a page fallback. It must not
+      // jump to the page top at settle.
       const fitResizeAnchor = useRef(null)
       const captureZoomAnchor = useCallback(() => {
         const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
-        if (stage === null || stage === undefined || stage.getAttribute('data-mode') !== 'continuous') return
-        const edge = stage.getBoundingClientRect().top + 24
-        const entries = [...slotRefs.current.entries()].sort((left, right) => left[0] - right[0])
-        let best = null
-        let first = null
-        for (const [page, node] of entries) {
-          if (node === null || node === undefined) continue
-          if (first === null) first = page
-          if (node.getBoundingClientRect().top <= edge) best = best === null ? page : Math.max(best, page)
-          else break
-        }
-        const chosen = best === null ? first : best
-        if (chosen !== null) zoomAnchorPage.current = chosen
+        const anchor = captureViewportAnchor(stage, { mode: zoomModeRef.current, page: zoomPageRef.current })
+        zoomAnchor.current = anchor === null
+          ? null
+          : { anchor, page: anchor.page, mode: zoomModeRef.current }
+        zoomGhosts.current = captureGhostSlots(stage)
+        return anchor
       }, [props.stageRef])
       const zoomGestureRef = useRef(null)
       if (zoomGestureRef.current === null) {
@@ -718,7 +735,28 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           currentScale: () => zoomShownScale.current,
           paint: event => {
             const ref = zoomStageRef.current
-            applyPageZoom(ref === null || ref === undefined ? null : ref.current, event)
+            const node = ref === null || ref === undefined ? null : ref.current
+            // Every mounted page (and the ghosts below) scales together: the
+            // viewport anchor keeps the point being read fixed, so the pages
+            // above can move without pushing it away.
+            applyPageZoom(node, { ...event, allPages: true })
+            if (node === null || node === undefined) return
+            const preview = event.preview === true && Number.isFinite(Number(event.from)) && Number(event.from) > 0
+              && Number.isFinite(Number(event.to)) && Number(event.to) > 0
+            const ratio = preview ? Number(event.to) / Number(event.from) : 1
+            if (event.phase === 'cancel') {
+              restoreGhostSlots(zoomGhosts.current)
+              zoomGhosts.current = []
+            } else if (preview) {
+              scaleGhostSlots(zoomGhosts.current, ratio)
+            }
+            const captured = zoomAnchor.current
+            const anchor = captured === null || captured === undefined ? null : captured.anchor
+            if (anchor !== null && anchor !== undefined && (preview || event.phase === 'cancel')) {
+              if (event.phase === 'settle') zoomGhosts.current = []
+              restoreViewportAnchor(node, anchor)
+            }
+            if (event.phase === 'cancel') zoomAnchor.current = null
           },
           commit: factor => {
             const run = zoomCommit.current
@@ -732,8 +770,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         if (gesture === null) return
         if (!gesture.active()) {
           captureZoomAnchor()
-          jumpingUntil.current = Date.now() + 1100
+          // A page-turn landing batch still in flight would jump to the page top
+          // in the middle of the zoom preview.
+          for (const timer of scrollJumpTimers.current) window.clearTimeout(timer)
+          scrollJumpTimers.current = []
         }
+        // A slow zoom can last longer than the suppression window; keep page
+        // reports and page-turn landing timers quiet for as long as input comes.
+        jumpingUntil.current = Date.now() + 1100
         gesture.step(factor, zoomShownScale.current)
       }, [captureZoomAnchor])
       // A fit-width transition follows the native sidebar shrink/grow. Its
@@ -751,15 +795,19 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         // would fight the fit anchor and show up as a vertical flash.
         for (const timer of scrollJumpTimers.current) window.clearTimeout(timer)
         scrollJumpTimers.current = []
-        fitResizeAnchor.current = payload
-        captureZoomAnchor()
+        fitResizeAnchor.current = { ...payload, mode: zoomModeRef.current }
+        zoomAnchor.current = null
+        zoomGhosts.current = []
         jumpingUntil.current = Date.now() + 1100
-      }, [captureZoomAnchor])
+      }, [])
       // Moving to another chapter or view abandons a gesture in flight: the
       // pages it was scaling are about to unmount, and its zoom must not land
       // on the document that replaces them.
       useEffect(() => () => {
         if (zoomGestureRef.current !== null) zoomGestureRef.current.cancel()
+        zoomAnchor.current = null
+        zoomGhosts.current = []
+        fitResizeAnchor.current = null
       }, [reader.bookId, reader.code, reader.name, reader.variant, reader.mode])
       // Trackpad pinch arrives in Chromium as a wheel with ctrlKey set. The
       // browser would zoom the whole page; inside the page area it should zoom
@@ -771,7 +819,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           if (event.ctrlKey !== true || event.deltaY === 0) return
           const target = event.target
           if (target === null || target === undefined || typeof target.closest !== 'function') return
-          if (target.closest('.md-reader-stage') === null) return
+          // The mark tool's pointer layer sits beside the scroller in the same
+          // stage host; Ctrl+wheel over it still belongs to the page.
+          if (target.closest('.md-reader-stage, .md-reader-stage-host') === null) return
           if (target.closest('.md-note-editor, .md-rail-panel') !== null) return
           event.preventDefault()
           event.stopPropagation()
@@ -930,6 +980,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         setMarquee(null)
         setGroupSelection([])
         setGroupDrag(null)
+        // A region-copy drag starts from the bare page; an old shape/text
+        // selection would keep its handles (and disable the capture layer).
+        if (annotTool === 'snip') setSelection(null)
       }, [annotTool])
       const basePanNeeds = offPageExtent(strokes)
       const panNeeds = planeExpanded === 0
@@ -1785,11 +1838,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // The top sub-bar repeats the drawing tools with the same icons and the same
       // action source as the rail and the preview bar (DEC-0003): one `annotTool`
       // state, no second tool store.
-      const readerDrawTool = (id, labelKey, path, disabled) => h(KitButton, {
+      const readerDrawTool = (id, labelKey, path, disabled, hint) => h(KitButton, {
         type: 'button', className: 'md-btn md-btn-small md-icon-btn',
         disabled: disabled === true,
         'aria-pressed': annotTool === id ? 'true' : 'false',
-        title: format(labelKey), 'aria-label': format(labelKey),
+        title: typeof hint === 'string' && hint !== '' ? hint : format(labelKey),
+        'aria-label': format(labelKey),
         onClick: () => setAnnotTool(value => (value === id ? '' : id)),
       }, annotIcon(path))
       const strokeDraft = useRef(null)
@@ -1828,9 +1882,79 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           return rect !== null && rect !== undefined && rect.width > 0 ? rect.height / rect.width : 0
         },
       })
+      /**
+       * Pointer position as page fractions measured against a frozen page box.
+       * @param {{ clientX: number, clientY: number }} event - pointer event.
+       * @param {{ left: number, top: number, width: number, height: number }} rect - the page's box.
+       * @returns {[number, number] | null} page coordinates, or null when the box is unreadable.
+       */
+      const snipPointIn = (event, rect) => {
+        if (rect === null || rect === undefined || !(Number(rect.width) > 0) || !(Number(rect.height) > 0)) return null
+        return [
+          (event.clientX - rect.left) / rect.width,
+          (event.clientY - rect.top) / rect.height,
+        ]
+      }
       const annotDown = (event, side) => {
         if (event.button !== 0) return
         if (annotTool === '' || annotTool === 'readtext') return
+        if (annotTool === 'snip') {
+          // Region copy measures the page under the pointer directly instead
+          // of adopting it as the annotation page: continuous mode may be a
+          // page ahead of the debounced reader page, and the crop belongs to
+          // the page the drag started on.
+          if (noteEdit !== null || stageDoc === null || stageDoc === undefined) return
+          const pageNo = !extended ? plane.pageAtPointer(event, pageNodes.current) : stagePage
+          if (pageNo === null || pageNo === undefined) return
+          const pageNode = pageNodes.current.get(pageNo)
+          if (pageNode === null || pageNode === undefined || pageNode.isConnected === false
+            || typeof pageNode.getBoundingClientRect !== 'function') return
+          const pageRect = pageNode.getBoundingClientRect()
+          if (pageRect.width <= 0 || pageRect.height <= 0) return
+          const layerNode = event.currentTarget
+          const captureNode = layerNode !== null && layerNode !== undefined
+            && typeof layerNode.classList !== 'undefined'
+            && layerNode.classList.contains('md-canvas-capture')
+            ? layerNode
+            : (layerNode !== null && layerNode !== undefined && typeof layerNode.closest === 'function'
+              ? layerNode.closest('.md-reader-stage-host')?.querySelector('.md-canvas-capture') ?? null
+              : null)
+          const layerRect = captureNode !== null && captureNode !== undefined && typeof captureNode.getBoundingClientRect === 'function'
+            ? captureNode.getBoundingClientRect()
+            : pageRect
+          const at = snipPointIn(event, pageRect)
+          if (at === null) return
+          event.preventDefault()
+          snipLayerRef.current = layerNode
+          drawingRef.current = true
+          gesturingRef.current = true
+          // A new drag invalidates any crop still running for the old region.
+          snipTokenRef.current += 1
+          const draft = {
+            page: pageNo,
+            doc: stageDoc,
+            bookId: reader.bookId,
+            code: reader.code,
+            readerPage: reader.page,
+            pointerId: event.pointerId,
+            pageLeft: pageRect.left,
+            pageTop: pageRect.top,
+            pageWidth: pageRect.width,
+            pageHeight: pageRect.height,
+            layerLeft: layerRect.left,
+            layerTop: layerRect.top,
+            x0: at[0],
+            y0: at[1],
+            x1: at[0],
+            y1: at[1],
+          }
+          snipDraftRef.current = draft
+          setSnipDraft(draft)
+          if (layerNode !== null && layerNode !== undefined && typeof layerNode.setPointerCapture === 'function') {
+            try { layerNode.setPointerCapture(event.pointerId) } catch { /* capture is a nicety */ }
+          }
+          return
+        }
         // Keep receiving moves and the release even when the pointer leaves the
         // page mid-drag; without this a drag towards the page edge stops dead.
         // The capture layer steps aside once handles appear, so capture is taken
@@ -1908,6 +2032,21 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         if (annotTool === 'pen') inkGestures.down(event, point)
       }
       const annotMoveNow = event => {
+        if (snipDraftRef.current !== null) {
+          const live = snipDraftRef.current
+          const at = snipPointIn(event, {
+            left: live.pageLeft,
+            top: live.pageTop,
+            width: live.pageWidth,
+            height: live.pageHeight,
+          })
+          if (at === null) return
+          event.preventDefault()
+          const next = { ...live, x1: at[0], y1: at[1] }
+          snipDraftRef.current = next
+          setSnipDraft(next)
+          return
+        }
         if (annotTool === 'erase' && erasing.current) {
           // Dragging the eraser sweeps several strokes away, not just the one
           // under the first press.
@@ -2039,6 +2178,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const annotMove = event => {
         const boxGesture = resize !== null || drag !== null || groupDrag !== null
           || marquee !== null || textDraft !== null || shapeDraftRef.current !== null
+          || snipDraftRef.current !== null
         if (!boxGesture || typeof window.requestAnimationFrame !== 'function') {
           annotMoveNow(event)
           return
@@ -2053,13 +2193,52 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           if (pending !== null) annotMoveNow(pending)
         })
       }
-      const annotUp = () => {
+      /**
+       * Crop one finished region drag, write it to the shared snip clipboard
+       * and leave the hand tool armed. A click/short drag returns before this
+       * call; a page/document/tool change or a second drag bumps the token and
+       * discards the stale result.
+       * @param {{ page: number, doc: object, bookId: string, code: string, readerPage: number, x0: number, y0: number, x1: number, y1: number }} draft - the finished drag.
+       * @returns {Promise<void>} completion.
+       */
+      const finishSnip = async draft => {
+        const rect = snipRectOf(draft.x0, draft.y0, draft.x1, draft.y1)
+        if (rect === null) return
+        snipTokenRef.current += 1
+        const token = snipTokenRef.current
+        try {
+          const snip = await cropPdfSnip(draft.doc, draft.page, rect)
+          if (token !== snipTokenRef.current) return
+          if (draft.doc !== stageDocRef.current || draft.readerPage !== readerPageRef.current) return
+          setSnipClip({ ...snip, page: draft.page, book: draft.bookId, code: draft.code })
+          notifyBlank(format('snipCopied'))
+          setAnnotTool(current => (current === 'snip' ? 'hand' : current))
+        } catch (error) {
+          if (token !== snipTokenRef.current) return
+          if (draft.doc !== stageDocRef.current || draft.readerPage !== readerPageRef.current) return
+          const reason = error !== null && typeof error === 'object' && typeof error.message === 'string' && error.message !== ''
+            ? error.message
+            : (error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : String(error))
+          notifyBlank(format('snipCopyFailed', { reason }))
+        }
+      }
+      const annotUp = event => {
         if (!gesturingRef.current) return
         gesturingRef.current = false
         cancelPendingMove()
         gestureRect.current = null
         drawingRef.current = false
         inkGestures.up()
+        if (snipDraftRef.current !== null) {
+          const draft = snipDraftRef.current
+          snipDraftRef.current = null
+          snipLayerRef.current = null
+          setSnipDraft(null)
+          // A cancelled pointer is not a copy request.
+          if (event !== null && event !== undefined && event.type === 'pointercancel') return
+          void finishSnip(draft)
+          return
+        }
         if (textDraft !== null) {
           const draft = textDraft
           setTextDraft(null)
@@ -2135,12 +2314,26 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const annotUpRef = useRef(null)
       useEffect(() => { annotUpRef.current = annotUp })
       useEffect(() => {
-        const end = () => {
-          if (annotUpRef.current !== null) annotUpRef.current()
+        const end = event => {
+          if (annotUpRef.current !== null) annotUpRef.current(event)
         }
+        // Window-level pointermove fallback for region copy: a captured move
+        // already reaches the capture layer and is skipped here; if capture is
+        // lost/unavailable, a drag across the rail still updates the region.
+        const onSnipMove = event => {
+          const draft = snipDraftRef.current
+          if (draft === null) return
+          if (draft.pointerId !== undefined && event.pointerId !== draft.pointerId) return
+          const layer = snipLayerRef.current
+          if (layer !== null && layer !== undefined
+            && (event.target === layer || (typeof layer.contains === 'function' && layer.contains(event.target)))) return
+          annotMoveNow(event)
+        }
+        window.addEventListener('pointermove', onSnipMove)
         window.addEventListener('pointerup', end)
         window.addEventListener('pointercancel', end)
         return () => {
+          window.removeEventListener('pointermove', onSnipMove)
           window.removeEventListener('pointerup', end)
           window.removeEventListener('pointercancel', end)
         }
@@ -2368,6 +2561,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         // scroll report is dropped without another event to report it.
         jumpingUntil.current = 0
         switchingMode.current = false
+        if (zoomGestureRef.current !== null && zoomGestureRef.current.active()) zoomGestureRef.current.cancel()
       }, [clearScrollJumpTimers])
       const scrollToPage = useCallback(page => {
         clearScrollJumpTimers()
@@ -2382,6 +2576,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           // ancestor while the stage is still measuring, which left the reader
           // on a blank area after a mode switch.
           const top = node.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
+          markProgrammaticScroll(stage)
           stage.scrollTop = Math.max(0, top)
         }
         jump()
@@ -2414,6 +2609,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         const reset = () => {
           const stage = props.stageRef.current
           if (stage !== null) {
+            markProgrammaticScroll(stage)
             stage.scrollTop = 0
             stage.scrollLeft = 0
           }
@@ -2438,6 +2634,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         const timer = setTimeout(() => { switchingMode.current = false }, 600)
         const from = previousMode.current
         previousMode.current = reader.mode
+        fitResizeAnchor.current = null
+        zoomAnchor.current = null
+        zoomGhosts.current = []
         if (reader.mode === 'continuous' && from !== 'continuous') {
           scrollToPage(reader.page)
         }
@@ -2446,57 +2645,94 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           clearTimeout(timer)
         }
       }, [reader.mode])
-      // Zooming changes every page's pixel height, so keep the page being read
-      // at the top of the column instead of whatever scrollTop lands on after
-      // the heights change.
+      // Zooming changes every page's pixel height, so keep the exact point being
+      // read under the viewport's top edge instead of whatever scrollTop lands
+      // on after the heights change. A layout effect restores it before the
+      // browser paints, so the reflow never shows as a one-frame jump/flash.
       const lastScale = useRef(reader.scale)
-      useEffect(() => {
+      useLayoutEffect(() => {
         const changed = lastScale.current !== reader.scale
         lastScale.current = reader.scale
-        if (reader.mode !== 'continuous') {
-          fitResizeAnchor.current = null
-          return
-        }
         if (!changed || reader.phase !== 'ready') return
+        const stageOf = () => (props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current)
+        const stage = stageOf()
+        if (stage === null || stage === undefined) return
+        const continuous = reader.mode === 'continuous'
+        const stable = () => stageOf() === stage && stage.isConnected !== false
+        const jumpTo = anchor => {
+          if (!stable()) return false
+          if (continuous && typeof stage.getAttribute === 'function' && stage.getAttribute('data-mode') !== 'continuous') return false
+          return restoreViewportAnchor(stage, anchor)
+        }
+        // Fit-width resize / explicit Fit: keep the point across both the null
+        // and numeric scale commits instead of falling back to the page top.
         const fitResize = fitResizeAnchor.current
-        // Fit-width retries are programmatic too. Without this guard the
-        // top-edge reporter may publish a neighbour while page heights settle.
-        jumpingUntil.current = Date.now() + 1100
-        if (fitResize !== null && fitResize !== undefined) {
-          // The preview fixed the point under the viewport's top edge. Put that
-          // same point back after React paints the new scale instead of using
-          // scrollToPage, which would pull the page's top edge to the viewport
-          // and move mid-page text by hundreds of pixels.
-          zoomAnchorPage.current = null
+        if (fitResize !== null && fitResize !== undefined && fitResize.mode !== undefined && fitResize.mode !== reader.mode) {
+          fitResizeAnchor.current = null
+        }
+        if (fitResize !== null && fitResize !== undefined
+          && (fitResize.mode === undefined || fitResize.mode === reader.mode)) {
+          jumpingUntil.current = Date.now() + 1100
           const fitAnchor = fitResize.anchor
-          if (fitAnchor === null || fitAnchor === undefined) return
+          if (fitAnchor === null || fitAnchor === undefined) {
+            // A width-preview with no point under the edge (page seam/top gap)
+            // keeps the current scrollTop across both commits; an explicit Fit
+            // falls back to the page top.
+            if (fitResize.page === undefined) {
+              if (reader.scale !== null) fitResizeAnchor.current = null
+              return
+            }
+            fitResizeAnchor.current = null
+            if (continuous && reader.scale !== null) scrollToPage(Number(fitResize.page))
+            return
+          }
+          zoomAnchor.current = null
+          zoomGhosts.current = []
           clearScrollJumpTimers()
-          const jump = () => {
-            const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
-            const node = slotRefs.current.get(fitAnchor.page)
-            if (stage === null || stage === undefined || node === null || node === undefined) return
-            if (stage.getAttribute('data-mode') !== 'continuous') return
-            const box = node.querySelector('.md-reader-page-wrap') ?? node
-            const rect = box.getBoundingClientRect()
-            const stageRect = stage.getBoundingClientRect()
-            if (!(rect.height > 0)) return
-            stage.scrollTop = Math.max(0, stage.scrollTop + rect.top - stageRect.top + fitAnchor.fraction * rect.height - fitAnchor.reference)
+          const placed = jumpTo(fitAnchor)
+          if (!placed) {
+            fitResizeAnchor.current = null
+            if (continuous && Number.isFinite(Number(fitResize.page))) scrollToPage(Number(fitResize.page))
+            return
           }
-          jump()
-          for (const delay of [80, 240, 600, 1000]) {
-            scrollJumpTimers.current.push(window.setTimeout(jump, delay))
+          if (continuous) {
+            for (const delay of [80, 240, 600, 1000]) scrollJumpTimers.current.push(window.setTimeout(() => { jumpTo(fitAnchor) }, delay))
+          } else if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(() => { jumpTo(fitAnchor) })
           }
-          // onRefit sets scale null (the continuous column already paints its
-          // fitted size from baseWidth); onScale then finalises the numeric
-          // value. Keep the same anchor across that second scale change too,
-          // otherwise it would fall through to scrollToPage and pull the page
-          // to its top one render later.
           if (reader.scale !== null) fitResizeAnchor.current = null
           return
         }
-        const anchorPage = zoomAnchorPage.current ?? reader.page
-        zoomAnchorPage.current = null
-        scrollToPage(anchorPage)
+        // Wheel/button/keyboard zoom settle: the anchor captured at the start of
+        // the gesture survives the commit and any late page-height retries.
+        const zoom = zoomAnchor.current
+        if (zoom !== null && zoom !== undefined && (zoom.mode === undefined || zoom.mode === reader.mode)) {
+          jumpingUntil.current = Date.now() + 1100
+          const anchor = zoom.anchor
+          const page = Number(zoom.page)
+          zoomGhosts.current = []
+          if (anchor !== null && anchor !== undefined) {
+            clearScrollJumpTimers()
+            const placed = jumpTo(anchor)
+            if (placed) {
+              if (continuous) {
+                for (const delay of [80, 240, 600, 1000]) scrollJumpTimers.current.push(window.setTimeout(() => { jumpTo(anchor) }, delay))
+              }
+              if (reader.scale !== null) zoomAnchor.current = null
+              return
+            }
+          }
+          zoomAnchor.current = null
+          if (continuous && Number.isFinite(page) && page > 0) {
+            scrollToPage(page)
+            return
+          }
+          return
+        }
+        zoomAnchor.current = null
+        if (!continuous) return
+        jumpingUntil.current = Date.now() + 1100
+        scrollToPage(reader.page)
       }, [reader.mode, reader.scale, reader.phase, scrollToPage, clearScrollJumpTimers, props.stageRef])
       // Scroll mode: the page indicator follows the page the viewport's top
       // edge is in, not the page whose top happens to be nearest to it. With a
@@ -2720,6 +2956,78 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const stageDoc = cover && translatedDoc !== null ? translatedDoc : props.doc
       const stagePage = cover ? coverPage : visiblePage
       const stageCount = cover ? coverCount : reader.count
+      stageDocRef.current = stageDoc
+      // The snip tool crops the page the stage is actually painting; it is
+      // disabled until that document (and the reader phase) is ready.
+      const snipReady = stageDoc !== null && stageDoc !== undefined && reader.phase === 'ready'
+      // A region drag and its async crop belong to one page/document/tool; any
+      // change (or unmount) invalidates both the draft and the in-flight crop.
+      useEffect(() => {
+        snipTokenRef.current += 1
+        snipDraftRef.current = null
+        snipLayerRef.current = null
+        setSnipDraft(null)
+        return () => { snipTokenRef.current += 1 }
+      }, [reader.page, reader.bookId, reader.code, reader.name, reader.variant, reader.mode, stageDoc, stagePage, annotTool, docRev])
+      // Escape cancels an in-flight region drag silently: the pointerup that
+      // follows finds no draft and therefore no crop.
+      useEffect(() => {
+        if (snipDraft === null) return undefined
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          snipDraftRef.current = null
+          snipLayerRef.current = null
+          setSnipDraft(null)
+          snipTokenRef.current += 1
+          drawingRef.current = false
+          gesturingRef.current = false
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [snipDraft !== null])
+      // "Fit the width" keeps the exact point under the top edge: stretch the
+      // already-painted pages to the fitted scale before the state commit so no
+      // blank band appears while the new raster arrives, then let the scale
+      // effect pin the anchor across the null→numeric fit commits.
+      const fitExact = useCallback(() => {
+        const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
+        if (stage === null || stage === undefined || reader.phase !== 'ready') return
+        if (zoomGestureRef.current !== null && zoomGestureRef.current.active()) zoomGestureRef.current.cancel()
+        const key = viewKeyRef.current
+        const current = Number(reader.scale)
+        const anchor = captureViewportAnchor(stage, { mode: reader.mode, page: reader.page })
+        fitResizePreview({ anchor, page: anchor === null ? reader.page : anchor.page })
+        const run = baseWidth => {
+          if (viewKeyRef.current !== key || props.stageRef.current !== stage || stage.isConnected === false) {
+            fitResizeAnchor.current = null
+            return
+          }
+          const fitScale = props.fitScale
+          const target = typeof fitScale === 'function' && baseWidth > 0 ? Number(fitScale(baseWidth)) : NaN
+          if (Number.isFinite(target) && target > 0 && Number.isFinite(current) && current > 0
+            && Math.abs(target - current) > 0.001 && Number(zoomShownScale.current) === current) {
+            applyScalePreview(stage, current, target, anchor)
+          }
+          const onFit = props.onFit
+          if (typeof onFit === 'function') onFit()
+          // Fit while already at fit (scale still null) commits no scale
+          // change, so the layout effect never consumes this anchor; drop it
+          // rather than letting a later pad/zoom reuse a stale point.
+          if (!(Number.isFinite(current) && current > 0)) fitResizeAnchor.current = null
+        }
+        const doc = stageDoc
+        if (doc !== null && doc !== undefined && typeof doc.getPage === 'function') {
+          void doc.getPage(1).then(page => {
+            let width = 0
+            try { width = Number(page.getViewport({ scale: 1 }).width) || 0 } catch { width = 0 }
+            run(width)
+          }).catch(() => { run(0) })
+        } else {
+          run(0)
+        }
+      }, [props.stageRef, props.fitScale, props.onFit, reader.phase, reader.scale, reader.mode, reader.page, stageDoc, fitResizePreview])
       // The one translation dropdown: its current value and the re-pick toggle-off.
       const translationMode = cover ? 'cover' : overlay ? 'box' : ''
       const chooseTranslation = mode => setTranslationMode(translationMode === mode ? 'off' : mode)
@@ -3172,10 +3480,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           })
       )
 
-      // Reader-local shortcuts: the tools, the page box and the question jump.
-      // The workbench handles page/zoom/mode/close; these belong here because
-      // only the reader owns the picked tool. The workbench listener lets these
-      // actions through untouched (see READER_ACTIONS).
+      // Reader-local shortcuts: zoom/Fit, the tools, the page box and the
+      // question jump. The workbench handles page/mode/close; zoom and Fit live
+      // here so they share the mounted viewer's preview and exact anchor.
       useEffect(() => {
         const onKeyDown = event => {
           const target = event.target
@@ -3186,6 +3493,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           if (typing) return
           const action = shortcutActionOf(event)
           if (action === '') return
+          // Zoom and Fit belong to the mounted reader so the keyboard takes the
+          // same gesture/preview and exact-anchor path as the buttons and
+          // Ctrl+wheel. (The panel only handles page/mode/close keys.)
+          if (action === 'zoomIn' || action === 'zoomOut' || action === 'fitWidth') {
+            if (reader.phase !== 'ready') return
+            event.preventDefault()
+            if (action === 'zoomIn') zoomStep(1.2)
+            else if (action === 'zoomOut') zoomStep(1 / 1.2)
+            else fitExact()
+            return
+          }
           if (action === 'jumpPage') {
             event.preventDefault()
             const node = pageInput.current
@@ -3212,7 +3530,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-      }, [props.paneRef, chapterDocument])
+      }, [props.paneRef, chapterDocument, reader.phase, zoomStep, fitExact])
 
       // Question marks: page positions shared with the right preview and the
       // chapter's question list. `questionsNext` is the number the next default
@@ -3432,10 +3750,33 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // simple; a mark drawn far from the page is still that page's mark).
       // Questions stay page-area marks, the mask tool keeps its own pointer
       // handling, and the open note editor needs the pointer for itself.
+      const snipSelection = snipDraft === null || annotTool !== 'snip'
+        ? null
+        : (() => {
+          const clamp = value => Math.min(1, Math.max(0, Number(value) || 0))
+          const x0 = Math.min(clamp(snipDraft.x0), clamp(snipDraft.x1))
+          const y0 = Math.min(clamp(snipDraft.y0), clamp(snipDraft.y1))
+          const x1 = Math.max(clamp(snipDraft.x0), clamp(snipDraft.x1))
+          const y1 = Math.max(clamp(snipDraft.y0), clamp(snipDraft.y1))
+          const pageWidth = Number(snipDraft.pageWidth) || 0
+          const pageHeight = Number(snipDraft.pageHeight) || 0
+          const left = (Number(snipDraft.pageLeft) || 0) - (Number(snipDraft.layerLeft) || 0)
+          const top = (Number(snipDraft.pageTop) || 0) - (Number(snipDraft.layerTop) || 0)
+          return h('div', {
+            className: 'md-snip-selection',
+            'aria-hidden': true,
+            style: {
+              left: `${left + x0 * pageWidth}px`,
+              top: `${top + y0 * pageHeight}px`,
+              width: `${(x1 - x0) * pageWidth}px`,
+              height: `${(y1 - y0) * pageHeight}px`,
+            },
+          })
+        })()
       const captureInk = inkTool && noteEdit === null
       const canvasCapture = captureInk
         ? h('div', {
-          className: 'md-canvas-capture',
+          className: annotTool === 'snip' ? 'md-canvas-capture md-snip-capture' : 'md-canvas-capture',
           'data-tool': annotTool,
           onPointerDown: event => annotDown(event, 'main'),
           onWheel: forwardWheel,
@@ -3449,7 +3790,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             if (found >= 0) { deleteNoteAt(found, event); return }
             openStylePanelOnLayer(event)
           },
-        })
+        }, snipSelection)
         : null
       // The plane's outline: the page box plus its margins, with one "+" square
       // per edge. The right preview renders the same component, so both panes
@@ -3618,7 +3959,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-reader-fit', disabled: !ready,
               title: format('readerFit'),
-              onClick: () => { captureZoomAnchor(); props.onFit() },
+              onClick: fitExact,
             }, format('readerFit')),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
@@ -3847,6 +4188,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             readerDrawTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01', !chapterDocument),
             readerDrawTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
             readerDrawTool('readtext', 'textSelect', 'M4 3h4M4 7h4M4 11h4M12 5h8M12 10h8M12 15h8M4 19h16', !canSelectText),
+            readerDrawTool('snip', 'annotSnip', SNIP_ICON, !snipReady, format('annotSnipHint')),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-icon-btn',
@@ -4014,6 +4356,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   fitMode: props.fitMode,
                   onRefit: props.onRefit,
                   onFitStart: fitResizePreview,
+                  // A Fit/zoom/pad that land in the same commit already put the
+                  // exact point back; hand that point to the pad effect so its
+                  // raw delta cannot move the page a second time.
+                  padAnchor: fitResizeAnchor.current !== null && fitResizeAnchor.current !== undefined
+                    ? fitResizeAnchor.current.anchor
+                    : zoomAnchor.current !== null && zoomAnchor.current !== undefined
+                      ? zoomAnchor.current.anchor
+                      : null,
                   stageRef: props.stageRef,
                   onScale: props.onScale,
                   showBlocks,
@@ -4093,6 +4443,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             railTool('hand', 'annotHand', 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'),
             railTool('select', 'annotSelect', 'M5 3l7 17 2-7 7-2z'),
             railTool('readtext', 'textSelect', 'M4 3h4M4 7h4M4 11h4M12 5h8M12 10h8M12 15h8M4 19h16', !canSelectText),
+            railTool('snip', 'annotSnip', SNIP_ICON, !snipReady, undefined, format('annotSnipHint')),
             railTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
             railTool('erase', 'annotErase', ERASER_ICON),
             railTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
@@ -4139,9 +4490,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 `${format('toolSettings')} · ${format(TOOL_LABELS[panelTool] ?? 'annotPen')}`),
               panelTool === 'text'
                 ? h(NoteStyleControls, { style: noteEdit ?? noteStyle, onChange: changeNoteStyle })
-                : panelTool === 'hand'
-                  ? h('p', { className: 'md-rail-panel-hint' }, format('handPanelHint'))
-                  : panelTool === 'question'
+                  : panelTool === 'hand'
+                    ? h('p', { className: 'md-rail-panel-hint' }, format('handPanelHint'))
+                    : panelTool === 'snip'
+                      ? h('p', { className: 'md-rail-panel-hint' }, format('annotSnipHint'))
+                    : panelTool === 'question'
                   ? h('p', { className: 'md-rail-panel-hint' }, format('questionPanelHint'))
                   : panelTool === 'select'
                   ? h('p', { className: 'md-rail-panel-hint' }, format('toolPanelSelectHint'))

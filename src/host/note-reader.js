@@ -756,6 +756,102 @@ const NOTE_READER_SCRIPT = `(function () {
   var CARD_ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
   var JUMP_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7"></path><path d="M8 7h9v9"></path></svg>';
 
+  /* Copy a selection that contains KaTeX as Markdown/LaTeX while keeping the
+     ordinary text around it. Engine copy reads only the visible KaTeX glyphs
+     (subscripts and superscripts collapse into a flat string), so when at least
+     one formula is selected this listener writes the source carried on
+     .katex-html[data-pdfdesk-tex]: inline $…$, display $$…$$. A selection
+     with no formula is left entirely to the browser. Only text/plain is
+     written; storage and the page DOM are never touched. */
+  var COPY_BLOCK_TAGS = { P: 1, DIV: 1, LI: 1, UL: 1, OL: 1, DL: 1, DT: 1, DD: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, DETAILS: 1, SUMMARY: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TD: 1, TH: 1, FIGURE: 1, FIGCAPTION: 1, SECTION: 1, ARTICLE: 1, HR: 1 };
+  function copyMathOf(node) {
+    if (node === null || node === undefined || typeof node.querySelector !== 'function') return '';
+    var inner = node.querySelector('.katex-html');
+    if (inner === null || inner === undefined || typeof inner.getAttribute !== 'function') return '';
+    var tex = inner.getAttribute('data-pdfdesk-tex');
+    return typeof tex === 'string' ? tex : '';
+  }
+  function copyMathIsDisplay(node) {
+    return typeof node.closest === 'function'
+      && node.closest('.katex-display, .pdfdesk-math-block, .pdfdesk-math-inline-display') !== null;
+  }
+  function copyMathAtoms(range) {
+    var atoms = [];
+    var nodes = document.querySelectorAll('.katex');
+    for (var index = 0; index < nodes.length; index += 1) {
+      var node = nodes[index];
+      if (typeof range.intersectsNode !== 'function' || !range.intersectsNode(node)) continue;
+      var tex = copyMathOf(node);
+      if (tex === '') continue;
+      atoms.push({ node: node, tex: tex, display: copyMathIsDisplay(node) });
+    }
+    return atoms;
+  }
+  function copyContains(node, container) {
+    if (node === container) return true;
+    return typeof node.contains === 'function' && node.contains(container);
+  }
+  function copySerializeNode(node, out, state) {
+    if (node === null || node === undefined) return;
+    if (node.nodeType === 3) { out.push(node.nodeValue || ''); return; }
+    if (node.nodeType !== 1) return;
+    var tag = String(node.tagName || '').toUpperCase();
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') return;
+    if (tag === 'BR') { out.push('\\n'); return; }
+    if (typeof node.classList !== 'undefined' && node.classList !== null
+      && typeof node.classList.contains === 'function' && node.classList.contains('katex')) {
+      var atom = state.index < state.atoms.length ? state.atoms[state.index] : null;
+      state.index += 1;
+      var tex = atom === null ? copyMathOf(node) : atom.tex;
+      if (tex === '') { out.push(String(node.textContent || '')); return; }
+      var display = atom === null ? copyMathIsDisplay(node) : atom.display;
+      if (display === true) out.push('\\n\\n$$' + tex + '$$\\n\\n');
+      else out.push('$' + tex + '$');
+      return;
+    }
+    var block = COPY_BLOCK_TAGS[tag] === 1;
+    if (block) out.push('\\n');
+    var child = node.firstChild;
+    while (child !== null && child !== undefined) {
+      copySerializeNode(child, out, state);
+      child = child.nextSibling;
+    }
+    if (block) out.push('\\n');
+  }
+  function copySelectionAsLatex() {
+    if (typeof window.getSelection !== 'function') return '';
+    var selection = window.getSelection();
+    if (selection === null || selection === undefined || selection.rangeCount === 0 || selection.isCollapsed === true) return '';
+    var range = selection.getRangeAt(0);
+    var atoms = copyMathAtoms(range);
+    if (atoms.length === 0) return '';
+    var cut = range.cloneRange();
+    if (copyContains(atoms[0].node, range.startContainer)) cut.setStartBefore(atoms[0].node);
+    var last = atoms[atoms.length - 1];
+    if (copyContains(last.node, range.endContainer)) cut.setEndAfter(last.node);
+    var selected = copyMathAtoms(cut);
+    var fragment = cut.cloneContents();
+    var out = [];
+    var state = { atoms: selected, index: 0 };
+    var child = fragment.firstChild;
+    while (child !== null && child !== undefined) {
+      copySerializeNode(child, out, state);
+      child = child.nextSibling;
+    }
+    var text = out.join('').replace(/\\r\\n?/gu, '\\n').replace(/[ \\t]+\\n/gu, '\\n').replace(/\\n{3,}/gu, '\\n\\n');
+    return text.replace(/^\\n+|\\n+$/gu, '');
+  }
+  document.addEventListener('copy', function (event) {
+    var text = copySelectionAsLatex();
+    if (text === '') return;
+    var clipboard = event.clipboardData;
+    if (clipboard === null || clipboard === undefined || typeof clipboard.setData !== 'function') return;
+    try {
+      clipboard.setData('text/plain', text);
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+    } catch (error) {}
+  });
+
   function anchorOf(section) { return section.getAttribute('data-pdfdesk-section') || ''; }
   function indexOfAnchor(anchor) {
     for (var index = 0; index < sections.length; index += 1) {
@@ -1639,7 +1735,7 @@ const NOTE_READER_SCRIPT = `(function () {
       + '<div class="pdfdesk-reflection-editor-head"><strong>我的感悟</strong>'
       + '<button type="button" data-reflection-cancel aria-label="关闭">×</button></div>'
       + '<p class="pdfdesk-reflection-editor-hint" data-reflection-hint></p>'
-      + '<textarea class="pdfdesk-reflection-input" data-reflection-input maxlength="20000" placeholder="写下你的理解、联想或疑问…（支持 Markdown 与 LaTeX）"></textarea>'
+      + '<textarea class="pdfdesk-reflection-input" data-reflection-input maxlength="20000" placeholder="写下你的理解、联想或疑问…（单换行保留换行，空行分段；1、2、3、逐项分段；支持 Markdown 与 LaTeX）"></textarea>'
       + '<p class="pdfdesk-reflection-editor-error" data-reflection-error role="alert" hidden></p>'
       + '<div class="pdfdesk-reflection-editor-actions">'
       + '<button type="button" data-reflection-delete hidden>删除</button>'
@@ -1674,9 +1770,10 @@ const NOTE_READER_SCRIPT = `(function () {
     reflectionParts.error.textContent = '';
     reflectionParts.error.hidden = true;
     reflectionParts.remove.hidden = !editing;
-    reflectionParts.hint.textContent = editing
+    reflectionParts.hint.textContent = (editing
       ? '只修改你写的这条感悟，不会改动 AI 笔记。'
-      : '写在这一张卡片' + (reflectionEditing !== null && reflectionEditing.position === 'before' ? '上方' : '下方') + '。保存后它会留在卡片旁，不会改动 AI 笔记。';
+      : '写在这一张卡片' + (reflectionEditing !== null && reflectionEditing.position === 'before' ? '上方' : '下方') + '。保存后它会留在卡片旁，不会改动 AI 笔记。')
+      + ' 单换行保留换行，空行分段；1、2、3、逐项分段。';
     var buttons = reflectionEditor.querySelectorAll('button');
     for (var index = 0; index < buttons.length; index += 1) buttons[index].disabled = false;
     reflectionEditor.hidden = false;

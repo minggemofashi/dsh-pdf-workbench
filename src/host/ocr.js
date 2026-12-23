@@ -1131,7 +1131,9 @@ export function createOcrService(deps) {
    *   pdf: { size: number, mtimeMs: number, pages: number }, pages: number,
    *   whole?: boolean, mode?: string, force?: boolean, onlyPages?: number[] }} input -
    *   the chapter and its PDF; `onlyPages` re-recognises just those pages of an
-   *   existing sidecar instead of the whole chapter (2026-12-13).
+   *   existing sidecar instead of the whole chapter (2026-12-13). `onCheckpoint`
+   *   receives one durable progress record after every paid batch (and image
+   *   retry); it never fails the job.
    * @returns {Promise<object>} the snapshot.
    */
   async function start(input) {
@@ -1287,6 +1289,76 @@ export function createOcrService(deps) {
         }
         const startedAt = Date.now()
         const bodies = []
+        let billed = 0
+        let requests = 0
+        const expectedPages = Number(input.pdf?.pages) > 0 ? Number(input.pdf.pages) : input.pages
+        /**
+         * Persist the pages paid for so far before the next batch. A full run
+         * starts without a sidecar, so its partial result is built from the
+         * accumulated bodies with coverage measured against the whole chapter
+         * and the not-yet-bought pages flagged for review; a patch merges into
+         * the sidecar it is patching. A checkpoint failure never fails a paid
+         * job — the final write still happens below.
+         * @param {object[]} freshPages - page entries accumulated for this run.
+         * @returns {Promise<void>}
+         */
+        const checkpoint = async freshPages => {
+          try {
+            let partial
+            if (base !== null) {
+              partial = mergeOcrPages(base.sidecar, freshPages, input.pdf, {
+                elapsedMs: Date.now() - startedAt,
+                requests: Math.max(1, requests),
+                pages: billed,
+              })
+            } else {
+              const merged = mergeOcrBodies(bodies)
+              partial = toOcrSidecar(merged, input.pdf, {
+                mode,
+                expectedPages,
+                elapsedMs: Date.now() - startedAt,
+                requests: Math.max(1, requests),
+              })
+              const filled = partial.pages.filter(page => Number(page.chars) > 0).length
+              const flagged = partial.pages.filter(page => page.finish !== 'stop').map(page => page.n)
+              partial = {
+                ...partial,
+                pdf: { ...partial.pdf, pages: expectedPages },
+                job: { ...partial.job, expectedPages },
+                quality: {
+                  text: 'ocr',
+                  coverage: expectedPages === 0 ? 0 : filled / expectedPages,
+                  needsReview: [...new Set([...flagged, ...missingOcrPages(partial, expectedPages)])]
+                    .sort((left, right) => left - right),
+                },
+                cost: { pages: billed, cny: Number((billed * OCR_CNY_PER_PAGE).toFixed(6)) },
+              }
+            }
+            await writeOcr(paths, partial, formatOcrMarkdown(partial))
+          } catch {
+            // The paid pages still belong to this job; the final write below is
+            // the last chance to keep them. A failed checkpoint must not turn a
+            // successful batch into an OCR failure.
+          }
+        }
+        /** Report paid progress to the caller after the checkpoint is on disk. */
+        const reportProgress = async () => {
+          job.cny = Number((billed * OCR_CNY_PER_PAGE).toFixed(6))
+          job.elapsedMs = Date.now() - startedAt
+          if (typeof input.onCheckpoint !== 'function') return
+          try {
+            await input.onCheckpoint({
+              book: input.book,
+              code: input.code,
+              done: job.done,
+              total: job.total,
+              cny: job.cny,
+              pages: Math.round(job.cny / OCR_CNY_PER_PAGE),
+            })
+          } catch {
+            // A caller's progress bookkeeping is not allowed to abort OCR.
+          }
+        }
         for (const [from, to] of batches) {
           if (controller.signal.aborted) throw new OcrError('cancelled', '已取消')
           let source = input.source
@@ -1328,12 +1400,12 @@ export function createOcrService(deps) {
             clock.dispose()
           }
           job.done = Math.min(job.total, job.done + (to - from + 1))
-          job.cny = Number((job.done * OCR_CNY_PER_PAGE).toFixed(6))
-          job.elapsedMs = Date.now() - startedAt
+          billed += to - from + 1
+          requests += 1
+          await checkpoint(bodies.flatMap(entry => pagesOfBody(entry.body, entry.from)))
+          await reportProgress()
         }
         const fresh = bodies.flatMap(entry => pagesOfBody(entry.body, entry.from))
-        let billed = planned
-        let requests = bodies.length
         // 2026-12-14: a page the PDF path returned as `finish_reason: 'length'`
         // is incomplete by the API's own contract, and the note gate refuses
         // it. Sending the same PDF slice again can make the recogniser loop
@@ -1377,6 +1449,8 @@ export function createOcrService(deps) {
               if (recognized !== undefined) fresh[index] = recognized
               billed += 1
               requests += 1
+              await checkpoint(fresh)
+              await reportProgress()
             } catch (error) {
               if (clock.signal.aborted && !controller.signal.aborted) timedOut = true
               throw error
@@ -1416,6 +1490,25 @@ export function createOcrService(deps) {
         job.cny = sidecar.cost.cny
         job.done = base === null ? sidecar.pages.length : planned
         job.total = base === null ? sidecar.pages.length : planned
+        // Record the final exact run cost before the optional PDF append, so a
+        // failed embed still leaves a durable cost for the book runner.
+        if (typeof input.onCheckpoint === 'function') {
+          try {
+            await input.onCheckpoint({
+              book: input.book,
+              code: input.code,
+              done: job.done,
+              total: job.total,
+              cny: job.cny,
+              // The final sidecar's cost is authoritative for a full run (the
+              // API may return fewer pages than requested) and includes patch
+              // image retries; derive the billed page count from it.
+              pages: Math.round(job.cny / OCR_CNY_PER_PAGE),
+            })
+          } catch {
+            // Progress bookkeeping must not mask the paid result.
+          }
+        }
         let finalSidecar = sidecar
         if (vault !== null) {
           try {

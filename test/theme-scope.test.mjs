@@ -77,6 +77,16 @@ for (const match of SHEET.matchAll(/var\(--pdf-([a-z0-9-]+)/g)) {
 }
 ok('every var(--pdf-*) use carries a fallback', bare.length === 0, bare.slice(0, 12))
 
+// ── 2b. The right-column toolbar must not shrink under the preview body ────
+// `.md-side` is a height-constrained column flex box. Its bar sat there with the
+// default `flex-shrink: 1`, so a tall preview page squeezed the bar shorter than
+// its two rows; the 标注 capsule painted below the bar's bottom border. Every
+// other toolbar in the sheet already pins `flex: none`.
+const sideBarRule = rules.find(rule => rule.selectors.includes('.md-side-bar'))
+ok('the right-column toolbar keeps its own height (flex: none)',
+  sideBarRule !== undefined && /(?:^|;)\s*flex:\s*none\s*(?:;|$)/u.test(sideBarRule.body),
+  sideBarRule?.body.slice(0, 160))
+
 // ── 3. Colour fallbacks point at a real host token, not a literal ──────────
 const colorTokens = new Set([
   'bg', 'bg-sub', 'surface', 'border', 'border-strong', 'text', 'text-sub',
@@ -181,6 +191,52 @@ ok('no rule mixes the retired .md-blank-page selector with a live one',
 ok('no cursor rule names .md-blank-page',
   !rules.some(rule => /cursor:\s*url\(/u.test(rule.body)
     && rule.selectors.some(selector => selector.startsWith('.md-blank-page'))))
+
+// 8. Blank sheet: the same paper mode as the reader, on screen only.
+// The handbook's paper-mode promise is auto/on/off, and the blank sheet is a
+// third surface for it: its stage turns into the inverted paper, its annotation
+// chrome/caret/handles flip, and its selection frame takes the pointer while the
+// box under it still starts the hand drag. Export stays white (export.js).
+const bodyOf = selector => {
+  const rule = rules.find(entry => entry.selectors.includes(selector))
+  return rule === undefined ? '' : rule.body
+}
+ok('the blank body declares the annotation chrome tokens it draws with',
+  /--annot-ui-ink:\s*var\(--pdf-accent, var\(--dsw-static-blue-600\)\)/u.test(bodyOf('.md-blank-body'))
+  && /--annot-ui-bg:/u.test(bodyOf('.md-blank-body'))
+  && /--annot-ui-halo:/u.test(bodyOf('.md-blank-body')),
+  bodyOf('.md-blank-body'))
+ok('an inverted blank body flips its annotation chrome to white on black',
+  /--annot-ui-ink:\s*#fff/u.test(bodyOf('.md-blank-body[data-paper="invert"]'))
+  && /--annot-ui-bg:\s*#000/u.test(bodyOf('.md-blank-body[data-paper="invert"]'))
+  && /--annot-ui-halo:\s*rgba\(0, 0, 0, \.55\)/u.test(bodyOf('.md-blank-body[data-paper="invert"]')),
+  bodyOf('.md-blank-body[data-paper="invert"]'))
+ok('the inverted blank stage is the dark paper the reader shows',
+  /background:\s*#000/u.test(bodyOf('.md-blank-body[data-paper="invert"] .md-blank-stage'))
+  && /background:\s*var\(--pdf-bg, var\(--dsw-alias-bg-base\)\)/u.test(bodyOf('body[data-ds-dark-theme] .md-blank-body[data-paper="invert"] .md-blank-stage')),
+  { light: bodyOf('.md-blank-body[data-paper="invert"] .md-blank-stage'), dark: bodyOf('body[data-ds-dark-theme] .md-blank-body[data-paper="invert"] .md-blank-stage') })
+ok('the inverted blank note editor keeps a white caret and placeholder',
+  /caret-color:\s*#fff/u.test(bodyOf('.md-blank-body[data-paper="invert"] .md-note-input'))
+  && /color:\s*#fff/u.test(bodyOf('.md-blank-body[data-paper="invert"] .md-note-input::placeholder')),
+  { input: bodyOf('.md-blank-body[data-paper="invert"] .md-note-input'), placeholder: bodyOf('.md-blank-body[data-paper="invert"] .md-note-input::placeholder') })
+ok('the inverted blank scrollbar thumb is light on dark paper',
+  /background:\s*color-mix\(in srgb, #fff 70%, transparent\)/u.test(bodyOf('.md-blank-body[data-paper="invert"] .md-blank-scroll-thumb')),
+  bodyOf('.md-blank-body[data-paper="invert"] .md-blank-scroll-thumb'))
+ok('the hand drags blank text boxes without selecting their text',
+  /cursor:\s*move/u.test(bodyOf('.md-blank-viewport[data-tool=""] .md-annot-text'))
+  && /user-select:\s*none/u.test(bodyOf('.md-blank-viewport[data-tool=""] .md-annot-text')),
+  bodyOf('.md-blank-viewport[data-tool=""] .md-annot-text'))
+ok('the text selection frame lets the pointer through, its handles and delete take it',
+  /pointer-events:\s*none/u.test(bodyOf('.md-blank-select'))
+  && /pointer-events:\s*none/u.test(bodyOf('.md-blank-text-box'))
+  && /pointer-events:\s*auto/u.test(bodyOf('.md-blank-text-handle'))
+  && /pointer-events:\s*auto/u.test(bodyOf('.md-blank-text-delete'))
+  && /--annot-ui-ink/u.test(bodyOf('.md-blank-text-handle')),
+  { select: bodyOf('.md-blank-select'), handle: bodyOf('.md-blank-text-handle') })
+ok('the text selection frame has a corner cursor for both diagonals',
+  rules.some(rule => rule.selectors.includes('.md-blank-text-handle[data-corner="ne"]')
+    && /cursor:\s*nesw-resize/u.test(rule.body)),
+  rules.filter(rule => rule.selectors.some(selector => selector.startsWith('.md-blank-text-handle'))).map(rule => rule.selectors))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

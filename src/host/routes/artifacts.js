@@ -87,8 +87,10 @@ const HTML_META_FORMAT = 1
  * local address plus the three 拆解 tabs and 「问 AI 这道题」.  The document
  * sidecar also records the homework sidecar's identity; a page rendered by 34
  * stays the old read-only one and is rendered again on its next open.
+ * 37 (2026-12-23): the shared page bridge skips the generic selected-text
+ * 「引用」 report on exercise-bank pages; they keep the in-page 问 AI path.
  */
-const HTML_RENDERER_VERSION = 36
+const HTML_RENDERER_VERSION = 37
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

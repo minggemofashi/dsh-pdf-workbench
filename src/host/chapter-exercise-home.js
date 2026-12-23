@@ -29,8 +29,10 @@ import { CHAPTER_HOME_CSS, CHAPTER_HOME_SCRIPT } from './chapter-exercise-home-a
  * 9 (2026-12-20): the section page's export message carries its canonical
  * section id, so a cached section page is rendered again with the new script.
  * 16 (2026-12-21): narrow empty-state layout and native-text-damaged notice.
+ * 17 (2026-12-23): the shared bridge skips generic selected-text quoting on
+ * exercise-bank pages (the in-page 问 AI 这道题 entry stays).
  */
-export const CHAPTER_BANK_RENDERER_VERSION = 16
+export const CHAPTER_BANK_RENDERER_VERSION = 17
 export const CHAPTER_EXERCISES_TITLE = '章节习题'
 const CHAPTER_HOME_PAGE_SIZE = 5
 const CHAPTER_HOME_POSITIONS = Object.freeze({

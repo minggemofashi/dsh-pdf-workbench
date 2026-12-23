@@ -151,6 +151,18 @@ const NOTE_READER_THEME_CSS = `
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--chapter > .pdfdesk-co-title { --co-ink: var(--type-theorem); color: var(--type-theorem); }
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--chapter > .pdfdesk-co-title::before { content: "章"; background: var(--type-theorem-bg); color: var(--type-theorem-ink); }
 
+/* 我的感悟: the reader's own words keep their own single-character stamp, matching
+   the editor dialog's 「悟」 badge. The colour comes from the note accent so it
+   reads as the reader's voice rather than a model card type. */
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection > .pdfdesk-co-title::before {
+  content: "悟";
+  background: color-mix(in srgb, var(--note-link) 14%, transparent);
+  color: var(--note-link);
+}
+.pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co--reflection > p:not(.pdfdesk-co-title) + p:not(.pdfdesk-co-title) {
+  margin-top: 16px;
+}
+
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-co--skeleton > .pdfdesk-co-title { --co-ink: var(--type-skeleton); color: var(--type-skeleton); border-bottom-color: color-mix(in srgb, var(--type-skeleton) 30%, transparent); font-weight: 600; }
 .pdfdesk-doc.pdfdesk-has-reader .pdfdesk-reading-section .pdfdesk-co.pdfdesk-co--skeleton > .pdfdesk-co-title::before { content: "待"; border: 1px dashed color-mix(in srgb, var(--type-skeleton) 62%, transparent); border-radius: var(--type-badge-radius, 6px); background: transparent; color: var(--type-skeleton); }
 
