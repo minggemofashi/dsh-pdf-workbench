@@ -1,6 +1,6 @@
 # 功能卡 · 标注、疑问、白纸与文档隔离
 
-- **状态**：2026-12-23 H86 后；基于当前源码/调研；相关事故 [CB-11](../cases/CB-11-annotations-blanks-isolation.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-51](../cases/CB-51-question-attachment-crop-image.md) / [CB-52](../cases/CB-52-question-crop-missing-read-image-tool.md)
+- **状态**：2026-12-23 H87 后；基于当前源码/调研；相关事故 [CB-11](../cases/CB-11-annotations-blanks-isolation.md) / [CB-17](../cases/CB-17-theme-dom-and-layout-scope.md) / [CB-51](../cases/CB-51-question-attachment-crop-image.md) / [CB-52](../cases/CB-52-question-crop-missing-read-image-tool.md) / [CB-53](../cases/CB-53-continuous-question-marks-unmounted.md) / [CB-54](../cases/CB-54-autohide-expand-first-frame-flash.md)
 - **先看入口**：[功能实现路径](../feature-paths.md)
 
 ## 用户可见能力与正确效果
@@ -16,6 +16,7 @@
 ### 疑问（页内框，不是聊天消息）
 
 - 原章 PDF 拖框创建「疑问 N」，可移动/改大小/改名/删除；页内归一化矩形 + 名字，不存正文摘录；**只用于原章 PDF**（译文/生成 PDF/产物不显示、不可编辑、不可新建）。
+- **连续模式邻页疑问框（H87）**：当前页仍用可交互 `QuestionMarks`；同屏其他页在 `overlayFor(page)` 里带只读 `QuestionMarks`（`readonly`，不接指针、不显示名称/手柄），页码指针移到下一页时，仍留在视口里的上一页疑问框不再被卸载；只读层不写数据，当前页仍可拖拽/改名/右键。见 [CB-53](../cases/CB-53-continuous-question-marks-unmounted.md)。
 - 右键或列表「加入聊天」才写答疑草稿的可移除引用 chip；草稿里 chip 的 payload 仍仅页号+P4 地址，裁图路径存在 preview（旧草稿兼容）；**发送时** `attachmentContextText` 把 preview 提升为 `payload.image`，并要求模型先 `read_image` 看框选区域、不要只靠 `pdf_page` 整页图；无 `read_image` 工具时退回 `pdf_page` 并请用户确认（H85 已把 `read_image` 加入章节分支白名单，旧分支需另起）。不自动发送/不建会话/不弹聊天。疑问工具≠答疑，疑问≠聊天。
 - 裁图是派生缓存 `<库>/.pdfdesk/questions/<book>/<code>/crops/<id>.webp`（PDF mtime 变才重渲）；整表 JSON `{format:1,next,questions:[{id,name,page,rect:{x,y,w,h},createdAt}]}`（rect 0..1、面积最小限制；next 只增；≤500/章、名≤80）。`rect` 不合法不可入库。
 
@@ -47,5 +48,5 @@
 
 ## 验证入口
 
-- 测试：`question-document-scope.test.mjs`、`blank-open.test.mjs`、`blanks-window.test.mjs`、`ink-style`/标注相关、`notebook`/annotation sidecar、`question` 路由、`chrome-autohide`（白纸自动收起在平台卡）等（以 `test/` 当前为准）。
+- 测试：`question-document-scope.test.mjs`、`ink-document-scope.test.mjs`、`workspace-split.test.mjs`、`blank-open.test.mjs`、`blanks-window.test.mjs`、`ink-style`/标注相关、`notebook`/annotation sidecar、`question` 路由、`chrome-autohide`（白纸自动收起在平台卡）等（以 `test/` 当前为准）。
 - 真实浏览器：白纸在纸外绘制/缩放/拖动/导出 PNG，改变默认笔样式后主栏/分栏/白纸同步，产物/译文上不出现章节疑问；无头/假 DOM 不能证明 pointer capture/滚轮体验，需要真指针或用户手测。

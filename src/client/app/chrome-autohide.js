@@ -306,6 +306,7 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
         let stabilizing = false
         let stabilizeUntil = 0
         let stabilizeRaf = 0
+        let visibilityFrame = 0
         const stabilizeRegions = new Map()
         const stabilizeFrames = new Map()
         // In a left/right split the hidden state survives layout compensation:
@@ -546,6 +547,20 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
           }
         }
 
+        // Toggle the height attribute inside the next animation frame so the
+        // transition starts at t=0 inside a frame that already has the
+        // per-frame scroll compensation queued. Toggling it from a pointer
+        // event can paint the first transition step before that compensation
+        // runs, which is the one-frame flash the user sees on hover-reveal.
+        const commitVisibility = () => {
+          visibilityFrame = 0
+          if (!live || state.hidden === appliedHidden) return
+          appliedHidden = state.hidden
+          beginStabilize()
+          if (state.hidden) root.setAttribute(COLLAPSED_ATTR, 'true')
+          else if (root.hasAttribute(COLLAPSED_ATTR)) root.removeAttribute(COLLAPSED_ATTR)
+        }
+
         /**
          * While hidden, keyboard focus must not land in zero-height controls.
          * React's own `inert` values win: only nodes that were not already inert
@@ -553,11 +568,8 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
          */
         const applyVisibility = (now = clock()) => {
           syncLingerTimer(now)
-          if (state.hidden !== appliedHidden) {
-            appliedHidden = state.hidden
-            beginStabilize()
-            if (state.hidden) root.setAttribute(COLLAPSED_ATTR, 'true')
-            else if (root.hasAttribute(COLLAPSED_ATTR)) root.removeAttribute(COLLAPSED_ATTR)
+          if (state.hidden !== appliedHidden && visibilityFrame === 0) {
+            visibilityFrame = requestFrame(commitVisibility)
           }
           if (state.hidden) {
             for (const node of root.querySelectorAll(CHROME_PART_SELECTOR)) {
@@ -909,6 +921,8 @@ import { useChromeAutoHideChoice } from '../features/settings/prefs.js'
           if (scheduled) cancelFrame(scheduleHandle)
           if (stabilizeRaf !== 0) cancelFrame(stabilizeRaf)
           stabilizeRaf = 0
+          if (visibilityFrame !== 0) cancelFrame(visibilityFrame)
+          visibilityFrame = 0
           stabilizing = false
           stabilizeRegions.clear()
           stabilizeFrames.clear()

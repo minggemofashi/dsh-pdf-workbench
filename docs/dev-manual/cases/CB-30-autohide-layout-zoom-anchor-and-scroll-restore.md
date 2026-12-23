@@ -1,6 +1,6 @@
 # CB-30 · 自动收起改布局导致 PDF 抖动/习题弹回；缩放后页码改变
 
-- **状态**：已修（H38→H39→H40，现行方案 H40）；相关定向单测 + 无头 Edge 夹具通过，**待用户重启 DSH 后真机手测**。
+- **状态**：已修（H38→H39→H40，现行方案 H40）；H87 另修悬停展开首帧闪（见 [CB-54](CB-54-autohide-expand-first-frame-flash.md)）；相关定向单测 + 无头 Edge 夹具通过，**待用户重启 DSH 后真机手测**。
 - **关联功能卡**：[PDF 阅读与导航](../features/pdf-reading.md) · [章节习题](../features/exercises.md) · [CB-08 真实输入](CB-08-input-races-and-scroll.md) · [CB-10 阅读位置](CB-10-pdf-render-page-state.md)
 
 ## 现场

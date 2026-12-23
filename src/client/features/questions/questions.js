@@ -177,7 +177,7 @@ import { FallbackMenu } from '../reader/chrome.js'
      * drag / resize / rename gestures, and the right-click menu (加入聊天 /
      * 删除). The layer only takes pointer events while a mark tool is picked, so
      * drawing behind it stays possible.
-     * @param {{ questions: object[], active: boolean, create: boolean, reading?: boolean, flash: string, onCreate: Function, onCommit: Function, onDelete: Function, onRename: Function, onAsk?: Function }} props - marks and handlers.
+     * @param {{ questions: object[], active: boolean, create: boolean, reading?: boolean, readonly?: boolean, flash: string, onCreate: Function, onCommit: Function, onDelete: Function, onRename: Function, onAsk?: Function }} props - marks and handlers.
      * @returns {import('react').ReactElement} the layer.
      */
     function QuestionMarks(props) {
@@ -186,12 +186,13 @@ import { FallbackMenu } from '../reader/chrome.js'
       const [drag, setDrag] = useState(null)
       const [editing, setEditing] = useState(null)
       const [menu, setMenu] = useState(null)
-      const active = props.active === true
-      const create = props.create === true
+      const readonly = props.readonly === true
+      const active = props.active === true && !readonly
+      const create = props.create === true && !readonly
       // No tool picked: the page is a reading surface, so a mark may take the
       // pointer itself and a double-click on the box renames it. With a tool
       // picked the capture layer sits above, so drawing across a mark still wins.
-      const reading = props.reading === true
+      const reading = props.reading === true && !readonly
       /**
        * Whether a pointer landed on a part of the mark that owns its gestures.
        * @param {Element | null} target - the event target.
@@ -327,6 +328,7 @@ import { FallbackMenu } from '../reader/chrome.js'
         className: 'md-questions',
         'data-active': active ? 'true' : undefined,
         'data-reading': reading ? 'true' : undefined,
+        'data-readonly': readonly ? 'true' : undefined,
         ref: layer,
         onPointerDown: beginCreate,
         onPointerMove: moveCreate,
@@ -351,12 +353,14 @@ import { FallbackMenu } from '../reader/chrome.js'
             // tool has the pointer captured, its clicks are reported on the mark,
             // which is exactly where this handler sits.
             onDoubleClick: event => {
+              if (readonly) return
               if (insideOf(event.target, '.md-question-input')) return
               event.preventDefault()
               event.stopPropagation()
               setEditing({ id: question.id, value: question.name })
             },
             onContextMenu: event => {
+              if (readonly) return
               // A right press in the rename field belongs to the field.
               if (insideOf(event.target, '.md-question-input')) {
                 event.preventDefault()

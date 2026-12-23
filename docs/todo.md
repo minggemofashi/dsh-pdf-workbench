@@ -2846,3 +2846,11 @@ T-20261217-08 的证据、契约影响与未覆盖项见 `docs/changes/next.md` 
 - 实现：`/pdfdesk/local-image` 只读路由（DSH 附件 + math-figure 缓存，字节嗅探，≤20 MB）；`message.js` 解析含 `[0,1]` 的 alt 并渲染 `ChatImage`；`cardWithFigure`/`figureBlocksOf` 给卡片加 `figure` 块；`ChatIncome`/`ChatAnswerCard` 写入 qa 后补写 figure；Host `note-figures.js` 复制图片到 `.pdfdesk/illustrations/<book>/<code>/`（优先 WebP，失败保留原图），`routes/notes.js` 与 absorb 任务持久化 figure；`qaContract`/`FENCE_REMINDER_TEXT` 增加全章分段规则。
 - 验证：`attachments` **84**、`chat-message` **83**、`chat-card` **345**、`chat-pane` **433**、`html-render` **572**、`branch-brief` **94**、`note-figures` **9**、`note-task` **383**、`client-modules` **9**、`hook-bindings` **33**、`client-build` **16**、`dev-manual` **10**、`arch-snapshot`、`check-routes` 全部 exit 0；真实 c16 笔记只读渲染无原始 `$$`、15 处 `katex-display`；WebP 转换脚本用真实 PNG 验证；未调用真实模型、未真机点击。
 - 风险/未覆盖：旧分支无 `read_image`（H85）；图片源只允许 DSH 附件与 math-figure 缓存；WebP 依赖 Python/Pillow，失败回退原图；已保存的旧卡片不会自动补图；全章分段依赖模型；灯箱/聊天图需真机手测。详见 `docs/changes/next.md` H86、[笔记](dev-manual/features/notes.md) 与 [聊天与会话](dev-manual/features/chat-sessions.md)。
+
+## T-20261223-H87 · 连续模式疑问框不再提前卸载；顶部工具栏悬停展开首帧不再闪（待用户验收）
+
+- 状态：**待用户验收**（client.js 已重建 3221.8 KB，需重启 DSH）。
+- 现场：连续模式页码切到第 2 页、第 1 页仍在视口内时，第 1 页的疑问框被卸载；鼠标移到顶部展开自动收起的工具栏时，整页内容先闪一下。用户 2026-12-23 确认按计划同时修。
+- 修复：`QuestionMarks` 新增只读 `readonly` 模式；`reader.js`/`side.js` 的邻页 `overlayFor` 同时挂 `StaticInk` 和只读疑问层，当前页仍用可交互层；`theme.js` 给顶栏正常态补 `min-height: 0` 并增加只读疑问层 CSS；`chrome-autohide.js` 把 `data-chrome-collapsed` 切换延到下一 rAF，与 `beginStabilize` 同帧执行。
+- 验证：`question-document-scope` **16**、`ink-document-scope` **26**、`workspace-split` **361**、`chrome-autohide` **99**、`theme-scope` **17**、`continuous-wheel-bounds` **7**、`client-build` **16**、`client-modules` **9**、`hook-bindings` **33** 全部 exit 0；`node --check` 0；`build:client`（3221.8 KB）/`build:host-ui` 0；无头 Edge 夹具展开首帧纸面偏差从 ~83px 降到 ~1.3px；jsdom 只读组件探针 5/5；`probe-single-recall` 2/2。
+- 风险/未覆盖：未在真实 DSH 里打开真实 PDF 连续滚动/自动收起手测；只读邻页疑问框不能拖拽/改名/右键，也不显示名称/手柄；问题很多时连续带内 DOM 会略增；`.dsh-scratch/question-ui-test.mjs` 是旧脚本，未作为通过证据。详见 `docs/changes/next.md` H87、[标注与白纸](dev-manual/features/annotations-blanks.md)、[PDF 阅读](dev-manual/features/pdf-reading.md) 与 [CB-53](dev-manual/cases/CB-53-continuous-question-marks-unmounted.md) / [CB-54](dev-manual/cases/CB-54-autohide-expand-first-frame-flash.md)。

@@ -283,6 +283,11 @@ ok('height-transition compensation runs per frame for direct stages and sandboxe
   && script.includes('lastWheelAt = now') && script.includes('if (now - lastWheelAt > 300) return')
   && script.includes("if (data.wheel !== true) return")
   && htmlRender.includes('clock() - lastWheelAt <= 300') && htmlRender.includes('wheel: wheel === true'))
+ok('the collapse attribute is toggled inside a frame so the first transition step is already compensated',
+  script.includes('let visibilityFrame = 0')
+  && script.includes('visibilityFrame = requestFrame(commitVisibility)')
+  && /const commitVisibility = \(\) => \{[\s\S]{0,400}beginStabilize\(\)[\s\S]{0,200}root\.setAttribute\(COLLAPSED_ATTR, 'true'\)/u.test(script)
+  && script.includes('if (visibilityFrame !== 0) cancelFrame(visibilityFrame)'))
 ok('the reducer is pure and the hook is the only React/DOM boundary',
   script.indexOf('export function reduceChromeAutoHide') < script.indexOf('export function useChromeAutoHide')
   && !/window\.|document\.|HTMLElement|requestAnimationFrame/u.test(
@@ -460,6 +465,8 @@ ok('the normal state animates height, padding, opacity, transform and border col
   && /border-bottom-width 180ms ease/u.test(autoCss)
   && autoCss.includes('.md-root :is(.md-workspace-tabrow, .md-split-tabs) { overflow-y: hidden; }')
   && !/\.md-root :is\(\.md-reader-bar[^}]+\{[^}]*overflow/u.test(autoCss.slice(0, autoCss.indexOf('.md-root[data-chrome-collapsed]'))))
+ok('normal chrome rows keep min-height zero so height 0 <-> auto really interpolates',
+  /min-height: 0;/u.test(autoCss.slice(0, autoCss.indexOf('.md-root[data-chrome-collapsed]'))))
 ok('collapsed rows still measure zero height (no ugly empty band); JS compensates the scroll position during the transition',
   /height: 0 !important;/u.test(autoCss) && /min-height: 0 !important;/u.test(autoCss)
   && /padding-top: 0 !important;[^}]*padding-bottom: 0 !important;/u.test(autoCss)

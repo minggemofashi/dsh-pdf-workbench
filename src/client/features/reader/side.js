@@ -2238,6 +2238,39 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
           void questionPageAddress(question.page).then(address => addQuestionToChat(bookId, code, question, address))
         },
       })
+      // The current page keeps the interactive question layer; every other
+      // mounted page gets a read-only copy so a continuous scroll never unmounts
+      // a box while the page is still in view.
+      const sideNeighbourOverlay = page => {
+        const ink = h(StaticInk, {
+          key: `side-ink-${page}`,
+          bookId,
+          code,
+          page,
+          // The same document key the store uses: a product or translated
+          // page must not paint the chapter's neighbour-page ink.
+          document: inkDocument,
+          rev: annotRev + inkRev,
+        })
+        const marks = questions.filter(item => Number(item.page) === page)
+        if (marks.length === 0) return ink
+        return [
+          ink,
+          h(QuestionMarks, {
+            key: `side-questions-${page}`,
+            questions: marks,
+            active: false,
+            create: false,
+            reading: false,
+            readonly: true,
+            flash: '',
+            onCreate: () => {},
+            onCommit: () => {},
+            onDelete: () => {},
+            onRename: () => {},
+          }),
+        ]
+      }
       // The same plane edge as the reader, with the same "+" squares: the plane
       // is shared, so widening it in one pane is immediately true in the other.
       const sideBounds = h(PlaneBounds, { margins: planeMargins, onExpand: expandSidePlane })
@@ -2641,17 +2674,9 @@ import { SPLIT_PANE_SHORTCUT_ACTIONS } from './panel.js'
               overlay: [sideBounds, masksLayer, annotLayer, editLayer, questionLayer, textSelectLayer].filter(Boolean),
               overlayPage: displayPage,
               // Neighbour pages carry their own committed marks, exactly like
-              // the reader, so panning the preview shows the same plane.
-              overlayFor: page => h(StaticInk, {
-                key: `side-ink-${page}`,
-                bookId,
-                code,
-                page,
-                // The same document key the store uses: a product or translated
-                // page must not paint the chapter's neighbour-page ink.
-                document: inkDocument,
-                rev: annotRev + inkRev,
-              }),
+              // the reader, so panning the preview shows the same plane. Their
+              // question boxes stay mounted while the page is in the band.
+              overlayFor: sideNeighbourOverlay,
             })
 
       // A split pane follows the right column's toolbar preference (P1.5b 收尾):

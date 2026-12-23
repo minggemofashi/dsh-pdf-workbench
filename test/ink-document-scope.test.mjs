@@ -67,8 +67,10 @@ const side = readFileSync(new URL('../src/client/features/reader/side.js', impor
 ok('the split pane feeds its own document name to the store',
   /const inkDocument = paneMode\s*\n\s*\? \(paneVariant === 'translated' \? TRANSLATED_DOCUMENT : paneName\)/u.test(side)
   && /createAnnotationStore\(bookId, code, 'side', inkDocument, inkLegacy\)/u.test(side), true)
+const sideOverlayAt = side.indexOf('const sideNeighbourOverlay = page => {')
+const sideOverlay = sideOverlayAt < 0 ? '' : side.slice(sideOverlayAt, sideOverlayAt + 800)
 ok('the pane neighbour layer is document-keyed',
-  /overlayFor: page => h\(StaticInk, \{[\s\S]{0,400}document: inkDocument/u.test(side), true)
+  sideOverlay.includes('document: inkDocument') && side.includes('overlayFor: sideNeighbourOverlay'), sideOverlay)
 
 memory.set(chapter.storageKey('annots', 5), JSON.stringify([{ id: 'chapter' }]))
 ok('a product starts with no chapter ink', product.readList('annots', 5).length === 0)
@@ -85,8 +87,10 @@ ok('a produced PDF stays out of the chapter mirror',
   reader.includes("if (documentKey !== '') return undefined"))
 ok('the translated variant is a document of its own',
   reader.includes('TRANSLATED_DOCUMENT') && reader.includes("reader.variant === 'translated' ? TRANSLATED_DOCUMENT : ''"))
+const readerOverlayAt = reader.indexOf('const neighbourOverlay = page => {')
+const readerOverlay = readerOverlayAt < 0 ? '' : reader.slice(readerOverlayAt, readerOverlayAt + 800)
 ok('the reader neighbour layer is document-keyed',
-  /overlayFor: page => h\(StaticInk, \{[\s\S]{0,400}document: documentKey/u.test(reader), true)
+  readerOverlay.includes('document: documentKey') && reader.includes('overlayFor: neighbourOverlay'), readerOverlay)
 
 /* --------------------------------------------------- translated document -- */
 const legacyKeys = (kind, page) => (kind === 'annots'

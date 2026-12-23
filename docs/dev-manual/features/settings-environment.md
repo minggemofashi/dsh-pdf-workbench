@@ -23,7 +23,7 @@
 
 - **DSH 主题**：`shared/theme.js` `useThemeDark()` 优先 `ctx.get('theme').getTheme().active.colorScheme`，否则 `body[data-ds-dark-theme]`/`html[data-ds-theme-source]` 回退；`theme/change` + MutationObserver 订阅。`src/client/app/theme.js` 的 `.md-root` 是插件样式范围；只把 `--pdf-*` 等映射到 DSH `--dsw-alias-*`，别在共享 `.md-*` 规则硬编码白/黑或污染其它界面。
 - **反色阅读**：按钮三态 `auto → on → off → auto`（`pdfdesk:paper-mode=auto|on|off`，缺省 auto），只反转纸面/近灰像素、保留彩色插图色相；不会把 UI/设置/打印一起变白。旧两态实现会静默覆盖 auto（CB-17）。
-- **顶部工具栏自动收起**：`chrome-autohide.js`（不是 `reader/chrome.js`）；`pdfdesk:chrome-auto-hide='0'` 才关（缺省开）；向下滚标题/标签/工具条成组收起。单栏回顶/滚轮上滑可召回；**左右分栏**按“每栏都离开顶部”收起，收起后轻微上滑不召回，只有滚轮在那栏实际滚到逻辑顶部才展开（H56 用户确认覆盖旧“向上滚即召回”）；指针到顶部热区/DSH 原生标题栏/打开菜单仍强制召回，移开 600ms 缓冲；拖中缝不召回。`splitHold` 防止折叠补偿把短滚动 iframe 夹回顶时误展开；标签行只横向滚动（`overflow-y:hidden`）。Chromium iframe 内滚动不冒泡到父页，用 `pdfdesk-inner-scroll` 专门消息；顶部召回意图单独上报。规则见 CB-17/CB-35。
+- **顶部工具栏自动收起**：`chrome-autohide.js`（不是 `reader/chrome.js`）；`pdfdesk:chrome-auto-hide='0'` 才关（缺省开）；向下滚标题/标签/工具条成组收起。单栏回顶/滚轮上滑可召回；**左右分栏**按“每栏都离开顶部”收起，收起后轻微上滑不召回，只有滚轮在那栏实际滚到逻辑顶部才展开（H56 用户确认覆盖旧“向上滚即召回”）；指针到顶部热区/DSH 原生标题栏/打开菜单仍强制召回，移开 600ms 缓冲；拖中缝不召回。`splitHold` 防止折叠补偿把短滚动 iframe 夹回顶时误展开；标签行只横向滚动（`overflow-y:hidden`）。Chromium iframe 内滚动不冒泡到父页，用 `pdfdesk-inner-scroll` 专门消息；顶部召回意图单独上报。H87：正常态顶栏行补 `min-height: 0`，`data-chrome-collapsed` 的切换延到下一 rAF，避免悬停展开首帧整屏闪；无头 Edge 夹具首帧纸面偏差 ~83px→~1.3px。规则见 CB-17/CB-35/CB-54。
 - **工作区外壳**：`features/workspace/{layout,tabs,split,html-view,addon-registry,address-bridge}.js`；各舞台规则见 [阅读器与工作台](reading-workspace.md)。PDF 右栏工具条只在 PDF 舞台显示；反色/自动隐藏/舞台数据属性与浮层处理不要互相越界。
 - **文件打开/外部链接**：GitHub/反馈等 http(s) 链接用 `<a target=_blank>` 由 Electron `setWindowOpenHandler` 交系统浏览器；**不要拿 target=_blank 做应用内功能弹窗**（见 CB-05）。内部 iframe 下载需要 sandbox `allow-downloads`；文件下载/导出见各功能卡。
 

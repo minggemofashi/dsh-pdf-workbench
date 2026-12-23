@@ -70,6 +70,25 @@ ok('questions are only loaded for the chapter document',
   load.includes('setQuestions([])') && load.includes('loadChapterQuestions'))
 ok('the question layer is only mounted for the chapter document',
   reader.includes('const questionLayer = chapterDocument'))
+const neighbour = around('const neighbourOverlay = page =>', 1200)
+ok('neighbour pages keep read-only question boxes while they are still mounted',
+  neighbour.includes('chapterDocument ? questions.filter')
+  && neighbour.includes('readonly: true')
+  && reader.includes('overlayFor: neighbourOverlay'), neighbour)
+const side = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
+const sideAt = side.indexOf('const sideNeighbourOverlay = page =>')
+const sideNeighbour = sideAt < 0 ? '' : side.slice(sideAt, sideAt + 1200)
+ok('the split pane neighbour layer also keeps read-only question boxes',
+  sideNeighbour.includes('readonly: true') && side.includes('overlayFor: sideNeighbourOverlay'), sideNeighbour)
+const questionsSource = readFileSync(new URL('../src/client/features/questions/questions.js', import.meta.url), 'utf8')
+ok('QuestionMarks has a read-only mode that disables its gestures',
+  questionsSource.includes('const readonly = props.readonly === true')
+  && questionsSource.includes("'data-readonly': readonly ? 'true' : undefined")
+  && questionsSource.includes('if (readonly) return'))
+const themeSource = readFileSync(new URL('../src/client/app/theme.js', import.meta.url), 'utf8')
+ok('read-only question boxes are painted but take no pointer events',
+  themeSource.includes('.md-questions[data-readonly="true"] { pointer-events: none; }')
+  && themeSource.includes('.md-questions[data-readonly="true"] * { pointer-events: none !important; }'))
 const create = around('const createQuestion = rect =>', 220)
 ok('creating a question is refused on a produced PDF',
   create.includes('if (!chapterDocument) return'))

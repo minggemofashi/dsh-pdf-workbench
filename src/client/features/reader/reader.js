@@ -3383,6 +3383,40 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           },
         })
         : null
+      // Neighbour pages keep their committed ink, and while the continuous
+      // column is still showing a page its question boxes must not unmount just
+      // because the reader's page pointer moved on. The current page keeps the
+      // interactive layer above; every other page gets a read-only copy.
+      const neighbourOverlay = page => {
+        const ink = h(StaticInk, {
+          key: `ink-${page}`,
+          bookId: reader.bookId,
+          code: reader.code,
+          page,
+          // The same document key the store uses: a product or translated
+          // page must not paint the chapter's neighbour-page ink.
+          document: documentKey,
+          rev: remoteAnnotRev + inkRev,
+        })
+        const marks = chapterDocument ? questions.filter(item => Number(item.page) === page) : []
+        if (marks.length === 0) return ink
+        return [
+          ink,
+          h(QuestionMarks, {
+            key: `questions-${page}`,
+            questions: marks,
+            active: false,
+            create: false,
+            reading: false,
+            readonly: true,
+            flash: '',
+            onCreate: () => {},
+            onCommit: () => {},
+            onDelete: () => {},
+            onRename: () => {},
+          }),
+        ]
+      }
       const textSelectLayer = canSelectText && annotTool === 'readtext' && stageDoc !== null && stageDoc !== undefined
         ? h(PdfTextSelectLayer, {
           doc: stageDoc,
@@ -4028,17 +4062,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                     : [planeBoundsLayer, masksLayer, annotLayer('main'), questionLayer, textSelectLayer].filter(Boolean)),
                   // Every other page keeps a read-only copy of its own marks, so a
                   // page turn never shows a page bare or drags the previous page's
-                  // ink onto it for a frame.
-                  overlayFor: page => h(StaticInk, {
-                    key: `ink-${page}`,
-                    bookId: reader.bookId,
-                    code: reader.code,
-                    page,
-                    // The same document key the store uses: a product or translated
-                    // page must not paint the chapter's neighbour-page ink.
-                    document: documentKey,
-                    rev: remoteAnnotRev + inkRev,
-                  }),
+                  // ink onto it for a frame. Question boxes stay with their page
+                  // while the page is still in the mounted band.
+                  overlayFor: neighbourOverlay,
                   overlayPage: inkPage,
                 })
           : noteStage ?? htmlStage ?? chatStage ?? blankStage ?? addonStage,

@@ -347,7 +347,8 @@ ok('a product pane still marks itself for product scope',
 ok('a product pane keeps its page layers',
   /children: \[masksLayer, annotLayer, editLayer, questionLayer, textSelectLayer\]\.filter\(Boolean\)/u.test(sideText)
   && /overlay: \[sideBounds, masksLayer, annotLayer, editLayer, questionLayer, textSelectLayer\]\.filter\(Boolean\)/u.test(sideText)
-  && /overlayFor: page => h\(StaticInk, \{/u.test(sideText)
+  && sideText.includes('const sideNeighbourOverlay = page => {')
+  && /overlayFor: sideNeighbourOverlay/u.test(sideText)
   && !/paneReadOnly \? \[\] :/u.test(sideText)
   && !/paneReadOnly \? undefined :/u.test(sideText), true)
 ok('a product pane draws with its ink tools',
