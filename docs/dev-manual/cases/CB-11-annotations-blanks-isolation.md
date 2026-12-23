@@ -25,7 +25,7 @@
 - `blankWindow(view,size)` 每帧由 view 推导世界 `inset/宽高/viewBox`，平移到内容上限停、居中按内容，`lostpointercapture` 防窗外松手继续拖（`test/blanks-window.test.mjs`）。旧 `format:1` 无 view 按默认视口打开、坐标原样兼容。
 - `pdfdesk:ink-style` 统一存储：普通笔色/粗细、荧光笔形态/色/宽、橡皮、文本框完整样式；逐字段 clamp、嵌套合并、实时订阅；旧键只读迁移兜底，不删旧数据。已画对象不跟默认变；只改选中对象 + 同步下次默认。旧 build 保存可能丢字段是已知回退风险。
 - 擦除/隐藏/撤销的合成：本地优先且区分“无本地键”与“本地为空”；Host 镜像 800ms 去抖到 `<库>/.pdfdesk/annotations/<book>/<code>.json` `{format:1,pages:{...}}`；GET 对账只补缺页，不拿旧远端覆盖本地；`/annotations-bulk`、`/import-annots`。
-- 疑问整表格式 `format:1`、`next` 只增、rect 归一化 0..1/最小面积/数量/名字上限；破坏性字段进不了 store；裁图只是派生缓存，不进模型正文。
+- 疑问整表格式 `format:1`、`next` 只增、rect 归一化 0..1/最小面积/数量/名字上限；破坏性字段进不了 store；裁图只是派生缓存，不存进疑问数据；发送疑问附件时只把裁图路径作为 `payload.image` 交给模型（模型自己 `read_image`），不把图片内容或正文写入存储。
 
 ## 未覆盖/继续注意
 

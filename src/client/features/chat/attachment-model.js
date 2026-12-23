@@ -67,8 +67,9 @@
         id,
         label: textOf(record.label) || id,
         payload: payloadOf(record.payload),
-        // Human-only: the crop path (question) is never serialized into the
-        // prompt. It exists so the expanded chip can offer the picture.
+        // Human detail: the crop path a question chip offers. The prompt
+        // promotes the same path to `payload.image` (attachmentContextText),
+        // because a plain page render does not show the reader's question box.
         preview: textOf(record.preview),
       }
     }
@@ -299,10 +300,12 @@
     /**
      * The hidden block one send carries: one JSON line with the generic shape,
      * so the model gets kind/id/label/payload without the composer ever showing
-     * them. Only `kind`, `id`, `label` and `payload` go out: `preview` is
-     * human-only, and a question's payload is the page plus its P4 address —
-     * the model opens the page itself when it needs the content. An artifact's
-     * payload is only its stem: the product is an address, never its body.
+     * them. Only `kind`, `id`, `label` and `payload` go out. A question's
+     * payload is its page and P4 address, plus the crop path as `image` when
+     * the crop rendered: the user is asking about the framed region, and a
+     * plain page render never draws that box. `preview` carries the same
+     * picture path only for the chip's own human detail. An artifact's payload
+     * is only its stem: the product is an address, never its body.
      * @param {unknown} list - the attachments.
      * @returns {string} the block, or '' without attachments.
      */
@@ -311,16 +314,26 @@
       if (attachments.length === 0) return ''
       const lines = [
         ATTACHMENT_CONTEXT_START,
-        '用户在输入框里附带了下面的内容（JSON；kind 是类型，question 的 payload 是本章 PDF 的物理页与 P4 地址）：',
+        '用户在输入框里附带了下面的内容（JSON；kind 是类型，question 的 payload 带本章 PDF 的物理页与 P4 地址，有裁图时带 image）：',
         JSON.stringify(attachments.map(item => ({
           kind: item.kind,
           id: item.id,
           label: item.label,
-          payload: item.payload,
+          // A question crop used to stay human-only. Promote it at the one
+          // place the model is addressed, so old draft chips (which already
+          // carry `preview`) also get their picture back.
+          payload: item.kind === 'question' && item.preview !== '' && textOf(item.payload.image) === ''
+            ? { ...item.payload, image: item.preview }
+            : item.payload,
         }))),
       ]
       if (attachments.some(item => item.kind === 'question')) {
-        lines.push('这是本章 PDF 的物理页定位；要看框里的内容，自己调 pdf_page 取那一页。')
+        if (attachments.some(item => item.kind === 'question' && (textOf(item.payload.image) !== '' || item.preview !== ''))) {
+          lines.push('question 的 payload.image 是 Host 从 PDF 截下的框选区域图片（绝对路径）；回答前先用 read_image 看它，才能知道框住的原文。pdf_page 的整页图不会画出疑问框，不要只拿整页正文判断。payload.page 是 PDF 物理页，payload.address 是 P4 地址。')
+        }
+        if (attachments.some(item => item.kind === 'question' && textOf(item.payload.image) === '' && item.preview === '')) {
+          lines.push('没有 image 的 question 只有页号与 P4 地址；裁图不可用时先调 pdf_page 看那一页，若仍看不出框住的是哪一处，列出具体选项请用户确认，不要猜。')
+        }
       }
       if (attachments.some(item => item.kind === 'artifact')) {
         lines.push('artifact 的 payload.stem 是本章产物的文件名去掉扩展名（.html 优先于 .pdf）；要看内容，自己去本章产物目录读这个文件。')

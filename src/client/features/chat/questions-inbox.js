@@ -82,7 +82,8 @@
      * and a future quote/artifact producer writes the same shape elsewhere.
      * @param {unknown} question - the mark.
      * @param {unknown} [address] - the page's P4 address, or ''.
-     * @param {unknown} [preview] - the crop's absolute path (human-only).
+     * @param {unknown} [preview] - the crop's absolute path; the chip shows it
+     *   and the sent prompt promotes it to `payload.image`.
      * @returns {{ kind: 'question', id: string, label: string, payload: { page: number, address: string }, preview: string } | null} the attachment, or null without an id.
      */
     function questionAttachmentOf(question, address, preview) {

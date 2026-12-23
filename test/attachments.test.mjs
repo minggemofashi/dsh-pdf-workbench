@@ -65,7 +65,7 @@ ok('a question becomes the generic attachment shape',
 ok('its payload is only page + P4 address',
   JSON.stringify(QUESTION_ATTACHMENT.payload) === JSON.stringify({ page: 12, address: 's-1.2' }),
   QUESTION_ATTACHMENT.payload)
-ok('the crop path is human-only, outside the payload',
+ok('the stored chip keeps its crop path in preview, outside the payload',
   QUESTION_ATTACHMENT.preview === '/crops/q-1.webp'
   && !('image' in QUESTION_ATTACHMENT.payload)
   && !('preview' in QUESTION_ATTACHMENT.payload), QUESTION_ATTACHMENT)
@@ -199,10 +199,15 @@ ok('the summary names the labels', attachmentSummary([QUESTION_ATTACHMENT]) === 
 const CONTEXT = attachmentContextText([QUESTION_ATTACHMENT])
 ok('the hidden block carries the address and the page',
   CONTEXT.includes('"address":"s-1.2"') && CONTEXT.includes('"page":12'), CONTEXT)
-ok('the hidden block never carries the crop path',
-  !CONTEXT.includes('/crops/q-1.webp') && !CONTEXT.includes('"preview"'), CONTEXT)
-ok('the model is told to open the page itself',
-  CONTEXT.includes('pdf_page') && !CONTEXT.includes('read_image'), CONTEXT)
+ok('the hidden block promotes the crop path to payload.image',
+  CONTEXT.includes('"image":"/crops/q-1.webp"') && !CONTEXT.includes('"preview"'), CONTEXT)
+ok('the model is told to read the crop image, not just the page',
+  CONTEXT.includes('payload.image') && CONTEXT.includes('read_image')
+  && CONTEXT.includes('pdf_page') && CONTEXT.includes('不会画出疑问框'), CONTEXT)
+const NO_CROP_CONTEXT = attachmentContextText([{ ...QUESTION_ATTACHMENT, preview: '' }])
+ok('a question without a crop still falls back to its page',
+  !NO_CROP_CONTEXT.includes('"image"') && NO_CROP_CONTEXT.includes('没有 image')
+  && NO_CROP_CONTEXT.includes('pdf_page'), NO_CROP_CONTEXT)
 ok('the prompt puts the address block ahead of the typed text',
   promptWithAttachments('为什么？', [QUESTION_ATTACHMENT]) === `${CONTEXT}\n\n为什么？`)
 ok('the rendered user text keeps only the typed words',
@@ -361,7 +366,9 @@ ok('the model keeps the kinds behind one detail switch',
   && model.includes("item.kind === 'artifact'"))
 ok('the sent prompt is JSON of kind/id/label/payload only',
   model.includes('JSON.stringify(attachments.map(item => ({')
-  && model.includes('payload: item.payload'))
+  && model.includes("payload: item.kind === 'question'")
+  && model.includes('image: item.preview')
+  && model.includes(': item.payload'))
 
 /* ------------------------------------------ the sent quote row (artifact) -- */
 

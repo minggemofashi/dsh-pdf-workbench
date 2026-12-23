@@ -16,7 +16,7 @@
 ### 疑问（页内框，不是聊天消息）
 
 - 原章 PDF 拖框创建「疑问 N」，可移动/改大小/改名/删除；页内归一化矩形 + 名字，不存正文摘录；**只用于原章 PDF**（译文/生成 PDF/产物不显示、不可编辑、不可新建）。
-- 右键或列表「加入聊天」才写答疑草稿的可移除引用 chip；payload 仅页号+P4 地址，裁图路径只作人读 preview；不自动发送/不建会话/不弹聊天。疑问工具≠答疑，疑问≠聊天。
+- 右键或列表「加入聊天」才写答疑草稿的可移除引用 chip；草稿里 chip 的 payload 仍仅页号+P4 地址，裁图路径存在 preview（旧草稿兼容）；**发送时** `attachmentContextText` 把 preview 提升为 `payload.image`，并要求模型先 `read_image` 看框选区域、不要只靠 `pdf_page` 整页图；不自动发送/不建会话/不弹聊天。疑问工具≠答疑，疑问≠聊天。
 - 裁图是派生缓存 `<库>/.pdfdesk/questions/<book>/<code>/crops/<id>.webp`（PDF mtime 变才重渲）；整表 JSON `{format:1,next,questions:[{id,name,page,rect:{x,y,w,h},createdAt}]}`（rect 0..1、面积最小限制；next 只增；≤500/章、名≤80）。`rect` 不合法不可入库。
 
 ### 白纸（每章多张无限画布）
